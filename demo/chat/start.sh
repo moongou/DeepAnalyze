@@ -76,6 +76,21 @@ if [ "$DEEPANALYZE_COMPUTE_BACKEND" = "mlx" ]; then
     fi
 elif [ "$DEEPANALYZE_COMPUTE_BACKEND" = "cpu" ]; then
     DEEPANALYZE_STARTUP_MODE="${DEEPANALYZE_STARTUP_MODE:-cpu_only}"
+    if [ "$DEEPANALYZE_DEFAULT_PROVIDER_TYPE" = "deepanalyze" ]; then
+        DEEPANALYZE_DEFAULT_PROVIDER_TYPE="openai"
+    fi
+    if [ "$DEEPANALYZE_DEFAULT_PROVIDER_LABEL" = "DeepAnalyze 默认" ]; then
+        DEEPANALYZE_DEFAULT_PROVIDER_LABEL="Remote API (CPU Only)"
+    fi
+    if [ "$DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION" = "项目默认本地 vLLM 服务" ]; then
+        DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="仅 CPU 模式，需配置远程 API 模型"
+    fi
+    if [ "$DEEPANALYZE_DEFAULT_MODEL_BASE_URL" = "http://localhost:8000/v1" ]; then
+        DEEPANALYZE_DEFAULT_MODEL_BASE_URL="https://api.openai.com/v1"
+    fi
+    if [ "$DEEPANALYZE_DEFAULT_MODEL_NAME" = "DeepAnalyze-8B" ]; then
+        DEEPANALYZE_DEFAULT_MODEL_NAME="gpt-5"
+    fi
 else
     DEEPANALYZE_STARTUP_MODE="${DEEPANALYZE_STARTUP_MODE:-auto}"
 fi

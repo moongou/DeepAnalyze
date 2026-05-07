@@ -36,6 +36,9 @@ import {
   User,
   Paperclip,
   X,
+  Check,
+  Copy,
+  Edit,
   FileText,
   ImageIcon,
   ChevronDown,
@@ -49,24 +52,20 @@ import {
   RefreshCw,
   Moon,
   Sun,
-  Eraser,
-  Copy,
-  Check,
-  Edit,
-  ChevronLeft,
   Upload,
-  Square,
-  Code2,
   Terminal,
   BookOpen,
   Bot,
   Languages,
   GitBranch,
   ListTree,
+  Eraser,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Square,
+  Code2,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { setToastPlacementScope, useToast } from "@/hooks/use-toast";
@@ -2362,9 +2361,6 @@ export function ThreePanelInterface() {
       loadBoolSetting("explainabilityEnabled", setExplainabilityEnabled);
       loadBoolSetting("efficientProcessingEnabled", setEfficientProcessingEnabled);
       loadBoolSetting("deadLoopDetectionEnabled", setDeadLoopDetectionEnabled);
-      // 加载雨途斩棘录HTML
-      loadYutuHtml();
-      loadYutuRecords();
     }
   }, []);
 
@@ -2782,7 +2778,7 @@ ${analysisContent}
     setKnowledgeSettingsLoaded(true);
   };
 
-  const loadKnowledgeConfig = useCallback(async () => {
+  const loadKnowledgeConfig = useCallback(async (options?: { silent?: boolean }) => {
     setIsLoadingKnowledgeConfig(true);
     try {
       const response = await fetch(API_URLS.KB_SETTINGS_GET);
@@ -2790,15 +2786,19 @@ ${analysisContent}
       if (data.success) {
         applyKnowledgeSettings(data.settings || {});
       } else {
-        toast({ description: `知识库配置加载失败: ${data.message || "未知错误"}`, variant: "destructive" });
+        if (!options?.silent) {
+          toast({ description: `知识库配置加载失败: ${data.message || "未知错误"}`, variant: "destructive" });
+        }
       }
     } catch (error) {
       console.error("Load knowledge config error:", error);
-      toast({ description: "知识库配置加载失败", variant: "destructive" });
+      if (!options?.silent) {
+        toast({ description: "知识库配置加载失败", variant: "destructive" });
+      }
     } finally {
       setIsLoadingKnowledgeConfig(false);
     }
-  }, []);
+  }, [toast]);
 
   const buildKnowledgeSettingsPayload = () => ({
     knowledge_base_enabled: knowledgeBaseEnabled,
@@ -3231,7 +3231,7 @@ ${analysisContent}
   };
 
   useEffect(() => {
-    if (sessionId) {
+    if (sessionId && isLoggedIn) {
       // 如果文件恢复正在进行，等待完成后再加载
       if (suppressDuringFileRestore.current) {
         const interval = setInterval(() => {
@@ -3246,7 +3246,7 @@ ${analysisContent}
       loadWorkspaceFiles();
       loadWorkspaceTree();
     }
-  }, [sessionId]);
+  }, [sessionId, isLoggedIn, loadWorkspaceFiles, loadWorkspaceTree]);
 
   // 页面加载时：弹出登录对话框（仅在首次加载时）
   useEffect(() => {
@@ -3348,8 +3348,6 @@ ${analysisContent}
       setModelHeadersInput(stringifyModelHeaders(fallback.headers));
     }
 
-    loadKnowledgeConfig();
-
     if (!isLoggedIn) {
       setShowAuthModal(true);
     }
@@ -3359,6 +3357,9 @@ ${analysisContent}
   // 用户登录后从后端加载持久化配置（覆盖 localStorage 缓存）
   useEffect(() => {
     if (!isLoggedIn || !currentUser) return;
+
+    void loadKnowledgeConfig({ silent: true });
+    void loadYutuRecords();
 
     (async () => {
       try {
@@ -3543,7 +3544,7 @@ ${analysisContent}
         console.warn("Failed to load user configs from backend:", e);
       }
     })();
-  }, [isLoggedIn, currentUser]);
+  }, [isLoggedIn, currentUser, loadKnowledgeConfig, loadYutuRecords]);
 
   useEffect(() => {
     if (!savedDbConnections.length) {
@@ -3575,6 +3576,15 @@ ${analysisContent}
       };
     });
   }, [savedDbConnections, selectedDbSourceIds]);
+
+  useEffect(() => {
+    if (isLoggedIn) {
+      return;
+    }
+    setWorkspaceFiles([]);
+    setWorkspaceTree(null);
+    setAttachments([]);
+  }, [isLoggedIn, setAttachments, setWorkspaceFiles, setWorkspaceTree]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !currentUser) {

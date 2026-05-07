@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.1.23 - 2026-05-08
+
+### Changed (v1.1.23)
+
+- Changed marketplace download, documentation, and homepage links to resolve against the moongou fork instead of the upstream repository, and exposed override environment variables for the marketplace repo URL and branch.
+- Changed project-facing documentation, clone commands, badges, and GitHub references so user-visible repository links now point to moongou/DeepAnalyze.
+- Changed CPU-only startup defaults to use a remote API preset instead of a local model preset, making the first-run experience consistent with the local-model restrictions in CPU mode.
+
+### Fixed (v1.1.23)
+
+- Fixed demo/chat startup regression caused by a missing JSON loader helper in the local backend initialization path.
+- Fixed pre-login knowledge-base, Yutu, and workspace background requests so the login screen no longer emits unnecessary destructive error noise before a user signs in.
+
 ## v1.1.22 - 2026-05-07
 
 ### Added (v1.1.22)

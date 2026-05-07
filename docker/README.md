@@ -33,7 +33,7 @@ Build the image from source for customization:
 
 ```bash
 # Clone the repository
-git clone https://github.com/ruc-datalab/DeepAnalyze.git
+git clone https://github.com/moongou/DeepAnalyze.git
 cd DeepAnalyze/docker
 
 # Build the image

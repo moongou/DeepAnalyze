@@ -888,6 +888,16 @@ def _load_user_config(username: str, filename: str, default=None):
     return default if default is not None else {}
 
 
+def _load_json_file(path: str, default=None):
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return default if default is not None else {}
+
+
 def _save_user_config(username: str, filename: str, data) -> str:
     path = os.path.join(_get_user_config_dir(username), filename)
     with open(path, "w", encoding="utf-8") as f:
@@ -896,9 +906,17 @@ def _save_user_config(username: str, filename: str, data) -> str:
 
 
 MARKETPLACE_TOOL_FALLBACK_URL = "https://app.infinisynapse.com/tool"
-MARKETPLACE_SKILL_FALLBACK_URL = "https://github.com/ruc-datalab/DeepAnalyze"
-MARKETPLACE_REPO_BLOB_BASE_URL = "https://github.com/ruc-datalab/DeepAnalyze/blob/dev-exploration"
-MARKETPLACE_REPO_SEARCH_BASE_URL = "https://github.com/ruc-datalab/DeepAnalyze/search?q="
+MARKETPLACE_REPO_HOME_URL = os.environ.get(
+    "DEEPANALYZE_MARKETPLACE_REPO_URL",
+    "https://github.com/moongou/DeepAnalyze",
+)
+MARKETPLACE_REPO_BRANCH = os.environ.get(
+    "DEEPANALYZE_MARKETPLACE_REPO_BRANCH",
+    "dev-exploration",
+)
+MARKETPLACE_SKILL_FALLBACK_URL = MARKETPLACE_REPO_HOME_URL
+MARKETPLACE_REPO_BLOB_BASE_URL = f"{MARKETPLACE_REPO_HOME_URL}/blob/{MARKETPLACE_REPO_BRANCH}"
+MARKETPLACE_REPO_SEARCH_BASE_URL = f"{MARKETPLACE_REPO_HOME_URL}/search?q="
 MARKETPLACE_API_ROOT_PATH = Path(__file__).resolve().parents[2] / "API"
 MARKETPLACE_SKILL_REGISTRY_PATH = Path(__file__).resolve().parents[2] / "API" / "workspace" / "_skill_marketplace.json"
 MARKETPLACE_SKILL_DIRECTORY_LABELS = {
