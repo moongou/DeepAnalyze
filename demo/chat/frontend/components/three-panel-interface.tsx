@@ -104,6 +104,7 @@ import {
   type AnalysisHistorySettings,
 } from "@/components/dialogs/AnalysisHistorySettingsPanel";
 import { AnalysisRuntimeSidebar } from "@/components/dialogs/AnalysisRuntimeSidebar";
+import { StartupConfigDialog, type StartupConfig } from "@/components/dialogs/StartupConfigDialog";
 import { FileIcon, defaultStyles } from "react-file-icon";
 import {
   Select,
@@ -931,6 +932,11 @@ export function ThreePanelInterface() {
   const [isLeftPanelDocked, setIsLeftPanelDocked] = useState(false);
   const [isRightPanelDocked, setIsRightPanelDocked] = useState(false);
   const [showModelConfigAlert, setShowModelConfigAlert] = useState(false);
+  
+  // 启动配置相关状态
+  const [showStartupConfig, setShowStartupConfig] = useState(false);
+  const [startupMode, setStartupMode] = useState<"auto" | "cpu_only" | null>(null);
+  
   // 抑制轮询刷新的计数器（>0 时轮询不更新状态）
   const {
     attachments, setAttachments,
@@ -1115,8 +1121,14 @@ export function ThreePanelInterface() {
     if (requiresApiKey && !String(normalized.apiKey || "").trim()) {
       return false;
     }
+    
+    // CPU only 模式检查：禁用本地模型
+    if (startupMode === "cpu_only" && normalized.isLocal) {
+      return false;
+    }
+    
     return true;
-  }, [modelProviderConfig]);
+  }, [modelProviderConfig, startupMode]);
 
   useEffect(() => {
     workspaceFilesRef.current = workspaceFiles;
@@ -2287,6 +2299,15 @@ export function ThreePanelInterface() {
       // 加载雨途斩棘录HTML
       loadYutuHtml();
       loadYutuRecords();
+      
+      // 检查启动模式配置
+      const savedStartupMode = localStorage.getItem("startupMode");
+      if (savedStartupMode) {
+        setStartupMode(savedStartupMode as "auto" | "cpu_only");
+      } else {
+        // 首次启动，显示启动配置对话框
+        setShowStartupConfig(true);
+      }
     }
   }, []);
 
@@ -7784,6 +7805,7 @@ ${analysisContent}
         handleSaveModelConfig={handleSaveModelConfig}
         modelTestStatus={modelTestStatus}
         availableModels={availableModels}
+        startupMode={startupMode}
         dbType={dbType}
         handleDbTypeChange={handleDbTypeChange}
         dbConfig={dbConfig}
@@ -7915,6 +7937,16 @@ ${analysisContent}
         setDbExecuteMode={setDbExecuteMode}
         onExecuteSql={handleExecuteDbSql}
         isExecutingDbSql={isExecutingDbSql}
+      />
+
+      {/* 启动配置对话框 */}
+      <StartupConfigDialog
+        open={showStartupConfig}
+        onConfirm={(config) => {
+          setStartupMode(config.executionMode);
+          localStorage.setItem("startupMode", config.executionMode);
+          setShowStartupConfig(false);
+        }}
       />
     </>
   );

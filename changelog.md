@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.1.22 - 2026-05-07
+
+### Added (v1.1.22)
+
+- Added startup configuration dialog with "ONLY CPU" mode option for users who want to restrict model selection to remote APIs only.
+- Added intelligent model validation: in CPU-only mode, local vLLM models are automatically disabled and cannot be selected.
+- Added comprehensive ECS deployment management guide with step-by-step instructions for cloud deployment.
+- Added local service management guide covering startup/shutdown procedures for both local development and ECS environments.
+- Added StartupConfigDialog React component with user-friendly mode selection UI and detailed mode descriptions.
+
+### Changed (v1.1.22)
+
+- Enhanced SystemSettingsDialog to respect startup execution mode and filter model presets accordingly.
+- Modified model provider configuration validation to check startup mode and reject local models in CPU-only mode.
+- Updated isModelProviderConfigured logic to enforce model requirements based on startup mode.
+
+### Fixed (v1.1.22)
+
+- Fixed model configuration validation to properly support CPU-only mode restrictions.
+- Fixed localStorage persistence of startup mode configuration to survive page reloads.
+
 ## v1.1.21 - 2026-05-07
 
 ### Added (v1.1.21)

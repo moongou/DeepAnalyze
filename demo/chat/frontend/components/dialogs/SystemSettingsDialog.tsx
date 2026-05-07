@@ -106,6 +106,7 @@ interface SystemSettingsDialogProps {
   handleSaveModelConfig: () => void;
   modelTestStatus: ModelTestStatus;
   availableModels: string[];
+  startupMode: "auto" | "cpu_only" | null;
   // Database tab
   dbType: string;
   handleDbTypeChange: (type: string) => void;
@@ -216,6 +217,7 @@ export function SystemSettingsDialog({
   showRawModelHeaders, setShowRawModelHeaders, modelHeadersInput, setModelHeadersInput,
   handleFetchModelList, isFetchingModelList, handleTestModelConnection, isTestingModelConnection, handleSaveModelConfig,
   modelTestStatus, availableModels,
+  startupMode,
   dbType, handleDbTypeChange, dbConfig, setDbConfig, getDefaultPort,
   availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
   dbContextSummary, dbKnowledgeSummary, dbKnowledgeUpdatedAt,
@@ -263,6 +265,16 @@ export function SystemSettingsDialog({
 
   const [expandedDbGroups, setExpandedDbGroups] = useState<Record<string, boolean>>({});
   const [pendingDeleteConnection, setPendingDeleteConnection] = useState<SavedDatabaseConnection | null>(null);
+  
+  // 根据启动模式过滤可用的模型预设
+  const availablePresets = useMemo(() => {
+    if (startupMode === "cpu_only") {
+      // CPU only 模式，过滤掉本地模型
+      return MODEL_PROVIDER_PRESETS.filter((preset) => !preset.isLocal);
+    }
+    return MODEL_PROVIDER_PRESETS;
+  }, [startupMode]);
+  
   const dbGroupStateStorageKey = useMemo(() => {
     const normalizedUser = String(currentUser || "default").trim() || "default";
     return `dbGroupExpandedState:${normalizedUser}`;
@@ -439,13 +451,19 @@ export function SystemSettingsDialog({
                         <SelectValue placeholder="选择模型预设" />
                       </SelectTrigger>
                       <SelectContent>
-                        {MODEL_PROVIDER_PRESETS.map((preset) => (
+                        {availablePresets.map((preset) => (
                           <SelectItem key={preset.id} value={preset.id}>
                             {preset.label}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
+                    {startupMode === "cpu_only" && (
+                      <div className="text-xs text-amber-600 dark:text-amber-400 flex items-start gap-1.5">
+                        <span className="mt-0.5 flex-shrink-0">⚠️</span>
+                        <span>仅CPU模式：本地VLLM已禁用，请配置远程API模型</span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">
