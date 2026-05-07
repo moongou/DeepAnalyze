@@ -3,7 +3,7 @@
 import type React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { BookOpen, Trash2 } from "lucide-react";
 
 interface YutuPanelProps {
@@ -46,6 +46,9 @@ export function YutuPanel({
               - 智能体错误修正记录知识库 -
             </span>
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            查看、检索和管理雨途斩棘录中的错误修复知识记录。
+          </DialogDescription>
         </DialogHeader>
         <div className="flex-1 overflow-hidden flex flex-col">
           {/* 管理工具栏 - 仅超级用户可见 */}

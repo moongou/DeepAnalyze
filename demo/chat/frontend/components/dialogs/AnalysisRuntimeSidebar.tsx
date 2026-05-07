@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Activity, AlertTriangle, ChevronDown, ChevronRight, History, Loader2, ShieldCheck, Workflow } from "lucide-react";
 import type { AnalysisHistoryEvent, AnalysisHistoryRunSummary } from "./AnalysisHistorySettingsPanel";
 
@@ -510,6 +510,9 @@ export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, onOp
             <DialogTitle>
               {selectedGroup ? (selectedGroup.count > 1 ? `${selectedGroup.stageLabel} ${selectedGroup.count} 个事件` : `${selectedGroup.stageLabel} / ${selectedGroup.firstEvent.event}`) : "事件详情"}
             </DialogTitle>
+            <DialogDescription className="sr-only">
+              查看当前运行分组的原始事件、时间戳、状态和详细字段。
+            </DialogDescription>
           </DialogHeader>
 
           {selectedGroup ? (

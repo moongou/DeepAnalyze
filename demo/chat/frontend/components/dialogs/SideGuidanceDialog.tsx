@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Sparkles, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,9 @@ export function SideGuidanceDialog({
             <Sparkles className="h-5 w-5 text-blue-600" />
             风调雨顺 - 过程指导
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            在分析进行中补充新的要求、限制条件或侧任务，指导智能体继续执行。
+          </DialogDescription>
         </DialogHeader>
         <div className="py-2 text-sm text-gray-500 dark:text-gray-400 leading-relaxed">
           在智能体分析过程中，您可以随时提交新的需求、方法或条件。

@@ -892,6 +892,809 @@ def _save_user_config(username: str, filename: str, data) -> str:
     return path
 
 
+MARKETPLACE_TOOL_FALLBACK_URL = "https://app.infinisynapse.com/tool"
+MARKETPLACE_SKILL_FALLBACK_URL = "https://github.com/ruc-datalab/DeepAnalyze"
+MARKETPLACE_REPO_BLOB_BASE_URL = "https://github.com/ruc-datalab/DeepAnalyze/blob/dev-exploration"
+MARKETPLACE_REPO_SEARCH_BASE_URL = "https://github.com/ruc-datalab/DeepAnalyze/search?q="
+MARKETPLACE_SKILL_REGISTRY_PATH = Path(__file__).resolve().parents[2] / "API" / "workspace" / "_skill_marketplace.json"
+MARKETPLACE_SKILL_DIRECTORY_LABELS = {
+    "core": "Core",
+    "featured": "Featured",
+    "data-analysis": "Data Analysis",
+    "document-processing": "Document Processing",
+    "document-generation": "Document Generation",
+    "format-conversion": "Format Conversion",
+    "general": "General",
+}
+MARKETPLACE_DEFAULT_STATE = {
+    "installs": [],
+    "custom_skills": [],
+}
+
+
+def _github_blob_url(rel_path: str) -> str:
+    encoded_path = "/".join(quote(part) for part in str(rel_path).split("/") if part)
+    return f"{MARKETPLACE_REPO_BLOB_BASE_URL}/{encoded_path}"
+
+
+def _github_search_url(query: str) -> str:
+    normalized_query = str(query or "marketplace").strip() or "marketplace"
+    return f"{MARKETPLACE_REPO_SEARCH_BASE_URL}{quote(normalized_query)}&type=code"
+
+
+def _marketplace_link_defaults(item_type: str, item_id: str, item_name: str = "") -> Dict[str, str]:
+    search_url = _github_search_url(item_id or item_name or "marketplace")
+    if item_type == "tool":
+        tool_impl_urls = {
+            "markdown2pdf": _github_blob_url("demo/chat/pdf_utils.py"),
+            "markdown2word": _github_blob_url("demo/chat/docx_utils.py"),
+            "agent_excel": _github_search_url("xlsx data dictionary demo/chat"),
+            "agent_browser": _github_search_url("browser marketplace demo/chat"),
+            "markdown2png": _github_search_url("png report export demo/chat"),
+        }
+        return {
+            "download_url": tool_impl_urls.get(item_id, search_url),
+            "docs_url": search_url,
+            "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        }
+
+    return {
+        "download_url": search_url,
+        "docs_url": search_url,
+        "homepage_url": _github_blob_url("API/workspace/_skill_marketplace.json"),
+    }
+
+
+def _load_workspace_marketplace_skills() -> List[Dict[str, Any]]:
+    payload = _load_json_file(str(MARKETPLACE_SKILL_REGISTRY_PATH), {"skills": []})
+    raw_skills = payload.get("skills", []) if isinstance(payload, dict) else []
+    if not isinstance(raw_skills, list):
+        return []
+
+    skills: List[Dict[str, Any]] = []
+    for raw_skill in raw_skills:
+        if not isinstance(raw_skill, dict):
+            continue
+
+        source = str(raw_skill.get("source") or "").strip().lower()
+        publisher = str(raw_skill.get("publisher") or "").strip()
+        if source == "local" or publisher == "smoke-test":
+            continue
+
+        skill_id = str(raw_skill.get("id") or "").strip()
+        name = str(raw_skill.get("name") or skill_id).strip()
+        if not skill_id or not name:
+            continue
+
+        directory = str(raw_skill.get("directory") or "general").strip().lower() or "general"
+        category = MARKETPLACE_SKILL_DIRECTORY_LABELS.get(directory, "General")
+        compatibility = str(raw_skill.get("compatibility") or "通用").strip() or "通用"
+        runtime = str(raw_skill.get("runtime") or "workflow").strip() or "workflow"
+        entrypoint = str(raw_skill.get("entrypoint") or "").strip()
+        permissions = [str(item).strip() for item in (raw_skill.get("permissions") or []) if str(item).strip()]
+        requires = [str(item).strip() for item in (raw_skill.get("requires") or []) if str(item).strip()]
+        install_commands = raw_skill.get("install_commands") if isinstance(raw_skill.get("install_commands"), dict) else {}
+        config_schema = raw_skill.get("config_schema") if isinstance(raw_skill.get("config_schema"), dict) else {}
+
+        external_reference = ""
+        for key in ("homepage", "external_package", "external_skill_id"):
+            value = str(raw_skill.get(key) or config_schema.get(key) or "").strip()
+            if not value:
+                continue
+            if value.startswith("http://") or value.startswith("https://"):
+                external_reference = value
+                break
+            if "/" in value:
+                external_reference = f"https://github.com/{value}"
+                break
+
+        install_hints: List[str] = []
+        agent_auto = str(install_commands.get("agent_auto") or "").strip()
+        manual = str(install_commands.get("manual") or "").strip()
+        if agent_auto:
+            install_hints.append(agent_auto)
+        if manual:
+            install_hints.append(manual)
+        if requires:
+            install_hints.append(f"依赖: {', '.join(requires)}")
+        if entrypoint:
+            install_hints.append(f"入口: {entrypoint}")
+        install_hints.append(f"兼容性: {compatibility}")
+
+        methodology_parts = [
+            f"目录：{category}",
+            f"运行时：{runtime}",
+        ]
+        if permissions:
+            methodology_parts.append(f"权限：{', '.join(permissions)}")
+        if compatibility:
+            methodology_parts.append(f"兼容性：{compatibility}")
+
+        description = str(raw_skill.get("description") or "").strip()
+        tags = [str(tag).strip() for tag in (raw_skill.get("tags") or []) if str(tag).strip()]
+        tags = list(dict.fromkeys(tags + [directory, source or "community"]))
+        skills.append(
+            {
+                "id": skill_id,
+                "name": name,
+                "publisher": publisher or source or "community",
+                "version": str(raw_skill.get("version") or "1.0.0").strip() or "1.0.0",
+                "summary": description,
+                "description": description,
+                "category": category,
+                "rating": 5 if bool(raw_skill.get("benchmark")) else 4 if source == "builtin" else 3,
+                "downloads": 1 if source in {"builtin", "clawhub-community"} else 0,
+                "tags": tags,
+                "download_url": external_reference or _github_search_url(skill_id),
+                "docs_url": _github_search_url(skill_id),
+                "homepage_url": external_reference or _github_blob_url("API/workspace/_skill_marketplace.json"),
+                "install_hint": "；".join(install_hints),
+                "methodology": "；".join(methodology_parts),
+                "installed_by_default": source == "builtin",
+            }
+        )
+
+    return skills
+
+MARKETPLACE_TOOL_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "markdown2pdf",
+        "name": "markdown2pdf",
+        "publisher": "infinisynapse",
+        "version": "1.1.0",
+        "summary": "将 Markdown 报告转换为 PDF。",
+        "description": "InfiniSynapse can use this tool to convert markdown to PDF",
+        "category": "PDF",
+        "rating": 5,
+        "downloads": 4,
+        "tags": ["markdown", "pdf", "report"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "映射到本地 pdf_utils / ReportLab PDF 导出链路。",
+        "installed_by_default": True,
+        "methodology": "用于把智能体的 Markdown 分析结果固化为正式 PDF 报告。",
+    },
+    {
+        "id": "markdown2word",
+        "name": "markdown2word",
+        "publisher": "infinisynapse",
+        "version": "1.0.4",
+        "summary": "将 Markdown 报告转换为可编辑 Word 文档。",
+        "description": "convert markdown to word so the user can edit the doc in word.",
+        "category": "WORD",
+        "rating": 5,
+        "downloads": 0,
+        "tags": ["markdown", "word", "docx"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "映射到本地 docx_utils 文档导出链路。",
+        "installed_by_default": True,
+        "methodology": "让报告交付从只读 PDF 扩展为可编辑 Word。",
+    },
+    {
+        "id": "markdown2ppt",
+        "name": "markdown2ppt",
+        "publisher": "infinisynapse",
+        "version": "1.0.0",
+        "summary": "将 Markdown 转换为演示文稿。",
+        "description": "help convert the markdown to ppt and the user can optimize the ppt by other app e.g. gamma",
+        "category": "PPT",
+        "rating": 5,
+        "downloads": 0,
+        "tags": ["markdown", "ppt", "slides"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "作为后续 PPT 生成能力入口保留。",
+        "installed_by_default": False,
+        "methodology": "为分析结果准备演示型输出渠道。",
+    },
+    {
+        "id": "agent_excel",
+        "name": "agent_excel",
+        "publisher": "infinisynapse",
+        "version": "1.0.4",
+        "summary": "按用户要求编辑和处理 Excel。",
+        "description": "With this tool, the InfinSynapse can edit excel according user's requirement",
+        "category": "EXCEL",
+        "rating": 5,
+        "downloads": 0,
+        "tags": ["excel", "xlsx", "spreadsheet"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "可与当前 CSV/XLSX 数据字典导入链路联动。",
+        "installed_by_default": False,
+        "methodology": "补齐 Excel 读写和任务后处理场景。",
+    },
+    {
+        "id": "agent_browser",
+        "name": "agent_browser",
+        "publisher": "infinisynapse",
+        "version": "1.0.2",
+        "summary": "自动操作浏览器。",
+        "description": "With this tool, InfinSynapse can operate your browser automaitcally.",
+        "category": "BROWSER",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["browser", "automation", "web"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "对应当前工作台已有的浏览器/页面操作能力抽象。",
+        "installed_by_default": False,
+        "methodology": "把网页操作作为分析过程中的工具调用能力。",
+    },
+    {
+        "id": "minimax_image",
+        "name": "minimax_image",
+        "publisher": "infinisynapse",
+        "version": "1.0.1",
+        "summary": "通过 Minimax 生成图片。",
+        "description": "generate image by minimax model. You should provide api key and group id to use this tool",
+        "category": "IMAGE",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["image", "multimodal", "minimax"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "保留为图像生成接入入口。",
+        "installed_by_default": False,
+        "methodology": "为后续分析可视化或素材生成预留多模态能力。",
+    },
+    {
+        "id": "minimax_music",
+        "name": "minimax_music",
+        "publisher": "infinisynapse",
+        "version": "1.0.0",
+        "summary": "通过 Minimax 生成音乐。",
+        "description": "This tool can generate music by minimax model. You should provide you own api key and group id to make this tool work",
+        "category": "MUSIC",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["music", "audio", "minimax"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "保留为音频生成扩展入口。",
+        "installed_by_default": False,
+        "methodology": "扩展多模态输出，不直接参与核心数据分析。",
+    },
+    {
+        "id": "minimax_speech",
+        "name": "minimax_speech",
+        "publisher": "infinisynapse",
+        "version": "1.0.0",
+        "summary": "文本转语音。",
+        "description": "A tool can be used to generate speech by text. You should provide your own api key and group id to make this tool work.",
+        "category": "SPEECH",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["speech", "tts", "audio"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "为后续语音播报分析结论预留。",
+        "installed_by_default": False,
+        "methodology": "将报告交付扩展到语音播报。",
+    },
+    {
+        "id": "minimax_video",
+        "name": "minimax_video",
+        "publisher": "infinisynapse",
+        "version": "1.0.0",
+        "summary": "通过 Minimax 生成视频。",
+        "description": "A tool to generate video by minimax model. You should provide your own api key and groupid to make this tool work.",
+        "category": "VIDEO",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["video", "multimodal", "minimax"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "保留为视频化结果展示入口。",
+        "installed_by_default": False,
+        "methodology": "将复杂分析结果转换为动态演示产物。",
+    },
+    {
+        "id": "agent_ppt",
+        "name": "agent_ppt",
+        "publisher": "infinisynapse",
+        "version": "1.0.1",
+        "summary": "通过自然语言修改 PPT。",
+        "description": "This tool can help you modify the ppt with natural language.",
+        "category": "PPT",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["ppt", "editing", "slides"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "与 markdown2ppt 形成生成 + 编辑配套。",
+        "installed_by_default": False,
+        "methodology": "把生成后的演示稿继续纳入智能体可编辑范围。",
+    },
+    {
+        "id": "agent_word",
+        "name": "agent_word",
+        "publisher": "infinisynapse",
+        "version": "1.0.1",
+        "summary": "通过自然语言编辑 Word。",
+        "description": "You can use this tool to edit you word with natural language.",
+        "category": "WORD",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["word", "editing", "docx"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "与 markdown2word 形成生成 + 编辑配套。",
+        "installed_by_default": False,
+        "methodology": "让可编辑交付物也可被智能体二次修订。",
+    },
+    {
+        "id": "agent_calender",
+        "name": "agent_calender",
+        "publisher": "infinisynapse",
+        "version": "1.0.3",
+        "summary": "处理日期和节假日相关问题。",
+        "description": "infinisynapse can use this tool to query dates, check if it's a holiday, and handle various calendar-related questions.",
+        "category": "CALENDER",
+        "rating": 4,
+        "downloads": 0,
+        "tags": ["calendar", "date", "holiday"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "可支持时序分析中的日期语义判断。",
+        "installed_by_default": False,
+        "methodology": "把日期逻辑抽成显式工具，减少模型自行推断误差。",
+    },
+    {
+        "id": "agent_weather",
+        "name": "agent_weather",
+        "publisher": "infinisynapse",
+        "version": "1.0.3",
+        "summary": "查询天气、湿度等环境信息。",
+        "description": "infinisynapse can use this tool to query weather, humidity, and other weather-related functions.",
+        "category": "WEATHER",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["weather", "environment", "api"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "用于需要外部环境变量的分析任务。",
+        "installed_by_default": False,
+        "methodology": "把外部上下文作为分析增强信息源。",
+    },
+    {
+        "id": "agent_geo",
+        "name": "agent_geo",
+        "publisher": "infinisynapse",
+        "version": "1.0.0",
+        "summary": "访问地图与地理位置能力。",
+        "description": "With this tool you can access map related functions.",
+        "category": "MAP",
+        "rating": 2,
+        "downloads": 0,
+        "tags": ["map", "geo", "location"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "适合作为空间分析与地理关系判断扩展。",
+        "installed_by_default": False,
+        "methodology": "把空间关系分析工具化。",
+    },
+    {
+        "id": "markdown2png",
+        "name": "markdown2png",
+        "publisher": "infinisynapse",
+        "version": "1.0.0",
+        "summary": "将 Markdown 转换为 PNG 图片。",
+        "description": "This tool can convert markdown to image with png format.",
+        "category": "IMAGE",
+        "rating": 3,
+        "downloads": 0,
+        "tags": ["markdown", "png", "image"],
+        "download_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_TOOL_FALLBACK_URL,
+        "install_hint": "用于把关键分析摘要导出为图像卡片。",
+        "installed_by_default": False,
+        "methodology": "补充图片化交付渠道。",
+    },
+]
+
+MARKETPLACE_SKILL_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "sql-first-planner",
+        "name": "SQL-first Planner",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "先做数据域划分、任务拆解和 SQL 优先执行路径规划。",
+        "description": "面向 PostgreSQL/SQL 大库的分析路由：先 schema、后 SQL、再 Python 补强，保证查询脚本规范和任务排列清晰。",
+        "category": "SQL",
+        "rating": 5,
+        "downloads": 1,
+        "tags": ["sql", "planner", "database"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "install_hint": "当前已通过系统提示词注入。",
+        "installed_by_default": True,
+        "methodology": "把复杂数据库分析拆成目标澄清、表域确认、SQL 设计、结果解释四段。",
+    },
+    {
+        "id": "data-scale-router",
+        "name": "Data Scale Router",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "按大规模/中规模/小规模自动选择分析路径。",
+        "description": "根据数据量、表规模和任务复杂度，自动路由到抽样、分层聚合、全量扫描或轻量本地分析。",
+        "category": "Routing",
+        "rating": 5,
+        "downloads": 1,
+        "tags": ["routing", "scale", "performance"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "install_hint": "当前已通过系统提示词注入。",
+        "installed_by_default": True,
+        "methodology": "先判断规模，再决定是否抽样、分桶聚合、分阶段执行。",
+    },
+    {
+        "id": "report-architect",
+        "name": "Report Architect",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "统一报告结构、证据链和正式交付格式。",
+        "description": "约束输出为目标任务、问题定义、数据探查、核心结论、证据链与分析、处置建议、分析小结等正式结构。",
+        "category": "Report",
+        "rating": 5,
+        "downloads": 1,
+        "tags": ["report", "evidence", "pdf"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "install_hint": "当前已通过系统提示词注入。",
+        "installed_by_default": True,
+        "methodology": "保证结论、证据、建议是层层收束的，而不是散乱段落。",
+    },
+    {
+        "id": "data-exploration-profile",
+        "name": "Data Exploration Profile",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "先生成 Data Exploration SKILL，再进入正式分析。",
+        "description": "统一沉淀主表、关联表、字段角色、数据质量与推荐分析路径，作为后续 SQL 与报告的前置上下文。",
+        "category": "Exploration",
+        "rating": 5,
+        "downloads": 1,
+        "tags": ["exploration", "profile", "schema"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "install_hint": "当前已内置到数据探查流程。",
+        "installed_by_default": True,
+        "methodology": "先搞清数据再分析，避免在未知字段上直接建结论。",
+    },
+    {
+        "id": "risk-top3-selector",
+        "name": "Risk Top3 Selector",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "面向海关风险任务的 Top-K 异常对象锁定。",
+        "description": "结合频次、金额、品类偏离、时间异常和关联企业画像，对高风险对象进行排名和锁定。",
+        "category": "Risk",
+        "rating": 4,
+        "downloads": 1,
+        "tags": ["risk", "ranking", "anomaly"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "install_hint": "推荐和 SQL-first Planner 联用。",
+        "installed_by_default": False,
+        "methodology": "把异常发现从“列现象”推进到“锁定对象”。",
+    },
+    {
+        "id": "evidence-chain-builder",
+        "name": "Evidence Chain Builder",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "把多表、多图、多结论整理成证据链。",
+        "description": "将指标变化、异常样本、关联关系和业务解释串联成可追溯的证据链，便于正式汇报。",
+        "category": "Evidence",
+        "rating": 4,
+        "downloads": 1,
+        "tags": ["evidence", "workflow", "reasoning"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "install_hint": "适合高风险对象结论收束阶段。",
+        "installed_by_default": False,
+        "methodology": "确保每个结论都能回溯到数据和分析动作。",
+    },
+    {
+        "id": "gov-style-pdf-exporter",
+        "name": "Gov-style PDF Exporter",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "将分析报告收束为公文风 PDF。",
+        "description": "封面、副标题、动态分析说明、图题去重、Markdown 清洗和分析小结等排版规则统一在此能力中。",
+        "category": "Export",
+        "rating": 4,
+        "downloads": 1,
+        "tags": ["pdf", "export", "official-style"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "install_hint": "当前已通过 PDF 工具链落地。",
+        "installed_by_default": True,
+        "methodology": "把智能体分析输出转换为可直接提交的正式交付物。",
+    },
+]
+MARKETPLACE_SKILL_REGISTRY_CATALOG: List[Dict[str, Any]] = _load_workspace_marketplace_skills()
+
+
+def _marketplace_now_iso() -> str:
+    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
+def _normalize_marketplace_install_record(record: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(record, dict):
+        return None
+    item_id = str(record.get("item_id") or record.get("id") or "").strip()
+    item_type = str(record.get("item_type") or "").strip().lower()
+    if not item_id or item_type not in {"tool", "skill"}:
+        return None
+    status = str(record.get("status") or "available").strip().lower()
+    if status not in {"installed", "disabled", "uninstalled"}:
+        status = "available"
+    now = _marketplace_now_iso()
+    return {
+        "item_id": item_id,
+        "item_type": item_type,
+        "status": status,
+        "installed_at": str(record.get("installed_at") or now),
+        "updated_at": str(record.get("updated_at") or now),
+        "source": str(record.get("source") or "local"),
+        "notes": str(record.get("notes") or ""),
+    }
+
+
+def _normalize_marketplace_catalog_item(item: Dict[str, Any], item_type: str) -> Dict[str, Any]:
+    fallback = MARKETPLACE_TOOL_FALLBACK_URL if item_type == "tool" else MARKETPLACE_SKILL_FALLBACK_URL
+    normalized = dict(item)
+    preserve_blank_links = bool(normalized.get("_preserve_blank_links"))
+    normalized["item_type"] = item_type
+    normalized["id"] = str(normalized.get("id") or "").strip()
+    normalized["name"] = str(normalized.get("name") or normalized["id"] or "").strip()
+    normalized["publisher"] = str(normalized.get("publisher") or "unknown").strip()
+    normalized["version"] = str(normalized.get("version") or "1.0.0").strip()
+    normalized["summary"] = str(normalized.get("summary") or normalized.get("description") or "").strip()
+    normalized["description"] = str(normalized.get("description") or normalized.get("summary") or "").strip()
+    normalized["category"] = str(normalized.get("category") or "General").strip()
+    normalized["rating"] = int(normalized.get("rating") or 0)
+    normalized["downloads"] = int(normalized.get("downloads") or 0)
+    normalized["tags"] = [str(tag).strip() for tag in (normalized.get("tags") or []) if str(tag).strip()]
+    link_defaults = _marketplace_link_defaults(item_type, normalized["id"], normalized["name"])
+
+    def resolve_link(field: str, backup: str) -> str:
+        raw_value = normalized.get(field)
+        if preserve_blank_links and field in normalized and str(raw_value or "").strip() == "":
+            return ""
+        value = str(raw_value or "").strip()
+        if not value or value == fallback:
+            return str(link_defaults.get(field) or backup).strip()
+        return value
+
+    normalized["download_url"] = resolve_link("download_url", fallback)
+    normalized["docs_url"] = resolve_link("docs_url", normalized["download_url"] or fallback)
+    normalized["homepage_url"] = resolve_link("homepage_url", normalized["download_url"] or fallback)
+    normalized["install_hint"] = str(normalized.get("install_hint") or "").strip()
+    normalized["methodology"] = str(normalized.get("methodology") or "").strip()
+    normalized["installed_by_default"] = bool(normalized.get("installed_by_default"))
+    return normalized
+
+
+def _normalize_custom_marketplace_skill(skill: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(skill, dict):
+        return None
+    name = str(skill.get("name") or "").strip()
+    if not name:
+        return None
+    slug = str(skill.get("id") or "").strip().lower()
+    if not slug:
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    slug = slug or f"skill-{int(time_module.time())}"
+    payload = {
+        "id": slug,
+        "name": name,
+        "publisher": str(skill.get("publisher") or "user").strip() or "user",
+        "version": str(skill.get("version") or "1.0.0").strip() or "1.0.0",
+        "summary": str(skill.get("summary") or "").strip(),
+        "description": str(skill.get("description") or skill.get("summary") or "").strip(),
+        "category": str(skill.get("category") or "Custom").strip() or "Custom",
+        "rating": int(skill.get("rating") or 0),
+        "downloads": int(skill.get("downloads") or 0),
+        "tags": skill.get("tags") or ["custom", "user"],
+        "download_url": str(skill.get("download_url") or "").strip(),
+        "docs_url": str(skill.get("docs_url") or "").strip(),
+        "homepage_url": str(skill.get("homepage_url") or "").strip(),
+        "install_hint": str(skill.get("install_hint") or "用户登记技能").strip(),
+        "methodology": str(skill.get("methodology") or "用户通过系统设置登记的自定义技能。"),
+        "installed_by_default": False,
+        "_preserve_blank_links": True,
+    }
+    return _normalize_marketplace_catalog_item(payload, "skill")
+
+
+def _load_marketplace_state(username: str) -> Dict[str, Any]:
+    raw = _load_user_config(username, "marketplace_registry.json", MARKETPLACE_DEFAULT_STATE)
+    if not isinstance(raw, dict):
+        raw = dict(MARKETPLACE_DEFAULT_STATE)
+    installs = []
+    for item in raw.get("installs", []):
+        normalized = _normalize_marketplace_install_record(item)
+        if normalized:
+            installs.append(normalized)
+    custom_skills = []
+    for item in raw.get("custom_skills", []):
+        normalized = _normalize_custom_marketplace_skill(item)
+        if normalized:
+            custom_skills.append(normalized)
+    return {
+        "installs": installs,
+        "custom_skills": custom_skills,
+    }
+
+
+def _save_marketplace_state(username: str, state: Dict[str, Any]) -> str:
+    payload = {
+        "installs": state.get("installs", []),
+        "custom_skills": state.get("custom_skills", []),
+    }
+    return _save_user_config(username, "marketplace_registry.json", payload)
+
+
+def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
+    state = _load_marketplace_state(username)
+    tools = [_normalize_marketplace_catalog_item(item, "tool") for item in MARKETPLACE_TOOL_CATALOG]
+    skills: List[Dict[str, Any]] = []
+    skill_index: Dict[str, Dict[str, Any]] = {}
+    for raw_skill in MARKETPLACE_SKILL_CATALOG + MARKETPLACE_SKILL_REGISTRY_CATALOG:
+        normalized_skill = _normalize_marketplace_catalog_item(raw_skill, "skill")
+        skill_index[normalized_skill["id"]] = normalized_skill
+    for custom_skill in state["custom_skills"]:
+        skill_index[custom_skill["id"]] = custom_skill
+    skills.extend(skill_index.values())
+
+    install_index: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for record in state["installs"]:
+        install_index[(record["item_type"], record["item_id"])] = record
+
+    def merge_install_state(item: Dict[str, Any]) -> Dict[str, Any]:
+        key = (item["item_type"], item["id"])
+        record = install_index.get(key)
+        effective_status = "available"
+        installed_at = None
+        updated_at = None
+        notes = ""
+        if record:
+            if record["status"] in {"installed", "disabled"}:
+                effective_status = record["status"]
+                installed_at = record.get("installed_at")
+                updated_at = record.get("updated_at")
+                notes = record.get("notes") or ""
+        elif item.get("installed_by_default"):
+            effective_status = "installed"
+
+        merged = dict(item)
+        merged["install_status"] = effective_status
+        merged["is_installed"] = effective_status in {"installed", "disabled"}
+        merged["enabled"] = effective_status == "installed"
+        merged["installed_at"] = installed_at
+        merged["updated_at"] = updated_at
+        merged["notes"] = notes
+        return merged
+
+    tools = [merge_install_state(item) for item in tools]
+    skills = [merge_install_state(item) for item in skills]
+    installed = [item for item in (tools + skills) if item["is_installed"]]
+
+    installed_groups = [
+        {
+            "key": "tool",
+            "label": f"Tool Market ({sum(1 for item in installed if item['item_type'] == 'tool')})",
+            "count": sum(1 for item in installed if item["item_type"] == "tool"),
+            "items": [item for item in installed if item["item_type"] == "tool"],
+        },
+        {
+            "key": "skill",
+            "label": f"Skill Market ({sum(1 for item in installed if item['item_type'] == 'skill')})",
+            "count": sum(1 for item in installed if item["item_type"] == "skill"),
+            "items": [item for item in installed if item["item_type"] == "skill"],
+        },
+    ]
+
+    return {
+        "tools": tools,
+        "skills": skills,
+        "installed": installed,
+        "installed_groups": installed_groups,
+        "categories": {
+            "tool": sorted({item["category"] for item in tools if item.get("category")}),
+            "skill": sorted({item["category"] for item in skills if item.get("category")}),
+        },
+        "summary": {
+            "tool_count": len(tools),
+            "skill_count": len(skills),
+            "installed_count": len(installed),
+            "enabled_count": sum(1 for item in installed if item["enabled"]),
+        },
+    }
+
+
+def _find_marketplace_item(username: str, item_type: str, item_id: str) -> Optional[Dict[str, Any]]:
+    catalog = _build_marketplace_catalog(username)
+    source = catalog["tools"] if item_type == "tool" else catalog["skills"]
+    return next((item for item in source if item["id"] == item_id), None)
+
+
+def _upsert_marketplace_install(
+    username: str,
+    item_type: str,
+    item_id: str,
+    status: str,
+    notes: str = "",
+) -> Dict[str, Any]:
+    state = _load_marketplace_state(username)
+    now = _marketplace_now_iso()
+    installs = state["installs"]
+    existing = next((item for item in installs if item["item_type"] == item_type and item["item_id"] == item_id), None)
+    if existing:
+        existing["status"] = status
+        existing["updated_at"] = now
+        if notes:
+            existing["notes"] = notes
+        if status == "installed" and not existing.get("installed_at"):
+            existing["installed_at"] = now
+        record = existing
+    else:
+        record = {
+            "item_type": item_type,
+            "item_id": item_id,
+            "status": status,
+            "installed_at": now if status == "installed" else None,
+            "updated_at": now,
+            "source": "local",
+            "notes": notes,
+        }
+        installs.append(record)
+    _save_marketplace_state(username, state)
+    return _normalize_marketplace_install_record(record) or record
+
+
+def _register_custom_marketplace_skill(username: str, skill: Dict[str, Any]) -> Dict[str, Any]:
+    normalized = _normalize_custom_marketplace_skill(skill)
+    if not normalized:
+        raise ValueError("技能名称不能为空")
+
+    state = _load_marketplace_state(username)
+    custom_skills = state["custom_skills"]
+    existing_index = next((idx for idx, item in enumerate(custom_skills) if item["id"] == normalized["id"]), None)
+    if existing_index is not None:
+        custom_skills[existing_index] = normalized
+    else:
+        custom_skills.append(normalized)
+    _save_marketplace_state(username, state)
+    return normalized
+
+
 ANALYSIS_HISTORY_DEFAULT_SETTINGS = {
     "enabled": True,
     "capture_stream_progress": True,
@@ -2045,6 +2848,7 @@ app.add_middleware(
 _V1_REWRITE = {
     "/v1/chat/completions":       "/chat/completions",
     "/v1/models":                 "/api/model/models",
+    "/v1/model/test":             "/api/model/test",
     "/v1/files":                  "/workspace/files",
     "/v1/files/tree":             "/workspace/tree",
     "/v1/files/upload-to":        "/workspace/upload-to",
@@ -2052,6 +2856,10 @@ _V1_REWRITE = {
     "/v1/config/models":          "/api/config/models",
     "/v1/config/databases":       "/api/config/databases",
     "/v1/config/knowledge":       "/api/config/knowledge",
+    "/v1/config/marketplace":     "/api/config/marketplace",
+    "/v1/config/marketplace/install": "/api/config/marketplace/install",
+    "/v1/config/marketplace/status": "/api/config/marketplace/status",
+    "/v1/config/marketplace/skills/register": "/api/config/marketplace/skills/register",
     "/v1/config/data-dictionary": "/api/config/data-dictionary",
     "/v1/config/data-dictionary/import": "/api/config/data-dictionary/import",
     "/v1/config/analysis-history": "/api/config/analysis-history",
@@ -2253,6 +3061,53 @@ async def list_model_names(body: dict = Body(...)):
     except Exception as e:
         print(f"List model names error: {e}")
         return {"success": False, "message": str(e)}
+
+
+@app.post("/api/model/test")
+async def test_model_connection(body: dict = Body(...)):
+    started_at = time_module.perf_counter()
+    try:
+        config = body.get("config") or body.get("model_provider") or {}
+        llm_client, llm_model, normalized = get_runtime_llm(config)
+        response = _create_chat_completion_with_retry(
+            llm_client,
+            {
+                "model": llm_model,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "You are a connectivity test endpoint. Reply with OK only.",
+                    },
+                    {"role": "user", "content": "ping"},
+                ],
+                "temperature": 0,
+                "max_tokens": 16,
+            },
+        )
+        elapsed_ms = int((time_module.perf_counter() - started_at) * 1000)
+        content = ""
+        try:
+            content = str(response.choices[0].message.content or "").strip()
+        except Exception:
+            content = ""
+        return {
+            "success": True,
+            "model": normalized.get("model") or llm_model,
+            "provider": normalized.get("label") or normalized.get("providerType") or "model",
+            "latency_ms": elapsed_ms,
+            "response_excerpt": content[:160] or "OK",
+            "message": f"模型连通测试成功，响应时间 {elapsed_ms} ms",
+            "tested_at": datetime.now().isoformat(timespec="seconds"),
+        }
+    except Exception as e:
+        elapsed_ms = int((time_module.perf_counter() - started_at) * 1000)
+        print(f"Model connection test error: {e}")
+        return {
+            "success": False,
+            "latency_ms": elapsed_ms,
+            "message": f"模型连通测试失败（{elapsed_ms} ms）：{str(e)[:300]}",
+            "tested_at": datetime.now().isoformat(timespec="seconds"),
+        }
 
 
 # ---------- Side Guidance Storage ----------
@@ -4510,6 +5365,23 @@ def bot_stream(
             "\n- 只有在 SQL 已经把数据压缩为可承载的分析数据集之后，再使用 Python/R 做深度分析、统计建模和可视化。"
             "\n- 优先使用多段有明确目的的小 SQL，而不是一条巨大 SQL；每段 SQL 执行前应在 `<Analyze>` 中说明目的。"
         )
+    data_scale_processing_skill_prompt = (
+        "\n\n**Data scale processing skill (mandatory routing rule)**:"
+        "\n- Before analysis, classify the source as LARGE database, MEDIUM database/dataset, or SMALL file/dataset by row count, table width, join complexity, and memory risk."
+        "\n- LARGE SQL databases: start from business objective + data dictionary, decompose required datasets one by one, then run targeted read-only SQL extracts/aggregations. Never load full large tables into Python/R. Use explicit columns, CTEs, filters, date ranges, join keys, GROUP BY, LIMIT for previews, and materialize compact result datasets before Python/R analysis."
+        "\n- MEDIUM datasets: push joins/filters/aggregations to SQL when connected to a database; otherwise use chunked reads, dtype selection, selected columns, sampling only for exploration, and persist intermediate CSV/Parquet outputs."
+        "\n- SMALL files: direct Python/R analysis is acceptable after schema profiling, but still inspect shape, missing values, keys, and time ranges first."
+        "\n- In `<Analyze>`, present a clear task queue: dataset needed -> fields/tables -> SQL or Python/R method -> output artifact -> validation check."
+        "\n- SQL scripts must be standardized: purpose comment, dialect assumption, explicit selected fields, named CTEs, single read-only statement, stable aliases, row-count/preview validation, and no SELECT *."
+        if analysis_language == "en"
+        else "\n\n**数据规模处理技能（必须执行的路由规则）**："
+        "\n- 分析开始前，必须按记录量、字段宽度、Join 复杂度和内存风险，将数据源判定为大型数据库、中等数据库/数据集，或小型数据文件。"
+        "\n- 大型 SQL 数据库：起点是理解业务目标并对照数据字典，把任务拆成逐个所需数据集；随后使用只读 SQL 分步取数、过滤、聚合和物化结果。禁止用 Python/R 直接全表扫描或一次性拉取大表。SQL 必须显式字段、CTE 命名、过滤条件、时间范围、Join 键、GROUP BY、预览 LIMIT，并先产出紧凑分析数据集。"
+        "\n- 中等数据库/数据集：优先把 Join、过滤、聚合下推到数据库；若为文件数据，使用分块读取、dtype/列选择、必要抽样探查和中间 CSV/Parquet 落盘，避免无意义全量常驻内存。"
+        "\n- 小型数据文件：完成结构探测后可直接用 Python/R 分析，但仍必须先检查行列规模、缺失值、主键/关联键、时间覆盖范围和异常值。"
+        "\n- 在 `<Analyze>` 中给用户清晰任务排列：所需数据集 -> 字段/表 -> SQL 或 Python/R 处理方式 -> 输出文件 -> 校验点。"
+        "\n- SQL 脚本必须规范：写明目的注释、方言假设、显式选择字段、命名 CTE、单条只读语句、稳定别名、行数/预览校验，严禁 SELECT *。"
+    )
     data_dictionary_prompt = (
         "\n\n**Use knowledge-base data dictionary understanding before deep analysis**:"
         "\n- Before large-scale extraction/modeling, infer business meaning of key tables/fields from schema names, sample values, join relationships, and any pre-uploaded data dictionary definitions in the knowledge base."
@@ -4541,6 +5413,9 @@ def bot_stream(
         "\n- Use a stable narrative flow: overview and scope -> core findings -> evidence and charts -> risk interpretation -> recommendations and next steps."
         "\n- Every major section must begin with one summary sentence, then present evidence, then explain impact; avoid dumping long unstructured paragraphs."
         "\n- Charts must appear immediately after the paragraph they support rather than being grouped at the end."
+        "\n- Do not put heading lines inside bullet/numbered lists; do not leave Markdown symbols such as `#`, `##`, `**` visible in final report prose."
+        "\n- For each chart, use exactly one caption below the image; do not repeat the same chart title as a separate italic paragraph."
+        "\n- The final report must end with an analytical summary section."
         "\n- If the current analysis output is fragmented, rewrite it into a polished report structure before calling report export helpers."
         if analysis_language == "en"
         else "\n\n**高级报告编排技能（生成报告前必须应用）**："
@@ -4548,6 +5423,9 @@ def bot_stream(
         "\n- 报告叙事顺序固定为：分析概览与范围 → 核心发现 → 证据与图表 → 风险研判 → 建议与下一步。"
         "\n- 每个主要章节先给一句总述，再展开证据，再解释影响；禁止堆砌没有层次的大段文字。"
         "\n- 图表必须紧跟其所支撑的结论段落，不得集中堆在报告末尾。"
+        "\n- 不要把标题行写成项目符号或编号列表；最终报告正文不得露出 `#`、`##`、`**` 等 Markdown 标记。"
+        "\n- 每张图只保留一个置于图下方的图题，不要在图片 Markdown 后再重复一行斜体图题。"
+        "\n- 报告最后必须设置“分析小结”部分，对核心发现、风险判断和后续处置作收束。"
         "\n- 如果当前分析输出零散，必须先整理成成稿式报告结构，再调用报告导出工具。"
     )
 
@@ -4566,10 +5444,11 @@ def bot_stream(
             database_source_prompt,
             runtime_language_prompt,
             sql_first_prompt,
+            data_scale_processing_skill_prompt,
             data_dictionary_prompt,
             language_prompt,
         ],
-        max_chars=5600,
+        max_chars=6800,
     )
 
     language_enforcer_prompt = (
@@ -5255,6 +6134,8 @@ def bot_stream(
                 )
                 md_text += "\n\n" + (assistant_reply or "")
 
+            cover_note = _build_report_cover_note(report_history, analysis_language=analysis_language)
+
             generated_image_names = _collect_generated_image_names(GENERATED_DIR)
             if generated_image_names:
                 md_text = _inject_images_into_report_text(md_text, generated_image_names)
@@ -5268,7 +6149,7 @@ def bot_stream(
                 ]
                 if new_pdf_paths:
                     latest_pdf_path = max(new_pdf_paths, key=lambda path: path.stat().st_mtime)
-                    if _enhance_pdf_report_in_place(latest_pdf_path, md_text):
+                    if _enhance_pdf_report_in_place(latest_pdf_path, md_text, cover_note=cover_note):
                         history_recorder.log(
                             stage="report",
                             event="report_pdf_enhanced_in_place",
@@ -5307,7 +6188,7 @@ def bot_stream(
 
                 if "pdf" in missing_types:
                     try:
-                        pdf_path = _save_pdf(md_text, base_name, GENERATED_DIR)
+                        pdf_path = _save_pdf(md_text, base_name, GENERATED_DIR, cover_note=cover_note)
                         if pdf_path:
                             auto_generated_paths.append(pdf_path)
                     except Exception as pdf_error:
@@ -5604,8 +6485,7 @@ def _inject_images_into_report_text(report_text: str, image_names: List[str]) ->
         caption = _build_image_caption(normalized_image_name, figure_index)
         figure_block = (
             "如下图所示：\n\n"
-            f"![{caption}]({normalized_image_name})\n\n"
-            f"*{caption}*"
+            f"![{caption}]({normalized_image_name})"
         )
         image_blocks_by_paragraph.setdefault(best_paragraph_index, []).append(figure_block)
         used_image_names.add(image_key)
@@ -5637,7 +6517,51 @@ def _collect_generated_image_names(generated_dir: str) -> List[str]:
     return [item.name for item in image_files]
 
 
-def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str) -> bool:
+def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-CN") -> str:
+    latest_user_goal = ""
+    skip_patterns = [
+        r"用户已选择以下数据源",
+        r"用户已确认以下数据字典条目",
+        r"The user selected the following data sources",
+        r"The user confirmed the following data dictionary entries",
+    ]
+    for message in reversed(messages or []):
+        if not isinstance(message, dict):
+            continue
+        if str(message.get("role", "") or "").strip().lower() != "user":
+            continue
+        content = str(message.get("content") or "").strip()
+        if not content:
+            continue
+        if any(re.search(pattern, content, re.IGNORECASE) for pattern in skip_patterns):
+            continue
+        content = re.sub(r"<[^>]+>", " ", content)
+        content = re.sub(r"[`*_#>\[\]()]", " ", content)
+        content = re.sub(r"\s+", " ", content).strip()
+        if content:
+            latest_user_goal = content[:180]
+            break
+
+    if normalize_analysis_language(analysis_language) == "en":
+        if latest_user_goal:
+            return (
+                f"This report is generated according to the user's analytical objective and requirements: {latest_user_goal}. "
+                "It analyzes the selected data sources and integrates the final answer produced by the assistant in the chat workspace."
+            )
+        return (
+            "This report is generated according to the user's analytical objective and requirements. "
+            "It analyzes the selected data sources and integrates the final answer produced by the assistant in the chat workspace."
+        )
+
+    if latest_user_goal:
+        return (
+            f"本报告根据用户提出的“{latest_user_goal}”分析目标和要求，对所选数据源开展分析生成，"
+            "并整合聊天区域中智能体最终输出的结论内容。"
+        )
+    return "本报告根据用户提出的分析目标和要求，对所选数据源开展分析生成，并整合聊天区域中智能体最终输出的结论内容。"
+
+
+def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str, cover_note: Optional[str] = None) -> bool:
     if not md_text or not target_pdf_path:
         return False
     target_pdf_path = Path(target_pdf_path)
@@ -5646,7 +6570,7 @@ def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str) -> bool:
 
     temp_pdf = target_pdf_path.with_name(f"{target_pdf_path.stem}.__enhance__.pdf")
     try:
-        success = generate_pdf_module(md_text, str(temp_pdf), title=target_pdf_path.stem)
+        success = generate_pdf_module(md_text, str(temp_pdf), title=target_pdf_path.stem, cover_note=cover_note)
         if not success or not temp_pdf.exists() or temp_pdf.stat().st_size <= 0:
             return False
         temp_pdf.replace(target_pdf_path)
@@ -5846,6 +6770,29 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
             cleaned.append(normalized)
         return cleaned
 
+    def _clean_report_item(text: str) -> str:
+        if not text:
+            return ""
+        cleaned_lines: list[str] = []
+        for raw_line in str(text or "").splitlines():
+            normalized = raw_line.strip()
+            if not normalized:
+                continue
+            previous = None
+            while previous != normalized:
+                previous = normalized
+                normalized = _re.sub(r"^[•●▪▫·]\s*", "", normalized)
+                normalized = _re.sub(r"^[-*]\s+", "", normalized)
+                normalized = _re.sub(r"^\d+[.)、]\s*", "", normalized)
+                normalized = _re.sub(r"^#{1,6}\s*", "", normalized)
+            normalized = _re.sub(r"\*\*(.*?)\*\*", r"\1", normalized)
+            normalized = _re.sub(r"(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)", r"\1", normalized)
+            normalized = _re.sub(r"`([^`]*)`", r"\1", normalized)
+            normalized = _re.sub(r"\s+", " ", normalized).strip()
+            if normalized:
+                cleaned_lines.append(normalized)
+        return "\n".join(cleaned_lines).strip()
+
     def _build_structured_report_markdown(
         report_text: str,
         analysis_notes: list[str],
@@ -5877,7 +6824,7 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
         findings: list[str] = []
         object_targets: list[str] = []
         for sentence in report_sentences:
-            normalized = sentence.strip()
+            normalized = _clean_report_item(sentence)
             if not normalized:
                 continue
             if suggestion_pattern.search(normalized):
@@ -5888,21 +6835,29 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
             if object_pattern.search(normalized):
                 object_targets.append(normalized)
 
-        objective_items = analysis_sentences[:2] or report_sentences[:1]
+        objective_items = [_clean_report_item(item) for item in (analysis_sentences[:2] or report_sentences[:1])]
+        objective_items = [item for item in objective_items if item]
         problem_items = [
-            item for item in (report_sentences + analysis_sentences)
+            _clean_report_item(item) for item in (report_sentences + analysis_sentences)
             if item not in objective_items and not suggestion_pattern.search(item)
         ][:3]
-        probe_items = execution_items[:3] or analysis_sentences[2:5] or report_sentences[:2]
+        problem_items = [item for item in problem_items if item]
+        probe_items = [_clean_report_item(item) for item in (execution_items[:3] or analysis_sentences[2:5] or report_sentences[:2])]
+        probe_items = [item for item in probe_items if item]
         conclusion_items = (object_targets[:2] + [item for item in findings if item not in object_targets][:2])[:4]
+        conclusion_items = [_clean_report_item(item) for item in conclusion_items]
+        conclusion_items = [item for item in conclusion_items if item]
         evidence_items = []
         for item in findings[:4]:
-            if item not in evidence_items:
-                evidence_items.append(item)
+            cleaned_item = _clean_report_item(item)
+            if cleaned_item and cleaned_item not in evidence_items:
+                evidence_items.append(cleaned_item)
         for item in execution_items[:3]:
-            if item not in evidence_items:
-                evidence_items.append(item)
-        recommendation_items = suggestions[:4]
+            cleaned_item = _clean_report_item(item)
+            if cleaned_item and cleaned_item not in evidence_items:
+                evidence_items.append(cleaned_item)
+        recommendation_items = [_clean_report_item(item) for item in suggestions[:4]]
+        recommendation_items = [item for item in recommendation_items if item]
 
         if analysis_language == "en":
             title_text = "Analysis Report"
@@ -5912,12 +6867,14 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
             conclusion_heading = "## 4. Core Conclusions and Object Locking"
             evidence_heading = "## 5. Evidence Chain and Analysis"
             advice_heading = "## 6. Recommendations"
+            summary_heading = "## 7. Analytical Summary"
             objective_fallback = "Complete a focused review around the requested risk topic, analysis scope, and target objects."
             problem_fallback = "The task centers on identifying abnormal patterns, determining whether a stable risk signal exists, and clarifying the scope for follow-up verification."
             probe_fallback = "The current output can support preliminary exploration, but additional structured evidence may still be required for a fully closed conclusion."
             conclusion_fallback = "Current evidence indicates a need for continued review, but object locking should remain tied to additional validation evidence."
             evidence_fallback = "The available materials partially support the current observations, though a stronger evidence chain is still recommended before final disposition."
             advice_fallback = "Prioritize targeted re-checks on the highest-signal objects and supplement the missing evidence needed for formal closure."
+            summary_fallback = "Overall, the analysis has formed a preliminary evidence-based judgment and should be closed through targeted verification of the highest-risk objects."
             numbered = ["1", "2", "3", "4", "5", "6"]
         else:
             title_text = "海关风险分析报告"
@@ -5927,12 +6884,14 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
             conclusion_heading = "## 四、核心结论（含对象锁定）"
             evidence_heading = "## 五、证据链与分析"
             advice_heading = "## 六、处置建议"
+            summary_heading = "## 七、分析小结"
             objective_fallback = "围绕用户提出的分析主题、对象范围和时间口径，对相关业务数据开展针对性风险研判。"
             problem_fallback = "本次任务重点在于识别异常波动、厘清疑点形成机制，并据此判断是否具备进一步锁定重点对象的条件。"
             probe_fallback = "当前已完成基础材料梳理与初步探查，但仍需结合更多结构化证据巩固正式结论。"
             conclusion_fallback = "结合现有材料，可形成阶段性风险关注判断，但对具体对象的最终锁定仍应以补充核查结果为准。"
             evidence_fallback = "现有分析材料能够支撑初步疑点识别，但形成完整闭环证据链仍需进一步补证。"
             advice_fallback = "建议围绕高风险对象继续开展针对性核查，并同步补充关键交易、申报与单证材料。"
+            summary_fallback = "总体看，本次分析已形成基于数据事实和推理链条的阶段性研判，后续应围绕高风险对象开展定向复核并补强证据闭环。"
             numbered = ["一", "二", "三", "四", "五", "六"]
 
         lines: list[str] = [f"# {title_text}", "", objective_heading, ""]
@@ -5968,6 +6927,15 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
         for index, item in enumerate(advice_values, start=1):
             lines.append(f"{index}. {item}")
         lines.append("")
+
+        summary_candidates = []
+        for item in (conclusion_items[:2] + evidence_items[:2] + advice_values[:1]):
+            cleaned_item = _clean_report_item(item)
+            if cleaned_item and cleaned_item not in summary_candidates:
+                summary_candidates.append(cleaned_item)
+        lines.extend([summary_heading, ""])
+        for item in (summary_candidates or [summary_fallback])[:4]:
+            lines.extend([item, ""])
 
         return "\n".join(lines).strip()
 
@@ -6173,16 +7141,18 @@ def _pdf_has_visible_content(pdf_path: Path) -> bool:
         return False
 
 
-def _save_pdf(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
+def _save_pdf(md_text: str, base_name: str, workspace_dir: str, cover_note: Optional[str] = None) -> Path | None:
     """使用 R with Cairo 生成中文 PDF（优先），失败则降级到 reportlab"""
     Path(workspace_dir).mkdir(parents=True, exist_ok=True)
     pdf_path = uniquify_path(Path(workspace_dir) / f"{base_name}.pdf")
 
     # 先尝试 R Cairo 方案（对 CJK 字体支持最完整）
-    r_result = _save_pdf_with_r(md_text, base_name, workspace_dir)
-    if r_result and _pdf_has_visible_content(r_result):
-        print(f"PDF generated with R Cairo: {r_result}")
-        return r_result
+    r_result = None
+    if not cover_note:
+        r_result = _save_pdf_with_r(md_text, base_name, workspace_dir)
+        if r_result and _pdf_has_visible_content(r_result):
+            print(f"PDF generated with R Cairo: {r_result}")
+            return r_result
 
     if r_result:
         print(f"R Cairo 生成的 PDF 疑似空白，回退到 reportlab: {r_result}")
@@ -6192,7 +7162,7 @@ def _save_pdf(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
             pass
 
     # 降级到 reportlab
-    return _save_pdf_with_reportlab(md_text, base_name, workspace_dir)
+    return _save_pdf_with_reportlab(md_text, base_name, workspace_dir, cover_note=cover_note)
 
 
 def _save_pptx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
@@ -6651,7 +7621,7 @@ def _save_docx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
         traceback.print_exc()
         return None
 
-def _save_pdf_with_reportlab(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
+def _save_pdf_with_reportlab(md_text: str, base_name: str, workspace_dir: str, cover_note: Optional[str] = None) -> Path | None:
     """
     使用模块化 PDF 引擎生成中文 PDF（降级方案）。
     统一调用 pdf_utils.generate_pdf，确保图文混排行为与导出接口一致。
@@ -6660,7 +7630,7 @@ def _save_pdf_with_reportlab(md_text: str, base_name: str, workspace_dir: str) -
     pdf_path = uniquify_path(Path(workspace_dir) / f"{base_name}.pdf")
 
     try:
-        success = generate_pdf_module(md_text, str(pdf_path), title=base_name)
+        success = generate_pdf_module(md_text, str(pdf_path), title=base_name, cover_note=cover_note)
         if success and pdf_path.exists() and pdf_path.stat().st_size > 0:
             file_size = pdf_path.stat().st_size / 1024
             print(f"PDF 生成成功: {pdf_path.name} ({file_size:.1f} KB)")
@@ -6705,6 +7675,7 @@ async def export_report(body: dict = Body(...)):
 
         export_dir = os.path.join(workspace_dir, "generated")
         os.makedirs(export_dir, exist_ok=True)
+        cover_note = _build_report_cover_note(messages, analysis_language=analysis_language)
 
         md_path = _save_md(md_text, base_name, export_dir)
 
@@ -6714,7 +7685,7 @@ async def export_report(body: dict = Body(...)):
             report_types = ["pdf"]
 
         docx_path = _save_docx(md_text, base_name, export_dir) if "docx" in report_types else None
-        pdf_path = _save_pdf(md_text, base_name, export_dir) if "pdf" in report_types else None
+        pdf_path = _save_pdf(md_text, base_name, export_dir, cover_note=cover_note) if "pdf" in report_types else None
         pptx_path = _save_pptx(md_text, base_name, export_dir) if "pptx" in report_types else None
 
         result = {
@@ -9415,6 +10386,93 @@ async def get_user_knowledge_settings(username: str = Query("default")):
     user_settings = _load_user_config(username, "knowledge_settings.json", {})
     merged = {**global_settings, **user_settings}
     return {"success": True, "settings": merged}
+
+
+@app.get("/api/config/marketplace")
+async def get_user_marketplace_catalog(username: str = Query("default")):
+    catalog = _build_marketplace_catalog(username)
+    return {"success": True, **catalog}
+
+
+@app.post("/api/config/marketplace/install")
+async def install_marketplace_item(body: dict = Body(...)):
+    username = str(body.get("username") or "default").strip() or "default"
+    item_type = str(body.get("item_type") or "").strip().lower()
+    item_id = str(body.get("item_id") or "").strip()
+    if item_type not in {"tool", "skill"} or not item_id:
+        raise HTTPException(status_code=400, detail="缺少合法的 item_type 或 item_id")
+    item = _find_marketplace_item(username, item_type, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="市场条目不存在")
+    record = _upsert_marketplace_install(username, item_type, item_id, "installed")
+    return {
+        "success": True,
+        "install": record,
+        "catalog": _build_marketplace_catalog(username),
+        "message": f"{item['name']} 已标记为已安装",
+    }
+
+
+@app.post("/api/config/marketplace/status")
+async def update_marketplace_item_status(body: dict = Body(...)):
+    username = str(body.get("username") or "default").strip() or "default"
+    item_type = str(body.get("item_type") or "").strip().lower()
+    item_id = str(body.get("item_id") or "").strip()
+    status = str(body.get("status") or "").strip().lower()
+    if item_type not in {"tool", "skill"} or not item_id:
+        raise HTTPException(status_code=400, detail="缺少合法的 item_type 或 item_id")
+    if status not in {"installed", "disabled", "uninstalled"}:
+        raise HTTPException(status_code=400, detail="状态仅支持 installed / disabled / uninstalled")
+    item = _find_marketplace_item(username, item_type, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="市场条目不存在")
+    record = _upsert_marketplace_install(username, item_type, item_id, status)
+    action_text = {
+        "installed": "已启用",
+        "disabled": "已停用",
+        "uninstalled": "已卸载",
+    }.get(status, status)
+    return {
+        "success": True,
+        "install": record,
+        "catalog": _build_marketplace_catalog(username),
+        "message": f"{item['name']} {action_text}",
+    }
+
+
+@app.delete("/api/config/marketplace/install")
+async def uninstall_marketplace_item(body: dict = Body(...)):
+    username = str(body.get("username") or "default").strip() or "default"
+    item_type = str(body.get("item_type") or "").strip().lower()
+    item_id = str(body.get("item_id") or "").strip()
+    if item_type not in {"tool", "skill"} or not item_id:
+        raise HTTPException(status_code=400, detail="缺少合法的 item_type 或 item_id")
+    item = _find_marketplace_item(username, item_type, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="市场条目不存在")
+    record = _upsert_marketplace_install(username, item_type, item_id, "uninstalled")
+    return {
+        "success": True,
+        "install": record,
+        "catalog": _build_marketplace_catalog(username),
+        "message": f"{item['name']} 已从安装列表移除",
+    }
+
+
+@app.post("/api/config/marketplace/skills/register")
+async def register_marketplace_skill(body: dict = Body(...)):
+    username = str(body.get("username") or "default").strip() or "default"
+    skill = body.get("skill")
+    try:
+        registered = _register_custom_marketplace_skill(username, skill)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "success": True,
+        "skill": registered,
+        "catalog": _build_marketplace_catalog(username),
+        "message": f"技能 {registered['name']} 已登记到 Skill Market",
+    }
 
 
 @app.post("/api/config/knowledge")

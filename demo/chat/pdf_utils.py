@@ -67,6 +67,7 @@ CHINESE_FONTS = [
 
 AGENT_BRAND_NAME = "观雨"
 AGENT_BRAND_FULL = "观雨出口"
+AGENT_COVER_MOTTO = "观雨安澜 察微御险"
 
 
 def _resolve_font_for_role(role: str) -> str:
@@ -306,6 +307,8 @@ def extract_markdown_sections(md_text: str) -> List[Dict[str, Any]]:
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        stripped = re.sub(r'^[•●▪▫·]\s*', '', stripped)
+        stripped = re.sub(r'^(?:[-*]\s+|\d+[.)、]\s+)(?=#{1,6}\s+)', '', stripped)
 
         # 跳过空行
         if not stripped:
@@ -407,7 +410,7 @@ def extract_markdown_sections(md_text: str) -> List[Dict[str, Any]]:
                 line = lines[i].strip()
                 if line.startswith('- ') or line.startswith('* ') or re.match(r'^\d+\.\s', line):
                     # 移除列表标记
-                    content = re.sub(r'^[-*1.]\s+', '', line)
+                    content = re.sub(r'^(?:[•●▪▫·]\s*|[-*]\s+|\d+[.)、]\s*)+', '', line)
                     list_items.append(content)
                     i += 1
                 elif not line:
@@ -464,8 +467,40 @@ def clean_md_text(md_text: str) -> str:
     text = re.sub(r'\\[a-zA-Z]+\{[^}]*\}', '', text)
     # 移除 HTML 注释
     text = re.sub(r'<!--[^>]*-->', '', text)
+    # 去除图片 Markdown 后紧跟的重复斜体图题，避免 PDF 中同一图题出现两次
+    text = re.sub(
+        r'(!\[(?P<caption>[^\]]+)\]\([^)]+\))\s*\n\s*\*(?P=caption)\*\s*(?=\n|$)',
+        r'\1',
+        text,
+        flags=re.MULTILINE,
+    )
 
-    return text.strip()
+    normalized_lines = []
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        stripped = re.sub(r'^[•●▪▫·]\s*', '', stripped)
+        stripped = re.sub(r'^(?:[-*]\s+|\d+[.)、]\s+)(?=#{1,6}\s+)', '', stripped)
+        if re.match(r'^#{1,6}\s+', stripped):
+            normalized_lines.append(stripped)
+        else:
+            normalized_lines.append(line)
+
+    return "\n".join(normalized_lines).strip()
+
+
+def clean_inline_markdown(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = str(text)
+    cleaned = re.sub(r'^[•●▪▫·]\s*', '', cleaned.strip())
+    cleaned = re.sub(r'^(?:[-*]\s+|\d+[.)、]\s*)+', '', cleaned)
+    cleaned = re.sub(r'^#{1,6}\s*', '', cleaned)
+    cleaned = re.sub(r'\*\*(.*?)\*\*', r'\1', cleaned)
+    cleaned = re.sub(r'(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)', r'\1', cleaned)
+    cleaned = re.sub(r'`([^`]*)`', r'\1', cleaned)
+    cleaned = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', cleaned)
+    return cleaned.strip()
 
 
 def generate_pdf(
@@ -473,7 +508,8 @@ def generate_pdf(
     output_path: str,
     title: Optional[str] = None,
     author: Optional[str] = None,
-    keywords: Optional[List[str]] = None
+    keywords: Optional[List[str]] = None,
+    cover_note: Optional[str] = None,
 ) -> bool:
     """
     从 Markdown 文本生成 PDF 文件
@@ -575,7 +611,7 @@ def generate_pdf(
             [[
                 Paragraph(report_title, cover_title_style),
             ], [
-                Paragraph(f"{AGENT_BRAND_FULL} 智能分析报告", cover_subtitle_style),
+                Paragraph(AGENT_COVER_MOTTO, cover_subtitle_style),
             ], [
                 Paragraph(f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}", cover_meta_style),
             ]],
@@ -592,7 +628,10 @@ def generate_pdf(
         story.append(cover_card)
         story.append(Spacer(1, 18))
         intro_style = get_chinese_style("normal")
-        story.append(Paragraph(f"本报告由{AGENT_BRAND_NAME}智能体自动整理生成，正文参照政府部门公文写作习惯，组织为“目标任务、问题定义、数据探查、核心结论、证据链与分析、处置建议”等部分。", intro_style))
+        intro_text = str(cover_note or "").strip() or (
+            f"本报告根据用户提出的分析目标和要求，对所选数据源开展分析生成，并整合{AGENT_BRAND_NAME}智能体在聊天区域最终输出的结论内容。"
+        )
+        story.append(Paragraph(clean_inline_markdown(intro_text), intro_style))
         story.append(PageBreak())
 
         def _draw_page(canvas, pdf_doc):
@@ -612,17 +651,17 @@ def generate_pdf(
 
             if block_type == "heading1":
                 style = get_chinese_style("heading1")
-                story.append(Paragraph(content, style))
+                story.append(Paragraph(clean_inline_markdown(content), style))
                 story.append(Spacer(1, 12))
 
             elif block_type == "heading2":
                 style = get_chinese_style("heading2")
-                story.append(Paragraph(content, style))
+                story.append(Paragraph(clean_inline_markdown(content), style))
                 story.append(Spacer(1, 8))
 
             elif block_type == "heading3":
                 style = get_chinese_style("heading3")
-                story.append(Paragraph(content, style))
+                story.append(Paragraph(clean_inline_markdown(content), style))
                 story.append(Spacer(1, 6))
 
             elif block_type == "image":
@@ -668,7 +707,7 @@ def generate_pdf(
                         caption_text = (block.get("alt") or Path(full_img_path).stem).strip()
                         if caption_text:
                             caption_style = get_chinese_style("caption")
-                            story.append(Paragraph(caption_text, caption_style))
+                            story.append(Paragraph(clean_inline_markdown(caption_text), caption_style))
                         story.append(Spacer(1, 12))
                     else:
                         logger.warning(f"图像文件不存在，跳过: {full_img_path}")
@@ -679,7 +718,7 @@ def generate_pdf(
 
             elif block_type == "paragraph":
                 style = get_chinese_style("normal")
-                story.append(Paragraph(content, style))
+                story.append(Paragraph(clean_inline_markdown(content), style))
                 story.append(Spacer(1, 8))
 
             elif block_type == "table":
@@ -737,7 +776,10 @@ def generate_pdf(
                 style = get_chinese_style("list")
                 for item in content:
                     # 添加列表项标记
-                    para_text = f"• {item}"
+                    cleaned_item = clean_inline_markdown(item)
+                    if not cleaned_item:
+                        continue
+                    para_text = f"• {cleaned_item}"
                     story.append(Paragraph(para_text, style))
                     story.append(Spacer(1, 4))
                 story.append(Spacer(1, 8))

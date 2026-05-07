@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   ResizablePanelGroup,
@@ -79,6 +79,9 @@ export function DatabaseDialog({
             <Database className="h-5 w-5 text-blue-600" />
             连接数据库并查询数据
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            配置数据库连接、生成 SQL、并将查询结果导入当前分析工作区。
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 min-h-0 overflow-hidden">

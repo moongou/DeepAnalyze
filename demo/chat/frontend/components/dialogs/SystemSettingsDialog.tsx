@@ -33,6 +33,12 @@ import {
   DataDictionarySettingsPanel,
   type DataDictionaryKnowledgeEntry,
 } from "./DataDictionarySettingsPanel";
+import {
+  MarketplaceSettingsPanel,
+  type MarketplaceCatalog,
+  type MarketplaceItemType,
+  type MarketplaceSkillDraft,
+} from "./MarketplaceSettingsPanel";
 
 interface DbConfig {
   host: string;
@@ -75,13 +81,15 @@ interface ModelTestStatus {
   status: string;
   message: string;
   testedAt: string | null;
+  latencyMs?: number | null;
+  responseExcerpt?: string;
 }
 
 interface SystemSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  systemSettingsTab: "model" | "database" | "knowledge" | "history" | "dictionary";
-  setSystemSettingsTab: (tab: "model" | "database" | "knowledge" | "history" | "dictionary") => void;
+  systemSettingsTab: "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace";
+  setSystemSettingsTab: (tab: "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace") => void;
   // Model tab
   modelProviderConfig: ModelProviderConfig;
   setModelProviderConfig: React.Dispatch<React.SetStateAction<ModelProviderConfig>>;
@@ -92,6 +100,8 @@ interface SystemSettingsDialogProps {
   setModelHeadersInput: (v: string) => void;
   handleFetchModelList: () => void;
   isFetchingModelList: boolean;
+  handleTestModelConnection: () => void;
+  isTestingModelConnection: boolean;
   handleSaveModelConfig: () => void;
   modelTestStatus: ModelTestStatus;
   availableModels: string[];
@@ -181,6 +191,14 @@ interface SystemSettingsDialogProps {
   isSavingKnowledgeConfig: boolean;
   handleSaveKnowledgeConfig: () => void;
   knowledgeSettingsLoaded: boolean;
+  marketplaceCatalog: MarketplaceCatalog | null;
+  isLoadingMarketplace: boolean;
+  isMarketplaceActionPending: boolean;
+  handleRefreshMarketplace: () => void;
+  handleInstallMarketplaceItem: (itemType: MarketplaceItemType, itemId: string) => void;
+  handleUpdateMarketplaceItemStatus: (itemType: MarketplaceItemType, itemId: string, status: "installed" | "disabled") => void;
+  handleUninstallMarketplaceItem: (itemType: MarketplaceItemType, itemId: string) => void;
+  handleRegisterMarketplaceSkill: (draft: MarketplaceSkillDraft) => void;
 }
 
 const DB_TYPES = [
@@ -195,7 +213,7 @@ export function SystemSettingsDialog({
   open, onOpenChange, systemSettingsTab, setSystemSettingsTab,
   modelProviderConfig, setModelProviderConfig, applyModelPreset,
   showRawModelHeaders, setShowRawModelHeaders, modelHeadersInput, setModelHeadersInput,
-  handleFetchModelList, isFetchingModelList, handleSaveModelConfig,
+  handleFetchModelList, isFetchingModelList, handleTestModelConnection, isTestingModelConnection, handleSaveModelConfig,
   modelTestStatus, availableModels,
   dbType, handleDbTypeChange, dbConfig, setDbConfig, getDefaultPort,
   availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
@@ -228,6 +246,9 @@ export function SystemSettingsDialog({
   onyxConfig, setOnyxConfig, difyConfig, setDifyConfig,
   knowledgeTestResults, handleTestKnowledgeProvider, knowledgeTestTarget,
   isSavingKnowledgeConfig, handleSaveKnowledgeConfig, knowledgeSettingsLoaded,
+  marketplaceCatalog, isLoadingMarketplace, isMarketplaceActionPending,
+  handleRefreshMarketplace, handleInstallMarketplaceItem, handleUpdateMarketplaceItemStatus,
+  handleUninstallMarketplaceItem, handleRegisterMarketplaceSkill,
 }: SystemSettingsDialogProps) {
   const formattedDbKnowledgeUpdatedAt = dbKnowledgeUpdatedAt
     ? (() => {
@@ -353,11 +374,12 @@ export function SystemSettingsDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
-          <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as "model" | "database" | "knowledge" | "history" | "dictionary")} className="h-full flex flex-col">
-            <TabsList className="grid w-full grid-cols-5 max-w-[920px]">
+          <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace")} className="h-full flex flex-col">
+            <TabsList className="grid w-full grid-cols-6 max-w-[1120px]">
               <TabsTrigger value="model">模型设置</TabsTrigger>
               <TabsTrigger value="database">数据库设置</TabsTrigger>
               <TabsTrigger value="knowledge">知识库设置</TabsTrigger>
+              <TabsTrigger value="marketplace">工具与技能</TabsTrigger>
               <TabsTrigger value="dictionary">数据字典</TabsTrigger>
               <TabsTrigger value="history">分析历史</TabsTrigger>
             </TabsList>
@@ -382,6 +404,15 @@ export function SystemSettingsDialog({
                         {isFetchingModelList ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                         获取模型名称
                       </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleTestModelConnection}
+                        disabled={isTestingModelConnection}
+                      >
+                        {isTestingModelConnection ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
+                        连通测试
+                      </Button>
                       <Button size="sm" onClick={handleSaveModelConfig}>
                         保存当前提供商
                       </Button>
@@ -390,8 +421,12 @@ export function SystemSettingsDialog({
                   <div className="mt-3 grid gap-2 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2 xl:grid-cols-4">
                     <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">状态：{modelTestStatus.status}</div>
                     <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">结果：{modelTestStatus.message}</div>
-                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">时间：{modelTestStatus.testedAt || "-"}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">响应时间：{typeof modelTestStatus.latencyMs === "number" ? `${modelTestStatus.latencyMs} ms` : "-"}</div>
                     <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">当前模型：{modelProviderConfig.model || "-"}</div>
+                  </div>
+                  <div className="mt-2 grid gap-2 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2">
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">测试时间：{modelTestStatus.testedAt || "-"}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">响应摘录：{modelTestStatus.responseExcerpt || "-"}</div>
                   </div>
                 </div>
 
@@ -1012,6 +1047,19 @@ export function SystemSettingsDialog({
                 </div>
               </section>
             </TabsContent>
+
+            <TabsContent value="marketplace" className="mt-4 flex-1 overflow-y-auto">
+              <MarketplaceSettingsPanel
+                catalog={marketplaceCatalog}
+                isLoading={isLoadingMarketplace}
+                isActing={isMarketplaceActionPending}
+                onRefresh={handleRefreshMarketplace}
+                onInstall={handleInstallMarketplaceItem}
+                onUpdateStatus={handleUpdateMarketplaceItemStatus}
+                onUninstall={handleUninstallMarketplaceItem}
+                onRegisterSkill={handleRegisterMarketplaceSkill}
+              />
+            </TabsContent>
           </Tabs>
         </div>
         <AlertDialog
@@ -1064,6 +1112,8 @@ export function SystemSettingsDialog({
                   ? `AI 数据字典理解 ${dataDictionaryTotal} 条`
                 : systemSettingsTab === "history"
                   ? `已加载分析历史 ${analysisHistoryRuns.length} 条`
+                : systemSettingsTab === "marketplace"
+                  ? `已安装 ${marketplaceCatalog?.summary.installed_count || 0} 项，启用 ${marketplaceCatalog?.summary.enabled_count || 0} 项`
                 : knowledgeSettingsLoaded
                   ? "配置已加载"
                   : "尚未加载配置"}

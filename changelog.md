@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.1.20 - 2026-05-07
+
+### Added (v1.1.20)
+
+- Added a populated Tool Market and Skill Market entry under demo/chat system settings, mirroring the InfiniSynapse tool-market structure instead of leaving the page as an empty shell.
+- Added marketplace ingestion from the repository skill registry so demo/chat now surfaces built-in and community skills already present in `API/workspace/_skill_marketplace.json`.
+
+### Changed (v1.1.20)
+
+- Changed marketplace link generation from a single fallback URL to item-level links, so each tool or skill now exposes a concrete per-item target instead of pointing every card to the same generic page.
+- Changed custom skill registration defaults so download, documentation, and homepage fields start blank and blank values remain blank after saving.
+
+### Fixed (v1.1.20)
+
+- Fixed the new marketplace page behaving like a placeholder architecture by wiring it to real tool entries, real skill entries, and stable installed-state grouping.
+
 ## v1.1.19 - 2026-05-07
 
 ### Fixed (v1.1.19)

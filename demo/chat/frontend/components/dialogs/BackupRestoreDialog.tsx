@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Trash2 } from "lucide-react";
 
@@ -31,6 +31,9 @@ export function BackupRestoreDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>雨途斩棘录 - 备份与恢复</DialogTitle>
+          <DialogDescription className="sr-only">
+            创建知识库备份、选择已有备份，并按追加或覆盖模式执行恢复。
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-4">
           <div className="space-y-2 pb-2 border-b">

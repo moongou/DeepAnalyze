@@ -1,6 +1,6 @@
 "use client";
 
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Bot } from "lucide-react";
 
 interface AgentIntroDialogProps {
@@ -17,6 +17,9 @@ export function AgentIntroDialog({ open, onOpenChange }: AgentIntroDialogProps) 
             <Bot className="h-5 w-5 text-blue-600" />
             智能体介绍
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            查看 DeepAnalyze 智能体的角色定位、分析特长与处理问题原则。
+          </DialogDescription>
         </DialogHeader>
         <div className="py-4 space-y-4 text-sm leading-relaxed">
           <div className="space-y-3">

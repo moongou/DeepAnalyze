@@ -2,6 +2,7 @@
 
 import type React from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { zipSync, type Zippable } from "fflate";
 import {
   oneDark,
   oneLight,
@@ -64,9 +65,11 @@ import {
   ListTree,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
-import { useToast } from "@/hooks/use-toast";
+import { setToastPlacementScope, useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useDatabase, normalizeDbType as normalizeDbTypeForRequest, getDefaultPort as getDefaultPortForDbType } from "@/hooks/useDatabase";
 import { useProjects } from "@/hooks/useProjects";
@@ -87,6 +90,12 @@ import { SimpleSettingsDialog } from "@/components/dialogs/SimpleSettingsDialog"
 import { KnowledgeSettingsDialog } from "@/components/dialogs/KnowledgeSettingsDialog";
 import { SystemSettingsDialog } from "@/components/dialogs/SystemSettingsDialog";
 import { type DataDictionaryKnowledgeEntry } from "@/components/dialogs/DataDictionarySettingsPanel";
+import {
+  type MarketplaceCatalog,
+  type MarketplaceItem,
+  type MarketplaceItemType,
+  type MarketplaceSkillDraft,
+} from "@/components/dialogs/MarketplaceSettingsPanel";
 import { DatabaseRelationshipDialog } from "@/components/dialogs/DatabaseRelationshipDialog";
 import {
   type AnalysisHistoryEvent,
@@ -241,7 +250,7 @@ const OUTPUT_DATA_EXTENSIONS = new Set([
 
 const OUTPUT_CATEGORY_META = {
   reports: {
-    label: "分析报告",
+    label: "报告",
     hint: "PDF / Word / PPT",
     empty: "当前还没有分析报告文件。",
     icon: FileText,
@@ -249,7 +258,7 @@ const OUTPUT_CATEGORY_META = {
     accent: "text-amber-600 dark:text-amber-300",
   },
   charts: {
-    label: "图表图像",
+    label: "图表",
     hint: "PNG / SVG / JPG",
     empty: "当前还没有图表图像输出。",
     icon: ImageIcon,
@@ -257,7 +266,7 @@ const OUTPUT_CATEGORY_META = {
     accent: "text-cyan-600 dark:text-cyan-300",
   },
   data: {
-    label: "数据结果",
+    label: "数据",
     hint: "CSV / XLSX / JSON",
     empty: "当前还没有数据结果文件。",
     icon: Database,
@@ -265,7 +274,7 @@ const OUTPUT_CATEGORY_META = {
     accent: "text-emerald-600 dark:text-emerald-300",
   },
   other: {
-    label: "其他材料",
+    label: "其他",
     hint: "MD / TXT / HTML",
     empty: "当前还没有其他材料文件。",
     icon: FolderOpen,
@@ -336,6 +345,9 @@ const LEGACY_DB_SETTINGS_STORE_KEY = "systemDbSettings";
 const LEFT_PANEL_DOCKED_STORE_KEY = "leftPanelDocked";
 const LEFT_PANEL_DOCKED_DEFAULT_SIZE = 6;
 const LEFT_PANEL_DOCKED_MIN_SIZE = 4;
+const RIGHT_PANEL_DOCKED_STORE_KEY = "rightPanelDocked";
+const RIGHT_PANEL_DOCKED_DEFAULT_SIZE = 6;
+const RIGHT_PANEL_DOCKED_MIN_SIZE = 4;
 
 const getUserDbSettingsStorageKey = (username?: string | null) => {
   const normalized = String(username || "default").trim() || "default";
@@ -893,9 +905,11 @@ export function ThreePanelInterface() {
     },
   ]);
   const [inputValue, setInputValue] = useState("");
+  const [isComposerCollapsed, setIsComposerCollapsed] = useState(false);
   const [historyInputs, setHistoryInputs] = useState<string[]>([]);
   const [isTyping, setIsTyping] = useState(false);
   const [isLeftPanelDocked, setIsLeftPanelDocked] = useState(false);
+  const [isRightPanelDocked, setIsRightPanelDocked] = useState(false);
   const [showModelConfigAlert, setShowModelConfigAlert] = useState(false);
   // 抑制轮询刷新的计数器（>0 时轮询不更新状态）
   const {
@@ -938,7 +952,7 @@ export function ThreePanelInterface() {
   // 数据库连接相关状态
   const [showSystemSettings, setShowSystemSettings] = useState(false);
   const [showDatabaseRelationshipDialog, setShowDatabaseRelationshipDialog] = useState(false);
-  const [systemSettingsTab, setSystemSettingsTab] = useState<"model" | "database" | "knowledge" | "history" | "dictionary">("model");
+  const [systemSettingsTab, setSystemSettingsTab] = useState<"model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace">("model");
   const [modelProviderConfig, setModelProviderConfig] = useState<ModelProviderConfig>(
     cloneModelProviderConfig()
   );
@@ -947,14 +961,19 @@ export function ThreePanelInterface() {
   const [showRawModelHeaders, setShowRawModelHeaders] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [isFetchingModelList, setIsFetchingModelList] = useState(false);
+  const [isTestingModelConnection, setIsTestingModelConnection] = useState(false);
   const [modelTestStatus, setModelTestStatus] = useState<{
     status: string;
     message: string;
     testedAt: string | null;
+    latencyMs?: number | null;
+    responseExcerpt?: string;
   }>({
     status: "never_tested",
     message: "尚未获取模型列表",
     testedAt: null,
+    latencyMs: null,
+    responseExcerpt: "",
   });
   const {
     showDialog: showDatabaseDialog,
@@ -1020,6 +1039,9 @@ export function ThreePanelInterface() {
   const [isLoadingDataDictionary, setIsLoadingDataDictionary] = useState(false);
   const [isDeletingDataDictionary, setIsDeletingDataDictionary] = useState(false);
   const [isImportingDataDictionary, setIsImportingDataDictionary] = useState(false);
+  const [marketplaceCatalog, setMarketplaceCatalog] = useState<MarketplaceCatalog | null>(null);
+  const [isLoadingMarketplace, setIsLoadingMarketplace] = useState(false);
+  const [isMarketplaceActionPending, setIsMarketplaceActionPending] = useState(false);
   const [runtimeAnalysisRun, setRuntimeAnalysisRun] = useState<AnalysisHistoryRunSummary | null>(null);
   const [runtimeAnalysisEvents, setRuntimeAnalysisEvents] = useState<AnalysisHistoryEvent[]>([]);
   const [isLoadingRuntimeAnalysisTrace, setIsLoadingRuntimeAnalysisTrace] = useState(false);
@@ -1160,6 +1182,14 @@ export function ThreePanelInterface() {
     has_api_key: false,
   });
 
+  useEffect(() => {
+    const isSystemSurfaceOpen =
+      showSystemSettings || showSettingsDialog || showDatabaseDialog || showKnowledgeSettings;
+    setToastPlacementScope(isSystemSurfaceOpen ? "system" : "user");
+
+    return () => setToastPlacementScope("user");
+  }, [showSystemSettings, showSettingsDialog, showDatabaseDialog, showKnowledgeSettings]);
+
   const applyModelPreset = (presetId: string) => {
     const nextConfig = modelProviderLibrary[presetId]
       ? cloneModelProviderConfig(modelProviderLibrary[presetId])
@@ -1190,18 +1220,22 @@ export function ThreePanelInterface() {
           status: "success",
           message: data.message || "模型列表获取成功",
           testedAt: data.tested_at || new Date().toISOString(),
+          latencyMs: typeof data.latency_ms === "number" ? data.latency_ms : null,
+          responseExcerpt: "",
         });
         if (data.selected_model) {
           setModelProviderConfig((prev) => ({ ...prev, model: data.selected_model }));
         }
-        toast({ description: data.message || "模型列表获取成功" });
+        toast({ description: data.message || "模型列表获取成功", placement: "system" });
       } else {
         setModelTestStatus({
           status: "failed",
           message: data.message || "模型列表获取失败",
           testedAt: new Date().toISOString(),
+          latencyMs: null,
+          responseExcerpt: "",
         });
-        toast({ description: data.message || "模型列表获取失败", variant: "destructive" });
+        toast({ description: data.message || "模型列表获取失败", variant: "destructive", placement: "system" });
       }
     } catch (error) {
       console.error("Fetch model list error:", error);
@@ -1209,10 +1243,62 @@ export function ThreePanelInterface() {
         status: "failed",
         message: "模型列表请求失败",
         testedAt: new Date().toISOString(),
+        latencyMs: null,
+        responseExcerpt: "",
       });
-      toast({ description: "模型列表请求失败", variant: "destructive" });
+      toast({ description: "模型列表请求失败", variant: "destructive", placement: "system" });
     } finally {
       setIsFetchingModelList(false);
+    }
+  };
+
+  const handleTestModelConnection = async () => {
+    setIsTestingModelConnection(true);
+    setModelTestStatus((prev) => ({
+      ...prev,
+      status: "testing",
+      message: "正在进行模型连通测试...",
+      latencyMs: null,
+      responseExcerpt: "",
+    }));
+    try {
+      const response = await fetch(API_URLS.MODEL_TEST, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: modelProviderConfig }),
+      });
+      const data = await response.json();
+      const latencyMs = typeof data.latency_ms === "number" ? data.latency_ms : null;
+      const nextStatus = data.success ? "success" : "failed";
+      const message = data.message || (data.success ? "模型连通测试成功" : "模型连通测试失败");
+      setModelTestStatus({
+        status: nextStatus,
+        message,
+        testedAt: data.tested_at || new Date().toISOString(),
+        latencyMs,
+        responseExcerpt: String(data.response_excerpt || "").trim(),
+      });
+      const toastMessage =
+        latencyMs === null || /响应时间|latency/i.test(message)
+          ? message
+          : `${message}，响应时间 ${latencyMs} ms`;
+      toast({
+        description: toastMessage,
+        variant: data.success ? "default" : "destructive",
+        placement: "system",
+      });
+    } catch (error) {
+      console.error("Model connection test error:", error);
+      setModelTestStatus({
+        status: "failed",
+        message: "模型连通测试请求失败",
+        testedAt: new Date().toISOString(),
+        latencyMs: null,
+        responseExcerpt: "",
+      });
+      toast({ description: "模型连通测试请求失败", variant: "destructive", placement: "system" });
+    } finally {
+      setIsTestingModelConnection(false);
     }
   };
 
@@ -1251,9 +1337,9 @@ export function ThreePanelInterface() {
           }),
         }
       );
-      toast({ description: `当前分析模型已设置为 ${normalizedCurrent.model} 并保存到本地` });
+      toast({ description: `当前分析模型已设置为 ${normalizedCurrent.model} 并保存到本地`, placement: "system" });
     } catch {
-      toast({ description: `当前分析模型已设置为 ${normalizedCurrent.model}（仅浏览器保存）` });
+      toast({ description: `当前分析模型已设置为 ${normalizedCurrent.model}（仅浏览器保存）`, placement: "system" });
     }
   };
 
@@ -1643,6 +1729,123 @@ export function ThreePanelInterface() {
     }
   }, [showSystemSettings, systemSettingsTab, loadAnalysisHistory]);
 
+  const normalizeMarketplaceCatalog = useCallback((payload: any): MarketplaceCatalog => {
+    const tools = Array.isArray(payload?.tools) ? payload.tools as MarketplaceItem[] : [];
+    const skills = Array.isArray(payload?.skills) ? payload.skills as MarketplaceItem[] : [];
+    const installed = Array.isArray(payload?.installed) ? payload.installed as MarketplaceItem[] : [];
+    const installedGroups = Array.isArray(payload?.installed_groups) ? payload.installed_groups : [];
+    return {
+      tools,
+      skills,
+      installed,
+      installed_groups: installedGroups,
+      categories: {
+        tool: Array.isArray(payload?.categories?.tool) ? payload.categories.tool : [],
+        skill: Array.isArray(payload?.categories?.skill) ? payload.categories.skill : [],
+      },
+      summary: {
+        tool_count: Number(payload?.summary?.tool_count || tools.length || 0),
+        skill_count: Number(payload?.summary?.skill_count || skills.length || 0),
+        installed_count: Number(payload?.summary?.installed_count || installed.length || 0),
+        enabled_count: Number(payload?.summary?.enabled_count || installed.filter((item) => item.enabled).length || 0),
+      },
+    };
+  }, []);
+
+  const loadMarketplaceCatalog = useCallback(async (options?: { silent?: boolean }) => {
+    setIsLoadingMarketplace(true);
+    try {
+      const username = encodeURIComponent((currentUser || "default").trim() || "default");
+      const response = await fetch(`${API_URLS.CONFIG_MARKETPLACE_GET}?username=${username}`);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.detail || payload?.message || "工具与技能市场加载失败");
+      }
+      setMarketplaceCatalog(normalizeMarketplaceCatalog(payload));
+    } catch (error) {
+      if (!options?.silent) {
+        const message = error instanceof Error ? error.message : "工具与技能市场加载失败";
+        toast({ description: message, variant: "destructive" });
+      }
+    } finally {
+      setIsLoadingMarketplace(false);
+    }
+  }, [currentUser, normalizeMarketplaceCatalog, toast]);
+
+  const handleMarketplaceMutation = useCallback(async (
+    endpoint: string,
+    init: RequestInit,
+    errorMessage: string,
+  ) => {
+    setIsMarketplaceActionPending(true);
+    try {
+      const response = await fetch(endpoint, init);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.detail || payload?.message || errorMessage);
+      }
+      if (payload?.catalog) {
+        setMarketplaceCatalog(normalizeMarketplaceCatalog(payload.catalog));
+      } else {
+        await loadMarketplaceCatalog({ silent: true });
+      }
+      toast({ description: payload?.message || "工具与技能市场已更新" });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : errorMessage;
+      toast({ description: message, variant: "destructive" });
+    } finally {
+      setIsMarketplaceActionPending(false);
+    }
+  }, [loadMarketplaceCatalog, normalizeMarketplaceCatalog, toast]);
+
+  const handleInstallMarketplaceItem = useCallback((itemType: MarketplaceItemType, itemId: string) => {
+    void handleMarketplaceMutation(
+      API_URLS.CONFIG_MARKETPLACE_INSTALL,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser || "default", item_type: itemType, item_id: itemId }),
+      },
+      "安装市场条目失败",
+    );
+  }, [currentUser, handleMarketplaceMutation]);
+
+  const handleUpdateMarketplaceItemStatus = useCallback((itemType: MarketplaceItemType, itemId: string, status: "installed" | "disabled") => {
+    void handleMarketplaceMutation(
+      API_URLS.CONFIG_MARKETPLACE_STATUS,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser || "default", item_type: itemType, item_id: itemId, status }),
+      },
+      "更新市场条目状态失败",
+    );
+  }, [currentUser, handleMarketplaceMutation]);
+
+  const handleUninstallMarketplaceItem = useCallback((itemType: MarketplaceItemType, itemId: string) => {
+    void handleMarketplaceMutation(
+      API_URLS.CONFIG_MARKETPLACE_INSTALL,
+      {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser || "default", item_type: itemType, item_id: itemId }),
+      },
+      "卸载市场条目失败",
+    );
+  }, [currentUser, handleMarketplaceMutation]);
+
+  const handleRegisterMarketplaceSkill = useCallback((draft: MarketplaceSkillDraft) => {
+    void handleMarketplaceMutation(
+      API_URLS.CONFIG_MARKETPLACE_SKILL_REGISTER,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser || "default", skill: draft }),
+      },
+      "登记技能失败",
+    );
+  }, [currentUser, handleMarketplaceMutation]);
+
   const loadDataDictionary = useCallback(async (options?: { silent?: boolean }) => {
     setIsLoadingDataDictionary(true);
     try {
@@ -1838,6 +2041,12 @@ export function ThreePanelInterface() {
     }
   }, [showSystemSettings, systemSettingsTab, loadDataDictionary]);
 
+  useEffect(() => {
+    if (showSystemSettings && systemSettingsTab === "marketplace") {
+      void loadMarketplaceCatalog({ silent: true });
+    }
+  }, [showSystemSettings, systemSettingsTab, loadMarketplaceCatalog]);
+
   const loadRuntimeAnalysisTrace = useCallback(async (options?: { silent?: boolean }) => {
     if (!currentUser) {
       setRuntimeAnalysisRun(null);
@@ -1914,6 +2123,7 @@ export function ThreePanelInterface() {
     setAnalysisHistorySettings({ ...DEFAULT_ANALYSIS_HISTORY_SETTINGS });
     setDataDictionaryEntries([]);
     setDataDictionaryTotal(0);
+    setMarketplaceCatalog(null);
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
   }, [currentUser]);
@@ -1943,6 +2153,8 @@ export function ThreePanelInterface() {
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const [activeWorkspaceOutputCategory, setActiveWorkspaceOutputCategory] =
     useState<OutputCategoryId>("reports");
+  const [isDownloadingOutputsZip, setIsDownloadingOutputsZip] =
+    useState(false);
   const [deleteConfirmPath, setDeleteConfirmPath] = useState<string | null>(
     null
   );
@@ -2953,6 +3165,13 @@ ${analysisContent}
       setIsLeftPanelDocked(savedDockedState === "true");
     }
 
+    const savedRightDockedState = localStorage.getItem(
+      RIGHT_PANEL_DOCKED_STORE_KEY
+    );
+    if (savedRightDockedState !== null) {
+      setIsRightPanelDocked(savedRightDockedState === "true");
+    }
+
     let hasLoadedModelProvider = false;
     const savedModelProviderStore = localStorage.getItem(MODEL_PROVIDER_STORE_KEY);
     if (savedModelProviderStore) {
@@ -3317,6 +3536,14 @@ ${analysisContent}
     if (typeof window === "undefined") return;
     localStorage.setItem(LEFT_PANEL_DOCKED_STORE_KEY, String(isLeftPanelDocked));
   }, [isLeftPanelDocked]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    localStorage.setItem(
+      RIGHT_PANEL_DOCKED_STORE_KEY,
+      String(isRightPanelDocked)
+    );
+  }, [isRightPanelDocked]);
 
   useEffect(() => {
     if (analysisMode !== "interactive") {
@@ -3816,6 +4043,104 @@ ${analysisContent}
     } catch (e) {
       const fallbackUrl = ensureGeneratedInUrl(rawUrl);
       window.open(fallbackUrl, "_blank");
+    }
+  };
+
+  const downloadWorkspaceOutputsZip = async () => {
+    if (workspaceOutputFiles.length < 2 || isDownloadingOutputsZip) {
+      return;
+    }
+
+    setIsDownloadingOutputsZip(true);
+    try {
+      const zipTree: Zippable = {};
+
+      const assignZipEntry = (rawPath: string, data: Uint8Array) => {
+        const normalizedPath = String(rawPath || "output")
+          .split("/")
+          .filter(Boolean)
+          .map((segment) => {
+            const sanitized = segment
+              .replace(/[<>:"\\|?*\u0000-\u001f]/g, "_")
+              .trim();
+            return sanitized || "file";
+          });
+
+        if (!normalizedPath.length) {
+          normalizedPath.push("output");
+        }
+
+        let cursor: Zippable = zipTree;
+        for (let index = 0; index < normalizedPath.length - 1; index += 1) {
+          const segment = normalizedPath[index];
+          const existing = cursor[segment];
+
+          if (!existing || existing instanceof Uint8Array) {
+            cursor[segment] = {} as Zippable;
+          }
+
+          cursor = cursor[segment] as Zippable;
+        }
+
+        const rawFileName =
+          normalizedPath[normalizedPath.length - 1] || "output.bin";
+        let fileName = rawFileName;
+        let counter = 1;
+        while (fileName in cursor) {
+          const dotIndex = rawFileName.lastIndexOf(".");
+          if (dotIndex > 0) {
+            fileName = `${rawFileName.slice(0, dotIndex)} (${counter})${rawFileName.slice(dotIndex)}`;
+          } else {
+            fileName = `${rawFileName} (${counter})`;
+          }
+          counter += 1;
+        }
+
+        cursor[fileName] = data;
+      };
+
+      await Promise.all(
+        workspaceOutputFiles.map(async (file) => {
+          const normalized = normalizeToLocalFileUrl(file.download_url);
+          const target = ensureGeneratedInUrl(normalized);
+          const res = await fetch(
+            `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
+          );
+          if (!res.ok) {
+            throw new Error(`download failed: ${file.name}`);
+          }
+          const buffer = new Uint8Array(await res.arrayBuffer());
+          assignZipEntry(file.path || file.name, buffer);
+        })
+      );
+
+      const archive = zipSync(zipTree, { level: 6 });
+      const archiveBytes = new Uint8Array(archive.byteLength);
+      archiveBytes.set(archive);
+      const blob = new Blob([archiveBytes.buffer], {
+        type: "application/zip",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 10);
+      anchor.href = url;
+      anchor.download = `观雨出口_输出文件_${stamp}.zip`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+
+      toast({
+        description: `已打包 ${workspaceOutputFiles.length} 个输出文件。`,
+      });
+    } catch (error) {
+      console.error("zip download failed", error);
+      toast({
+        description: "ZIP 下载失败，请稍后重试。",
+        variant: "destructive",
+      });
+    } finally {
+      setIsDownloadingOutputsZip(false);
     }
   };
 
@@ -5397,6 +5722,18 @@ ${analysisContent}
     );
   }
 
+  const layoutKey = `layout-${isLeftPanelDocked ? "left-docked" : "left-open"}-${isRightPanelDocked ? "right-docked" : "right-open"}`;
+  const middlePanelDefaultSize =
+    isLeftPanelDocked && isRightPanelDocked
+      ? 88
+      : isLeftPanelDocked || isRightPanelDocked
+        ? 69
+        : 50;
+  const panelToggleButtonClass =
+    "h-8 w-8 rounded-full border border-sky-200 bg-sky-50 p-0 text-sky-700 shadow-sm shadow-sky-900/5 hover:border-sky-300 hover:bg-sky-100 hover:text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:border-sky-700 dark:hover:bg-sky-900/60";
+  const composerToggleButtonClass =
+    "h-9 w-9 rounded-md border border-emerald-200 bg-emerald-50 p-0 text-emerald-700 shadow-sm shadow-emerald-900/5 hover:border-emerald-300 hover:bg-emerald-100 hover:text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/60";
+
   return (
     <>
       <div
@@ -5404,7 +5741,7 @@ ${analysisContent}
         suppressHydrationWarning
       >
         <ResizablePanelGroup
-          key={isLeftPanelDocked ? "layout-docked" : "layout-expanded"}
+          key={layoutKey}
           direction="horizontal"
           className="h-full min-h-0"
         >
@@ -5430,7 +5767,7 @@ ${analysisContent}
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={panelToggleButtonClass}
                     title="展开左侧面板"
                     onClick={() => setIsLeftPanelDocked(false)}
                   >
@@ -5542,11 +5879,11 @@ ${analysisContent}
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-5 w-5 p-0 text-gray-400 hover:text-gray-700 dark:text-gray-500 dark:hover:text-gray-300"
+                    className={panelToggleButtonClass}
                     title="收起为工具栏"
                     onClick={() => setIsLeftPanelDocked(true)}
                   >
-                    <PanelLeftClose className="h-3.5 w-3.5" />
+                    <PanelLeftClose className="h-4 w-4" />
                   </Button>
                   <Button
                     variant="ghost"
@@ -5802,11 +6139,10 @@ ${analysisContent}
                   )}
                 </div>
 
-                <div className="space-y-3">
-                  <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {OUTPUT_CATEGORY_ORDER.map((category) => {
                       const meta = OUTPUT_CATEGORY_META[category];
-                      const Icon = meta.icon;
                       const count = workspaceOutputFilesByCategory[category].length;
                       const isActive = activeWorkspaceOutputCategory === category;
 
@@ -5816,36 +6152,28 @@ ${analysisContent}
                           type="button"
                           onClick={() => setActiveWorkspaceOutputCategory(category)}
                           className={cn(
-                            "group rounded-xl border px-3 py-3 text-left transition-all duration-200",
+                            "rounded-xl border px-3 py-2.5 text-left transition-all duration-200",
                             isActive
                               ? meta.tone
-                              : "border-slate-200/80 bg-white/85 text-slate-600 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_12px_24px_rgba(15,23,42,0.08)] dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-200"
+                              : "border-slate-200/80 bg-white/90 text-slate-600 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:border-slate-700"
                           )}
                         >
-                          <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center justify-between gap-3">
                             <div className="min-w-0">
-                              <div className="text-[10px] font-semibold uppercase tracking-[0.22em] opacity-70">
-                                {meta.hint}
-                              </div>
-                              <div className="mt-1 text-sm font-semibold tracking-[0.01em]">
+                              <div className="text-sm font-semibold tracking-[0.01em]">
                                 {meta.label}
                               </div>
+                              <div className="mt-0.5 text-[11px] opacity-70">
+                                {count} 个文件
+                              </div>
                             </div>
-                            <div
+                            <span
                               className={cn(
-                                "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-current/10 bg-white/50 dark:bg-white/5",
+                                "inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full border border-current/15 bg-white/60 px-2 text-sm font-semibold dark:bg-white/5",
                                 meta.accent
                               )}
                             >
-                              <Icon className="h-4 w-4" />
-                            </div>
-                          </div>
-                          <div className="mt-3 flex items-end justify-between">
-                            <span className="text-2xl font-semibold leading-none">
                               {count}
-                            </span>
-                            <span className="text-[10px] opacity-70">
-                              {isActive ? "当前展开" : "点击查看列表"}
                             </span>
                           </div>
                         </button>
@@ -5853,23 +6181,40 @@ ${analysisContent}
                     })}
                   </div>
 
-                  <div className="rounded-2xl border border-slate-200/80 bg-white/90 p-3 shadow-[0_12px_28px_rgba(15,23,42,0.06)] dark:border-slate-800 dark:bg-slate-950/70">
-                    <div className="mb-3 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-500 dark:text-slate-400">
-                          Workspace Files
-                        </div>
-                        <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="rounded-xl border border-slate-200/80 bg-white/90 p-2.5 shadow-[0_12px_28px_rgba(15,23,42,0.06)] dark:border-slate-800 dark:bg-slate-950/70">
+                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                           {OUTPUT_CATEGORY_META[activeWorkspaceOutputCategory].label}
                         </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          当前 {activeWorkspaceOutputFiles.length} 个文件
+                          {workspaceOutputFiles.length > activeWorkspaceOutputFiles.length
+                            ? ` · 全部 ${workspaceOutputFiles.length} 个`
+                            : ""}
+                        </div>
                       </div>
-                      <span className="rounded-full border border-slate-200 px-2.5 py-1 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-300">
-                        {activeWorkspaceOutputFiles.length} 个文件
-                      </span>
+                      {workspaceOutputFiles.length > 1 ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 shrink-0 gap-1.5 px-2.5 text-[11px]"
+                          onClick={downloadWorkspaceOutputsZip}
+                          disabled={isDownloadingOutputsZip}
+                        >
+                          {isDownloadingOutputsZip ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" />
+                          )}
+                          全部 ZIP
+                        </Button>
+                      ) : null}
                     </div>
 
                     {activeWorkspaceOutputFiles.length ? (
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         {activeWorkspaceOutputFiles.map((file) => {
                           const ext = normalizeWorkspaceExtension(
                             file.name,
@@ -5879,7 +6224,7 @@ ${analysisContent}
                           return (
                             <div
                               key={file.path}
-                              className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-slate-700"
+                              className="flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 p-2 transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-slate-700"
                             >
                               <button
                                 type="button"
@@ -5892,7 +6237,7 @@ ${analysisContent}
                                   )
                                 }
                               >
-                                <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-950">
+                                <div className="h-8 w-8 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white p-1.5 dark:border-slate-700 dark:bg-slate-950">
                                   <FileIcon
                                     extension={ext}
                                     {...((defaultStyles as any)[ext] ||
@@ -5901,7 +6246,7 @@ ${analysisContent}
                                 </div>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-2">
-                                    <span className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                                    <span className="truncate text-[13px] font-medium text-slate-900 dark:text-slate-100">
                                       {file.name}
                                     </span>
                                     {file.isGenerated && (
@@ -5923,7 +6268,7 @@ ${analysisContent}
                                   type="button"
                                   variant="ghost"
                                   size="sm"
-                                  className="h-8 px-2 text-[11px] text-slate-600 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800"
+                                  className="h-7 px-2 text-[11px] text-slate-600 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800"
                                   onClick={() => openPreview(file)}
                                 >
                                   预览
@@ -5932,7 +6277,7 @@ ${analysisContent}
                                   type="button"
                                   variant="ghost"
                                   size="sm"
-                                  className="h-8 px-2 text-[11px] text-slate-600 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800"
+                                  className="h-7 px-2 text-[11px] text-slate-600 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800"
                                   onClick={() =>
                                     downloadFileByUrl(
                                       file.name,
@@ -6020,7 +6365,7 @@ ${analysisContent}
           <ResizableHandle withHandle />
 
           {/* Middle Panel - Chat & Analysis */}
-          <ResizablePanel defaultSize={isLeftPanelDocked ? 67 : 50} minSize={25} className="min-h-0 min-w-0">
+          <ResizablePanel defaultSize={middlePanelDefaultSize} minSize={25} className="min-h-0 min-w-0">
             <div className="flex flex-col min-h-0 min-w-0 h-full">
               {/* Header */}
               <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-gray-200 dark:border-gray-800 h-12 shrink-0 overflow-hidden">
@@ -6500,99 +6845,146 @@ ${analysisContent}
 
               <div className="shrink-0 border-t border-gray-200 bg-white dark:border-gray-800 dark:bg-black">
                 <div className="p-4">
-                  <div className="relative">
-                    <Textarea
-                      value={inputValue}
-                      onChange={(e) => setInputValue(e.target.value)}
-                      placeholder="在此输入分析指令或提问..."
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          handleSendMessage();
-                        }
-                      }}
-                      rows={6}
-                      className="min-h-[120px] resize-none border-gray-200 bg-white rounded-lg focus-visible:ring-1 dark:border-gray-700 dark:bg-black"
-                    />
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-                    <div className="flex-1 overflow-x-auto scrollbar-none pr-1">
-                      <div className="flex min-w-max items-center gap-1">
+                  {isComposerCollapsed ? (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-100 bg-emerald-50/45 px-3 py-2 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+                      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
                         {historyInputs.length > 0 ? (
-                          <>
-                            <span className="mr-1 shrink-0 text-[10px] text-gray-400 dark:text-gray-600">历史:</span>
-                            {historyInputs.map((hist, idx) => (
-                              <Button
-                                key={idx}
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setInputValue(hist)}
-                                className="h-6 shrink-0 rounded-full bg-gray-100 px-2 text-[10px] text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"
-                              >
-                                {idx + 1}
-                              </Button>
-                            ))}
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            title="清空聊天"
-                            className="h-9 px-3"
-                            disabled={isTyping}
-                          >
-                            <Eraser className="mr-2 h-4 w-4" />
-                            清空
-                          </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogTitle>清空聊天？</AlertDialogTitle>
-                            <AlertDialogDescription>
-                              将删除当前会话内的所有消息，仅保留欢迎提示。
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>取消</AlertDialogCancel>
-                            <AlertDialogAction
-                              onClick={clearChat}
-                              className="bg-red-600 hover:bg-red-700"
+                          historyInputs.map((hist, idx) => (
+                            <Button
+                              key={idx}
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setInputValue(hist);
+                                setIsComposerCollapsed(false);
+                              }}
+                              className="h-7 min-w-7 shrink-0 rounded-full bg-white px-2 text-[11px] font-semibold text-emerald-700 shadow-sm hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:hover:bg-emerald-900/70"
                             >
-                              确认清空
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
-
-                      {isTyping ? (
-                        <Button
-                          size="sm"
-                          onClick={stopGeneration}
-                          className="h-9 w-[108px] rounded-md border border-red-200 bg-red-50 px-4 text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400"
-                        >
-                          <Square className="mr-2 h-4 w-4 fill-current" />
-                          停止
-                        </Button>
-                      ) : (
-                        <Button
-                          onClick={() => handleSendMessage()}
-                          size="sm"
-                          disabled={!inputValue.trim()}
-                          className="h-9 w-[108px] bg-black px-4 text-white hover:bg-gray-800 dark:bg-white dark:text-black dark:hover:bg-gray-200"
-                        >
-                          <Send className="mr-2 h-4 w-4" />
-                          发送
-                        </Button>
-                      )}
+                              {idx + 1}
+                            </Button>
+                          ))
+                        ) : (
+                          <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-white px-2 text-[11px] font-semibold text-emerald-700 shadow-sm dark:bg-emerald-950/70 dark:text-emerald-300">
+                            0
+                          </span>
+                        )}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        title="展开输入框"
+                        className={composerToggleButtonClass}
+                        onClick={() => setIsComposerCollapsed(false)}
+                      >
+                        <ChevronDown className="h-4 w-4 rotate-180" />
+                      </Button>
                     </div>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="relative">
+                        <Textarea
+                          value={inputValue}
+                          onChange={(e) => setInputValue(e.target.value)}
+                          placeholder="在此输入分析指令或提问..."
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              handleSendMessage();
+                            }
+                          }}
+                          rows={6}
+                          className="min-h-[120px] resize-none border-gray-200 bg-white rounded-lg focus-visible:ring-1 dark:border-gray-700 dark:bg-black"
+                        />
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+                        <div className="flex-1 overflow-x-auto scrollbar-none pr-1">
+                          <div className="flex min-w-max items-center gap-1">
+                            {historyInputs.length > 0 ? (
+                              <>
+                                <span className="mr-1 shrink-0 text-[10px] text-gray-400 dark:text-gray-600">历史:</span>
+                                {historyInputs.map((hist, idx) => (
+                                  <Button
+                                    key={idx}
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setInputValue(hist)}
+                                    className="h-6 shrink-0 rounded-full bg-gray-100 px-2 text-[10px] text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"
+                                  >
+                                    {idx + 1}
+                                  </Button>
+                                ))}
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                          <AlertDialog>
+                            <AlertDialogTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                title="清空聊天"
+                                className="h-9 px-3"
+                                disabled={isTyping}
+                              >
+                                <Eraser className="mr-2 h-4 w-4" />
+                                清空
+                              </Button>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>清空聊天？</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  将删除当前会话内的所有消息，仅保留欢迎提示。
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>取消</AlertDialogCancel>
+                                <AlertDialogAction
+                                  onClick={clearChat}
+                                  className="bg-red-600 hover:bg-red-700"
+                                >
+                                  确认清空
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+
+                          {isTyping ? (
+                            <Button
+                              size="sm"
+                              onClick={stopGeneration}
+                              className="h-9 w-[108px] rounded-md border border-red-200 bg-red-50 px-4 text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400"
+                            >
+                              <Square className="mr-2 h-4 w-4 fill-current" />
+                              停止
+                            </Button>
+                          ) : (
+                            <Button
+                              onClick={() => handleSendMessage()}
+                              size="sm"
+                              disabled={!inputValue.trim()}
+                              className="h-9 w-[108px] bg-black px-4 text-white hover:bg-gray-800 dark:bg-white dark:text-black dark:hover:bg-gray-200"
+                            >
+                              <Send className="mr-2 h-4 w-4" />
+                              发送
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            title="收起输入框"
+                            className={composerToggleButtonClass}
+                            onClick={() => setIsComposerCollapsed(true)}
+                          >
+                            <ChevronDown className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -6601,168 +6993,250 @@ ${analysisContent}
           <ResizableHandle withHandle />
 
           {/* Right Panel - Analysis Process */}
-          <ResizablePanel defaultSize={25} minSize={20} className="min-h-0 min-w-0">
-            <div className="flex h-full min-h-0 flex-col bg-gray-50 dark:bg-gray-900">
-              <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-800">
-                <div className="flex items-center gap-3">
-                  <h2 className="text-sm font-medium text-gray-600 dark:text-gray-400">
-                    {showCodeEditor ? "Code" : "分析过程侧栏"}
-                  </h2>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setShowSettingsDialog(true)}
-                    className="h-7 px-2 text-[11px]"
-                    title="策略与技能"
-                  >
-                    <Bot className="mr-1 h-3.5 w-3.5" />
-                    策略与技能
-                  </Button>
-                </div>
-
-                <div className="flex items-center gap-2">
+          <ResizablePanel
+            defaultSize={isRightPanelDocked ? RIGHT_PANEL_DOCKED_DEFAULT_SIZE : 25}
+            minSize={isRightPanelDocked ? RIGHT_PANEL_DOCKED_MIN_SIZE : 20}
+            className="min-h-0 min-w-0"
+          >
+            {isRightPanelDocked ? (
+              <div className="flex h-full flex-col items-center justify-between border-l border-gray-200 bg-white py-2 dark:border-gray-800 dark:bg-black">
+                <div className="flex flex-col items-center gap-2">
                   <Button
                     variant="ghost"
                     size="sm"
+                    className={panelToggleButtonClass}
+                    title="展开右侧面板"
+                    onClick={() => setIsRightPanelDocked(false)}
+                  >
+                    <PanelRightOpen className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 w-8 p-0"
                     onClick={() => {
+                      setIsRightPanelDocked(false);
+                      setShowSettingsDialog(true);
+                    }}
+                    title="策略与技能"
+                  >
+                    <Bot className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 w-8 p-0"
+                    onClick={() => {
+                      setIsRightPanelDocked(false);
                       setShowYutuPanel(true);
                       loadYutuHtml();
                     }}
-                    className="h-6 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                    title="雨途斩棘录 - 错误修正记录"
+                    title="雨途斩棘录"
                   >
-                    <BookOpen className="mr-1 h-3.5 w-3.5" />
-                    <span>雨途斩棘录</span>
+                    <BookOpen className="h-4 w-4" />
                   </Button>
                   {showCodeEditor ? (
-                    <div className="flex gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setShowCodeEditor(false);
-                          setCodeEditorContent("");
-                          setSelectedCodeSection("");
-                        }}
-                        className="h-6 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                      >
-                        Close
-                      </Button>
-                      <Button
-                        size="sm"
-                        onClick={executeCode}
-                        disabled={!codeEditorContent || isExecutingCode}
-                        className="h-6 bg-black px-3 text-xs text-white dark:bg-white dark:text-black"
-                      >
-                        {isExecutingCode ? "Running..." : "Run"}
-                      </Button>
-                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 w-8 p-0"
+                      onClick={() => setIsRightPanelDocked(false)}
+                      title="返回代码面板"
+                    >
+                      <Code2 className="h-4 w-4" />
+                    </Button>
                   ) : null}
                 </div>
+
+                <div className="flex flex-col items-center gap-1 rounded-xl border border-gray-200 bg-gray-50 px-2 py-2 dark:border-gray-700 dark:bg-gray-900/60">
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full",
+                      isAnalyzing
+                        ? "bg-emerald-500 animate-pulse"
+                        : runtimeAnalysisEvents.length > 0
+                          ? "bg-sky-500"
+                          : "bg-slate-400"
+                    )}
+                    title={
+                      isAnalyzing
+                        ? "分析进行中"
+                        : runtimeAnalysisEvents.length > 0
+                          ? "已有分析轨迹"
+                          : "暂无分析轨迹"
+                    }
+                  />
+                </div>
               </div>
-
-              {!showCodeEditor ? (
-                <AnalysisRuntimeSidebar
-                  run={runtimeAnalysisRun}
-                  events={runtimeAnalysisEvents}
-                  loading={isLoadingRuntimeAnalysisTrace}
-                  isAnalyzing={isAnalyzing}
-                  onOpenFullHistory={() => {
-                    setSystemSettingsTab("history");
-                    setShowSystemSettings(true);
-                  }}
-                />
-              ) : (
-                <div
-                  className="editor-container flex flex-1 min-h-0 flex-col overflow-hidden p-4"
-                  style={{ ["--editor-height" as string]: `${editorHeight}%` }}
-                >
-                  <div className="flex h-[var(--editor-height)] min-h-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-black">
-                    <div className="shrink-0 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800">
-                      <span className="font-mono text-xs text-gray-500">python</span>
-                    </div>
-                    <div className="flex-1 min-h-0">
-                      <Editor
-                        height="100%"
-                        defaultLanguage="python"
-                        value={codeEditorContent}
-                        onChange={(value) => setCodeEditorContent(value || "")}
-                        theme={isDarkMode ? "vs-dark" : "light"}
-                        options={{
-                          fontSize: 14,
-                          fontFamily:
-                            "var(--font-mono), 'Courier New', monospace",
-                          lineNumbers: "on",
-                          minimap: { enabled: false },
-                          scrollBeyondLastLine: false,
-                          automaticLayout: true,
-                          tabSize: 4,
-                          insertSpaces: true,
-                          wordWrap: "on",
-                          folding: true,
-                          lineDecorationsWidth: 10,
-                          lineNumbersMinChars: 3,
-                          glyphMargin: false,
-                          selectOnLineNumbers: true,
-                          roundedSelection: false,
-                          readOnly: false,
-                          cursorStyle: "line",
-                          smoothScrolling: true,
-                          formatOnPaste: true,
-                          formatOnType: true,
-                          suggestOnTriggerCharacters: true,
-                          acceptSuggestionOnEnter: "on",
-                          tabCompletion: "on",
-                          scrollbar: {
-                            vertical: "visible",
-                            verticalScrollbarSize: 10,
-                          },
-                        }}
-                        loading={
-                          <div className="flex h-full items-center justify-center">
-                            <div className="text-muted-foreground flex items-center gap-2">
-                              <div className="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent"></div>
-                              <span className="text-sm">加载编辑器...</span>
-                            </div>
-                          </div>
-                        }
-                      />
-                    </div>
+            ) : (
+              <div className="flex h-full min-h-0 flex-col bg-gray-50 dark:bg-gray-900">
+                <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-800">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setShowSettingsDialog(true)}
+                      className="h-7 px-2 text-[11px]"
+                      title="策略与技能"
+                    >
+                      <Bot className="mr-1 h-3.5 w-3.5" />
+                      策略与技能
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className={panelToggleButtonClass}
+                      title="收起为工具栏"
+                      onClick={() => setIsRightPanelDocked(true)}
+                    >
+                      <PanelRightClose className="h-4 w-4" />
+                    </Button>
                   </div>
 
-                  <div
-                    className="group flex h-2 cursor-row-resize items-center justify-center bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700"
-                    onMouseDown={handleMouseDown}
-                  >
-                    <div className="h-1 w-8 rounded bg-gray-300 group-hover:bg-gray-400 dark:bg-gray-600 dark:group-hover:bg-gray-500"></div>
-                  </div>
-
-                  <div className="flex h-[calc(100%-var(--editor-height))] min-h-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
-                    <div className="shrink-0 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800">
-                      <span className="font-mono text-xs text-gray-500 dark:text-gray-400">Output</span>
-                    </div>
-                    <div className="flex-1 min-h-0 overflow-auto bg-white p-3 font-mono text-sm text-gray-800 dark:bg-black dark:text-gray-200">
-                      {codeExecutionResult ? (
-                        <div>
-                          <div className="mb-1 text-gray-500 dark:text-gray-400">$ python main.py</div>
-                          <pre className="whitespace-pre-wrap text-gray-800 dark:text-gray-200">
-                            {codeExecutionResult}
-                          </pre>
-                          <div className="mt-2 flex items-center">
-                            <span className="text-gray-500 dark:text-gray-400">$</span>
-                            <span className="ml-1 h-4 w-2 animate-pulse bg-gray-400 dark:bg-gray-500"></span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="italic text-gray-400 dark:text-gray-500">
-                          Run code to see output...
-                        </div>
-                      )}
-                    </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setShowYutuPanel(true);
+                        loadYutuHtml();
+                      }}
+                      className="h-6 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                      title="雨途斩棘录 - 错误修正记录"
+                    >
+                      <BookOpen className="mr-1 h-3.5 w-3.5" />
+                      <span>雨途斩棘录</span>
+                    </Button>
+                    {showCodeEditor ? (
+                      <div className="flex gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setShowCodeEditor(false);
+                            setCodeEditorContent("");
+                            setSelectedCodeSection("");
+                          }}
+                          className="h-6 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                        >
+                          Close
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={executeCode}
+                          disabled={!codeEditorContent || isExecutingCode}
+                          className="h-6 bg-black px-3 text-xs text-white dark:bg-white dark:text-black"
+                        >
+                          {isExecutingCode ? "Running..." : "Run"}
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-              )}
-            </div>
+
+                {!showCodeEditor ? (
+                  <AnalysisRuntimeSidebar
+                    run={runtimeAnalysisRun}
+                    events={runtimeAnalysisEvents}
+                    loading={isLoadingRuntimeAnalysisTrace}
+                    isAnalyzing={isAnalyzing}
+                    onOpenFullHistory={() => {
+                      setSystemSettingsTab("history");
+                      setShowSystemSettings(true);
+                    }}
+                  />
+                ) : (
+                  <div
+                    className="editor-container flex flex-1 min-h-0 flex-col overflow-hidden p-4"
+                    style={{ ["--editor-height" as string]: `${editorHeight}%` }}
+                  >
+                    <div className="flex h-[var(--editor-height)] min-h-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-black">
+                      <div className="shrink-0 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800">
+                        <span className="font-mono text-xs text-gray-500">python</span>
+                      </div>
+                      <div className="flex-1 min-h-0">
+                        <Editor
+                          height="100%"
+                          defaultLanguage="python"
+                          value={codeEditorContent}
+                          onChange={(value) => setCodeEditorContent(value || "")}
+                          theme={isDarkMode ? "vs-dark" : "light"}
+                          options={{
+                            fontSize: 14,
+                            fontFamily:
+                              "var(--font-mono), 'Courier New', monospace",
+                            lineNumbers: "on",
+                            minimap: { enabled: false },
+                            scrollBeyondLastLine: false,
+                            automaticLayout: true,
+                            tabSize: 4,
+                            insertSpaces: true,
+                            wordWrap: "on",
+                            folding: true,
+                            lineDecorationsWidth: 10,
+                            lineNumbersMinChars: 3,
+                            glyphMargin: false,
+                            selectOnLineNumbers: true,
+                            roundedSelection: false,
+                            readOnly: false,
+                            cursorStyle: "line",
+                            smoothScrolling: true,
+                            formatOnPaste: true,
+                            formatOnType: true,
+                            suggestOnTriggerCharacters: true,
+                            acceptSuggestionOnEnter: "on",
+                            tabCompletion: "on",
+                            scrollbar: {
+                              vertical: "visible",
+                              verticalScrollbarSize: 10,
+                            },
+                          }}
+                          loading={
+                            <div className="flex h-full items-center justify-center">
+                              <div className="text-muted-foreground flex items-center gap-2">
+                                <div className="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent"></div>
+                                <span className="text-sm">加载编辑器...</span>
+                              </div>
+                            </div>
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      className="group flex h-2 cursor-row-resize items-center justify-center bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700"
+                      onMouseDown={handleMouseDown}
+                    >
+                      <div className="h-1 w-8 rounded bg-gray-300 group-hover:bg-gray-400 dark:bg-gray-600 dark:group-hover:bg-gray-500"></div>
+                    </div>
+
+                    <div className="flex h-[calc(100%-var(--editor-height))] min-h-0 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
+                      <div className="shrink-0 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800">
+                        <span className="font-mono text-xs text-gray-500 dark:text-gray-400">Output</span>
+                      </div>
+                      <div className="flex-1 min-h-0 overflow-auto bg-white p-3 font-mono text-sm text-gray-800 dark:bg-black dark:text-gray-200">
+                        {codeExecutionResult ? (
+                          <div>
+                            <div className="mb-1 text-gray-500 dark:text-gray-400">$ python main.py</div>
+                            <pre className="whitespace-pre-wrap text-gray-800 dark:text-gray-200">
+                              {codeExecutionResult}
+                            </pre>
+                            <div className="mt-2 flex items-center">
+                              <span className="text-gray-500 dark:text-gray-400">$</span>
+                              <span className="ml-1 h-4 w-2 animate-pulse bg-gray-400 dark:bg-gray-500"></span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="italic text-gray-400 dark:text-gray-500">
+                            Run code to see output...
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </ResizablePanel>
         </ResizablePanelGroup>
       </div>
@@ -6907,6 +7381,9 @@ ${analysisContent}
             <DialogTitle className="text-sm font-medium truncate">
               {previewTitle}
             </DialogTitle>
+            <DialogDescription className="sr-only">
+              预览当前工作区文件内容，支持图片、PDF 与文本文件查看。
+            </DialogDescription>
           </DialogHeader>
           <div
             ref={previewScrollRef}
@@ -7253,6 +7730,8 @@ ${analysisContent}
         setModelHeadersInput={setModelHeadersInput}
         handleFetchModelList={handleFetchModelList}
         isFetchingModelList={isFetchingModelList}
+        handleTestModelConnection={handleTestModelConnection}
+        isTestingModelConnection={isTestingModelConnection}
         handleSaveModelConfig={handleSaveModelConfig}
         modelTestStatus={modelTestStatus}
         availableModels={availableModels}
@@ -7338,6 +7817,14 @@ ${analysisContent}
         isSavingKnowledgeConfig={isSavingKnowledgeConfig}
         handleSaveKnowledgeConfig={handleSaveKnowledgeConfig}
         knowledgeSettingsLoaded={knowledgeSettingsLoaded}
+        marketplaceCatalog={marketplaceCatalog}
+        isLoadingMarketplace={isLoadingMarketplace}
+        isMarketplaceActionPending={isMarketplaceActionPending}
+        handleRefreshMarketplace={() => void loadMarketplaceCatalog()}
+        handleInstallMarketplaceItem={handleInstallMarketplaceItem}
+        handleUpdateMarketplaceItemStatus={handleUpdateMarketplaceItemStatus}
+        handleUninstallMarketplaceItem={handleUninstallMarketplaceItem}
+        handleRegisterMarketplaceSkill={handleRegisterMarketplaceSkill}
       />
 
       <DatabaseRelationshipDialog
