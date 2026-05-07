@@ -94,7 +94,6 @@ def _build_python_syntax_error_output(code_str: str, exc: SyntaxError) -> str:
     detail_lines = [
         "[SyntaxError]: generated Python failed validation before execution.",
         issue,
-        f"Message: {msg}",
     ]
     if line_no is not None:
         detail_lines.append(f"Line: {line_no}")
@@ -107,6 +106,27 @@ def _build_python_syntax_error_output(code_str: str, exc: SyntaxError) -> str:
         detail_lines.append(pointer)
     detail_lines.append("Execution did not start. Fix the Python code before retrying.")
     return "\n".join(detail_lines)
+
+
+def _strip_report_tags(text: str) -> str:
+    cleaned = re.sub(
+        r"</?\s*(Analyze|Understand|Code|Execute|File|Answer|TaskTree|DataDictionary)\s*>",
+        "",
+        str(text or ""),
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _report_excerpt(text: str, max_length: int = 280) -> str:
+    value = _strip_report_tags(text)
+    if not value:
+        return ""
+    compact = re.sub(r"\s+", " ", value).strip()
+    if len(compact) <= max_length:
+        return compact
+    return compact[: max_length - 3].rstrip() + "..."
 
 
 def preflight_python_code(code_str: str) -> Optional[str]:
@@ -499,7 +519,7 @@ def build_yutu_pitfall_context(limit: int = 5) -> str:
 def inject_analysis_runtime_hints(message_content: str, workspace_dir: str) -> str:
     base = str(message_content or "").rstrip()
     hints = [
-        "# Analysis Workflow",
+        "# 分析工作流与执行约束",
         "- 先把大任务拆成较小子任务，再逐个完成。",
         "- 每个子任务成功后，都应把可复用结果保存为命名明确的文件。",
         "- 继续分析前，先检查已有中间文件和 generated/ 目录，优先复用，避免重复生成相同图表和整段报告。",
@@ -863,7 +883,7 @@ def fix_tags_and_codeblock(s: str) -> str:
 
 
 def extract_sections_from_history(messages: List[Dict[str, str]]) -> str:
-    """Build report body and appendix from tagged assistant messages."""
+    """Build an enhanced report body and appendix from tagged assistant messages."""
     if not isinstance(messages, list):
         return ""
 
@@ -871,11 +891,15 @@ def extract_sections_from_history(messages: List[Dict[str, str]]) -> str:
     appendix: List[str] = []
     tag_pattern = re.compile(r"<(Analyze|Understand|Code|Execute|File|Answer)>([\s\S]*?)</\1>")
 
-    # 收集所有用户和助手消息对，用于构建完整的对话历史
     conversation_pairs: List[Dict[str, Any]] = []
     user_message = None
+    last_user_message = ""
+    last_assistant_message = ""
+    answer_sections: List[str] = []
+    analyze_sections: List[str] = []
+    execute_sections: List[str] = []
+    file_sections: List[str] = []
 
-    # 第一轮遍历：收集用户-助手消息对
     for msg in messages:
         if not isinstance(msg, dict):
             continue
@@ -884,49 +908,114 @@ def extract_sections_from_history(messages: List[Dict[str, str]]) -> str:
 
         if role == "user":
             user_message = content
+            if content.strip():
+                last_user_message = content.strip()
         elif role == "assistant" and user_message is not None:
-            conversation_pairs.append({
-                "user": user_message,
-                "assistant": content
-            })
+            conversation_pairs.append({"user": user_message, "assistant": content})
+            last_assistant_message = content
             user_message = None
+        elif role == "assistant":
+            last_assistant_message = content
 
-    # 第二轮遍历：处理助手响应的标签内容
-    # 找到最后一轮对话的Answer内容作为报告主体
-    last_answer_content = ""
     for msg in messages:
         if not isinstance(msg, dict):
             continue
         if (msg.get("role") or "").lower() != "assistant":
             continue
+
         content = str(msg.get("content", ""))
-
-        # 提取所有Answer标签内容，保留最后一次的
-        answer_matches = tag_pattern.finditer(content)
-        for match in answer_matches:
+        for match in tag_pattern.finditer(content):
             tag, segment = match.groups()
+            segment = (segment or "").strip()
+            if not segment:
+                continue
             if tag == "Answer":
-                segment = (segment or "").strip()
-                if segment:
-                    last_answer_content = segment
+                answer_sections.append(segment)
+            elif tag in {"Analyze", "Understand"}:
+                analyze_sections.append(segment)
+            elif tag == "Execute":
+                execute_sections.append(segment)
+            elif tag == "File":
+                file_sections.append(segment)
 
-    # 将最后一轮的Answer内容添加到报告主体
-    if last_answer_content:
-        parts.append(f"{last_answer_content}\n")
+    primary_body = ""
+    if answer_sections:
+        primary_body = answer_sections[-1].strip()
+    elif analyze_sections:
+        primary_body = analyze_sections[-1].strip()
+    elif last_assistant_message.strip():
+        primary_body = _strip_report_tags(last_assistant_message)
 
-    # 构建报告附件：包含所有对话轮次，每轮对话前加上用户指令
+    if not primary_body:
+        primary_body = "本次会话未提取到完整的 <Answer> 结论块，以下内容由系统根据现有消息自动整理。"
+
+    summary_text = _report_excerpt(primary_body, max_length=320) or "本报告基于当前会话消息自动整理，用于导出与复核。"
+
+    parts.extend([
+        "# DeepAnalyze 分析报告",
+        "",
+        "## 执行摘要",
+        "",
+        summary_text,
+        "",
+    ])
+
+    if last_user_message:
+        parts.extend([
+            "## 任务目标与问题定义",
+            "",
+            last_user_message,
+            "",
+        ])
+
+    method_points: List[str] = []
+    for segment in analyze_sections[-2:]:
+        excerpt = _report_excerpt(segment, max_length=220)
+        if excerpt and excerpt not in method_points:
+            method_points.append(excerpt)
+    if execute_sections:
+        method_points.append(f"本次导出共整理 {len(execute_sections)} 段执行结果，用于补充证据链和过程复核。")
+    if method_points:
+        parts.extend(["## 分析方法与过程要点", ""])
+        for item in method_points:
+            parts.append(f"- {item}")
+        parts.append("")
+
+    parts.extend([
+        "## 正式报告正文",
+        "",
+        primary_body,
+        "",
+    ])
+
+    if file_sections:
+        parts.extend(["## 证据与产物", ""])
+        for segment in file_sections:
+            cleaned = segment.strip()
+            if cleaned:
+                parts.extend([cleaned, ""])
+
+    parts.extend([
+        "## 完成的工作与交付清单",
+        "",
+        f"- 已整理对话轮次：{len(conversation_pairs)}",
+        f"- 已捕获分析说明段：{len(analyze_sections)}",
+        f"- 已捕获执行结果段：{len(execute_sections)}",
+        f"- 已捕获文件产物段：{len(file_sections)}",
+        "",
+    ])
+
     conversation_round = 1
     for pair in conversation_pairs:
         user_content = pair["user"].strip()
         assistant_content = pair["assistant"]
 
-        # 添加用户指令
         appendix.append(f"\n## 对话轮次 {conversation_round}\n\n")
         appendix.append(f"### 用户指令\n\n{user_content}\n\n")
-        appendix.append(f"### 助手响应\n\n")
+        appendix.append("### 助手响应\n\n")
 
-        # 处理助手响应中的标签
         step = 1
+        matched_any_tag = False
         for match in tag_pattern.finditer(assistant_content):
             tag, segment = match.groups()
             segment = (segment or "").strip()
@@ -934,6 +1023,11 @@ def extract_sections_from_history(messages: List[Dict[str, str]]) -> str:
                 continue
             appendix.append(f"#### 步骤 {step}: {tag}\n\n{segment}\n")
             step += 1
+            matched_any_tag = True
+        if not matched_any_tag:
+            fallback_assistant = _strip_report_tags(assistant_content)
+            if fallback_assistant:
+                appendix.append(f"{fallback_assistant}\n")
 
         conversation_round += 1
 
@@ -945,6 +1039,35 @@ def extract_sections_from_history(messages: List[Dict[str, str]]) -> str:
         )
 
     return final_text.strip()
+
+
+def build_report_markdown_from_messages(
+    original_messages: List[Dict[str, Any]],
+    assistant_reply: str = "",
+) -> str:
+    """Normalize conversation history into export-ready markdown."""
+    history_records: List[Dict[str, str]] = []
+    for raw_msg in original_messages:
+        role = raw_msg.get("role", "") if isinstance(raw_msg, dict) else ""
+        raw_content = raw_msg.get("content", "") if isinstance(raw_msg, dict) else ""
+        content_text = _normalize_openai_message_content(raw_content)
+        history_records.append({"role": role, "content": content_text})
+
+    assistant_text = str(assistant_reply or "").strip()
+    if assistant_text:
+        if not history_records or history_records[-1].get("role") != "assistant" or history_records[-1].get("content") != assistant_text:
+            history_records.append({"role": "assistant", "content": assistant_text})
+
+    md_text = extract_sections_from_history(history_records)
+    if md_text:
+        return md_text
+
+    fallback_text = _strip_report_tags(assistant_text)
+    if not fallback_text and history_records:
+        fallback_text = _strip_report_tags(history_records[-1].get("content", ""))
+    if not fallback_text:
+        fallback_text = "(No reportable content found in messages.)"
+    return f"# DeepAnalyze 分析报告\n\n## 正式报告正文\n\n{fallback_text}\n"
 
 
 def save_markdown_report(md_text: str, base_name: str, target_dir: Path) -> Path:
@@ -1051,7 +1174,7 @@ def generate_report_from_messages(
     history_records.append({"role": "assistant", "content": assistant_reply})
 
     try:
-        md_text = extract_sections_from_history(history_records)
+        md_text = build_report_markdown_from_messages(original_messages, assistant_reply)
         if not md_text:
             md_text = (
                 "(No <Analyze>/<Understand>/<Code>/<Execute>/<File>/<Answer> "

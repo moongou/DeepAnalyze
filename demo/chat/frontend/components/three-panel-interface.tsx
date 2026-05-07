@@ -92,6 +92,7 @@ import { SystemSettingsDialog } from "@/components/dialogs/SystemSettingsDialog"
 import { type DataDictionaryKnowledgeEntry } from "@/components/dialogs/DataDictionarySettingsPanel";
 import {
   type MarketplaceCatalog,
+  type MarketplaceInstallOptions,
   type MarketplaceItem,
   type MarketplaceItemType,
   type MarketplaceSkillDraft,
@@ -136,6 +137,25 @@ interface Message {
   timestamp: Date;
   attachments?: FileAttachment[];
   localOnly?: boolean;
+}
+
+const REPORT_HEADING_ALIASES: Array<[RegExp, string]> = [
+  [/^#\s+(?:DeepAnalyze Analytics Report|Analytics Report|Analysis Report)\s*$/gim, "# DeepAnalyze 分析报告"],
+  [/^#\s+Analysis Workflow\s*$/gim, "# 分析工作流与执行约束"],
+  [/^##\s+(?:Executive Summary|Summary)\s*$/gim, "## 执行摘要"],
+  [/^##\s+(?:Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition|Task Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition)\s*$/gim, "## 任务目标与问题定义"],
+  [/^##\s+(?:Methodology|Analysis Method(?:s)?|Process Highlights|Method(?:s)? and Process Highlights)\s*$/gim, "## 分析方法与过程要点"],
+  [/^##\s+(?:Formal Report|Main Report Body|Report Body|Formal Analysis Body)\s*$/gim, "## 正式报告正文"],
+  [/^##\s+(?:Evidence(?:\s*(?:and|&)\s*)Artifacts|Evidence|Artifacts)\s*$/gim, "## 证据与产物"],
+  [/^##\s+(?:Completed Work(?:\s*(?:and|&)\s*)Deliverables|Completed Work|Deliverables)\s*$/gim, "## 完成的工作与交付清单"],
+];
+
+function normalizeReportDisplayMarkdown(content: string): string {
+  let normalized = content;
+  for (const [pattern, replacement] of REPORT_HEADING_ALIASES) {
+    normalized = normalized.replace(pattern, replacement);
+  }
+  return normalized;
 }
 
 interface FileAttachment {
@@ -1748,6 +1768,8 @@ export function ThreePanelInterface() {
         skill_count: Number(payload?.summary?.skill_count || skills.length || 0),
         installed_count: Number(payload?.summary?.installed_count || installed.length || 0),
         enabled_count: Number(payload?.summary?.enabled_count || installed.filter((item) => item.enabled).length || 0),
+        ready_count: Number(payload?.summary?.ready_count || installed.filter((item) => item.integration_status === "ready").length || 0),
+        partial_count: Number(payload?.summary?.partial_count || installed.filter((item) => item.integration_status === "partial").length || 0),
       },
     };
   }, []);
@@ -1782,7 +1804,24 @@ export function ThreePanelInterface() {
       const response = await fetch(endpoint, init);
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload?.success) {
-        throw new Error(payload?.detail || payload?.message || errorMessage);
+        const detail = payload?.detail;
+        if (typeof detail === "string" && detail.trim()) {
+          throw new Error(detail.trim());
+        }
+        if (detail && typeof detail === "object") {
+          const detailMessage = typeof detail.message === "string" && detail.message.trim()
+            ? detail.message.trim()
+            : (typeof payload?.message === "string" ? payload.message : "").trim();
+          const fieldErrors = Array.isArray(detail.field_errors) ? detail.field_errors : [];
+          const firstFieldError = fieldErrors.find((item: any) => item && typeof item === "object");
+          if (firstFieldError) {
+            const field = String(firstFieldError.field || "字段").trim() || "字段";
+            const message = String(firstFieldError.message || "配置校验失败").trim() || "配置校验失败";
+            throw new Error(`${detailMessage || errorMessage}（${field}: ${message}）`);
+          }
+          throw new Error(detailMessage || errorMessage);
+        }
+        throw new Error(payload?.message || errorMessage);
       }
       if (payload?.catalog) {
         setMarketplaceCatalog(normalizeMarketplaceCatalog(payload.catalog));
@@ -1798,13 +1837,22 @@ export function ThreePanelInterface() {
     }
   }, [loadMarketplaceCatalog, normalizeMarketplaceCatalog, toast]);
 
-  const handleInstallMarketplaceItem = useCallback((itemType: MarketplaceItemType, itemId: string) => {
+  const handleInstallMarketplaceItem = useCallback((itemType: MarketplaceItemType, itemId: string, options?: MarketplaceInstallOptions) => {
     void handleMarketplaceMutation(
       API_URLS.CONFIG_MARKETPLACE_INSTALL,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: currentUser || "default", item_type: itemType, item_id: itemId }),
+        body: JSON.stringify({
+          username: currentUser || "default",
+          item_type: itemType,
+          item_id: itemId,
+          config: options?.config || {},
+          permission_scopes: options?.permission_scopes || {},
+          approve_high_risk_permissions: Boolean(options?.approve_high_risk_permissions),
+          trace_id: options?.trace_id || "",
+          notes: options?.notes || "",
+        }),
       },
       "安装市场条目失败",
     );
@@ -4205,7 +4253,8 @@ ${analysisContent}
           }
 
           // 处理普通 markdown 内容
-          if (part.trim()) {
+          const normalizedMarkdownPart = normalizeReportDisplayMarkdown(part);
+          if (normalizedMarkdownPart.trim()) {
             return (
               <ReactMarkdown
                 key={index}
@@ -4271,7 +4320,7 @@ ${analysisContent}
                   ),
                 }}
               >
-                {part}
+                {normalizedMarkdownPart}
               </ReactMarkdown>
             );
           }

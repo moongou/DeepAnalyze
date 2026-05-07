@@ -5,14 +5,16 @@ Provides skill manifest registry, install lifecycle, and permission governance.
 
 import json
 import os
+import re
 import threading
 import time
 import uuid
 import urllib.request
+from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional, Tuple
 
 from config import WORKSPACE_BASE_DIR
-from skill_runner import execute_installed_skill
+from skill_runner import SkillExecutionError, execute_installed_skill
 from storage import storage
 
 SKILL_MARKETPLACE_PATH = os.path.join(WORKSPACE_BASE_DIR, "_skill_marketplace.json")
@@ -29,6 +31,14 @@ PERMISSION_DEFAULT_ACTION_RESOURCE = {
     "model.call": ("call", "model"),
     "secret.read": ("read", "secret"),
 }
+
+
+class ExternalExecutorSchemaError(ValueError):
+    """Structured validation error for external executor config."""
+
+    def __init__(self, message: str, field_errors: Optional[List[Dict[str, str]]] = None):
+        super().__init__(message)
+        self.field_errors = field_errors or []
 
 
 class SkillMarketplaceService:
@@ -457,6 +467,319 @@ class SkillMarketplaceService:
         if value:
             return value
         return f"trc-{uuid.uuid4().hex[:24]}"
+
+    @staticmethod
+    def _field_error(field: str, message: str, code: str = "invalid") -> Dict[str, str]:
+        return {
+            "field": field,
+            "message": message,
+            "code": code,
+        }
+
+    @staticmethod
+    def _coerce_int_field(
+        raw_value: Any,
+        field: str,
+        *,
+        default: int,
+        minimum: int,
+        maximum: int,
+        errors: List[Dict[str, str]],
+    ) -> int:
+        if raw_value in (None, ""):
+            return default
+        try:
+            value = int(raw_value)
+        except Exception:
+            errors.append(
+                SkillMarketplaceService._field_error(
+                    field,
+                    f"must be an integer between {minimum} and {maximum}",
+                    code="invalid_type",
+                )
+            )
+            return default
+        if value < minimum or value > maximum:
+            errors.append(
+                SkillMarketplaceService._field_error(
+                    field,
+                    f"must be between {minimum} and {maximum}",
+                    code="out_of_range",
+                )
+            )
+            return default
+        return value
+
+    @staticmethod
+    def _coerce_float_field(
+        raw_value: Any,
+        field: str,
+        *,
+        default: float,
+        minimum: float,
+        maximum: float,
+        errors: List[Dict[str, str]],
+    ) -> float:
+        if raw_value in (None, ""):
+            return default
+        try:
+            value = float(raw_value)
+        except Exception:
+            errors.append(
+                SkillMarketplaceService._field_error(
+                    field,
+                    f"must be a number between {minimum} and {maximum}",
+                    code="invalid_type",
+                )
+            )
+            return default
+        if value < minimum or value > maximum:
+            errors.append(
+                SkillMarketplaceService._field_error(
+                    field,
+                    f"must be between {minimum} and {maximum}",
+                    code="out_of_range",
+                )
+            )
+            return default
+        return value
+
+    def _validate_external_executor_config(self, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        if config is None:
+            return {}
+        if not isinstance(config, dict):
+            raise ExternalExecutorSchemaError(
+                "Invalid install config",
+                [self._field_error("config", "config must be a JSON object", code="invalid_type")],
+            )
+
+        normalized_config: Dict[str, Any] = dict(config)
+        field_errors: List[Dict[str, str]] = []
+
+        external_skill_id = normalized_config.get("external_skill_id")
+        if external_skill_id not in (None, ""):
+            if not isinstance(external_skill_id, str):
+                field_errors.append(
+                    self._field_error(
+                        "config.external_skill_id",
+                        "external_skill_id must be a string",
+                        code="invalid_type",
+                    )
+                )
+            else:
+                normalized_config["external_skill_id"] = external_skill_id.strip()
+
+        external_executor_raw = normalized_config.get("external_executor")
+        if external_executor_raw in (None, ""):
+            if field_errors:
+                raise ExternalExecutorSchemaError("Invalid external executor config", field_errors)
+            normalized_config.pop("external_executor", None)
+            return normalized_config
+
+        if not isinstance(external_executor_raw, dict):
+            field_errors.append(
+                self._field_error(
+                    "config.external_executor",
+                    "external_executor must be an object",
+                    code="invalid_type",
+                )
+            )
+            raise ExternalExecutorSchemaError("Invalid external executor config", field_errors)
+
+        executor = dict(external_executor_raw)
+        executor_type = str(executor.get("type") or "").strip().lower()
+        if executor_type not in {"http", "sdk"}:
+            field_errors.append(
+                self._field_error(
+                    "config.external_executor.type",
+                    "type must be one of: http, sdk",
+                    code="invalid_enum",
+                )
+            )
+            raise ExternalExecutorSchemaError("Invalid external executor config", field_errors)
+
+        normalized_executor: Dict[str, Any] = {"type": executor_type}
+
+        if executor_type == "http":
+            allowed_keys = {
+                "type",
+                "endpoint",
+                "url",
+                "headers",
+                "timeout_sec",
+                "max_retries",
+                "retry_backoff_sec",
+            }
+            for key in sorted(set(executor.keys()) - allowed_keys):
+                field_errors.append(
+                    self._field_error(
+                        f"config.external_executor.{key}",
+                        "unsupported field for http executor",
+                        code="unknown_field",
+                    )
+                )
+
+            endpoint = str(executor.get("endpoint") or executor.get("url") or "").strip()
+            if not endpoint:
+                field_errors.append(
+                    self._field_error(
+                        "config.external_executor.endpoint",
+                        "endpoint is required for http executor",
+                        code="required",
+                    )
+                )
+            else:
+                parsed = urlparse(endpoint)
+                if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                    field_errors.append(
+                        self._field_error(
+                            "config.external_executor.endpoint",
+                            "endpoint must be a valid http/https URL",
+                            code="invalid_url",
+                        )
+                    )
+                else:
+                    normalized_executor["endpoint"] = endpoint
+
+            timeout_sec = self._coerce_int_field(
+                executor.get("timeout_sec"),
+                "config.external_executor.timeout_sec",
+                default=60,
+                minimum=3,
+                maximum=300,
+                errors=field_errors,
+            )
+            max_retries = self._coerce_int_field(
+                executor.get("max_retries"),
+                "config.external_executor.max_retries",
+                default=1,
+                minimum=0,
+                maximum=5,
+                errors=field_errors,
+            )
+            retry_backoff_sec = self._coerce_float_field(
+                executor.get("retry_backoff_sec"),
+                "config.external_executor.retry_backoff_sec",
+                default=0.6,
+                minimum=0.05,
+                maximum=5,
+                errors=field_errors,
+            )
+            normalized_executor["timeout_sec"] = timeout_sec
+            normalized_executor["max_retries"] = max_retries
+            normalized_executor["retry_backoff_sec"] = retry_backoff_sec
+
+            headers_raw = executor.get("headers")
+            if headers_raw not in (None, ""):
+                if not isinstance(headers_raw, dict):
+                    field_errors.append(
+                        self._field_error(
+                            "config.external_executor.headers",
+                            "headers must be an object",
+                            code="invalid_type",
+                        )
+                    )
+                else:
+                    normalized_headers: Dict[str, str] = {}
+                    for key, value in headers_raw.items():
+                        header_name = str(key or "").strip()
+                        if not header_name:
+                            field_errors.append(
+                                self._field_error(
+                                    "config.external_executor.headers",
+                                    "header name cannot be empty",
+                                    code="invalid_key",
+                                )
+                            )
+                            continue
+                        if isinstance(value, (dict, list)):
+                            field_errors.append(
+                                self._field_error(
+                                    f"config.external_executor.headers.{header_name}",
+                                    "header value must be a scalar string",
+                                    code="invalid_type",
+                                )
+                            )
+                            continue
+                        normalized_headers[header_name] = str(value)
+                    if normalized_headers:
+                        normalized_executor["headers"] = normalized_headers
+
+        if executor_type == "sdk":
+            allowed_keys = {
+                "type",
+                "callable",
+                "module",
+                "script",
+                "timeout_sec",
+            }
+            for key in sorted(set(executor.keys()) - allowed_keys):
+                field_errors.append(
+                    self._field_error(
+                        f"config.external_executor.{key}",
+                        "unsupported field for sdk executor",
+                        code="unknown_field",
+                    )
+                )
+
+            callable_ref = str(executor.get("callable") or "").strip()
+            module_ref = str(executor.get("module") or "").strip()
+            script_ref = executor.get("script")
+            script_text = ""
+            if script_ref not in (None, ""):
+                if not isinstance(script_ref, str):
+                    field_errors.append(
+                        self._field_error(
+                            "config.external_executor.script",
+                            "script must be a string",
+                            code="invalid_type",
+                        )
+                    )
+                else:
+                    script_text = script_ref.strip()
+
+            if callable_ref and ":" not in callable_ref and module_ref:
+                callable_ref = f"{module_ref}:{callable_ref}"
+
+            if callable_ref:
+                if not re.match(r"^[A-Za-z_][\w.]*:[A-Za-z_][\w]*$", callable_ref):
+                    field_errors.append(
+                        self._field_error(
+                            "config.external_executor.callable",
+                            "callable must use module:function format",
+                            code="invalid_format",
+                        )
+                    )
+                else:
+                    normalized_executor["callable"] = callable_ref
+
+            if script_text:
+                normalized_executor["script"] = script_text
+
+            if not normalized_executor.get("callable") and not normalized_executor.get("script"):
+                field_errors.append(
+                    self._field_error(
+                        "config.external_executor",
+                        "sdk executor requires callable or script",
+                        code="required",
+                    )
+                )
+
+            timeout_sec = self._coerce_int_field(
+                executor.get("timeout_sec"),
+                "config.external_executor.timeout_sec",
+                default=120,
+                minimum=3,
+                maximum=300,
+                errors=field_errors,
+            )
+            normalized_executor["timeout_sec"] = timeout_sec
+
+        if field_errors:
+            raise ExternalExecutorSchemaError("Invalid external executor config", field_errors)
+
+        normalized_config["external_executor"] = normalized_executor
+        return normalized_config
 
     def _default_action_resource(self, permission: str) -> Tuple[str, str]:
         key = str(permission or "").strip().lower()
@@ -1014,7 +1337,7 @@ class SkillMarketplaceService:
         trace_id: Optional[str] = None,
         approve_high_risk_permissions: bool = False,
     ) -> Dict[str, Any]:
-        config = config or {}
+        config = self._validate_external_executor_config(config or {})
         permission_scopes = permission_scopes or {}
         effective_trace_id = self._normalize_trace_id(trace_id)
         skill = self.get_skill(skill_id)
@@ -1231,6 +1554,10 @@ class SkillMarketplaceService:
         if status != "installed":
             raise ValueError(f"Skill is not runnable in current status: {skill_id} ({status})")
 
+        validated_config = self._validate_external_executor_config(install_state.get("config") or {})
+        install_state = dict(install_state)
+        install_state["config"] = validated_config
+
         run_context = context or {}
         effective_trace_id = self._normalize_trace_id(
             trace_id or run_context.get("trace_id")
@@ -1290,11 +1617,25 @@ class SkillMarketplaceService:
                 raise ValueError(f"Skill run lost after completion: {run_id}")
             return updated
         except Exception as exc:
+            failure_meta: Dict[str, Any] = {
+                "policy_effect": policy_decision.get("effect"),
+                "error_code": "skill.runtime.unknown",
+                "failure_layer": "runtime",
+                "failure_layer_code": "runtime:skill.runtime.unknown",
+                "failure_reason_category": "runtime_error",
+                "target_host": "",
+                "attempts": 0,
+                "retry_count": 0,
+                "retry_reason_categories": [],
+            }
+            if isinstance(exc, SkillExecutionError):
+                failure_meta.update(exc.to_audit_meta())
             failed = storage.update_skill_run(
                 run_id,
                 {
                     "status": "failed",
                     "error": str(exc),
+                    "meta": failure_meta,
                     "finished_at": int(time.time()),
                 },
             )

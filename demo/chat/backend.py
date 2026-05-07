@@ -84,6 +84,7 @@ from pdf_utils import (
     clean_md_text,
     generate_pdf as generate_pdf_module,
 )
+from marketplace_runtime import execute_marketplace_code_safe
 
 from docx_utils import (
     generate_docx as generate_docx_module,
@@ -529,6 +530,8 @@ EXECUTION_LANGUAGE_ALIASES = {
     "py": "python",
     "python": "python",
     "python3": "python",
+    "marketplace": "marketplace",
+    "market": "marketplace",
     "sql": "sql",
     "postgres": "sql",
     "postgresql": "sql",
@@ -896,6 +899,7 @@ MARKETPLACE_TOOL_FALLBACK_URL = "https://app.infinisynapse.com/tool"
 MARKETPLACE_SKILL_FALLBACK_URL = "https://github.com/ruc-datalab/DeepAnalyze"
 MARKETPLACE_REPO_BLOB_BASE_URL = "https://github.com/ruc-datalab/DeepAnalyze/blob/dev-exploration"
 MARKETPLACE_REPO_SEARCH_BASE_URL = "https://github.com/ruc-datalab/DeepAnalyze/search?q="
+MARKETPLACE_API_ROOT_PATH = Path(__file__).resolve().parents[2] / "API"
 MARKETPLACE_SKILL_REGISTRY_PATH = Path(__file__).resolve().parents[2] / "API" / "workspace" / "_skill_marketplace.json"
 MARKETPLACE_SKILL_DIRECTORY_LABELS = {
     "core": "Core",
@@ -1031,6 +1035,8 @@ def _load_workspace_marketplace_skills() -> List[Dict[str, Any]]:
                 "install_hint": "；".join(install_hints),
                 "methodology": "；".join(methodology_parts),
                 "installed_by_default": source == "builtin",
+                "permissions": permissions,
+                "config_schema": config_schema,
             }
         )
 
@@ -1438,10 +1444,490 @@ MARKETPLACE_SKILL_CATALOG: List[Dict[str, Any]] = [
     },
 ]
 MARKETPLACE_SKILL_REGISTRY_CATALOG: List[Dict[str, Any]] = _load_workspace_marketplace_skills()
+MARKETPLACE_API_SKILL_INSTALLS_PATH = Path(__file__).resolve().parents[2] / "workspace" / "_skill_installs.json"
+
+MARKETPLACE_TOOL_INTEGRATION_SPECS: Dict[str, Dict[str, Any]] = {
+    "markdown2pdf": {
+        "status": "ready",
+        "route": "pdf_export_chain",
+        "summary": "已接入本地 PDF 报告导出链路，可把正式 Markdown 报告直接固化为 PDF。",
+        "instruction": "当用户要求 PDF 正式报告时，先完成 Markdown 成稿，再走本地 PDF 导出链路。",
+    },
+    "markdown2word": {
+        "status": "ready",
+        "route": "docx_export_chain",
+        "summary": "已接入本地 DOCX 报告导出链路，可生成可编辑 Word 交付物。",
+        "instruction": "当用户要求可编辑 Word 版本时，优先导出 DOCX，而不是只返回纯文本。",
+    },
+    "markdown2ppt": {
+        "status": "ready",
+        "route": "pptx_export_chain",
+        "summary": "已接入本地 PPTX 报告导出链路，可把成稿报告转换成演示文稿。",
+        "instruction": "当用户要求汇报型演示稿时，先整理 Markdown 结构，再导出 PPTX。",
+    },
+    "agent_excel": {
+        "status": "ready",
+        "route": "marketplace_excel_runtime",
+        "summary": "已接入本地 Excel runtime，可执行工作簿概览、单元格回写与追加行写入，并把结果产物落到 workspace/generated。",
+        "instruction": "需要检查或编辑 Excel 时，可直接调用 marketplace runtime；超出当前单元格/行级编辑范围的复杂排版需求需明确说明边界。",
+    },
+    "agent_browser": {
+        "status": "ready",
+        "route": "marketplace_browser_runtime",
+        "summary": "已接入页面抓取与网页检查 runtime，可执行标题、描述、标题层级、链接与文本摘录，并输出 HTML/Markdown 快照。",
+        "instruction": "需要网页检查或内容采集时，可直接调用 marketplace runtime；当前范围是抓取与解析，不要伪造复杂登录态或 JS 交互自动化。",
+    },
+    "agent_ppt": {
+        "status": "ready",
+        "route": "marketplace_ppt_runtime",
+        "summary": "已接入本地 PPT runtime，可概览演示文稿、追加标题/要点页，并对文本框内容执行批量替换。",
+        "instruction": "需要生成或精修 PPT 时，可直接调用 marketplace runtime；当前聚焦结构化文本编辑，不要夸大为任意复杂版式重排。",
+    },
+    "agent_word": {
+        "status": "ready",
+        "route": "marketplace_word_runtime",
+        "summary": "已接入本地 Word runtime，可概览文档结构、追加段落/标题，并对正文与表格文本执行替换。",
+        "instruction": "需要生成或精修 DOCX 时，可直接调用 marketplace runtime；当前聚焦文本级编辑，不要夸大为任意复杂样式保真修改。",
+    },
+    "markdown2png": {
+        "status": "partial",
+        "route": "report_snapshot_placeholder",
+        "summary": "目录已保留，但图片化报告导出尚未形成稳定生产链。",
+        "instruction": "如无明确实现，不要承诺 PNG 卡片导出已经可用。",
+    },
+    "minimax_image": {
+        "status": "not_ready",
+        "route": "unwired_external_service",
+        "summary": "仅保留市场入口，当前项目内尚未接通 Minimax 图像生成执行链。",
+        "instruction": "不要宣称当前项目已能直接调用该图像生成工具。",
+    },
+    "minimax_music": {
+        "status": "not_ready",
+        "route": "unwired_external_service",
+        "summary": "仅保留市场入口，当前项目内尚未接通 Minimax 音乐生成执行链。",
+        "instruction": "不要宣称当前项目已能直接调用该音乐生成工具。",
+    },
+    "minimax_speech": {
+        "status": "not_ready",
+        "route": "unwired_external_service",
+        "summary": "仅保留市场入口，当前项目内尚未接通通用 TTS 工具执行链。",
+        "instruction": "不要宣称当前项目已能直接调用该语音生成工具。",
+    },
+    "minimax_video": {
+        "status": "not_ready",
+        "route": "unwired_external_service",
+        "summary": "仅保留市场入口，当前项目内尚未接通 Minimax 视频生成执行链。",
+        "instruction": "不要宣称当前项目已能直接调用该视频生成工具。",
+    },
+    "agent_calender": {
+        "status": "not_ready",
+        "route": "catalog_only",
+        "summary": "市场目录已建立，但日历/节假日工具尚未接通当前分析执行链。",
+        "instruction": "如需日期逻辑，请使用现有 Python/SQL 计算，不要伪造市场工具调用。",
+    },
+    "agent_weather": {
+        "status": "not_ready",
+        "route": "catalog_only",
+        "summary": "市场目录已建立，但天气查询工具尚未接通当前分析执行链。",
+        "instruction": "不要宣称当前项目已能直接调用天气查询工具。",
+    },
+    "agent_geo": {
+        "status": "not_ready",
+        "route": "catalog_only",
+        "summary": "市场目录已建立，但地图/地理工具尚未接通当前分析执行链。",
+        "instruction": "不要宣称当前项目已能直接调用地图/地理工具。",
+    },
+}
+
+MARKETPLACE_SKILL_INTEGRATION_SPECS: Dict[str, Dict[str, Any]] = {
+    "sql-first-planner": {
+        "status": "ready",
+        "route": "system_prompt_sql_first",
+        "summary": "已接入系统提示中的 SQL-first 规划规则，可直接用于数据库分析任务。",
+        "instruction": "涉及数据库或大表分析时，优先按 SQL-first 路由：先 schema/字段，再 SQL 取数，再 Python/R 补强。",
+    },
+    "data-scale-router": {
+        "status": "ready",
+        "route": "system_prompt_scale_routing",
+        "summary": "已接入系统提示中的数据规模路由规则，可按大中小数据源自动切换分析策略。",
+        "instruction": "分析开始前先判断数据规模，再决定抽样、分块、聚合下推或全量读取策略。",
+    },
+    "report-architect": {
+        "status": "ready",
+        "route": "system_prompt_report_architect",
+        "summary": "已接入高级报告编排提示，可约束正式报告结构、证据链和交付顺序。",
+        "instruction": "生成正式报告前必须先整理 Markdown 成稿结构，再生成导出文件。",
+    },
+    "data-exploration-profile": {
+        "status": "ready",
+        "route": "system_prompt_data_exploration",
+        "summary": "已接入数据探查优先规则，可把字段理解、质量检查和推荐路径作为正式分析前置步骤。",
+        "instruction": "在深度分析前先完成数据结构、字段角色、质量和时间覆盖范围探查。",
+    },
+    "gov-style-pdf-exporter": {
+        "status": "ready",
+        "route": "pdf_report_delivery",
+        "summary": "已接入正式报告导出链路，可把分析成稿收束为正式 PDF 交付物。",
+        "instruction": "当任务需要正式 PDF 交付时，优先按公文风/正式汇报风格完成导出。",
+    },
+    "risk-top3-selector": {
+        "status": "partial",
+        "route": "methodology_only",
+        "summary": "方法学目录已建立，但尚未形成独立的自动执行器；当前主要作为分析提示和结论收束参考。",
+        "instruction": "可以借鉴其 Top-K 风险对象锁定方法，但不要宣称已经触发独立运行时。",
+    },
+    "evidence-chain-builder": {
+        "status": "partial",
+        "route": "methodology_only",
+        "summary": "方法学目录已建立，但尚未形成独立的自动执行器；当前主要作为证据链编排提示。",
+        "instruction": "可以按证据链方法收束结论，但不要宣称已经触发独立运行时。",
+    },
+}
+
+
+def _load_workspace_skill_install_index() -> Dict[str, Dict[str, Any]]:
+    payload = _load_json_file(str(MARKETPLACE_API_SKILL_INSTALLS_PATH), {"installed": []})
+    installed = payload.get("installed", []) if isinstance(payload, dict) else []
+    index: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(installed, list):
+        return index
+    for raw in installed:
+        if not isinstance(raw, dict):
+            continue
+        skill_id = str(raw.get("skill_id") or "").strip()
+        if not skill_id:
+            continue
+        index[skill_id] = dict(raw)
+    return index
+
+
+def _resolve_marketplace_integration(item: Dict[str, Any]) -> Dict[str, Any]:
+    item_id = str(item.get("id") or "").strip()
+    item_type = str(item.get("item_type") or "").strip().lower()
+
+    if item_type == "tool":
+        spec = dict(MARKETPLACE_TOOL_INTEGRATION_SPECS.get(item_id) or {})
+        if not spec:
+            spec = {
+                "status": "not_ready",
+                "route": "catalog_only",
+                "summary": "当前仅保留市场目录与下载链接，尚未接入实际分析执行链。",
+                "instruction": "除非后续完成接线，否则不要宣称当前项目已能直接调用该工具。",
+            }
+        return {
+            "integration_status": spec["status"],
+            "integration_route": spec["route"],
+            "integration_summary": spec["summary"],
+            "analysis_instruction": spec["instruction"],
+            "analysis_ready": spec["status"] == "ready",
+        }
+
+    install_index = _load_workspace_skill_install_index()
+    if item_id in MARKETPLACE_SKILL_INTEGRATION_SPECS:
+        spec = MARKETPLACE_SKILL_INTEGRATION_SPECS[item_id]
+        return {
+            "integration_status": spec["status"],
+            "integration_route": spec["route"],
+            "integration_summary": spec["summary"],
+            "analysis_instruction": spec["instruction"],
+            "analysis_ready": spec["status"] == "ready",
+        }
+
+    install_state = install_index.get(item_id)
+    entrypoint = str(item.get("entrypoint") or "").strip()
+    if install_state and str(install_state.get("status") or "") == "installed":
+        if entrypoint == "builtin:external_skill_reference":
+            install_config = install_state.get("config") if isinstance(install_state.get("config"), dict) else {}
+            external_executor = install_config.get("external_executor") if isinstance(install_config.get("external_executor"), dict) else {}
+            has_external_executor = bool(external_executor)
+            executor_type = str(external_executor.get("type") or "").strip().lower()
+            if has_external_executor:
+                executor_label = executor_type or "http/sdk"
+                return {
+                    "integration_status": "ready",
+                    "integration_route": "external_skill_reference_executor",
+                    "integration_summary": f"已安装到技能市场，并配置了 external_executor（{executor_label}）；可通过 API marketplace runtime 执行真实外部技能调用。",
+                    "analysis_instruction": "任务匹配时可直接触发该技能执行，并在结果中明确记录外部执行器类型与返回证据。",
+                    "analysis_ready": True,
+                }
+            return {
+                "integration_status": "partial",
+                "integration_route": "external_skill_reference",
+                "integration_summary": "已安装到技能市场，但 external_executor 未配置，当前仍处于 metadata-only 外部引用模式。",
+                "analysis_instruction": "如需真实执行，先在安装配置中提供 external_executor（http/sdk）；未配置前不要伪造已执行结果。",
+                "analysis_ready": False,
+            }
+        return {
+            "integration_status": "ready",
+            "integration_route": "api_marketplace_runtime",
+            "integration_summary": "已安装到 API 技能运行时，可在 analysis workflow 中作为 marketplace skill 步骤执行。",
+            "analysis_instruction": "如果任务明确匹配该技能，应优先将其纳入 analysis workflow 的自定义技能步骤。",
+            "analysis_ready": True,
+        }
+
+    if item.get("is_installed"):
+        return {
+            "integration_status": "partial",
+            "integration_route": "catalog_only",
+            "integration_summary": "已记录为安装态，但当前未发现稳定执行器或运行时挂载，仍需进一步接线。",
+            "analysis_instruction": "可把其方法学纳入分析思路，但不要宣称已完成独立自动执行。",
+            "analysis_ready": False,
+        }
+
+    return {
+        "integration_status": "not_ready",
+        "integration_route": "catalog_only",
+        "integration_summary": "当前仅在市场目录中可见，尚未进入实际分析链路。",
+        "analysis_instruction": "在完成安装和接线前，不要把它当作当前可直接调用的能力。",
+        "analysis_ready": False,
+    }
+
+
+def _build_marketplace_integration_prompt(username: str, analysis_language: str) -> str:
+    catalog = _build_marketplace_catalog(username)
+    enabled_installed = [item for item in catalog.get("installed", []) if item.get("enabled")]
+    ready_items = [item for item in enabled_installed if item.get("integration_status") == "ready"]
+    partial_items = [item for item in enabled_installed if item.get("integration_status") == "partial"]
+    if not ready_items and not partial_items:
+        return ""
+
+    if analysis_language == "en":
+        lines = [
+            "\n\n**Installed marketplace capabilities (must be honored when relevant)**:",
+            "\n- Only claim real usage for items marked as ready. For partially integrated items, use them only as references or downstream handoff hints.",
+        ]
+        for item in ready_items[:12]:
+            kind = "tool" if item.get("item_type") == "tool" else "skill"
+            lines.append(
+                f"\n- Ready {kind} {item.get('name')} ({item.get('id')}): {item.get('integration_summary')} Usage rule: {item.get('analysis_instruction')}"
+            )
+        if partial_items:
+            lines.append("\n- The following installed items are only partially integrated; do not fabricate execution:")
+            for item in partial_items[:8]:
+                kind = "tool" if item.get("item_type") == "tool" else "skill"
+                lines.append(
+                    f"\n  - Partial {kind} {item.get('name')} ({item.get('id')}): {item.get('integration_summary')}"
+                )
+        return "".join(lines)
+
+    lines = [
+        "\n\n**已安装的工具/技能市场能力（任务匹配时必须优先考虑）**：",
+        "\n- 只有标记为“已接入”的市场能力，才能被当作当前可实际使用的能力；对“部分接入”的项目，只能作为方法参考或下游交付提示。",
+    ]
+    for item in ready_items[:12]:
+        kind = "工具" if item.get("item_type") == "tool" else "技能"
+        lines.append(
+            f"\n- 已接入{kind} {item.get('name')}（{item.get('id')}）：{item.get('integration_summary')} 使用规则：{item.get('analysis_instruction')}"
+        )
+    if partial_items:
+        lines.append("\n- 以下已安装项目目前仅为部分接入，不得伪造执行：")
+        for item in partial_items[:8]:
+            kind = "工具" if item.get("item_type") == "tool" else "技能"
+            lines.append(
+                f"\n  - 部分接入{kind} {item.get('name')}（{item.get('id')}）：{item.get('integration_summary')}"
+            )
+    return "".join(lines)
 
 
 def _marketplace_now_iso() -> str:
     return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
+def _marketplace_lookup_token(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
+
+
+def _normalize_marketplace_item_type(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    aliases = {
+        "tool": "tool",
+        "tools": "tool",
+        "tool_market": "tool",
+        "toolmarket": "tool",
+        "skill": "skill",
+        "skills": "skill",
+        "skill_market": "skill",
+        "skillmarket": "skill",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def _normalize_marketplace_status(value: str) -> str:
+    normalized = str(value or "").strip().lower()
+    aliases = {
+        "installed": "installed",
+        "install": "installed",
+        "enabled": "installed",
+        "enable": "installed",
+        "active": "installed",
+        "disabled": "disabled",
+        "disable": "disabled",
+        "paused": "disabled",
+        "pause": "disabled",
+        "uninstalled": "uninstalled",
+        "uninstall": "uninstalled",
+        "removed": "uninstalled",
+        "remove": "uninstalled",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def _parse_marketplace_config_payload(raw_config: Any) -> Dict[str, Any]:
+    if isinstance(raw_config, dict):
+        return dict(raw_config)
+    if isinstance(raw_config, str):
+        text = raw_config.strip()
+        if not text:
+            return {}
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            return {}
+    return {}
+
+
+def _extract_json_from_text(raw_text: str) -> Any:
+    text = str(raw_text or "").strip()
+    if not text:
+        return {}
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    candidates = [text]
+    if lines:
+        candidates.append(lines[-1])
+    for candidate in candidates:
+        try:
+            return json.loads(candidate)
+        except Exception:
+            continue
+    raise ValueError("无法解析 API marketplace bridge 返回结果")
+
+
+class MarketplaceBridgeError(RuntimeError):
+    def __init__(self, message: str, field_errors: Optional[List[Dict[str, Any]]] = None, error_type: str = ""):
+        super().__init__(message)
+        self.field_errors = field_errors or []
+        self.error_type = error_type
+
+
+def _raise_marketplace_bridge_error(parsed: Dict[str, Any], fallback_message: str) -> None:
+    error_message = str(parsed.get("error") or parsed.get("message") or fallback_message).strip() or fallback_message
+    raw_field_errors = parsed.get("field_errors")
+    normalized_field_errors: List[Dict[str, Any]] = []
+    if isinstance(raw_field_errors, list):
+        for item in raw_field_errors:
+            if isinstance(item, dict):
+                normalized_field_errors.append(dict(item))
+    raise MarketplaceBridgeError(
+        error_message,
+        field_errors=normalized_field_errors,
+        error_type=str(parsed.get("error_type") or "").strip(),
+    )
+
+
+def _marketplace_bridge_http_exception(prefix: str, exc: Exception) -> HTTPException:
+    if isinstance(exc, MarketplaceBridgeError):
+        detail: Dict[str, Any] = {
+            "message": f"{prefix}：{exc}",
+        }
+        if exc.error_type:
+            detail["error_type"] = exc.error_type
+        if exc.field_errors:
+            detail["field_errors"] = exc.field_errors
+            return HTTPException(status_code=422, detail=detail)
+        return HTTPException(status_code=400, detail=detail)
+    return HTTPException(status_code=400, detail=f"{prefix}：{exc}")
+
+
+def _call_api_skill_marketplace_bridge(action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    bridge_script = f"""
+import json
+import sys
+sys.path.insert(0, {str(MARKETPLACE_API_ROOT_PATH)!r})
+sys.path.insert(0, {str(MARKETPLACE_API_ROOT_PATH.parent)!r})
+from skill_marketplace_service import skill_marketplace_service
+
+request = json.load(sys.stdin)
+action = str(request.get('action') or '').strip().lower()
+payload = request.get('payload') or {{}}
+
+try:
+    if action == 'install':
+        result = skill_marketplace_service.install_skill(
+            skill_id=str(payload.get('skill_id') or ''),
+            version=(payload.get('version') or None),
+            config=(payload.get('config') if isinstance(payload.get('config'), dict) else {{}}),
+            permission_scopes=(payload.get('permission_scopes') if isinstance(payload.get('permission_scopes'), dict) else {{}}),
+            trace_id=(payload.get('trace_id') or None),
+            approve_high_risk_permissions=bool(payload.get('approve_high_risk_permissions', False)),
+        )
+    elif action == 'status':
+        result = skill_marketplace_service.set_install_status(
+            skill_id=str(payload.get('skill_id') or ''),
+            status=str(payload.get('status') or ''),
+        )
+    elif action == 'uninstall':
+        result = {{
+            'skill_id': str(payload.get('skill_id') or ''),
+            'deleted': bool(skill_marketplace_service.uninstall_skill(str(payload.get('skill_id') or ''))),
+        }}
+    else:
+        raise ValueError(f'Unsupported bridge action: {{action}}')
+
+    print(json.dumps({{'ok': True, 'result': result}}, ensure_ascii=False))
+except Exception as exc:
+    field_errors = getattr(exc, 'field_errors', None)
+    print(json.dumps({
+        'ok': False,
+        'error': str(exc),
+        'error_type': exc.__class__.__name__,
+        'field_errors': field_errors if isinstance(field_errors, list) else [],
+    }, ensure_ascii=False))
+    sys.exit(2)
+""".strip()
+
+    completed = subprocess.run(
+        [sys.executable, "-c", bridge_script],
+        input=json.dumps({"action": action, "payload": payload}, ensure_ascii=False),
+        text=True,
+        capture_output=True,
+        timeout=120,
+        cwd=str(MARKETPLACE_API_ROOT_PATH.parent),
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([
+                str(MARKETPLACE_API_ROOT_PATH),
+                str(MARKETPLACE_API_ROOT_PATH.parent),
+                os.environ.get("PYTHONPATH", ""),
+            ]).strip(os.pathsep),
+        },
+    )
+    parsed_output: Dict[str, Any] = {}
+    raw_stdout = str(completed.stdout or "").strip()
+    if raw_stdout:
+        try:
+            loaded = _extract_json_from_text(raw_stdout)
+            if isinstance(loaded, dict):
+                parsed_output = loaded
+        except Exception:
+            parsed_output = {}
+
+    if completed.returncode != 0:
+        if parsed_output:
+            _raise_marketplace_bridge_error(parsed_output, "API marketplace bridge 执行失败")
+        stderr = (completed.stderr or completed.stdout or "").strip()
+        raise MarketplaceBridgeError(stderr[:1200] or "API marketplace bridge 执行失败")
+
+    parsed = parsed_output if parsed_output else _extract_json_from_text(completed.stdout)
+    if not isinstance(parsed, dict):
+        raise MarketplaceBridgeError("API marketplace bridge 返回结果格式错误")
+    if not parsed.get("ok"):
+        _raise_marketplace_bridge_error(parsed, "API marketplace bridge 执行失败")
+    result = parsed.get("result")
+    if isinstance(result, dict):
+        return result
+    return {"result": result}
 
 
 def _normalize_marketplace_install_record(record: Any) -> Optional[Dict[str, Any]]:
@@ -1463,6 +1949,9 @@ def _normalize_marketplace_install_record(record: Any) -> Optional[Dict[str, Any
         "updated_at": str(record.get("updated_at") or now),
         "source": str(record.get("source") or "local"),
         "notes": str(record.get("notes") or ""),
+        "config": record.get("config") if isinstance(record.get("config"), dict) else {},
+        "permission_scopes": record.get("permission_scopes") if isinstance(record.get("permission_scopes"), dict) else {},
+        "api_state": record.get("api_state") if isinstance(record.get("api_state"), dict) else {},
     }
 
 
@@ -1498,6 +1987,12 @@ def _normalize_marketplace_catalog_item(item: Dict[str, Any], item_type: str) ->
     normalized["install_hint"] = str(normalized.get("install_hint") or "").strip()
     normalized["methodology"] = str(normalized.get("methodology") or "").strip()
     normalized["installed_by_default"] = bool(normalized.get("installed_by_default"))
+    normalized["permissions"] = [
+        str(permission).strip()
+        for permission in (normalized.get("permissions") or [])
+        if str(permission).strip()
+    ]
+    normalized["config_schema"] = normalized.get("config_schema") if isinstance(normalized.get("config_schema"), dict) else {}
     return normalized
 
 
@@ -1584,12 +2079,18 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
         installed_at = None
         updated_at = None
         notes = ""
+        install_config: Dict[str, Any] = {}
+        install_permission_scopes: Dict[str, Any] = {}
+        api_state: Dict[str, Any] = {}
         if record:
             if record["status"] in {"installed", "disabled"}:
                 effective_status = record["status"]
                 installed_at = record.get("installed_at")
                 updated_at = record.get("updated_at")
                 notes = record.get("notes") or ""
+                install_config = record.get("config") if isinstance(record.get("config"), dict) else {}
+                install_permission_scopes = record.get("permission_scopes") if isinstance(record.get("permission_scopes"), dict) else {}
+                api_state = record.get("api_state") if isinstance(record.get("api_state"), dict) else {}
         elif item.get("installed_by_default"):
             effective_status = "installed"
 
@@ -1600,6 +2101,10 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
         merged["installed_at"] = installed_at
         merged["updated_at"] = updated_at
         merged["notes"] = notes
+        merged["install_config"] = install_config
+        merged["install_permission_scopes"] = install_permission_scopes
+        merged["api_state"] = api_state
+        merged.update(_resolve_marketplace_integration(merged))
         return merged
 
     tools = [merge_install_state(item) for item in tools]
@@ -1635,6 +2140,8 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
             "skill_count": len(skills),
             "installed_count": len(installed),
             "enabled_count": sum(1 for item in installed if item["enabled"]),
+            "ready_count": sum(1 for item in installed if item.get("integration_status") == "ready"),
+            "partial_count": sum(1 for item in installed if item.get("integration_status") == "partial"),
         },
     }
 
@@ -1642,7 +2149,27 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
 def _find_marketplace_item(username: str, item_type: str, item_id: str) -> Optional[Dict[str, Any]]:
     catalog = _build_marketplace_catalog(username)
     source = catalog["tools"] if item_type == "tool" else catalog["skills"]
-    return next((item for item in source if item["id"] == item_id), None)
+    exact = next((item for item in source if item["id"] == item_id), None)
+    if exact:
+        return exact
+
+    lookup = _marketplace_lookup_token(item_id)
+    if not lookup:
+        return None
+
+    for item in source:
+        if _marketplace_lookup_token(item.get("id")) == lookup:
+            return item
+        if _marketplace_lookup_token(item.get("name")) == lookup:
+            return item
+
+    partial = [
+        item for item in source
+        if lookup in _marketplace_lookup_token(item.get("id")) or lookup in _marketplace_lookup_token(item.get("name"))
+    ]
+    if len(partial) == 1:
+        return partial[0]
+    return None
 
 
 def _upsert_marketplace_install(
@@ -1651,6 +2178,9 @@ def _upsert_marketplace_install(
     item_id: str,
     status: str,
     notes: str = "",
+    config: Optional[Dict[str, Any]] = None,
+    permission_scopes: Optional[Dict[str, Any]] = None,
+    api_state: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     state = _load_marketplace_state(username)
     now = _marketplace_now_iso()
@@ -1661,6 +2191,12 @@ def _upsert_marketplace_install(
         existing["updated_at"] = now
         if notes:
             existing["notes"] = notes
+        if isinstance(config, dict):
+            existing["config"] = config
+        if isinstance(permission_scopes, dict):
+            existing["permission_scopes"] = permission_scopes
+        if isinstance(api_state, dict):
+            existing["api_state"] = api_state
         if status == "installed" and not existing.get("installed_at"):
             existing["installed_at"] = now
         record = existing
@@ -1673,6 +2209,9 @@ def _upsert_marketplace_install(
             "updated_at": now,
             "source": "local",
             "notes": notes,
+            "config": config if isinstance(config, dict) else {},
+            "permission_scopes": permission_scopes if isinstance(permission_scopes, dict) else {},
+            "api_state": api_state if isinstance(api_state, dict) else {},
         }
         installs.append(record)
     _save_marketplace_state(username, state)
@@ -4225,6 +4764,11 @@ def get_system_prompt_with_fonts() -> str:
 **报告生成规范**：
 - **阶段性分析**：在分析过程中，请通过聊天回复或代码执行结果展示阶段性发现和图表。每个阶段性分析都应按"文字解读在前 → '如下图：' → 图表在后"的顺序组织。
 - **最终报告**：只有在**所有**分析维度（如：主体身份、价格风险、通关时效等）全部完成后，在任务的**最后阶段**，才调用 `generate_report_pdf` 或 `generate_report_docx` 将所有核心观点和可视化图形组织成一份完整的终期报告。
+- **增强方法学借鉴（用于提高稳定性与成文质量，不替代现有海关分析思路）**：
+    - 对复杂任务，可按 6 个阶段组织：1）数据探索和理解；2）关键指标与总体判断；3）行为模式/主体画像分析；4）专题维度分析；5）数据可视化；6）生成完整报告。
+    - 第 2-4 阶段必须根据任务类型灵活映射。海关风险任务优先映射到主体、商品、价格、税号、原产地、许可证件、物流路径、时间窗口、异常组合等风险维度，不得机械照搬其他行业主题。
+    - 第 5 阶段生成图表时，优先遵循"先明确图表要回答的问题与洞察目标 → 再准备图表数据集/校验口径 → 再生成图表 → 若 SQL、字段或日期格式报错则说明原因并修复后重试"的顺序。
+    - 第 6 阶段必须是独立的正式成文阶段，不得把零散的阶段性输出直接拼接成最终报告。
 - **报告结构要求**：最终报告必须使用树形层次结构组织（一、（一）1. 2.（二）1. 2. 二、……），每个分析点按"文字解读 → 如下图 → 图表"的顺序排列。
 - **避免重复**：禁止在分析过程中反复生成阶段性报告，确保用户在文件列表中只看到最终的、高质量的分析成果。
 - **上下文积累（极重要）**：在整个分析过程中，你必须在内存中持续积累所有已完成的分析成果、关键发现、数据统计结果和图表文件路径。每完成一个分析维度后，必须在 <Answer> 标签中完整记录该维度的**全部详细内容**（包括具体数据数值、百分比、排名、图表引用路径等），而非仅写标题或占位符。
@@ -4403,6 +4947,26 @@ def get_system_prompt_with_fonts() -> str:
    - 总结核心发现。
    - 给出基于风险的针对性建议。
    - 附一个汇总表格，列出所有关键发现和对应的风险等级。
+
+**增强章节模板（用于优化正式成文，不替代原有报告骨架）**：
+1. **执行摘要 / 任务目标与问题定义**
+    - 用简洁文字交代任务背景、分析目标、关键判断范围。
+2. **数据概览与分析口径**
+    - 说明数据来源、时间范围、主表/关联表、关键字段映射、统计口径与限制。
+3. **关键指标与总体发现**
+    - 先给总览指标、异常概览和宏观趋势，再进入细分分析。
+4. **行为模式 / 主体画像 / 关系结构专题**
+    - 适用于主体行为、企业画像、关系网络、时间模式、复购/频次等专题。
+5. **重点对象或重点维度专题**
+    - 结合任务类型展开价格、税号、原产地、路径、产品、区域、时间窗口等专题章节。
+6. **图表解读与证据链**
+    - 图表必须回扣到观点、指标和推理链，说明图表证明了什么，而不是只展示图片。
+7. **建议、核查方向或经营优化动作**
+    - 海关风险任务给出核查方向、补证建议、处置优先级；业务任务给出经营优化动作。
+8. **结论与下一步**
+    - 收束最终判断，明确仍待补证之处与下一步动作。
+9. **完成的工作 / 交付清单（可选）**
+    - 可作为附加交付摘要列出已完成任务、图表、文件与产物，但不能代替正式报告正文。
 
 **重要提醒**：
 - 严禁"直接得结论"，必须体现"数据 -> 推理 -> 结论"的层次感。
@@ -4731,6 +5295,15 @@ def get_system_prompt_with_fonts() -> str:
   3. **任务确认阶段**：在交互式分析模式下，将分析计划以树形/列表方式发送给用户审查确认。**在这种模式下，只分析用户已经选定的任务列表项**，未被选中的任务不得擅自执行。
   4. **逐项执行阶段**：按任务列表有序执行，每完成一项立即标记完成，基于数据字典引用正确字段名。
   5. **报告生成与交付检查阶段**：汇总所有已完成任务的成果生成最终报告，并进行交付物完整性检查。
+- **六阶段增强编排（用于增强复杂任务的过程稳定性）**：
+    1. 数据探索和理解
+    2. 关键指标/总览判断
+    3. 行为模式或主体画像分析
+    4. 专题维度分析
+    5. 数据可视化
+    6. 完整报告生成与交付检查
+- 上述六阶段是对现有流程的细化，不是替代。任务较小时可合并阶段；任务较复杂时应显式推进阶段切换，避免分析与成文混杂。
+- 对海关风险任务，应将第 3-4 阶段映射到主体、商品、价格、税号、原产地、路径、时效、许可证件、异常组合等风险维度；对通用业务任务，再映射到用户、产品、销售、区域、时间等维度。
 
 **原则五：两种分析模式**
 - **交互式分析模式**：
@@ -5050,7 +5623,7 @@ def bot_stream(
 
 **第四步：交付最终报告**
 - 所有选定任务完成后，生成最终报告。""",
-        "full_agent": "\n\n**当前分析模式：全程代理分析**\n请自主执行全部分析任务，不需要等待用户中间确认。按照任务依赖关系有序执行，确保覆盖所有必要的分析维度。\n\n**高效完成原则（极重要）**：\n- 分析任务应在完成所有必要维度后及时终结，不要无限制地扩展分析。\n- 完成数据探测、核心分析、风险识别后，立即进入报告生成阶段。\n- 生成报告时，必须将前面所有分析步骤中产生的具体数据、结论、图表路径全部整合到报告中，不得遗漏或使用占位符。\n- 报告中每个章节都必须包含实质性的分析内容（具体数值、比例、排名、趋势描述等），而非仅写章节标题。"
+        "full_agent": "\n\n**当前分析模式：全程代理分析**\n请自主执行全部分析任务，不需要等待用户中间确认。按照任务依赖关系有序执行，确保覆盖所有必要的分析维度。\n\n**高效完成原则（极重要）**：\n- 分析任务应在完成所有必要维度后及时终结，不要无限制地扩展分析。\n- 完成数据探测、核心分析、风险识别后，立即进入报告生成阶段。\n- 生成报告时，必须将前面所有分析步骤中产生的具体数据、结论、图表路径全部整合到报告中，不得遗漏或使用占位符。\n- 报告中每个章节都必须包含实质性的分析内容（具体数值、比例、排名、趋势描述等），而非仅写章节标题。\n- 可借鉴六阶段增强编排：数据探索 -> 关键指标 -> 行为/主体模式 -> 专题分析 -> 可视化 -> 完整报告。\n- 生成图表时，先说明图表要回答的问题和洞察目标，再准备数据集与统计口径；若 SQL、字段或日期格式报错，需解释原因并修正后再继续。\n- 正式报告之外，可附一小段“完成的工作/交付清单”作为交付摘要，但不得替代正式报告正文。"
     }
     selected_mode_prompt = mode_prompts.get(analysis_mode, mode_prompts["full_agent"])
 
@@ -5092,6 +5665,9 @@ def bot_stream(
                 "\nRun end-to-end analysis autonomously without intermediate user confirmation."
                 "\nFinish after necessary dimensions are covered, then move to report generation."
                 "\nReports must include concrete findings from earlier steps (numbers, rankings, trend evidence, chart references), not placeholders."
+                "\nYou may borrow a six-phase enhancement: exploration -> key metrics -> behavior/patterns -> thematic analysis -> visualization -> full report."
+                "\nFor charts, define the question first, prepare and validate the dataset, then render; if SQL/field/date issues occur, explain and fix before retrying."
+                "\nA short delivery checklist may be appended after the formal report, but it must not replace the report body."
             ),
         }
         selected_mode_prompt = mode_prompts_en.get(analysis_mode, mode_prompts_en["full_agent"])
@@ -5340,11 +5916,13 @@ def bot_stream(
     runtime_language_prompt = (
         "\n\n**Executable runtime capabilities**:"
         "\n- Python: use `<Code>```python ...```</Code>` for local data processing, modeling, visualization, and report generation."
+        "\n- Marketplace: use `<Code>```marketplace {\"kind\": \"tool\"|\"skill\", \"id\": \"...\", \"action\": \"...\", ...}```</Code>` when an installed marketplace tool/skill should be executed directly."
         "\n- SQL: use `<Code>```sql ...```</Code>` for read-only database extraction. Only SELECT/WITH/EXPLAIN statements are allowed; results are materialized automatically under `workspace/generated/` for later Python/R analysis."
         "\n- R: use `<Code>```r ...```</Code>` for statistical tests, time series, and modeling when R packages are suitable."
         if analysis_language == "en"
         else "\n\n**可执行运行时能力**："
         "\n- Python：使用 `<Code>```python ...```</Code>` 做本地数据处理、建模、可视化和报告生成。"
+        "\n- Marketplace：当需要直接调用已安装的工具市场/技能市场能力时，使用 `<Code>```marketplace {\"kind\": \"tool\"|\"skill\", \"id\": \"...\", \"action\": \"...\", ...}```</Code>`，用 JSON 指明能力类型、ID、动作和参数。"
         "\n- SQL：使用 `<Code>```sql ...```</Code>` 做只读数据库取数；仅允许 SELECT/WITH/EXPLAIN，查询结果会自动物化到 `workspace/generated/` 供后续 Python/R 分析读取。"
         "\n- R：使用 `<Code>```r ...```</Code>` 做统计检验、时间序列和适合 R 包的建模任务。"
     )
@@ -5407,6 +5985,7 @@ def bot_stream(
         "\n- `<Analyze>` 说明当前假设与验证计划；`<Code>` 执行可验证动作；`<Answer>` 给出可解释结论。"
         "\n- 证据不足时必须明确标注并提出补充数据建议。"
     )
+    marketplace_integration_prompt = _build_marketplace_integration_prompt(username, analysis_language)
     report_architect_skill_prompt = (
         "\n\n**Report architect skill (must apply before delivering files)**:"
         "\n- Before generating PDF/DOCX/PPTX, first organize the report into a clear Markdown hierarchy with headings and subheadings."
@@ -5438,6 +6017,7 @@ def bot_stream(
             temp_hint,
             report_types_prompt,
             signature_safety_prompt,
+            marketplace_integration_prompt,
             methodology_integration_prompt,
             report_architect_skill_prompt,
             report_prompt,
@@ -5869,8 +6449,24 @@ def bot_stream(
                 for block_index, executable_block in enumerate(executable_blocks, start=1):
                     code_str = executable_block.get("code") or None
                     code_language = executable_block.get("language") or "python"
-                    execution_stage = "sql" if code_language == "sql" else "r" if code_language == "r" else "code"
-                    execution_label = "SQL" if code_language == "sql" else "R" if code_language == "r" else "code"
+                    execution_stage = (
+                        "sql"
+                        if code_language == "sql"
+                        else "r"
+                        if code_language == "r"
+                        else "marketplace"
+                        if code_language == "marketplace"
+                        else "code"
+                    )
+                    execution_label = (
+                        "SQL"
+                        if code_language == "sql"
+                        else "R"
+                        if code_language == "r"
+                        else "Marketplace"
+                        if code_language == "marketplace"
+                        else "code"
+                    )
 
                     if not code_str:
                         continue
@@ -5905,6 +6501,24 @@ def bot_stream(
                         exe_output = execute_sql_safe(code_str, WORKSPACE_DIR, sql_source)
                     elif code_language == "r":
                         exe_output = execute_r_code_safe(code_str, WORKSPACE_DIR)
+                    elif code_language == "marketplace":
+                        marketplace_context = {
+                            "username": username,
+                            "session_id": session_id,
+                            "workspace_dir": WORKSPACE_DIR,
+                            "generated_dir": GENERATED_DIR,
+                            "objective": next(
+                                (
+                                    str(message.get("content") or "")
+                                    for message in reversed(messages)
+                                    if str(message.get("role") or "") == "user"
+                                ),
+                                "",
+                            ),
+                            "active_sources": active_sources,
+                            "installed_marketplace_items": _build_marketplace_catalog(username).get("installed", []),
+                        }
+                        exe_output = execute_marketplace_code_safe(code_str, WORKSPACE_DIR, marketplace_context)
                     else:
                         exe_output = execute_code_safe(code_str, WORKSPACE_DIR)
                     error_info: Dict[str, Any] = {}
@@ -10397,28 +11011,77 @@ async def get_user_marketplace_catalog(username: str = Query("default")):
 @app.post("/api/config/marketplace/install")
 async def install_marketplace_item(body: dict = Body(...)):
     username = str(body.get("username") or "default").strip() or "default"
-    item_type = str(body.get("item_type") or "").strip().lower()
+    item_type = _normalize_marketplace_item_type(body.get("item_type"))
     item_id = str(body.get("item_id") or "").strip()
+    install_config = _parse_marketplace_config_payload(body.get("config"))
+    permission_scopes = _parse_marketplace_config_payload(body.get("permission_scopes"))
+    trace_id = str(body.get("trace_id") or "").strip()
+    approve_high_risk_permissions = bool(body.get("approve_high_risk_permissions", False))
+    notes = str(body.get("notes") or "").strip()
     if item_type not in {"tool", "skill"} or not item_id:
         raise HTTPException(status_code=400, detail="缺少合法的 item_type 或 item_id")
     item = _find_marketplace_item(username, item_type, item_id)
     if not item:
         raise HTTPException(status_code=404, detail="市场条目不存在")
-    record = _upsert_marketplace_install(username, item_type, item_id, "installed")
+
+    api_install_state: Dict[str, Any] = {}
+    effective_status = "installed"
+    effective_notes = notes
+    effective_permission_scopes = permission_scopes
+    if item_type == "skill":
+        try:
+            api_install_state = _call_api_skill_marketplace_bridge(
+                "install",
+                {
+                    "skill_id": item_id,
+                    "config": install_config,
+                    "permission_scopes": permission_scopes,
+                    "trace_id": trace_id,
+                    "approve_high_risk_permissions": approve_high_risk_permissions,
+                },
+            )
+        except Exception as exc:
+            raise _marketplace_bridge_http_exception("技能安装失败", exc)
+
+        returned_scopes = api_install_state.get("permission_scopes")
+        if isinstance(returned_scopes, dict):
+            effective_permission_scopes = returned_scopes
+
+        api_status = str(api_install_state.get("status") or "installed").strip().lower()
+        if api_status == "pending_approval":
+            effective_status = "disabled"
+            effective_notes = (effective_notes + "；" if effective_notes else "") + "该技能处于待审批状态，审批后可启用"
+        elif api_status == "disabled":
+            effective_status = "disabled"
+
+    record = _upsert_marketplace_install(
+        username,
+        item_type,
+        item_id,
+        effective_status,
+        notes=effective_notes,
+        config=install_config,
+        permission_scopes=effective_permission_scopes,
+        api_state=api_install_state,
+    )
+    action_message = f"{item['name']} 已标记为已安装"
+    if item_type == "skill" and str(api_install_state.get("status") or "") == "pending_approval":
+        action_message = f"{item['name']} 已安装，但当前处于待审批状态"
     return {
         "success": True,
         "install": record,
+        "api_install": api_install_state,
         "catalog": _build_marketplace_catalog(username),
-        "message": f"{item['name']} 已标记为已安装",
+        "message": action_message,
     }
 
 
 @app.post("/api/config/marketplace/status")
 async def update_marketplace_item_status(body: dict = Body(...)):
     username = str(body.get("username") or "default").strip() or "default"
-    item_type = str(body.get("item_type") or "").strip().lower()
+    item_type = _normalize_marketplace_item_type(body.get("item_type"))
     item_id = str(body.get("item_id") or "").strip()
-    status = str(body.get("status") or "").strip().lower()
+    status = _normalize_marketplace_status(body.get("status"))
     if item_type not in {"tool", "skill"} or not item_id:
         raise HTTPException(status_code=400, detail="缺少合法的 item_type 或 item_id")
     if status not in {"installed", "disabled", "uninstalled"}:
@@ -10426,7 +11089,30 @@ async def update_marketplace_item_status(body: dict = Body(...)):
     item = _find_marketplace_item(username, item_type, item_id)
     if not item:
         raise HTTPException(status_code=404, detail="市场条目不存在")
-    record = _upsert_marketplace_install(username, item_type, item_id, status)
+
+    api_install_state: Dict[str, Any] = {}
+    if item_type == "skill":
+        try:
+            if status == "uninstalled":
+                api_install_state = _call_api_skill_marketplace_bridge("uninstall", {"skill_id": item_id})
+            else:
+                api_install_state = _call_api_skill_marketplace_bridge(
+                    "status",
+                    {
+                        "skill_id": item_id,
+                        "status": status,
+                    },
+                )
+        except Exception as exc:
+            raise _marketplace_bridge_http_exception("技能状态更新失败", exc)
+
+    record = _upsert_marketplace_install(
+        username,
+        item_type,
+        item_id,
+        status,
+        api_state=api_install_state,
+    )
     action_text = {
         "installed": "已启用",
         "disabled": "已停用",
@@ -10435,6 +11121,7 @@ async def update_marketplace_item_status(body: dict = Body(...)):
     return {
         "success": True,
         "install": record,
+        "api_install": api_install_state,
         "catalog": _build_marketplace_catalog(username),
         "message": f"{item['name']} {action_text}",
     }
@@ -10443,17 +11130,32 @@ async def update_marketplace_item_status(body: dict = Body(...)):
 @app.delete("/api/config/marketplace/install")
 async def uninstall_marketplace_item(body: dict = Body(...)):
     username = str(body.get("username") or "default").strip() or "default"
-    item_type = str(body.get("item_type") or "").strip().lower()
+    item_type = _normalize_marketplace_item_type(body.get("item_type"))
     item_id = str(body.get("item_id") or "").strip()
     if item_type not in {"tool", "skill"} or not item_id:
         raise HTTPException(status_code=400, detail="缺少合法的 item_type 或 item_id")
     item = _find_marketplace_item(username, item_type, item_id)
     if not item:
         raise HTTPException(status_code=404, detail="市场条目不存在")
-    record = _upsert_marketplace_install(username, item_type, item_id, "uninstalled")
+
+    api_install_state: Dict[str, Any] = {}
+    if item_type == "skill":
+        try:
+            api_install_state = _call_api_skill_marketplace_bridge("uninstall", {"skill_id": item_id})
+        except Exception as exc:
+            raise _marketplace_bridge_http_exception("技能卸载失败", exc)
+
+    record = _upsert_marketplace_install(
+        username,
+        item_type,
+        item_id,
+        "uninstalled",
+        api_state=api_install_state,
+    )
     return {
         "success": True,
         "install": record,
+        "api_install": api_install_state,
         "catalog": _build_marketplace_catalog(username),
         "message": f"{item['name']} 已从安装列表移除",
     }

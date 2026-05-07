@@ -36,6 +36,7 @@ import {
 import {
   MarketplaceSettingsPanel,
   type MarketplaceCatalog,
+  type MarketplaceInstallOptions,
   type MarketplaceItemType,
   type MarketplaceSkillDraft,
 } from "./MarketplaceSettingsPanel";
@@ -195,7 +196,7 @@ interface SystemSettingsDialogProps {
   isLoadingMarketplace: boolean;
   isMarketplaceActionPending: boolean;
   handleRefreshMarketplace: () => void;
-  handleInstallMarketplaceItem: (itemType: MarketplaceItemType, itemId: string) => void;
+  handleInstallMarketplaceItem: (itemType: MarketplaceItemType, itemId: string, options?: MarketplaceInstallOptions) => void;
   handleUpdateMarketplaceItemStatus: (itemType: MarketplaceItemType, itemId: string, status: "installed" | "disabled") => void;
   handleUninstallMarketplaceItem: (itemType: MarketplaceItemType, itemId: string) => void;
   handleRegisterMarketplaceSkill: (draft: MarketplaceSkillDraft) => void;
@@ -1113,7 +1114,7 @@ export function SystemSettingsDialog({
                 : systemSettingsTab === "history"
                   ? `已加载分析历史 ${analysisHistoryRuns.length} 条`
                 : systemSettingsTab === "marketplace"
-                  ? `已安装 ${marketplaceCatalog?.summary.installed_count || 0} 项，启用 ${marketplaceCatalog?.summary.enabled_count || 0} 项`
+                  ? `已安装 ${marketplaceCatalog?.summary.installed_count || 0} 项，启用 ${marketplaceCatalog?.summary.enabled_count || 0} 项，已接入 ${marketplaceCatalog?.summary.ready_count || 0} 项`
                 : knowledgeSettingsLoaded
                   ? "配置已加载"
                   : "尚未加载配置"}

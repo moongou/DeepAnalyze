@@ -15,6 +15,65 @@ from storage import storage
 
 SECONDARY_CONFIRM_PERMISSIONS = {"data.write", "shell.exec", "secret.read"}
 
+MARKETPLACE_TOOL_CHECK_SPECS: Dict[str, Dict[str, Any]] = {
+    "markdown2pdf": {
+        "title": "Marketplace Tool Check: PDF Export",
+        "description": "Validate that installed markdown2pdf is aligned with downstream PDF report delivery.",
+        "risk_level": "low",
+        "required_permissions": ["data.write"],
+        "integration_status": "ready",
+        "integration_message": "markdown2pdf is mapped to the PDF report export chain.",
+    },
+    "markdown2word": {
+        "title": "Marketplace Tool Check: Word Export",
+        "description": "Validate that installed markdown2word is aligned with downstream DOCX report delivery.",
+        "risk_level": "low",
+        "required_permissions": ["data.write"],
+        "integration_status": "ready",
+        "integration_message": "markdown2word is mapped to the DOCX report export chain.",
+    },
+    "markdown2ppt": {
+        "title": "Marketplace Tool Check: PPT Export",
+        "description": "Validate that installed markdown2ppt is aligned with downstream PPTX report delivery.",
+        "risk_level": "low",
+        "required_permissions": ["data.write"],
+        "integration_status": "ready",
+        "integration_message": "markdown2ppt is mapped to the PPTX report export chain.",
+    },
+    "agent_excel": {
+        "title": "Marketplace Tool Check: Excel Processing",
+        "description": "Validate whether installed Excel processing capability is wired to the local workbook inspection/edit runtime.",
+        "risk_level": "medium",
+        "required_permissions": ["data.read", "data.write"],
+        "integration_status": "ready",
+        "integration_message": "Excel workbook inspection, cell edits, and append-row runtime are available via marketplace execution.",
+    },
+    "agent_browser": {
+        "title": "Marketplace Tool Check: Browser Automation",
+        "description": "Validate whether installed browser inspection capability is wired into the analysis chain.",
+        "risk_level": "medium",
+        "required_permissions": ["data.read"],
+        "integration_status": "ready",
+        "integration_message": "Browser page fetch, link extraction, and snapshot generation runtime are available via marketplace execution.",
+    },
+    "agent_word": {
+        "title": "Marketplace Tool Check: Word Editing",
+        "description": "Validate whether installed Word editing capability is wired to the local DOCX inspection/edit runtime.",
+        "risk_level": "medium",
+        "required_permissions": ["data.read", "data.write"],
+        "integration_status": "ready",
+        "integration_message": "DOCX structure inspection, paragraph append, and text replacement runtime are available via marketplace execution.",
+    },
+    "agent_ppt": {
+        "title": "Marketplace Tool Check: PPT Editing",
+        "description": "Validate whether installed PPT editing capability is wired to the local PPTX inspection/edit runtime.",
+        "risk_level": "medium",
+        "required_permissions": ["data.read", "data.write"],
+        "integration_status": "ready",
+        "integration_message": "PPTX inspection, bullet-slide append, and text replacement runtime are available via marketplace execution.",
+    },
+}
+
 
 class AnalysisWorkflowService:
     """Service for user-confirmed analytics workflow orchestration."""
@@ -94,12 +153,13 @@ class AnalysisWorkflowService:
         objective: str,
         preferred_depth: str,
         selected_skills: List[str],
+        selected_tools: List[str],
     ) -> List[Dict[str, Any]]:
         steps: List[Dict[str, Any]] = [
             {
                 "id": "scope-confirmation",
                 "title": "Scope Confirmation",
-                "description": "Confirm objective, scope, and output expectations.",
+                "description": "Confirm objective, business question, analysis scope, and report output expectations.",
                 "skill_id": None,
                 "risk_level": "low",
                 "required_permissions": [],
@@ -107,8 +167,8 @@ class AnalysisWorkflowService:
             },
             {
                 "id": "data-quality-check",
-                "title": "Data Quality Check",
-                "description": "Run baseline data quality checks before deep analysis.",
+                "title": "Data Exploration & Understanding",
+                "description": "Inspect dataset structure, quality, key fields, time coverage, and data constraints before analysis.",
                 "skill_id": "data-quality-check",
                 "risk_level": "low",
                 "required_permissions": ["data.read"],
@@ -116,17 +176,44 @@ class AnalysisWorkflowService:
             },
             {
                 "id": "core-analysis",
-                "title": "Core Analysis",
-                "description": f"Run {preferred_depth} analytics for objective: {objective}",
+                "title": "Key Metrics & Overall Findings",
+                "description": f"Run {preferred_depth} analytics to establish key metrics, macro patterns, and overall findings for objective: {objective}",
                 "skill_id": "trend-analysis",
                 "risk_level": "medium",
                 "required_permissions": ["data.read", "model.call"],
                 "status": "pending",
             },
             {
+                "id": "behavior-patterns",
+                "title": "Behavior / Entity Patterns",
+                "description": "Extend from key metrics into entity behavior, segment patterns, relationship clues, or structural characteristics.",
+                "skill_id": None,
+                "risk_level": "medium",
+                "required_permissions": ["data.read"],
+                "status": "pending",
+            },
+            {
+                "id": "thematic-analysis",
+                "title": "Thematic Analysis",
+                "description": "Drill into task-specific themes such as risk dimensions, product/topic slices, regional or time-window anomalies, and evidence threads.",
+                "skill_id": None,
+                "risk_level": "medium",
+                "required_permissions": ["data.read"],
+                "status": "pending",
+            },
+            {
+                "id": "visualization-design",
+                "title": "Visualization & Evidence Preparation",
+                "description": "Prepare chart-ready datasets, validate metric definitions, and align visuals to the findings they are meant to prove.",
+                "skill_id": None,
+                "risk_level": "medium",
+                "required_permissions": ["data.read"],
+                "status": "pending",
+            },
+            {
                 "id": "cross-validation",
-                "title": "Cross Validation",
-                "description": "Validate findings from multiple dimensions and assumptions.",
+                "title": "Cross Validation & Evidence Chain",
+                "description": "Validate findings across dimensions, reconcile assumptions, and tighten the evidence chain before final report output.",
                 "skill_id": None,
                 "risk_level": "medium",
                 "required_permissions": ["data.read"],
@@ -135,7 +222,7 @@ class AnalysisWorkflowService:
             {
                 "id": "report-output",
                 "title": "Report Output",
-                "description": "Generate structured summary report for user review.",
+                "description": "Generate a formal report with executive summary, data scope, key findings, thematic sections, evidence-backed visuals, recommendations, and next steps.",
                 "skill_id": "report-publisher",
                 "risk_level": "high",
                 "required_permissions": ["data.read", "data.write"],
@@ -179,15 +266,51 @@ class AnalysisWorkflowService:
                 }
             )
 
+        for tool_id in selected_tools:
+            spec = dict(MARKETPLACE_TOOL_CHECK_SPECS.get(tool_id) or {})
+            if not spec:
+                spec = {
+                    "title": f"Marketplace Tool Check: {tool_id}",
+                    "description": f"Validate whether installed marketplace tool {tool_id} is wired into the analysis chain.",
+                    "risk_level": "medium",
+                    "required_permissions": ["data.read"],
+                }
+            steps.append(
+                {
+                    "id": f"tool-check-{tool_id}",
+                    "title": spec["title"],
+                    "description": spec["description"],
+                    "skill_id": None,
+                    "risk_level": spec.get("risk_level", "medium"),
+                    "required_permissions": list(spec.get("required_permissions", [])),
+                    "status": "pending",
+                }
+            )
+
         return steps
 
-    def _estimate(self, preferred_depth: str, selected_skills: List[str]) -> Dict[str, Any]:
+    def _estimate(self, preferred_depth: str, selected_skills: List[str], selected_tools: List[str]) -> Dict[str, Any]:
         base_duration = {"shallow": 120, "standard": 300, "deep": 600}.get(preferred_depth, 300)
-        duration = base_duration + 90 * len(selected_skills)
+        duration = base_duration + 90 * len(selected_skills) + 30 * len(selected_tools)
         estimated_cost = round(duration * 0.00008, 4)
         return {
             "estimated_duration_sec": int(duration),
             "estimated_cost_usd": float(estimated_cost),
+        }
+
+    @staticmethod
+    def _build_tool_check_result(tool_id: str) -> Dict[str, Any]:
+        spec = dict(MARKETPLACE_TOOL_CHECK_SPECS.get(tool_id) or {})
+        if not spec:
+            return {
+                "tool_id": tool_id,
+                "integration_status": "not_ready",
+                "message": f"Marketplace tool {tool_id} is recorded, but no execution mapping is registered yet.",
+            }
+        return {
+            "tool_id": tool_id,
+            "integration_status": spec.get("integration_status", "partial"),
+            "message": spec.get("integration_message") or spec.get("description") or "Tool integration inspected.",
         }
 
     def create_workflow_plan(
@@ -197,6 +320,7 @@ class AnalysisWorkflowService:
         preferred_depth: str,
         constraints: Dict[str, Any],
         selected_skills: List[str],
+        selected_tools: List[str],
         trace_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         effective_trace_id = self._normalize_trace_id(trace_id)
@@ -204,8 +328,13 @@ class AnalysisWorkflowService:
             objective=objective,
             preferred_depth=preferred_depth,
             selected_skills=selected_skills,
+            selected_tools=selected_tools,
         )
-        estimate = self._estimate(preferred_depth=preferred_depth, selected_skills=selected_skills)
+        estimate = self._estimate(
+            preferred_depth=preferred_depth,
+            selected_skills=selected_skills,
+            selected_tools=selected_tools,
+        )
 
         workflow = storage.create_workflow(
             {
@@ -215,6 +344,7 @@ class AnalysisWorkflowService:
                 "status": "awaiting_confirmation",
                 "steps": steps,
                 "selected_skills": selected_skills,
+                "selected_tools": selected_tools,
                 "constraints": constraints,
                 "estimated_duration_sec": estimate["estimated_duration_sec"],
                 "estimated_cost_usd": estimate["estimated_cost_usd"],
@@ -486,6 +616,11 @@ class AnalysisWorkflowService:
                             "output": skill_run.get("output", {}),
                             "meta": skill_run.get("meta", {}),
                         }
+                    )
+                elif step_id.startswith("tool-check-"):
+                    tool_id = step_id[len("tool-check-"):]
+                    result.setdefault("marketplace_tool_checks", []).append(
+                        self._build_tool_check_result(tool_id)
                     )
 
                 step["status"] = "executed"

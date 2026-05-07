@@ -303,67 +303,141 @@ def _anomaly_scan(df: pd.DataFrame) -> Dict[str, Any]:
     }
 
 
+def _format_ratio(value: Any) -> str:
+    try:
+        return f"{float(value) * 100:.1f}%"
+    except (TypeError, ValueError):
+        return "N/A"
+
+
+def _append_bullet_section(lines: List[str], heading: str, items: List[str]) -> None:
+    filtered = [item for item in items if item]
+    if not filtered:
+        return
+    lines.extend([heading, ""])
+    for item in filtered:
+        lines.append(f"- {item}")
+    lines.append("")
+
+
 def _render_report(job_result: Dict[str, Any]) -> str:
     overview = job_result.get("overview", {})
     quality = job_result.get("quality", {})
     depth = job_result.get("depth")
-
-    lines = [
-        "# Analytics Report",
-        "",
-        "## Overview",
-        f"- Rows: {overview.get('row_count', 'N/A')}",
-        f"- Columns: {overview.get('column_count', 'N/A')}",
-        f"- Analysis depth: {depth}",
-        "",
-        "## Data Quality",
-        f"- Status: {quality.get('status', 'N/A')}",
-        f"- Completeness: {quality.get('completeness', 'N/A')}",
-        f"- Duplicate ratio: {quality.get('duplicate_ratio', 'N/A')}",
-        "",
-    ]
-
     numeric_summary = job_result.get("numeric_summary", {})
-    if numeric_summary.get("available"):
-        lines.extend([
-            "## Numeric Summary",
-            f"- Numeric columns analyzed: {len(numeric_summary.get('rows', []))}",
-            "",
-        ])
-
     category_summary = job_result.get("category_summary", {})
-    if category_summary.get("available"):
-        lines.extend([
-            "## Category Summary",
-            f"- Category columns analyzed: {len(category_summary.get('top_values', {}))}",
-            "",
-        ])
-
     correlation = job_result.get("correlation", {})
-    if correlation.get("available"):
-        lines.extend([
-            "## Correlation",
-            f"- Top correlation pairs: {len(correlation.get('top_pairs', []))}",
-            "",
-        ])
-
+    group_by = job_result.get("group_by", {})
     trend = job_result.get("time_trend", {})
-    if trend.get("available"):
-        lines.extend([
-            "## Time Trend",
-            f"- Time column: {trend.get('time_column')}",
-            f"- Metric: {trend.get('metric')}",
-            f"- Points: {len(trend.get('points', []))}",
-            "",
-        ])
-
     anomaly = job_result.get("anomaly_scan", {})
-    if anomaly.get("available"):
-        lines.extend([
-            "## Anomaly Scan",
-            f"- Findings: {len(anomaly.get('findings', []))}",
-            "",
-        ])
+
+    row_count = overview.get("row_count", "N/A")
+    column_count = overview.get("column_count", "N/A")
+    numeric_count = len(overview.get("numeric_columns", []))
+    category_count = len(overview.get("category_columns", []))
+    completeness = quality.get("completeness")
+    duplicate_ratio = quality.get("duplicate_ratio")
+
+    lines = ["# DeepAnalyze Analytics Report", ""]
+
+    summary_points = [
+        f"本次 {depth or 'standard'} 深度分析覆盖 {row_count} 行、{column_count} 列数据，其中包含 {numeric_count} 个数值字段与 {category_count} 个分类型字段。",
+        f"当前数据质量状态为 {quality.get('status', 'N/A')}，完整度 {_format_ratio(completeness)}，重复率 {_format_ratio(duplicate_ratio)}。",
+    ]
+    top_pairs = correlation.get("top_pairs", []) if correlation.get("available") else []
+    if top_pairs:
+        lead_pair = top_pairs[0]
+        summary_points.append(
+            f"相关性最显著的字段组合为 {lead_pair.get('left')} 与 {lead_pair.get('right')}，相关系数约为 {lead_pair.get('correlation', 'N/A'):.3f}。"
+        )
+    findings = anomaly.get("findings", []) if anomaly.get("available") else []
+    if findings:
+        lead_finding = findings[0]
+        summary_points.append(
+            f"异常扫描显示 {lead_finding.get('column')} 的异常占比最高，约为 {_format_ratio(lead_finding.get('anomaly_ratio'))}。"
+        )
+    _append_bullet_section(lines, "## 执行摘要", summary_points[:4])
+
+    _append_bullet_section(lines, "## 数据概览与分析口径", [
+        f"数据集共识别 {column_count} 个字段：数值字段 {numeric_count} 个，非数值字段 {category_count} 个。",
+        f"本次分析深度为 {depth or 'standard'}，已根据可用数据自动启用数值统计、类别分布、相关性、分组聚合、时间趋势和异常扫描等模块。",
+        "工作流报告采用增强版结构输出：先给执行摘要，再给正式分析正文、证据链和下一步建议，便于 API 主链与交付导出保持一致。",
+    ])
+
+    key_findings = [
+        f"数据质量检查结果为 {quality.get('status', 'N/A')}，完整度 {_format_ratio(completeness)}，重复率 {_format_ratio(duplicate_ratio)}。",
+    ]
+    if numeric_summary.get("available"):
+        key_findings.append(f"已生成 {len(numeric_summary.get('rows', []))} 个数值字段的统计摘要，可用于识别均值、波动区间和异常跨度。")
+    if category_summary.get("available"):
+        key_findings.append(f"已生成 {len(category_summary.get('top_values', {}))} 个分类型字段的 Top 值分布，可用于定位主要类别和结构性集中现象。")
+    if group_by.get("available"):
+        key_findings.append(f"已按 {', '.join(group_by.get('group_columns', []))} 执行分组聚合，输出 {len(group_by.get('rows', []))} 条聚合结果。")
+    _append_bullet_section(lines, "## 关键指标与总体发现", key_findings)
+
+    evidence_lines: List[str] = []
+    if top_pairs:
+        for pair in top_pairs[:3]:
+            evidence_lines.append(
+                f"相关性证据：{pair.get('left')} 与 {pair.get('right')} 的相关系数为 {pair.get('correlation', 0.0):.3f}。"
+            )
+    elif correlation.get("message"):
+        evidence_lines.append(f"相关性分析未展开：{correlation.get('message')}")
+
+    if trend.get("available"):
+        evidence_lines.append(
+            f"趋势证据：基于时间字段 {trend.get('time_column')} 对指标 {trend.get('metric')} 生成了 {len(trend.get('points', []))} 个时间点。"
+        )
+    elif trend.get("message"):
+        evidence_lines.append(f"趋势分析未展开：{trend.get('message')}")
+
+    if findings:
+        for finding in findings[:3]:
+            evidence_lines.append(
+                f"异常证据：{finding.get('column')} 检测到 {finding.get('anomaly_count')} 条异常记录，异常占比 {_format_ratio(finding.get('anomaly_ratio'))}。"
+            )
+    elif anomaly.get("message"):
+        evidence_lines.append(f"异常扫描未展开：{anomaly.get('message')}")
+
+    if group_by.get("available") and group_by.get("rows"):
+        sample_row = group_by.get("rows", [])[0]
+        evidence_lines.append(f"分组证据：首条聚合结果样本为 {sample_row}。")
+    _append_bullet_section(lines, "## 专题分析与证据链", evidence_lines)
+
+    recommendations: List[str] = []
+    try:
+        if completeness is not None and float(completeness) < 0.95:
+            recommendations.append("优先处理缺失率较高的字段，再进入更细粒度的业务结论解释，避免样本缺口放大偏差。")
+    except (TypeError, ValueError):
+        pass
+    try:
+        if duplicate_ratio is not None and float(duplicate_ratio) > 0.05:
+            recommendations.append("对重复记录进行去重或来源核验，避免总体规模、均值和聚类判断受到重复样本干扰。")
+    except (TypeError, ValueError):
+        pass
+    if not trend.get("available"):
+        recommendations.append("如果需要时间序列洞察，建议补充可解析的时间字段和目标指标，以启用趋势段落与波动解释。")
+    if not top_pairs:
+        recommendations.append("如果需要建立变量之间的联动解释，建议补充更多数值字段或确认字段类型，以提升相关性分析有效性。")
+    if not recommendations:
+        recommendations.append("当前自动分析链路已形成可交付摘要，下一步可围绕高相关字段、异常字段和重点分组继续做业务解释与图表深化。")
+    _append_bullet_section(lines, "## 建议与下一步", recommendations)
+
+    delivered_items = [
+        "已完成数据概览与质量扫描。",
+        f"已输出 workflow 自动摘要 Markdown，可直接被 analysis workflow 和 export 主链复用。",
+    ]
+    if numeric_summary.get("available"):
+        delivered_items.append("已完成数值统计摘要。")
+    if category_summary.get("available"):
+        delivered_items.append("已完成类别分布摘要。")
+    if top_pairs:
+        delivered_items.append("已完成相关性证据提取。")
+    if trend.get("available"):
+        delivered_items.append("已完成时间趋势聚合。")
+    if findings:
+        delivered_items.append("已完成异常扫描。")
+    _append_bullet_section(lines, "## 完成的工作与交付清单", delivered_items)
 
     return "\n".join(lines).strip() + "\n"
 

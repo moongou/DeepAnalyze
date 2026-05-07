@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.1.21 - 2026-05-07
+
+### Added (v1.1.21)
+
+- Added permission_scopes visual editor in the marketplace installer, allowing users to interactively configure and preview permission scopes with action/resource/TTL fields for each permission.
+- Added UI-level E2E test suite for marketplace install form using Playwright, covering URL auto-normalization, multi-line headers parsing, and validation error feedback.
+- Added comprehensive backend schema validation for external_executor configurations with field-level error reporting, supporting both HTTP and SDK execution profiles.
+
+### Changed (v1.1.21)
+
+- Enhanced marketplace install API to return structured field-level validation errors instead of generic failure messages, enabling targeted error messages in the frontend UI.
+- Improved permission scope handling in marketplace install endpoint to support permission_scopes parameter and feedback loop for installed permissions.
+- Updated marketplace settings panel to include runtime-aware permission scope drafts with intelligent defaults and validation.
+
+### Fixed (v1.1.21)
+
+- Fixed marketplace install configuration validation by implementing strict schema checks for http external executor URL patterns, header parsing, and timeout/retry field formats.
+- Fixed field-level error attribution by bridging backend schema validation errors through the marketplace bridge into structured HTTP 400 responses with detail.field_errors array.
+- Fixed permission scope error feedback in three-panel interface to parse and display field-specific error messages from API responses.
+
 ## v1.1.20 - 2026-05-07
 
 ### Added (v1.1.20)

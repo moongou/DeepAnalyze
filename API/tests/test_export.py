@@ -32,3 +32,5 @@ def test_export_md(client, auth_headers):
     }, headers=auth_headers)
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/markdown")
+    assert "DeepAnalyze" in resp.text
+    assert "Test report." in resp.text
