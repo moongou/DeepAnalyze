@@ -105,7 +105,7 @@ npm install
 # 启动开发服务器
 npm run dev
 
-# 前端将在 http://localhost:3000 可访问
+# 前端将在 http://localhost:4000 可访问
 ```
 
 ---
@@ -114,7 +114,7 @@ npm run dev
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│           浏览器 (http://localhost:3000)             │
+│           浏览器 (http://localhost:4000)             │
 ├─────────────────────────────────────────────────────┤
 │
 │  React 前端
@@ -211,7 +211,7 @@ pip install -r requirements_python.txt
 
 ```bash
 # 检查 CORS 配置
-curl -H "Origin: http://localhost:3000" \
+curl -H "Origin: http://localhost:4000" \
      -H "Access-Control-Request-Method: POST" \
      http://localhost:8420/api/health
 
@@ -299,7 +299,7 @@ cd demo/chat/frontend
 npm run dev
 
 # 4. 访问应用
-# 打开浏览器到 http://localhost:3000
+# 打开浏览器到 http://localhost:4000
 ```
 
 ### 调试技巧

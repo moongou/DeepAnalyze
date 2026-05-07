@@ -109,7 +109,7 @@ bash scripts/ecs_service.sh status
 # 2. 启动本地服务
 bash start.sh
 
-# 3. 访问 http://localhost:3000
+# 3. 访问 http://localhost:4000
 
 # 4. 系统会自动检测本地 vLLM 并使用
 ```
