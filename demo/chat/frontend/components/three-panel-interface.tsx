@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { API_URLS, API_CONFIG, MODEL_PROVIDER_PRESETS, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, type ModelProviderConfig } from "@/lib/config";
+import { API_URLS, API_CONFIG, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, type ModelProviderConfig, type StartupMode } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -104,7 +104,6 @@ import {
   type AnalysisHistorySettings,
 } from "@/components/dialogs/AnalysisHistorySettingsPanel";
 import { AnalysisRuntimeSidebar } from "@/components/dialogs/AnalysisRuntimeSidebar";
-import { StartupConfigDialog, type StartupConfig } from "@/components/dialogs/StartupConfigDialog";
 import { FileIcon, defaultStyles } from "react-file-icon";
 import {
   Select,
@@ -504,6 +503,14 @@ const getPresetByProviderType = (providerType?: string) => {
   return MODEL_PROVIDER_PRESETS.find((item) => item.providerType === providerType);
 };
 
+const getFirstRemoteModelPreset = () =>
+  MODEL_PROVIDER_PRESETS.find((item) => !item.isLocal) || MODEL_PROVIDER_PRESETS[0];
+
+const isLocalModelProvider = (config?: Partial<ModelProviderConfig> | null) => {
+  const baseUrl = String(config?.baseUrl || "").trim();
+  return Boolean(config?.isLocal) || isLikelyLocalModelBaseUrl(baseUrl);
+};
+
 const normalizeModelProviderEntry = (
   input?: Partial<ModelProviderConfig> | null
 ): ModelProviderConfig => {
@@ -517,16 +524,34 @@ const normalizeModelProviderEntry = (
     source.headers && typeof source.headers === "object"
       ? (source.headers as Record<string, string>)
       : {};
+  const resolvedBaseUrl = String(source.baseUrl ?? preset.baseUrl ?? "");
+  const resolvedIsLocal =
+    typeof source.isLocal === "boolean"
+      ? source.isLocal || isLikelyLocalModelBaseUrl(resolvedBaseUrl)
+      : Boolean(preset.isLocal) || isLikelyLocalModelBaseUrl(resolvedBaseUrl);
 
   return cloneModelProviderConfig({
     ...preset,
     ...source,
     id: source.id || preset.id,
+    baseUrl: resolvedBaseUrl,
+    isLocal: resolvedIsLocal,
     headers: {
       ...(preset.headers || {}),
       ...rawHeaders,
     },
   });
+};
+
+const sanitizeModelProviderForStartupMode = (
+  input?: Partial<ModelProviderConfig> | null,
+  startupMode: StartupMode = STARTUP_MODE
+) => {
+  const normalized = normalizeModelProviderEntry(input);
+  if (startupMode !== "cpu_only" || !isLocalModelProvider(normalized)) {
+    return normalized;
+  }
+  return cloneModelProviderConfig(getFirstRemoteModelPreset());
 };
 
 const buildModelProviderLibrary = (
@@ -870,6 +895,8 @@ const ANALYSIS_PRINCIPLES = [
 ] as const;
 
 export function ThreePanelInterface() {
+  const startupMode = STARTUP_MODE;
+  const isCpuOnlyStartupMode = startupMode === "cpu_only";
   const { toast } = useToast();
   const [isDarkMode, setIsDarkMode] = useState(false); // 服务端默认 false
   const [mounted, setMounted] = useState(false);
@@ -932,11 +959,6 @@ export function ThreePanelInterface() {
   const [isLeftPanelDocked, setIsLeftPanelDocked] = useState(false);
   const [isRightPanelDocked, setIsRightPanelDocked] = useState(false);
   const [showModelConfigAlert, setShowModelConfigAlert] = useState(false);
-  
-  // 启动配置相关状态
-  const [showStartupConfig, setShowStartupConfig] = useState(false);
-  const [startupMode, setStartupMode] = useState<"auto" | "cpu_only" | null>(null);
-  
   // 抑制轮询刷新的计数器（>0 时轮询不更新状态）
   const {
     attachments, setAttachments,
@@ -1115,20 +1137,52 @@ export function ThreePanelInterface() {
       return false;
     }
 
+    if (isCpuOnlyStartupMode && isLocalModelProvider(normalized)) {
+      return false;
+    }
+
     const providerType = String(normalized.providerType || "").toLowerCase();
     const requiresApiKey =
       !normalized.isLocal && !["deepanalyze", "ollama"].includes(providerType);
     if (requiresApiKey && !String(normalized.apiKey || "").trim()) {
       return false;
     }
-    
-    // CPU only 模式检查：禁用本地模型
-    if (startupMode === "cpu_only" && normalized.isLocal) {
-      return false;
-    }
-    
     return true;
-  }, [modelProviderConfig, startupMode]);
+  }, [isCpuOnlyStartupMode, modelProviderConfig]);
+
+  useEffect(() => {
+    if (!isCpuOnlyStartupMode) {
+      return;
+    }
+
+    const normalized = normalizeModelProviderEntry(modelProviderConfig);
+    if (!isLocalModelProvider(normalized)) {
+      return;
+    }
+
+    const fallback = sanitizeModelProviderForStartupMode(normalized, startupMode);
+    setModelProviderConfig(fallback);
+    setModelHeadersInput(stringifyModelHeaders(fallback.headers));
+    setAvailableModels([]);
+  }, [isCpuOnlyStartupMode, modelProviderConfig, startupMode]);
+
+  const blockLocalModelInCpuMode = useCallback(
+    (config: ModelProviderConfig) => {
+      if (!isCpuOnlyStartupMode || !isLocalModelProvider(normalizeModelProviderEntry(config))) {
+        return false;
+      }
+
+      toast({
+        description: "ONLY CPU 启动模式已禁用本地 MLX / vLLM，请改用远程 API 模型。",
+        variant: "destructive",
+        placement: "system",
+      });
+      setSystemSettingsTab("model");
+      setShowSystemSettings(true);
+      return true;
+    },
+    [isCpuOnlyStartupMode, toast]
+  );
 
   useEffect(() => {
     workspaceFilesRef.current = workspaceFiles;
@@ -1225,7 +1279,7 @@ export function ThreePanelInterface() {
   const applyModelPreset = (presetId: string) => {
     const nextConfig = modelProviderLibrary[presetId]
       ? cloneModelProviderConfig(modelProviderLibrary[presetId])
-      : normalizeModelProviderEntry(
+      : sanitizeModelProviderForStartupMode(
         MODEL_PROVIDER_PRESETS.find((item) => item.id === presetId) || MODEL_PROVIDER_PRESETS[0]
       );
 
@@ -1234,6 +1288,10 @@ export function ThreePanelInterface() {
   };
 
   const handleFetchModelList = async () => {
+    if (blockLocalModelInCpuMode(modelProviderConfig)) {
+      return;
+    }
+
     setIsFetchingModelList(true);
     try {
       const response = await fetch(API_URLS.MODEL_LIST, {
@@ -1285,6 +1343,10 @@ export function ThreePanelInterface() {
   };
 
   const handleTestModelConnection = async () => {
+    if (blockLocalModelInCpuMode(modelProviderConfig)) {
+      return;
+    }
+
     setIsTestingModelConnection(true);
     setModelTestStatus((prev) => ({
       ...prev,
@@ -1337,6 +1399,10 @@ export function ThreePanelInterface() {
   const handleSaveModelConfig = async () => {
     // 同时保存到 localStorage（快速恢复）和后端（永久持久化）
     const normalizedCurrent = normalizeModelProviderEntry(modelProviderConfig);
+    if (blockLocalModelInCpuMode(normalizedCurrent)) {
+      return;
+    }
+
     const nextLibrary = {
       ...modelProviderLibrary,
       [normalizedCurrent.id]: normalizedCurrent,
@@ -2299,15 +2365,6 @@ export function ThreePanelInterface() {
       // 加载雨途斩棘录HTML
       loadYutuHtml();
       loadYutuRecords();
-      
-      // 检查启动模式配置
-      const savedStartupMode = localStorage.getItem("startupMode");
-      if (savedStartupMode) {
-        setStartupMode(savedStartupMode as "auto" | "cpu_only");
-      } else {
-        // 首次启动，显示启动配置对话框
-        setShowStartupConfig(true);
-      }
     }
   }, []);
 
@@ -7615,7 +7672,9 @@ ${analysisContent}
           <AlertDialogHeader>
             <AlertDialogTitle>请先配置 AI 模型</AlertDialogTitle>
             <AlertDialogDescription>
-              当前模型配置不完整，暂时无法开始分析任务。请先在系统设置中补全模型地址、模型名称，以及需要时的 API Key。
+              {isCpuOnlyStartupMode
+                ? "当前服务以 ONLY CPU 模式启动，本地模型已禁用。请先在系统设置中配置远程 API 模型地址、模型名称，以及对应的 API Key。"
+                : "当前模型配置不完整，暂时无法开始分析任务。请先在系统设置中补全模型地址、模型名称，以及需要时的 API Key。"}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -7789,6 +7848,7 @@ ${analysisContent}
       <SystemSettingsDialog
         open={showSystemSettings}
         onOpenChange={setShowSystemSettings}
+        startupMode={startupMode}
         systemSettingsTab={systemSettingsTab}
         setSystemSettingsTab={setSystemSettingsTab}
         modelProviderConfig={modelProviderConfig}
@@ -7805,7 +7865,6 @@ ${analysisContent}
         handleSaveModelConfig={handleSaveModelConfig}
         modelTestStatus={modelTestStatus}
         availableModels={availableModels}
-        startupMode={startupMode}
         dbType={dbType}
         handleDbTypeChange={handleDbTypeChange}
         dbConfig={dbConfig}
@@ -7937,16 +7996,6 @@ ${analysisContent}
         setDbExecuteMode={setDbExecuteMode}
         onExecuteSql={handleExecuteDbSql}
         isExecutingDbSql={isExecutingDbSql}
-      />
-
-      {/* 启动配置对话框 */}
-      <StartupConfigDialog
-        open={showStartupConfig}
-        onConfirm={(config) => {
-          setStartupMode(config.executionMode);
-          localStorage.setItem("startupMode", config.executionMode);
-          setShowStartupConfig(false);
-        }}
       />
     </>
   );

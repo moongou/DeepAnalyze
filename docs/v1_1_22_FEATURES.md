@@ -1,286 +1,82 @@
-# DeepAnalyze v1.1.22 新功能指南
+# v1.1.22 Features
 
-## 概述
+## 1. 三种启动硬件模式
 
-此版本添加了启动模式配置和全面的 ECS 部署管理功能。用户现在可以选择"仅 CPU"模式来限制只使用远程 API 模型，同时获得完整的云部署和服务管理指南。
+本版本本地启动支持三种模式：
 
----
+1. `Apple Silicon / MLX`
+2. `GPU / CUDA/OpenCL`
+3. `ONLY CPU / Remote API`
 
-## 新功能 1: 启动模式配置
+其中 `ONLY CPU` 适合这些场景：
 
-### 什么是启动模式？
+- 本机不希望拉起本地模型
+- 你已经有远程 OpenAI 兼容接口
+- 你只想把本机当作前端和分析工作台
 
-在首次打开 DeepAnalyze 应用时，您会看到一个启动配置对话框，提供两种执行模式选择：
+## 2. CPU Only 的系统行为
 
-#### 模式 1: 自动选择（推荐）
-- ✅ 支持本地 vLLM 模型
-- ✅ 支持远程 API 模型
-- ✅ 系统自动选择最优可用模型
-- 适合大多数用户
+当服务以 `ONLY CPU` 启动时：
 
-#### 模式 2: 仅 CPU
-- ❌ 禁用本地 vLLM 模型
-- ✅ 仅支持远程 API 模型
-- ⚠️ 必须在"系统设置"中配置有效的远程模型
-- 适合无 GPU 环境或云端部署
+- 本地模型自启动关闭
+- 系统设置不再显示本地模型预设
+- 如果当前模型配置仍指向本地地址，发送分析任务会被拦截
+- 必须先配置远程 API 模型，才能开始工作
 
-### 如何选择启动模式？
+## 3. 登录界面保持不变
 
-1. **首次启动时**：应用会弹出启动配置对话框
-   - 选择合适的模式
-   - 点击"确认"
+登录界面的结构和交互保持原样。
 
-2. **修改启动模式**：
-   - 打开浏览器开发者工具
-   - 在控制台执行：`localStorage.removeItem('startupMode')`
-   - 刷新页面后会重新显示启动配置对话框
+本次只调整数据来源策略：
 
-### CPU 模式下的模型配置
+- 仍然显示历史用户
+- 只显示最近 5 个
 
-在"仅 CPU"模式下：
+## 4. 本地运行方式
 
-1. 您只能选择远程 API 模型，如：
-   - OpenAI GPT
-   - Claude (Anthropic)
-   - Google Gemini
-   - DeepSeek
-   - 阿里百炼 (Qwen)
-   - 智谱 GLM
-   - 等其他云 API
-
-2. **必须配置模型才能开始工作**：
-   - 如果未配置有效的远程模型，发送消息时会显示错误
-   - 在"系统设置 → 模型设置"中选择并配置一个模型
-   - 确保提供必要的 API 密钥
-
-3. 系统会在模型预设选择器下显示警告：
-   > ⚠️ 仅CPU模式：本地VLLM已禁用，请配置远程API模型
-
----
-
-## 新功能 2: 服务部署和管理
-
-### 本地开发环境
-
-详见：[本地服务管理指南](LOCAL_SERVICE_MANAGEMENT.md)
-
-快速启动：
-```bash
-cd /Users/m3max/IdeaProjects/DeepAnalyze
-bash start.sh           # 启动所有服务
-bash stop.sh            # 停止所有服务
-```
-
-### ECS 云部署
-
-详见：[ECS 部署管理指南](ECS_DEPLOYMENT_GUIDE.md)
-
-#### 首次部署
-```bash
-# 1. 配置部署环境
-cp scripts/deploy.ecs.env.example scripts/deploy.ecs.env
-# 编辑 scripts/deploy.ecs.env，填入 ECS 服务器信息
-
-# 2. 执行部署
-bash scripts/deploy_ecs.sh
-
-# 3. 验证部署
-bash scripts/ecs_service.sh status
-```
-
-#### 日常服务管理
-
-| 操作 | 命令 |
-|------|------|
-| 查看状态 | `bash scripts/ecs_service.sh status` |
-| 重启服务 | `bash scripts/ecs_service.sh restart` |
-| 停止服务 | `bash scripts/ecs_service.sh stop` |
-| 查看日志 | `bash scripts/ecs_service.sh logs` |
-
----
-
-## 工作流示例
-
-### 场景 1: 本地开发（有 GPU/MLX）
+推荐命令：
 
 ```bash
-# 1. 首次打开应用 → 选择"自动选择"模式
-
-# 2. 启动本地服务
 bash start.sh
-
-# 3. 访问 http://localhost:4000
-
-# 4. 系统会自动检测本地 vLLM 并使用
 ```
 
-### 场景 2: 云 ECS 部署（无本地 GPU）
+本地关键地址：
+
+- 前端：`http://localhost:4000`
+- API：`http://localhost:8200`
+- 文件服务：`http://localhost:8100`
+
+## 5. ECS 一键部署与恢复
+
+发布到 ECS：
 
 ```bash
-# 1. 配置 ECS 部署
-cp scripts/deploy.ecs.env.example scripts/deploy.ecs.env
-# 编辑配置文件
-
-# 2. 部署到云
 bash scripts/deploy_ecs.sh
-
-# 3. 用户访问时选择"仅 CPU"模式
-
-# 4. 在"系统设置"中配置云模型（如 OpenAI API）
-
-# 5. 开始使用
 ```
 
-### 场景 3: 服务故障恢复
+后续服务管理清单：
 
 ```bash
-# 1. 检查服务状态
 bash scripts/ecs_service.sh status
-
-# 2. 查看错误日志
-bash scripts/ecs_service.sh logs
-
-# 3. 重启服务
+bash scripts/ecs_service.sh start
 bash scripts/ecs_service.sh restart
-
-# 4. 验证恢复
-bash scripts/ecs_service.sh status
+bash scripts/ecs_service.sh stop
+bash scripts/ecs_service.sh logs
+bash scripts/ecs_service.sh health
 ```
 
----
+这些命令都在本地终端执行，脚本会自动 SSH 到 ECS。
 
-## 技术实现细节
+## 6. 建议使用方式
 
-### 前端改动
+如果你在本地开发：
 
-**新文件**：
-- `demo/chat/frontend/components/dialogs/StartupConfigDialog.tsx` - 启动配置对话框
+- 使用 `bash start.sh`
+- 选择合适的硬件模式
+- 用浏览器访问 `http://localhost:4000`
 
-**修改文件**：
-- `demo/chat/frontend/components/three-panel-interface.tsx`
-  - 添加启动模式状态管理
-  - 在初始化时检查和显示启动配置对话框
-  - 增强模型验证逻辑
-  
-- `demo/chat/frontend/components/dialogs/SystemSettingsDialog.tsx`
-  - 根据启动模式过滤模型预设
-  - 禁用 CPU-only 模式下的本地模型
+如果你在云上部署 API：
 
-### 数据持久化
-
-启动模式存储在浏览器 localStorage 中：
-```javascript
-localStorage.getItem("startupMode")   // "auto" 或 "cpu_only"
-```
-
-### 模型验证流程
-
-```
-用户点击发送 → 检查 isModelProviderConfigured
-  ↓
-检查基本配置（baseUrl、model 名）
-  ↓
-检查 API 密钥（非本地模型需要）
-  ↓
-检查启动模式（cpu_only 模式禁用本地模型）
-  ↓
-通过 ✓ → 发送请求
-失败 ✗ → 显示错误提示，打开系统设置
-```
-
----
-
-## 常见问题
-
-### Q1: 如何切换启动模式？
-
-A: 清除 localStorage 中的 `startupMode` 键：
-```javascript
-localStorage.removeItem('startupMode');
-// 然后刷新页面
-```
-
-### Q2: CPU 模式下如何配置模型？
-
-A: 
-1. 右上角点击"⚙ 系统设置"
-2. 进入"模型设置"标签
-3. 选择一个非本地的模型预设（如 OpenAI、Claude 等）
-4. 填入必要的 API 密钥
-5. 点击"测试连接"验证
-6. 点击"保存配置"
-
-### Q3: 部署到 ECS 后如何管理服务？
-
-A: 使用提供的 `ecs_service.sh` 脚本：
-```bash
-bash scripts/ecs_service.sh status    # 查看状态
-bash scripts/ecs_service.sh restart   # 重启
-bash scripts/ecs_service.sh logs      # 查看日志
-```
-
-### Q4: 本地启动脚本如何工作？
-
-A: `start.sh` 会按顺序启动：
-1. 模型服务（vLLM，端口 8000）
-2. 后端（FastAPI，端口 8420）
-3. 前端（Next.js，端口 3000）
-
-### Q5: 如何只启动某个组件？
-
-A: 手动启动（参考本地服务管理指南）：
-```bash
-# 只启动模型服务
-source .venv/bin/activate
-python -m mlx_lm.server --model DeepAnalyze-8B-MLX-FP16 --port 8000
-
-# 只启动后端
-cd API
-python start_server.py
-
-# 只启动前端
-cd demo/chat/frontend
-npm run dev
-```
-
----
-
-## 升级说明
-
-### 从 v1.1.21 升级
-
-**本地环境**：
-```bash
-git pull origin dev-exploration
-npm install  # 如需要
-pip install -r requirements.txt  # 如需要
-```
-
-**ECS 环境**：
-```bash
-# 自动处理，只需重新运行部署脚本
-bash scripts/deploy_ecs.sh
-```
-
-### 向后兼容性
-
-✅ 完全向后兼容，无需迁移
-- 现有的模型配置会保留
-- 自动选择模式为默认行为
-- 首次启动会提示选择模式
-
----
-
-## 支持和反馈
-
-遇到问题？参考完整指南：
-
-- [本地服务管理指南](LOCAL_SERVICE_MANAGEMENT.md) - 本地开发
-- [ECS 部署管理指南](ECS_DEPLOYMENT_GUIDE.md) - 云部署
-
----
-
-**版本**: v1.1.22  
-**发布日期**: 2026-05-07  
-**类型**: 功能增强 + 文档完善  
-**影响**: 用户界面、配置逻辑、部署流程
+- 先配置 `scripts/deploy.ecs.env`
+- 再执行 `bash scripts/deploy_ecs.sh`
+- 用 `ecs_service.sh` 做日常启停和排障

@@ -28,6 +28,16 @@ export interface ModelProviderConfig {
   supportsOpenAICompatible?: boolean;
 }
 
+export type StartupMode = "auto" | "cpu_only";
+
+export const STARTUP_MODE: StartupMode =
+  process.env.NEXT_PUBLIC_STARTUP_MODE === "cpu_only" ? "cpu_only" : "auto";
+
+export const isLikelyLocalModelBaseUrl = (value: string) => {
+  const normalized = String(value || "").trim();
+  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/i.test(normalized);
+};
+
 const DEFAULT_PROVIDER_TYPE =
   (process.env.NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE as ModelProviderType) ||
   "deepanalyze";
@@ -40,6 +50,7 @@ const DEFAULT_PROVIDER_BASE_URL =
   process.env.NEXT_PUBLIC_AI_API_URL || "http://localhost:8000/v1";
 const DEFAULT_PROVIDER_MODEL =
   process.env.NEXT_PUBLIC_DEFAULT_MODEL_NAME || "DeepAnalyze-8B";
+const DEFAULT_PROVIDER_IS_LOCAL = isLikelyLocalModelBaseUrl(DEFAULT_PROVIDER_BASE_URL);
 
 export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
   {
@@ -50,7 +61,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
     baseUrl: DEFAULT_PROVIDER_BASE_URL,
     model: DEFAULT_PROVIDER_MODEL,
     apiKey: "",
-    isLocal: true,
+    isLocal: DEFAULT_PROVIDER_IS_LOCAL,
     supportsOpenAICompatible: true,
   },
   {

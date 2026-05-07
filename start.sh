@@ -74,6 +74,7 @@ normalize_backend() {
 	case "$raw" in
 		1|mlx|apple|apple_silicon) echo "mlx" ;;
 		2|gpu|cuda|nvidia) echo "gpu" ;;
+		3|cpu|remote|only_cpu|cpu_only) echo "cpu" ;;
 		*) echo "" ;;
 	esac
 }
@@ -101,6 +102,12 @@ apply_backend_profile() {
 		export DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="${DEEPANALYZE_MLX_PROVIDER_DESCRIPTION:-项目默认本地 MLX 服务}"
 		export DEEPANALYZE_DEFAULT_MODEL_BASE_URL="${DEEPANALYZE_MLX_BASE_URL:-http://localhost:8000/v1}"
 		export DEEPANALYZE_DEFAULT_MODEL_NAME="${DEEPANALYZE_MLX_MODEL:-$mlx_model_dir}"
+		export DEEPANALYZE_STARTUP_MODE="auto"
+		export DEEPANALYZE_MODEL_AUTOSTART="${DEEPANALYZE_MODEL_AUTOSTART:-auto}"
+	elif [[ "$backend" == "cpu" ]]; then
+		export DEEPANALYZE_COMPUTE_BACKEND="cpu"
+		export DEEPANALYZE_STARTUP_MODE="cpu_only"
+		export DEEPANALYZE_MODEL_AUTOSTART="off"
 	else
 		export DEEPANALYZE_GPU_MODEL_DIR="${DEEPANALYZE_GPU_MODEL_DIR:-$SCRIPT_DIR/DeepAnalyze-8B}"
 		export DEEPANALYZE_COMPUTE_BACKEND="gpu"
@@ -109,6 +116,8 @@ apply_backend_profile() {
 		export DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="${DEEPANALYZE_GPU_PROVIDER_DESCRIPTION:-项目默认本地 GPU vLLM 服务}"
 		export DEEPANALYZE_DEFAULT_MODEL_BASE_URL="${DEEPANALYZE_GPU_BASE_URL:-http://localhost:8000/v1}"
 		export DEEPANALYZE_DEFAULT_MODEL_NAME="${DEEPANALYZE_GPU_MODEL:-DeepAnalyze-8B}"
+		export DEEPANALYZE_STARTUP_MODE="auto"
+		export DEEPANALYZE_MODEL_AUTOSTART="${DEEPANALYZE_MODEL_AUTOSTART:-auto}"
 	fi
 
 	# Frontend runtime defaults (picked up by Next.js dev server at startup)
@@ -117,10 +126,13 @@ apply_backend_profile() {
 	export NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="$DEEPANALYZE_DEFAULT_PROVIDER_LABEL"
 	export NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="$DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION"
 	export NEXT_PUBLIC_DEFAULT_MODEL_NAME="$DEEPANALYZE_DEFAULT_MODEL_NAME"
+	export NEXT_PUBLIC_STARTUP_MODE="$DEEPANALYZE_STARTUP_MODE"
+	export NEXT_PUBLIC_COMPUTE_BACKEND="$DEEPANALYZE_COMPUTE_BACKEND"
 }
 
 print_profile_summary() {
 	echo "Selected compute backend: $DEEPANALYZE_COMPUTE_BACKEND"
+	echo "Startup mode:            $DEEPANALYZE_STARTUP_MODE"
 	echo "Default model endpoint:   $DEEPANALYZE_DEFAULT_MODEL_BASE_URL"
 	echo "Default model name:       $DEEPANALYZE_DEFAULT_MODEL_NAME"
 	echo "Default provider type:    $DEEPANALYZE_DEFAULT_PROVIDER_TYPE"
@@ -131,6 +143,8 @@ warn_if_backend_mismatch() {
 		if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
 			ask_continue "MLX profile is best for Apple Silicon (Darwin arm64)." || exit 1
 		fi
+	elif [[ "$DEEPANALYZE_COMPUTE_BACKEND" == "cpu" ]]; then
+		echo "CPU-only startup selected; local MLX/vLLM autostart is disabled."
 	else
 		local gpu_detected="false"
 		local cuda_version=""
@@ -173,6 +187,7 @@ if [[ -z "$SELECTED_BACKEND" ]]; then
 	echo "DeepAnalyze startup profile selection"
 	echo "1) Apple Silicon / MLX"
 	echo "2) GPU / CUDA/OpenCL"
+	echo "3) ONLY CPU / Remote API"
 	if [[ "$DEFAULT_BACKEND" == "mlx" ]]; then
 		read -t 12 -p "Choose backend [1]: " CHOICE
 		CHOICE="${CHOICE:-1}"
@@ -184,7 +199,7 @@ if [[ -z "$SELECTED_BACKEND" ]]; then
 fi
 
 if [[ -z "$SELECTED_BACKEND" ]]; then
-	echo "Invalid backend choice. Use --backend mlx|gpu"
+	echo "Invalid backend choice. Use --backend mlx|gpu|cpu"
 	exit 1
 fi
 

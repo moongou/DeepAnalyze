@@ -284,3 +284,11 @@ if [ "$EFFECTIVE_FILE_PORT_REMOTE" != "$REMOTE_FILE_PORT" ]; then
     echo "Note: requested file port $REMOTE_FILE_PORT was occupied on ECS and remapped to $EFFECTIVE_FILE_PORT_REMOTE."
 fi
 echo "Domain target you requested: https://rainforgrain.top:$REMOTE_API_PORT/health"
+echo ""
+echo "Service management checklist (run locally):"
+echo "  bash scripts/ecs_service.sh status"
+echo "  bash scripts/ecs_service.sh start"
+echo "  bash scripts/ecs_service.sh restart"
+echo "  bash scripts/ecs_service.sh stop"
+echo "  bash scripts/ecs_service.sh logs"
+echo "  bash scripts/ecs_service.sh health"

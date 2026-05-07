@@ -21,7 +21,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelProviderConfig } from "@/lib/config";
+import { MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelProviderConfig, type StartupMode } from "@/lib/config";
 import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight } from "lucide-react";
 import {
   AnalysisHistorySettingsPanel,
@@ -89,6 +89,7 @@ interface ModelTestStatus {
 interface SystemSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  startupMode: StartupMode;
   systemSettingsTab: "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace";
   setSystemSettingsTab: (tab: "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace") => void;
   // Model tab
@@ -106,7 +107,6 @@ interface SystemSettingsDialogProps {
   handleSaveModelConfig: () => void;
   modelTestStatus: ModelTestStatus;
   availableModels: string[];
-  startupMode: "auto" | "cpu_only" | null;
   // Database tab
   dbType: string;
   handleDbTypeChange: (type: string) => void;
@@ -212,12 +212,11 @@ const DB_TYPES = [
 ];
 
 export function SystemSettingsDialog({
-  open, onOpenChange, systemSettingsTab, setSystemSettingsTab,
+  open, onOpenChange, startupMode, systemSettingsTab, setSystemSettingsTab,
   modelProviderConfig, setModelProviderConfig, applyModelPreset,
   showRawModelHeaders, setShowRawModelHeaders, modelHeadersInput, setModelHeadersInput,
   handleFetchModelList, isFetchingModelList, handleTestModelConnection, isTestingModelConnection, handleSaveModelConfig,
   modelTestStatus, availableModels,
-  startupMode,
   dbType, handleDbTypeChange, dbConfig, setDbConfig, getDefaultPort,
   availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
   dbContextSummary, dbKnowledgeSummary, dbKnowledgeUpdatedAt,
@@ -253,6 +252,14 @@ export function SystemSettingsDialog({
   handleRefreshMarketplace, handleInstallMarketplaceItem, handleUpdateMarketplaceItemStatus,
   handleUninstallMarketplaceItem, handleRegisterMarketplaceSkill,
 }: SystemSettingsDialogProps) {
+  const availablePresets = useMemo(
+    () =>
+      startupMode === "cpu_only"
+        ? MODEL_PROVIDER_PRESETS.filter((preset) => !preset.isLocal)
+        : MODEL_PROVIDER_PRESETS,
+    [startupMode]
+  );
+
   const formattedDbKnowledgeUpdatedAt = dbKnowledgeUpdatedAt
     ? (() => {
         const parsed = new Date(dbKnowledgeUpdatedAt);
@@ -265,16 +272,6 @@ export function SystemSettingsDialog({
 
   const [expandedDbGroups, setExpandedDbGroups] = useState<Record<string, boolean>>({});
   const [pendingDeleteConnection, setPendingDeleteConnection] = useState<SavedDatabaseConnection | null>(null);
-  
-  // 根据启动模式过滤可用的模型预设
-  const availablePresets = useMemo(() => {
-    if (startupMode === "cpu_only") {
-      // CPU only 模式，过滤掉本地模型
-      return MODEL_PROVIDER_PRESETS.filter((preset) => !preset.isLocal);
-    }
-    return MODEL_PROVIDER_PRESETS;
-  }, [startupMode]);
-  
   const dbGroupStateStorageKey = useMemo(() => {
     const normalizedUser = String(currentUser || "default").trim() || "default";
     return `dbGroupExpandedState:${normalizedUser}`;
@@ -399,6 +396,12 @@ export function SystemSettingsDialog({
 
             <TabsContent value="model" className="mt-4 flex-1 overflow-y-auto">
               <section className="space-y-4">
+                {startupMode === "cpu_only" ? (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+                    当前服务以 ONLY CPU 模式启动。本地 MLX / vLLM 模型已禁用，请配置远程 API 模型后再开始分析。
+                  </div>
+                ) : null}
+
                 <div className="rounded-lg border bg-white p-4 dark:bg-gray-950">
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                     <div className="space-y-1">
@@ -458,12 +461,6 @@ export function SystemSettingsDialog({
                         ))}
                       </SelectContent>
                     </Select>
-                    {startupMode === "cpu_only" && (
-                      <div className="text-xs text-amber-600 dark:text-amber-400 flex items-start gap-1.5">
-                        <span className="mt-0.5 flex-shrink-0">⚠️</span>
-                        <span>仅CPU模式：本地VLLM已禁用，请配置远程API模型</span>
-                      </div>
-                    )}
                   </div>
 
                   <div className="space-y-1.5">
