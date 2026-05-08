@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.1.24 - 2026-05-08
+
+### Changed (v1.1.24)
+
+- Changed demo/chat Execute rendering so marketplace-backed tool and skill runs now surface a visible "工具/技能调用记录" summary in the chat area, including tool or skill id, action or run metadata, and generated outputs or artifacts.
+- Changed the system settings database tab to match the new SQL preview workflow, exposing "预览结果样本" before execution and renaming the final action to "推送为分析数据源".
+
+### Fixed (v1.1.24)
+
+- Fixed the demo/chat SQL preview API to call the correct shared read-only SQL validator, restoring bounded result previews for `/api/db/execute`.
+- Fixed report-export dependency drift by removing the conflicting `fpdf2` pin and aligning the shared install helper with the validated `fpdf2` and `weasyprint` versions used on ECS.
+- Fixed the HTTPS 8420 nginx updater so it no longer injects duplicate `ssl_protocols` directives and now cleans stale duplicate TLS lines from the existing DeepAnalyze ingress block before reload.
+
 ## v1.1.23 - 2026-05-08
 
 ### Changed (v1.1.23)

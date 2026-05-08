@@ -61,7 +61,6 @@ pydantic_core==2.46.1
 Pygments==2.20.0
 pymssql==2.3.13
 PyMySQL==1.1.2
-fpdf2==2.8.5
 pypandoc==1.17
 pyparsing==3.3.2
 pypdfium2==5.7.0

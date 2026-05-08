@@ -53,6 +53,9 @@ if grep -q "# deepanalyze-8420" "$REMOTE_NGINX_SITE_FILE"; then
     BEGIN{inblock=0}
     /# deepanalyze-8420 begin/{inblock=1}
     {
+        if (inblock==1 && $0 ~ /^[[:space:]]*ssl_protocols[[:space:]]+/) {
+            next
+        }
         if (inblock==1 && $0 ~ /proxy_pass http:\/\/127\.0\.0\.1:[0-9]+;/) {
             print "        proxy_pass http://127.0.0.1:" p ";"
         } else {
@@ -75,7 +78,6 @@ server {
     ssl_certificate_key ${REMOTE_SSL_CERT_DIR}/privkey.pem;
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
 
     location / {
         proxy_pass http://127.0.0.1:${EFFECTIVE_API_PORT};

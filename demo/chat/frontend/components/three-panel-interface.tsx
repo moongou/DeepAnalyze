@@ -780,6 +780,157 @@ type StructuredSectionType =
   | "TaskTree"
   | "DataDictionary";
 
+type MarketplaceExecutionSummary = {
+  invocationType: "tool" | "skill" | "unknown";
+  itemId: string;
+  action: string;
+  runId: string;
+  status: string;
+  runtime: string;
+  outputs: string[];
+  artifacts: string[];
+  detailContent: string;
+};
+
+const parseMarketplacePairs = (input: string): Record<string, string> => {
+  const pairs: Record<string, string> = {};
+  const pairRe = /([a-zA-Z_][\w-]*)=("[^"]*"|'[^']*'|[^\s]+)/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = pairRe.exec(input)) !== null) {
+    const [, key, rawValue] = match;
+    pairs[key] = rawValue.replace(/^['"]|['"]$/g, "");
+  }
+
+  return pairs;
+};
+
+const parseMarketplaceExecutionSummary = (content: string): MarketplaceExecutionSummary | null => {
+  if (!content.includes("[Marketplace ")) {
+    return null;
+  }
+
+  let invocationType: MarketplaceExecutionSummary["invocationType"] = "unknown";
+  let itemId = "";
+  let action = "";
+  let runId = "";
+  let status = "";
+  let runtime = "";
+  const outputs: string[] = [];
+  const artifacts: string[] = [];
+  const detailLines: string[] = [];
+  let hasMarketplaceLine = false;
+
+  for (const line of content.split(/\r?\n/)) {
+    const trimmedLine = line.trimEnd();
+    const markerMatch = trimmedLine.match(/^\[Marketplace (OK|Run|Output|Artifact)\]\s*(.*)$/);
+    if (!markerMatch) {
+      detailLines.push(line);
+      continue;
+    }
+
+    hasMarketplaceLine = true;
+    const [, markerType, payloadRaw] = markerMatch;
+    const payload = payloadRaw.trim();
+
+    if (markerType === "OK") {
+      const pairs = parseMarketplacePairs(payload);
+      const kind = String(pairs.kind || "").trim().toLowerCase();
+      if (kind === "skill") {
+        invocationType = "skill";
+      } else if (pairs.tool) {
+        invocationType = "tool";
+      }
+      itemId = String(pairs.tool || pairs.id || itemId || "").trim();
+      action = String(pairs.action || action || "").trim();
+    } else if (markerType === "Run") {
+      const pairs = parseMarketplacePairs(payload);
+      runId = String(pairs.run_id || runId || "").trim();
+      status = String(pairs.status || status || "").trim();
+      runtime = String(pairs.runtime || runtime || "").trim();
+    } else if (markerType === "Output") {
+      if (payload) {
+        outputs.push(payload);
+      }
+    } else if (markerType === "Artifact") {
+      artifacts.push(
+        ...payload
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter(Boolean)
+      );
+    }
+  }
+
+  if (!hasMarketplaceLine) {
+    return null;
+  }
+
+  return {
+    invocationType,
+    itemId,
+    action,
+    runId,
+    status,
+    runtime,
+    outputs: Array.from(new Set(outputs)),
+    artifacts: Array.from(new Set(artifacts)),
+    detailContent: detailLines.join("\n").trim(),
+  };
+};
+
+function MarketplaceExecutionCard({ summary }: { summary: MarketplaceExecutionSummary }) {
+  const label = summary.invocationType === "skill" ? "技能" : "工具";
+
+  return (
+    <div className="rounded-lg border border-orange-200 bg-orange-50/80 p-3 text-xs text-orange-900 dark:border-orange-800 dark:bg-orange-950/20 dark:text-orange-100">
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <Bot className="h-4 w-4" />
+        工具/技能调用记录
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {summary.itemId ? (
+          <span className="rounded-full border border-orange-200 bg-white/80 px-2 py-1 dark:border-orange-700 dark:bg-orange-950/40">
+            {label}：{summary.itemId}
+          </span>
+        ) : null}
+        {summary.action ? (
+          <span className="rounded-full border border-orange-200 bg-white/80 px-2 py-1 dark:border-orange-700 dark:bg-orange-950/40">
+            动作：{summary.action}
+          </span>
+        ) : null}
+        {summary.runId ? (
+          <span className="rounded-full border border-orange-200 bg-white/80 px-2 py-1 dark:border-orange-700 dark:bg-orange-950/40">
+            Run：{summary.runId}
+          </span>
+        ) : null}
+        {summary.status ? (
+          <span className="rounded-full border border-orange-200 bg-white/80 px-2 py-1 dark:border-orange-700 dark:bg-orange-950/40">
+            状态：{summary.status}
+          </span>
+        ) : null}
+        {summary.runtime ? (
+          <span className="rounded-full border border-orange-200 bg-white/80 px-2 py-1 dark:border-orange-700 dark:bg-orange-950/40">
+            执行器：{summary.runtime}
+          </span>
+        ) : null}
+      </div>
+      {summary.outputs.length ? (
+        <div className="mt-2 flex items-start gap-2 text-orange-800 dark:text-orange-200">
+          <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>输出：{summary.outputs.join("、")}</span>
+        </div>
+      ) : null}
+      {summary.artifacts.length ? (
+        <div className="mt-1 flex items-start gap-2 text-orange-800 dark:text-orange-200">
+          <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>产物：{summary.artifacts.join("、")}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 const StreamingMarkdownBlock = memo(
   function StreamingMarkdownBlock({
     content,
@@ -805,11 +956,13 @@ const StreamingSectionBody = memo(
     content,
     isComplete,
     renderSectionContent,
+    renderExecuteContent,
   }: {
     type: StructuredSectionType;
     content: string;
     isComplete: boolean;
     renderSectionContent: (content: string) => React.ReactNode;
+    renderExecuteContent: (content: string, isComplete: boolean) => React.ReactNode;
   }) {
     if (!content.trim()) return null;
     if (!isComplete) {
@@ -827,7 +980,10 @@ const StreamingSectionBody = memo(
           </div>
         );
       }
-      if (type === "Code" || type === "Execute") {
+      if (type === "Execute") {
+        return <>{renderExecuteContent(content, false)}</>;
+      }
+      if (type === "Code") {
         return (
           <pre className="m-0 text-xs overflow-x-auto whitespace-pre-wrap font-mono">
             {content}
@@ -886,13 +1042,17 @@ const StreamingSectionBody = memo(
         </div>
       );
     }
+    if (type === "Execute") {
+      return <>{renderExecuteContent(content, true)}</>;
+    }
     return <div className="markdown-content">{renderSectionContent(content)}</div>;
   },
   (prev, next) =>
     prev.type === next.type &&
     prev.content === next.content &&
     prev.isComplete === next.isComplete &&
-    prev.renderSectionContent === next.renderSectionContent
+    prev.renderSectionContent === next.renderSectionContent &&
+    prev.renderExecuteContent === next.renderExecuteContent
 );
 
 // 智能体行为原则配置
@@ -4419,6 +4579,29 @@ ${analysisContent}
     [renderMarkdownContent]
   );
 
+  const renderExecuteSectionContent = useCallback(
+    (content: string, isComplete: boolean) => {
+      const summary = parseMarketplaceExecutionSummary(content);
+      const detailContent = summary?.detailContent ?? content;
+
+      return (
+        <div className="space-y-3">
+          {summary ? <MarketplaceExecutionCard summary={summary} /> : null}
+          {detailContent.trim() ? (
+            isComplete ? (
+              <div className="markdown-content">{renderSectionContent(detailContent)}</div>
+            ) : (
+              <pre className="m-0 text-xs overflow-x-auto whitespace-pre-wrap font-mono">
+                {detailContent}
+              </pre>
+            )
+          ) : null}
+        </div>
+      );
+    },
+    [renderSectionContent]
+  );
+
   // 解析 Markdown 中的文件/图片链接，返回用于卡片渲染的数据
   const parseGeneratedFiles = (
     content: string
@@ -4804,6 +4987,7 @@ ${analysisContent}
                   content={body}
                   isComplete={isComplete}
                   renderSectionContent={renderSectionContent}
+                  renderExecuteContent={renderExecuteSectionContent}
                 />
               </div>
             )}
@@ -5216,7 +5400,7 @@ ${analysisContent}
                     </div>
                   </div>
                 );
-              })() : renderSectionContent(sectionBody)}
+              })() : match.type === "Execute" ? renderExecuteSectionContent(sectionBody, true) : renderSectionContent(sectionBody)}
               {fileGallery}
             </div>
           )}
@@ -5239,7 +5423,7 @@ ${analysisContent}
     }
 
     return <>{parts}</>;
-  }, [collapsedSections, isTyping, renderMarkdownContent, renderSectionContent, toast]);
+  }, [collapsedSections, isTyping, renderMarkdownContent, renderSectionContent, renderExecuteSectionContent, toast]);
 
   // 根据完整内容自动折叠：除最后一个块外全部折叠
   const autoCollapseForContent = useCallback(
@@ -7895,6 +8079,13 @@ ${analysisContent}
         setDbDatasetName={setDbDatasetName}
         dbExecuteMode={dbExecuteMode}
         setDbExecuteMode={setDbExecuteMode}
+        dbPreviewColumns={dbPreviewColumns}
+        dbPreviewRows={dbPreviewRows}
+        dbPreviewRowCount={dbPreviewRowCount}
+        dbPreviewTruncated={dbPreviewTruncated}
+        dbPreviewMaxRows={dbPreviewMaxRows}
+        handlePreviewSql={previewSql}
+        isPreviewingDbSql={isPreviewingDbSql}
         handleExecuteDbSql={handleExecuteDbSql}
         isExecutingDbSql={isExecutingDbSql}
         handleSaveDatabaseConfig={handleSaveDatabaseConfig}

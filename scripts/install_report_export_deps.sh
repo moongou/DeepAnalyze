@@ -22,7 +22,7 @@ log() {
 install_python_packages() {
   log "Installing Python PDF export packages with $PYTHON_BIN"
   "$PYTHON_BIN" -m pip install --upgrade pip
-  "$PYTHON_BIN" -m pip install fpdf2 weasyprint
+  "$PYTHON_BIN" -m pip install fpdf2==2.8.7 weasyprint==66.0
 }
 
 install_macos_packages() {

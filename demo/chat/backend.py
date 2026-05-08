@@ -10830,7 +10830,7 @@ async def execute_db_sql(body: dict = Body(...)):
         if not sql:
             return {"success": False, "message": "SQL is required"}
 
-        safe_sql = validate_readonly_sql(sql)
+        safe_sql = _validate_readonly_sql(sql)
         engine = build_db_engine(db_type, config)
         try:
             with engine.connect() as conn:

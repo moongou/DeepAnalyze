@@ -135,6 +135,13 @@ interface SystemSettingsDialogProps {
   setDbDatasetName: (v: string) => void;
   dbExecuteMode: "overwrite" | "append";
   setDbExecuteMode: (v: any) => void;
+  dbPreviewColumns: string[];
+  dbPreviewRows: Record<string, unknown>[];
+  dbPreviewRowCount: number;
+  dbPreviewTruncated: boolean;
+  dbPreviewMaxRows: number;
+  handlePreviewSql: () => void;
+  isPreviewingDbSql: boolean;
   handleExecuteDbSql: () => void;
   isExecutingDbSql: boolean;
   handleSaveDatabaseConfig: () => void;
@@ -224,7 +231,10 @@ export function SystemSettingsDialog({
   handleTestConnection, isTestingDb, isDbTested,
   dbPrompt, setDbPrompt, handleGenerateSql, isGeneratingSql,
   dbGeneratedSql, setDbGeneratedSql, dbDatasetName, setDbDatasetName,
-  dbExecuteMode, setDbExecuteMode, handleExecuteDbSql, isExecutingDbSql,
+  dbExecuteMode, setDbExecuteMode,
+  dbPreviewColumns, dbPreviewRows, dbPreviewRowCount, dbPreviewTruncated, dbPreviewMaxRows,
+  handlePreviewSql, isPreviewingDbSql,
+  handleExecuteDbSql, isExecutingDbSql,
   handleSaveDatabaseConfig,
   savedDbConnections, selectedDbSourceIds,
   handleToggleSavedDbSourceSelection, handleApplySavedDbConnection, handleDeleteSavedDbConnection,
@@ -840,6 +850,53 @@ export function SystemSettingsDialog({
                                 </Select>
                               </div>
                             </div>
+                            <div className="flex justify-end">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handlePreviewSql}
+                                disabled={isPreviewingDbSql || !dbGeneratedSql.trim()}
+                              >
+                                {isPreviewingDbSql ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
+                                预览结果样本
+                              </Button>
+                            </div>
+                            {dbPreviewColumns.length > 0 ? (
+                              <div className="space-y-2 rounded-lg border bg-white dark:bg-gray-950 p-4">
+                                <div className="flex items-center justify-between gap-4 text-xs text-gray-500">
+                                  <span>结果样本 {dbPreviewRows.length} 行</span>
+                                  <span>
+                                    {dbPreviewTruncated
+                                      ? `仅展示前 ${dbPreviewMaxRows} 行，可确认后推送为独立数据源`
+                                      : `当前预览共 ${dbPreviewRowCount} 行`}
+                                  </span>
+                                </div>
+                                <div className="max-h-56 overflow-auto rounded border">
+                                  <table className="min-w-full border-collapse text-xs">
+                                    <thead className="sticky top-0 bg-slate-100 dark:bg-slate-900">
+                                      <tr>
+                                        {dbPreviewColumns.map((column) => (
+                                          <th key={column} className="border-b px-3 py-2 text-left font-medium whitespace-nowrap">
+                                            {column}
+                                          </th>
+                                        ))}
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {dbPreviewRows.map((row, rowIndex) => (
+                                        <tr key={rowIndex} className="odd:bg-white even:bg-slate-50 dark:odd:bg-gray-950 dark:even:bg-gray-900/60">
+                                          {dbPreviewColumns.map((column) => (
+                                            <td key={`${rowIndex}-${column}`} className="border-b px-3 py-2 align-top whitespace-nowrap">
+                                              {String(row[column] ?? "")}
+                                            </td>
+                                          ))}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            ) : null}
                           </div>
                         </section>
                       </div>
@@ -858,7 +915,7 @@ export function SystemSettingsDialog({
                           ) : (
                             <>
                               <Play className="mr-2 h-4 w-4" />
-                              立即执行并导入
+                              推送为分析数据源
                             </>
                           )}
                         </Button>
