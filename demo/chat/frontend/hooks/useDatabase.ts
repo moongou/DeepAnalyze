@@ -47,6 +47,11 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   const [dbDatasetName, setDbDatasetName] = useState("query_result");
   const [dbExecuteMode, setDbExecuteMode] = useState<"overwrite" | "append">("overwrite");
   const [isDbTested, setIsDbTested] = useState(false);
+  const [dbPreviewColumns, setDbPreviewColumns] = useState<string[]>([]);
+  const [dbPreviewRows, setDbPreviewRows] = useState<Record<string, unknown>[]>([]);
+  const [dbPreviewRowCount, setDbPreviewRowCount] = useState(0);
+  const [dbPreviewTruncated, setDbPreviewTruncated] = useState(false);
+  const [dbPreviewMaxRows, setDbPreviewMaxRows] = useState(20);
   const [availableDatabaseNames, setAvailableDatabaseNames] = useState<string[]>([]);
   const [isLoadingDatabaseNames, setIsLoadingDatabaseNames] = useState(false);
   const [databaseListError, setDatabaseListError] = useState("");
@@ -228,6 +233,42 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     },
   });
 
+  const previewSqlMutation = useMutation({
+    mutationFn: async () => {
+      const payload = buildPayload();
+      if (!payload) throw new Error("invalid_payload");
+
+      const res = await fetch(API_URLS.DB_EXECUTE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...payload,
+          sql: dbGeneratedSql,
+          preview: true,
+          max_rows: 20,
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.message || data.detail || "未知错误");
+      return data;
+    },
+    onSuccess: (data) => {
+      setDbPreviewColumns(Array.isArray(data.columns) ? data.columns : []);
+      setDbPreviewRows(Array.isArray(data.rows) ? data.rows : []);
+      setDbPreviewRowCount(Number(data.row_count || 0));
+      setDbPreviewTruncated(Boolean(data.truncated));
+      setDbPreviewMaxRows(Number(data.max_rows || 20));
+      toast({
+        description: data.truncated
+          ? `已预览前 ${data.max_rows} 行结果，可确认后推送为独立数据源。`
+          : `SQL 预览成功，共返回 ${data.row_count} 行。`,
+      });
+    },
+    onError: (error) => {
+      toast({ description: `预览失败: ${error.message}`, variant: "destructive" });
+    },
+  });
+
   const executeSqlMutation = useMutation({
     mutationFn: async () => {
       const payload = buildPayload();
@@ -245,6 +286,8 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         body: JSON.stringify({
           ...payload,
           sql: dbGeneratedSql,
+          preview: false,
+          max_rows: 20,
           dataset_name: dbDatasetName,
           mode: dbExecuteMode,
           format: "csv",
@@ -371,6 +414,10 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     if (!generateSqlMutation.isPending && dbPrompt.trim()) generateSqlMutation.mutate();
   }, [generateSqlMutation, dbPrompt]);
 
+  const previewSql = useCallback(() => {
+    if (!previewSqlMutation.isPending && dbGeneratedSql.trim()) previewSqlMutation.mutate();
+  }, [previewSqlMutation, dbGeneratedSql]);
+
   const executeSql = useCallback(() => {
     if (!executeSqlMutation.isPending && dbGeneratedSql.trim()) executeSqlMutation.mutate();
   }, [executeSqlMutation, dbGeneratedSql]);
@@ -391,8 +438,14 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     dbGeneratedSql, setDbGeneratedSql,
     dbDatasetName, setDbDatasetName,
     dbExecuteMode, setDbExecuteMode,
+    dbPreviewColumns,
+    dbPreviewRows,
+    dbPreviewRowCount,
+    dbPreviewTruncated,
+    dbPreviewMaxRows,
     isTestingDb: testConnectionMutation.isPending,
     isGeneratingSql: generateSqlMutation.isPending,
+    isPreviewingDbSql: previewSqlMutation.isPending,
     isExecutingDbSql: executeSqlMutation.isPending,
     isDbTested,
     availableDatabaseNames,
@@ -402,7 +455,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     dbKnowledgeSummary,
     dbKnowledgeUpdatedAt,
     dbSchemaGraph,
-    testConnection, generateSql, executeSql,
+    testConnection, generateSql, previewSql, executeSql,
     isLoadingDbContext: loadDbContextMutation.isPending,
     loadDbContext,
     isLoadingSchemaGraph: loadSchemaGraphMutation.isPending,

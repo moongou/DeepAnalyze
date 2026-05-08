@@ -138,6 +138,18 @@ interface Message {
   localOnly?: boolean;
 }
 
+const WELCOME_MESSAGE_CONTENT = "您好！很高兴和您一起运用大数据开展海关风险分析。我将按您的分析目标和要求，协助您深入分析进出口业务数据，运用规律分析、统计分析、对比分析、关联分析等方法，开展多角度逻辑推理，协助您挖掘走私违规、逃证逃税及违反安全准入等潜在风险，维护贸易秩序。指定数据源，提出分析目标、要求，让我们开始深度洞察。";
+
+function createWelcomeMessage(id = `welcome-${Date.now()}`): Message {
+  return {
+    id,
+    content: WELCOME_MESSAGE_CONTENT,
+    sender: "ai",
+    timestamp: new Date(),
+    localOnly: true,
+  };
+}
+
 const REPORT_HEADING_ALIASES: Array<[RegExp, string]> = [
   [/^#\s+(?:DeepAnalyze Analytics Report|Analytics Report|Analysis Report)\s*$/gim, "# DeepAnalyze 分析报告"],
   [/^#\s+Analysis Workflow\s*$/gim, "# 分析工作流与执行约束"],
@@ -926,13 +938,7 @@ export function ThreePanelInterface() {
       // Workspace refresh is handled by the polling useEffect
     },
     clearMessages: () => {
-      setMessages([{
-        id: "welcome-1",
-        content: "您好！很高兴和您一起运用大数据开展海关风险分析。我将按您的分析目标和要求，协助您深入分析进出口业务数据，运用规律分析、统计分析、对比分析、关联分析等方法，开展多角度逻辑推理，协助您挖掘走私违规、逃证逃税及违反安全准入等潜在风险，维护贸易秩序。请上传数据，让我们开始深度洞察。",
-        sender: "ai",
-        timestamp: new Date(),
-        localOnly: true,
-      }]);
+      setMessages([createWelcomeMessage("welcome-1")]);
     },
     setSessionId,
   });
@@ -943,13 +949,7 @@ export function ThreePanelInterface() {
   const activeStepRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const [messages, setMessages] = useState<Message[]>([
-    {
-      id: "welcome-1",
-      content: "您好！很高兴和您一起运用大数据开展海关风险分析。我将按您的分析目标和要求，协助您深入分析进出口业务数据，运用规律分析、统计分析、对比分析、关联分析等方法，开展多角度逻辑推理，协助您挖掘走私违规、逃证逃税及违反安全准入等潜在风险，维护贸易秩序。请上传数据，让我们开始深度洞察。",
-      sender: "ai",
-      timestamp: new Date(),
-      localOnly: true,
-    },
+    createWelcomeMessage("welcome-1"),
   ]);
   const [inputValue, setInputValue] = useState("");
   const [isComposerCollapsed, setIsComposerCollapsed] = useState(false);
@@ -1031,7 +1031,13 @@ export function ThreePanelInterface() {
     dbGeneratedSql, setDbGeneratedSql,
     dbDatasetName, setDbDatasetName,
     dbExecuteMode, setDbExecuteMode,
+    dbPreviewColumns,
+    dbPreviewRows,
+    dbPreviewRowCount,
+    dbPreviewTruncated,
+    dbPreviewMaxRows,
     isTestingDb, isGeneratingSql, isExecutingDbSql, isDbTested,
+    isPreviewingDbSql,
     availableDatabaseNames,
     isLoadingDatabaseNames,
     databaseListError,
@@ -1041,6 +1047,7 @@ export function ThreePanelInterface() {
     dbSchemaGraph,
     testConnection: handleTestConnection,
     generateSql: handleGenerateSql,
+    previewSql,
     executeSql: handleExecuteDbSql,
     isLoadingDbContext,
     loadDbContext: handleLoadDbContext,
@@ -3157,13 +3164,7 @@ ${analysisContent}
       toast({ description: "执行中，暂时无法清空", variant: "destructive" });
       return;
     }
-    const welcome: Message = {
-      id: `welcome-${Date.now()}`,
-      content: "您好！很高兴和您一起运用大数据开展海关风险分析。我将按您的分析目标和要求，协助您深入分析进出口业务数据，运用规律分析、统计分析、对比分析、关联分析等方法，开展多角度逻辑推理，协助您挖掘走私违规、逃证逃税及违反安全准入等潜在风险，维护贸易秩序。请上传数据，让我们开始深度洞察。",
-      sender: "ai",
-      timestamp: new Date(),
-      localOnly: true,
-    };
+    const welcome = createWelcomeMessage();
     setMessages([welcome]);
     setShowTaskTreeDialog(false);
     setTaskTreeData(null);
@@ -3208,15 +3209,7 @@ ${analysisContent}
     setTaskTreeData(null);
     setSelectedTasks(new Set());
     // 清空聊天区域、输入框、代码编辑器
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        content: "您好！很高兴和您一起运用大数据开展海关风险分析。我将按您的分析目标和要求，协助您深入分析进出口业务数据，运用规律分析、统计分析、对比分析、关联分析等方法，开展多角度逻辑推理，协助您挖掘走私违规、逃证逃税及违反安全准入等潜在风险，维护贸易秩序。请上传数据，让我们开始深度洞察。",
-        sender: "ai",
-        timestamp: new Date(),
-        localOnly: true,
-      },
-    ]);
+    setMessages([createWelcomeMessage()]);
     localStorage.removeItem(CHAT_STORAGE_KEY);
     setInputValue("");
     setCodeEditorContent("");
@@ -6165,8 +6158,8 @@ ${analysisContent}
                           )}
                         </div>
                         <div className="min-w-0 transition-transform duration-200 group-hover:translate-x-0.5">
-                          <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-amber-200/70">Archive</div>
-                          <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-amber-50">沉淀数据探查</div>
+                          <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-amber-200/70">Knowledge</div>
+                          <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-amber-50">数据知识</div>
                         </div>
                       </div>
                     </button>
@@ -6201,8 +6194,8 @@ ${analysisContent}
                           )}
                         </div>
                         <div className="min-w-0 transition-transform duration-200 group-hover:translate-x-0.5">
-                          <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-emerald-200/70">Topology</div>
-                          <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-emerald-50">展示数据脉络</div>
+                          <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-emerald-200/70">Lineage</div>
+                          <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-emerald-50">数据脉络</div>
                         </div>
                       </div>
                     </button>
@@ -8004,6 +7997,13 @@ ${analysisContent}
         setDbDatasetName={setDbDatasetName}
         dbExecuteMode={dbExecuteMode}
         setDbExecuteMode={setDbExecuteMode}
+        dbPreviewColumns={dbPreviewColumns}
+        dbPreviewRows={dbPreviewRows}
+        dbPreviewRowCount={dbPreviewRowCount}
+        dbPreviewTruncated={dbPreviewTruncated}
+        dbPreviewMaxRows={dbPreviewMaxRows}
+        onPreviewSql={previewSql}
+        isPreviewingDbSql={isPreviewingDbSql}
         onExecuteSql={handleExecuteDbSql}
         isExecutingDbSql={isExecutingDbSql}
       />

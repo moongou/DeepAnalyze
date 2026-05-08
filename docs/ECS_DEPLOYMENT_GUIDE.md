@@ -7,6 +7,7 @@
 - 一键脚本部署的是 API 服务，使用 SSH 同步代码到 ECS，再由 systemd 托管。
 - 本地开发前端仍由 `demo/chat/start.sh` 或根目录 `start.sh` 启动，默认端口是 `4000`。
 - ECS 管理命令都在本地终端执行，脚本会自动通过 SSH 到远程机器执行 systemd 命令。
+- HTTPS 8420 入口由 `scripts/ecs_enable_https_8420.sh` 负责修复和幂等维护，证书默认读取 Let's Encrypt 目录。
 
 ## 1. 准备条件
 
@@ -43,6 +44,9 @@ cp scripts/deploy.ecs.env.example scripts/deploy.ecs.env
 - `REMOTE_FILE_PORT`：远程文件服务端口，默认是 `8421`
 - `REMOTE_MODEL_API_BASE`：API 后端实际要调用的模型网关地址
 - `REMOTE_CORS_ALLOW_ORIGINS`：浏览器访问 API 时允许的来源
+- `REMOTE_DOMAIN`：HTTPS 入口域名，默认是 `rainforgrain.top`
+- `REMOTE_NGINX_SITE_FILE`：要注入 8420 TLS 站点块的 nginx 配置文件
+- `REMOTE_SSL_CERT_DIR`：证书目录，默认是 `/etc/letsencrypt/live/<域名>`
 
 如果你的云上不跑本地 vLLM，而是纯远程模型网关，请把 `REMOTE_MODEL_API_BASE` 改成真实远程模型地址。
 
@@ -64,6 +68,14 @@ bash scripts/deploy_ecs.sh
 6. 写入 systemd 服务文件
 7. 启动或重启 `deepanalyze-api`
 8. 做远程健康检查
+
+如果你还要同时修复 HTTPS 8420 入口，可以直接执行：
+
+```bash
+bash scripts/deploy_ecs_with_https.sh
+```
+
+这个包装脚本会先部署 API，再执行 `scripts/ecs_enable_https_8420.sh`。
 
 ## 4. 服务管理清单
 
@@ -104,12 +116,34 @@ bash scripts/ecs_service.sh health
 - `REMOTE_CORS_ALLOW_ORIGINS` 是否和实际前端来源一致
 - 目标端口是否已被别的服务占用
 
+如果公网 `https://rainforgrain.top:8420/health` 打不开，但 `bash scripts/ecs_service.sh health` 正常，按下面顺序处理：
+
+1. 执行 `curl -vkI https://rainforgrain.top:8420/health`
+2. 如果出现 TLS 握手异常或 `packet length too long`，说明 8420 当前不是有效 HTTPS
+3. 执行 `bash scripts/ecs_enable_https_8420.sh`
+4. 如果脚本提示 `port 8420 is still occupied by a non-nginx process`，先登录 ECS 释放该进程，再重跑脚本
+5. 再执行 `curl -vkI https://rainforgrain.top:8420/health`
+
+`scripts/ecs_enable_https_8420.sh` 当前会额外做这些保护：
+
+- 校验证书文件是否存在
+- 对 nginx 8420 站点块做幂等更新，而不是重复追加
+- 明确启用 `TLSv1.2` 和 `TLSv1.3`
+- 如果 `frps` 仍占用 8420，会先停止并禁用它
+- 如果 8420 仍被其他非 nginx 进程占用，会直接失败并打印占用信息
+
 ## 6. 常见命令清单
 
 首次部署：
 
 ```bash
 bash scripts/deploy_ecs.sh
+```
+
+首次部署并同时修复 HTTPS：
+
+```bash
+bash scripts/deploy_ecs_with_https.sh
 ```
 
 查看状态：
@@ -146,6 +180,12 @@ bash scripts/ecs_service.sh stop
 
 ```bash
 bash scripts/ecs_service.sh health
+```
+
+公网 HTTPS 探测：
+
+```bash
+curl -vkI https://rainforgrain.top:8420/health
 ```
 
 ## 7. 与当前仓库保持一致的说明

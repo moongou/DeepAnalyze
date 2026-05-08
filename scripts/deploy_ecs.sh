@@ -166,6 +166,9 @@ fi
 
 "$REMOTE_BASE_DIR/shared/venv/bin/python" -m pip install --upgrade pip setuptools wheel
 
+PYTHON_BIN="$REMOTE_BASE_DIR/shared/venv/bin/python" \
+    bash "$REMOTE_BASE_DIR/current/scripts/install_report_export_deps.sh"
+
 REQ_IN="$REMOTE_BASE_DIR/current/requirements_python.txt"
 REQ_OUT="$REMOTE_BASE_DIR/shared/requirements.deploy.txt"
 

@@ -7,11 +7,16 @@
 - Changed marketplace download, documentation, and homepage links to resolve against the moongou fork instead of the upstream repository, and exposed override environment variables for the marketplace repo URL and branch.
 - Changed project-facing documentation, clone commands, badges, and GitHub references so user-visible repository links now point to moongou/DeepAnalyze.
 - Changed CPU-only startup defaults to use a remote API preset instead of a local model preset, making the first-run experience consistent with the local-model restrictions in CPU mode.
+- Changed the demo/chat greeting flow to use one unified welcome-message generator across initial load, clear chat, and new-session entry points.
+- Changed ECS deployment guidance to cover HTTPS 8420 recovery, certificate-path overrides, and the combined deploy-plus-HTTPS workflow.
 
 ### Fixed (v1.1.23)
 
 - Fixed demo/chat startup regression caused by a missing JSON loader helper in the local backend initialization path.
 - Fixed pre-login knowledge-base, Yutu, and workspace background requests so the login screen no longer emits unnecessary destructive error noise before a user signs in.
+- Fixed database SQL execution wiring in demo/chat so operators can preview bounded result samples before pushing a query result set as an analysis data source.
+- Fixed report-export dependency drift by installing `fpdf2`, `weasyprint`, and required OS packages through a shared deployment helper used both locally and on ECS.
+- Fixed ECS HTTPS remediation robustness by validating certificate paths, enforcing TLSv1.2/TLSv1.3, and failing fast when port 8420 is still owned by a non-nginx process.
 
 ## v1.1.22 - 2026-05-07
 

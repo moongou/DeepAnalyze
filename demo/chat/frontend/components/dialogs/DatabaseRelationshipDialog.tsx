@@ -184,6 +184,25 @@ export function DatabaseRelationshipDialog({
   }, [layoutMode, graph?.source_label]);
 
   useEffect(() => {
+    if (open && !graph && !loading) {
+      onRefresh();
+    }
+  }, [graph, loading, onRefresh, open]);
+
+  useEffect(() => {
+    if (!graph?.tables?.length) {
+      setSelectedTableId(null);
+      return;
+    }
+    setSelectedTableId((current) => {
+      if (current && graph.tables.some((table) => table.id === current)) {
+        return current;
+      }
+      return graph.tables[0]?.id || null;
+    });
+  }, [graph]);
+
+  useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
       if (!dragStateRef.current) {
         return;
@@ -251,7 +270,7 @@ export function DatabaseRelationshipDialog({
                 数据脉络
               </DialogTitle>
               <DialogDescription className="mt-1">
-                基于外键关系生成可拖拽的数据脉络视图，可切换多种布局方案，方便观察实体主从、连接路径和异常孤岛表。
+                基于外键关系生成可拖拽的数据脉络视图，打开后会自动读取结构，并可切换多种布局方案观察主从关系、连接路径和异常孤岛表。
               </DialogDescription>
             </div>
             <div className="flex w-full justify-center sm:w-[340px] sm:flex-none">
@@ -313,7 +332,7 @@ export function DatabaseRelationshipDialog({
               ) : !graph ? (
                 <div className="h-full flex flex-col items-center justify-center gap-3 text-sm text-gray-500">
                   <GitBranch className="h-8 w-8 text-cyan-500" />
-                  <div>尚未加载数据脉络，请点击“刷新数据脉络”。</div>
+                  <div>正在准备数据脉络，如未自动出现可点击“刷新数据脉络”。</div>
                 </div>
               ) : filteredTables.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-sm text-gray-500">未找到匹配的表或字段。</div>

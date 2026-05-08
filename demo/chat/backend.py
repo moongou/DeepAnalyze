@@ -10814,7 +10814,7 @@ SELECT ...
 
 @app.post("/api/db/execute")
 async def execute_db_sql(body: dict = Body(...)):
-    """执行 SQL 并保存结果到工作区"""
+    """执行 SQL 预览或保存结果到工作区"""
     try:
         db_type = body.get("db_type")
         config = body.get("config", {})
@@ -10824,14 +10824,36 @@ async def execute_db_sql(body: dict = Body(...)):
         format = body.get("format", "csv") # csv 或 json
         session_id = body.get("session_id", "default")
         username = body.get("username", "default")
+        preview = bool(body.get("preview", False))
+        max_rows = min(max(int(body.get("max_rows", 20) or 20), 1), 50000)
 
         if not sql:
             return {"success": False, "message": "SQL is required"}
 
+        safe_sql = validate_readonly_sql(sql)
         engine = build_db_engine(db_type, config)
         try:
-            # 使用 pandas 执行查询
-            df = pd.read_sql(sql, engine)
+            with engine.connect() as conn:
+                result = conn.execute(text(safe_sql))
+                columns = list(result.keys()) if result.returns_rows else []
+                fetched = result.fetchmany(max_rows + 1) if result.returns_rows else []
+                truncated = len(fetched) > max_rows
+                preview_rows = [dict(row._mapping) for row in fetched[:max_rows]]
+
+            if preview:
+                return {
+                    "success": True,
+                    "preview": True,
+                    "columns": columns,
+                    "rows": preview_rows,
+                    "row_count": len(preview_rows),
+                    "truncated": truncated,
+                    "max_rows": max_rows,
+                    "message": "SQL 预览成功",
+                }
+
+            # 使用 pandas 执行查询并保存完整结果
+            df = pd.read_sql(text(safe_sql), engine)
         finally:
             engine.dispose()
 
@@ -10859,7 +10881,11 @@ async def execute_db_sql(body: dict = Body(...)):
             "success": True,
             "message": f"Successfully executed and saved to {filename}",
             "filename": filename,
-            "row_count": len(df)
+            "row_count": len(df),
+            "columns": list(df.columns),
+            "rows": df.head(min(max_rows, 20)).to_dict(orient="records"),
+            "truncated": len(df) > min(max_rows, 20),
+            "max_rows": min(max_rows, 20),
         }
     except Exception as e:
         print(f"Execute DB SQL Error: {e}")

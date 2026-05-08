@@ -13,6 +13,7 @@ ECS_USER="${ECS_USER:-root}"
 ECS_SSH_PORT="${ECS_SSH_PORT:-22}"
 REMOTE_DOMAIN="${REMOTE_DOMAIN:-rainforgrain.top}"
 REMOTE_NGINX_SITE_FILE="${REMOTE_NGINX_SITE_FILE:-/etc/nginx/sites-available/roundtable}"
+REMOTE_SSL_CERT_DIR="${REMOTE_SSL_CERT_DIR:-/etc/letsencrypt/live/${REMOTE_DOMAIN}}"
 
 SSH_IDENTITY_ARG=""
 if [ -n "${ECS_SSH_KEY_PATH:-}" ]; then
@@ -29,12 +30,18 @@ fi
 ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" \
     REMOTE_DOMAIN="$REMOTE_DOMAIN" \
     REMOTE_NGINX_SITE_FILE="$REMOTE_NGINX_SITE_FILE" \
+    REMOTE_SSL_CERT_DIR="$REMOTE_SSL_CERT_DIR" \
     EFFECTIVE_API_PORT="$EFFECTIVE_API_PORT" \
     'bash -s' <<'EOF'
 set -euo pipefail
 
 if [ ! -f "$REMOTE_NGINX_SITE_FILE" ]; then
     echo "Error: nginx site file not found: $REMOTE_NGINX_SITE_FILE"
+    exit 1
+fi
+
+if [ ! -f "$REMOTE_SSL_CERT_DIR/fullchain.pem" ] || [ ! -f "$REMOTE_SSL_CERT_DIR/privkey.pem" ]; then
+    echo "Error: SSL certificate files not found under $REMOTE_SSL_CERT_DIR"
     exit 1
 fi
 
@@ -61,12 +68,14 @@ cat >> "$REMOTE_NGINX_SITE_FILE" <<NGINXBLOCK
 # deepanalyze-8420 begin
 server {
     listen 8420 ssl;
+    listen [::]:8420 ssl;
     server_name ${REMOTE_DOMAIN};
 
-    ssl_certificate /etc/letsencrypt/live/${REMOTE_DOMAIN}/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/${REMOTE_DOMAIN}/privkey.pem;
+    ssl_certificate ${REMOTE_SSL_CERT_DIR}/fullchain.pem;
+    ssl_certificate_key ${REMOTE_SSL_CERT_DIR}/privkey.pem;
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
 
     location / {
         proxy_pass http://127.0.0.1:${EFFECTIVE_API_PORT};
@@ -75,6 +84,8 @@ server {
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
         proxy_connect_timeout 30s;
         proxy_send_timeout 300s;
         proxy_read_timeout 300s;
@@ -87,6 +98,13 @@ fi
 if ss -ltnp | grep -q ':8420 .*frps'; then
     systemctl stop frps || true
     systemctl disable frps || true
+fi
+
+PORT_8420_STATE="$(ss -ltnp | grep ':8420 ' || true)"
+if [ -n "$PORT_8420_STATE" ] && ! printf '%s\n' "$PORT_8420_STATE" | grep -q 'nginx'; then
+    echo "Error: port 8420 is still occupied by a non-nginx process:"
+    printf '%s\n' "$PORT_8420_STATE"
+    exit 1
 fi
 
 nginx -t
