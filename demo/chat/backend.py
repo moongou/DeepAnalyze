@@ -3070,15 +3070,72 @@ def _has_user_task_selection(messages: List[Dict[str, Any]]) -> bool:
     return False
 
 
+MODEL_DISCOVERY_RETRY_BACKOFF_SECONDS = (0.4, 1.0, 2.0)
+MODEL_DISCOVERY_RETRYABLE_STATUS_CODES = {408, 409, 425, 429, 500, 502, 503, 504}
+
+
+def _is_retryable_model_request_error(error: Exception) -> bool:
+    if isinstance(
+        error,
+        (
+            httpx.ConnectTimeout,
+            httpx.ReadTimeout,
+            httpx.ConnectError,
+            httpx.ReadError,
+            httpx.RemoteProtocolError,
+        ),
+    ):
+        return True
+    if isinstance(error, httpx.HTTPStatusError):
+        return bool(error.response is not None and error.response.status_code in MODEL_DISCOVERY_RETRYABLE_STATUS_CODES)
+    lowered = str(error).lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "unexpected eof",
+            "connection reset",
+            "temporarily",
+            "overload",
+            "service unavailable",
+        )
+    )
+
+
+def _request_model_provider_json(
+    config: Dict[str, Any],
+    endpoint: str,
+    *,
+    method: str = "GET",
+    json_body: Optional[Dict[str, Any]] = None,
+    timeout: float = 20.0,
+) -> Any:
+    request_headers = dict(build_model_provider_headers(config))
+    if json_body is not None:
+        request_headers["Content-Type"] = "application/json"
+
+    url = f"{config['baseUrl']}{endpoint}"
+    last_error: Optional[Exception] = None
+
+    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+        for attempt in range(1, len(MODEL_DISCOVERY_RETRY_BACKOFF_SECONDS) + 2):
+            try:
+                response = client.request(method, url, headers=request_headers, json=json_body)
+                response.raise_for_status()
+                return response.json()
+            except Exception as error:
+                last_error = error
+                if attempt > len(MODEL_DISCOVERY_RETRY_BACKOFF_SECONDS) or not _is_retryable_model_request_error(error):
+                    raise
+                delay = MODEL_DISCOVERY_RETRY_BACKOFF_SECONDS[attempt - 1]
+                print(f"[MODEL] transient discovery error on attempt {attempt}, retrying in {delay:.1f}s: {error}")
+                time_module.sleep(delay)
+
+    raise last_error or RuntimeError("model provider request failed")
+
+
 def fetch_model_names(model_provider: Optional[Dict[str, Any]] = None) -> List[str]:
     config = normalize_model_provider_config(model_provider)
-    response = httpx.get(
-        f"{config['baseUrl']}/models",
-        headers=build_model_provider_headers(config),
-        timeout=20.0,
-    )
-    response.raise_for_status()
-    payload = response.json()
+    payload = _request_model_provider_json(config, "/models")
     models: List[str] = []
     if isinstance(payload, dict):
         data = payload.get("data", [])
@@ -3190,13 +3247,24 @@ def normalize_http_error(error: Exception) -> str:
         return "连接超时，请检查服务是否启动或地址是否可达"
     if isinstance(error, httpx.ConnectError):
         return "连接被拒绝，请确认本地 Docker 服务已启动且端口映射正确"
+    if isinstance(error, (httpx.ReadError, httpx.RemoteProtocolError)):
+        return "TLS 连接被上游提前关闭，请稍后重试；若持续发生，请检查 base_url 是否为真实 OpenAI 兼容接口"
     if isinstance(error, httpx.HTTPStatusError):
         status_code = error.response.status_code
         if status_code in {401, 403}:
             return f"鉴权失败（HTTP {status_code}），请检查 API Key"
         if status_code == 404:
             return "接口路径不存在，请检查 base_url、检索路径或 workflow_id"
+        if status_code == 429:
+            return "服务当前限流，请稍后重试"
+        if status_code in {502, 503, 504}:
+            return f"服务暂时不可用（HTTP {status_code}），请稍后重试"
         return f"服务返回异常状态（HTTP {status_code}）"
+    lowered = str(error).lower()
+    if "unexpected eof" in lowered:
+        return "TLS 连接被上游提前关闭，请稍后重试；若持续发生，请检查 base_url 是否为真实 OpenAI 兼容接口"
+    if "overloaded" in lowered or "service unavailable" in lowered:
+        return "模型服务当前过载，请稍后重试"
     return str(error)
 
 
@@ -3364,7 +3432,8 @@ def build_analysis_language_prompt(analysis_language: str) -> str:
         "\n- 结构化标签保持不变（如 `<Analyze>`、`<Code>`、`<TaskTree>` 等），仅改变自然语言内容。"
     )
 
-HTTP_SERVER_PORT = 8100
+API_SERVER_PORT = int(os.getenv("DEEPANALYZE_API_PORT", "8200"))
+HTTP_SERVER_PORT = int(os.getenv("DEEPANALYZE_HTTP_SERVER_PORT", "8100"))
 HTTP_SERVER_BASE = (
     f"http://localhost:{HTTP_SERVER_PORT}"  # you can replace localhost to your local ip
 )
@@ -3400,6 +3469,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/health")
+async def health_check():
+    return {
+        "status": "ok",
+        "api_port": API_SERVER_PORT,
+        "file_port": HTTP_SERVER_PORT,
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+    }
 
 # --- v1 path rewrite map (frontend expects /v1/*, backend has legacy paths) ---
 _V1_REWRITE = {
@@ -3612,12 +3691,9 @@ async def list_model_names(body: dict = Body(...)):
             "message": f"已获取 {len(models)} 个模型名称",
             "tested_at": datetime.now().isoformat(timespec="seconds"),
         }
-    except httpx.HTTPStatusError as e:
-        detail = (e.response.text or str(e))[:300] if e.response is not None else str(e)
-        return {"success": False, "message": f"模型列表获取失败: {detail}"}
     except Exception as e:
         print(f"List model names error: {e}")
-        return {"success": False, "message": str(e)}
+        return {"success": False, "message": f"模型列表获取失败：{normalize_http_error(e)}"}
 
 
 @app.post("/api/model/test")
@@ -3662,7 +3738,7 @@ async def test_model_connection(body: dict = Body(...)):
         return {
             "success": False,
             "latency_ms": elapsed_ms,
-            "message": f"模型连通测试失败（{elapsed_ms} ms）：{str(e)[:300]}",
+            "message": f"模型连通测试失败（{elapsed_ms} ms）：{normalize_http_error(e)[:300]}",
             "tested_at": datetime.now().isoformat(timespec="seconds"),
         }
 
@@ -11441,6 +11517,6 @@ async def export_user_config(username: str = Query("default")):
 
 if __name__ == "__main__":
     print("🚀 启动后端服务...")
-    print(f"   - API服务: http://localhost:8200")
-    print(f"   - 文件服务: http://localhost:8100")
-    uvicorn.run(app, host="0.0.0.0", port=8200)
+    print(f"   - API服务: http://localhost:{API_SERVER_PORT}")
+    print(f"   - 文件服务: http://localhost:{HTTP_SERVER_PORT}")
+    uvicorn.run(app, host="0.0.0.0", port=API_SERVER_PORT)

@@ -36,7 +36,7 @@ export interface AnalysisHistoryRunSummary {
     strategy?: string;
     report_types?: string[];
     active_database_sources?: Array<{ label?: string; db_type?: string }>;
-    model_provider?: { model?: string; providerType?: string; label?: string };
+    model_provider?: { model?: string; providerType?: string; label?: string; baseUrl?: string };
   };
 }
 
@@ -85,7 +85,19 @@ interface AnalysisEventGroup {
   firstEvent: AnalysisHistoryEvent;
   lastEvent: AnalysisHistoryEvent;
   summary: string;
-  eventLabels: string[];
+}
+
+interface RecentSessionSummary {
+  sessionId: string;
+  latestRun: AnalysisHistoryRunSummary;
+  runs: AnalysisHistoryRunSummary[];
+  startedAtMs: number;
+  summary: string;
+}
+
+interface DetailRow {
+  label: string;
+  value: string;
 }
 
 const statusTone: Record<string, string> = {
@@ -115,6 +127,29 @@ const stageLabelMap: Record<string, string> = {
   answer: "结论输出",
 };
 
+const detailLabelMap: Record<string, string> = {
+  round: "轮次",
+  dataset_name: "数据集",
+  row_count: "结果行数",
+  rows: "结果行数",
+  table_count: "表数量",
+  column_count: "字段数量",
+  model: "模型",
+  analysis_mode: "模式",
+  analysis_language: "语言",
+  report_types: "报告类型",
+  message_count: "消息数",
+  raw_message_count: "原始消息数",
+  retry_count: "重试次数",
+  snapshot_file: "快照文件",
+  source_label: "数据源",
+  file_path: "文件路径",
+  artifact_path: "产物路径",
+};
+
+const detailIgnoredKeys = new Set(["provider", "messages", "raw_messages", "prompt_preview", "full_prompt", "history", "events", "response", "result"]);
+const noiseMarkers = ["stream_progress", "chunk", "token", "heartbeat", "prompt_preview", "prompt_snapshot"];
+
 function getStageLabel(stage?: string) {
   if (!stage) return "未知阶段";
   return stageLabelMap[stage] || stage;
@@ -134,6 +169,12 @@ function formatDateTime(value?: string) {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleString("zh-CN", { hour12: false });
+}
+
+function parseTimestamp(value?: string) {
+  if (!value) return 0;
+  const parsed = new Date(value).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
 }
 
 function formatDetailJson(details?: Record<string, unknown>) {
@@ -171,10 +212,49 @@ function mergeStatus(current: string, next: string) {
   return (priority[next] || 0) >= (priority[current] || 0) ? next : current;
 }
 
-function buildEventGroups(events: AnalysisHistoryEvent[]): AnalysisEventGroup[] {
-  if (events.length === 0) return [];
+function humanizeDetailLabel(key: string) {
+  return detailLabelMap[key] || key.replace(/_/g, " ");
+}
 
-  const ordered = [...events].sort((left, right) => left.sequence - right.sequence);
+function summarizePrimitiveList(values: unknown[]) {
+  const items = values
+    .map((item) => (typeof item === "string" || typeof item === "number" || typeof item === "boolean" ? String(item) : ""))
+    .filter(Boolean);
+  if (items.length === 0) return "";
+  return truncateText(items.slice(0, 4).join(" / "), 140);
+}
+
+function summarizeDetailValue(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "string") return truncateText(value, 140);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "";
+    return summarizePrimitiveList(value) || `${value.length} 项`;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    const scalarEntries = entries
+      .filter(([, item]) => typeof item === "string" || typeof item === "number" || typeof item === "boolean")
+      .map(([key, item]) => `${humanizeDetailLabel(key)}: ${item}`);
+    if (scalarEntries.length > 0) {
+      return truncateText(scalarEntries.slice(0, 3).join(" · "), 140);
+    }
+    return `${entries.length} 个字段`;
+  }
+  return "";
+}
+
+function isNoiseEvent(event: AnalysisHistoryEvent) {
+  const markerText = `${event.stage} ${event.event}`.toLowerCase();
+  return noiseMarkers.some((marker) => markerText.includes(marker));
+}
+
+function buildEventGroups(events: AnalysisHistoryEvent[]): AnalysisEventGroup[] {
+  const visibleEvents = events.filter((event) => !isNoiseEvent(event));
+  if (visibleEvents.length === 0) return [];
+
+  const ordered = [...visibleEvents].sort((left, right) => left.sequence - right.sequence);
   const groups: AnalysisEventGroup[] = [];
 
   ordered.forEach((event) => {
@@ -187,8 +267,7 @@ function buildEventGroups(events: AnalysisHistoryEvent[]): AnalysisEventGroup[] 
       previous.events.push(event);
       previous.count += 1;
       previous.status = mergeStatus(previous.status, event.status || "info");
-      previous.eventLabels = Array.from(new Set([...previous.eventLabels, event.event].filter(Boolean)));
-      previous.summary = truncateText(event.message || previous.summary, 120) || previous.summary;
+      previous.summary = truncateText(event.message || previous.summary, 100) || previous.summary;
       previous.lastEvent = event;
       return;
     }
@@ -203,8 +282,7 @@ function buildEventGroups(events: AnalysisHistoryEvent[]): AnalysisEventGroup[] 
       events: [event],
       firstEvent: event,
       lastEvent: event,
-      summary: truncateText(event.message, 120) || `${getStageLabel(stage)}事件组`,
-      eventLabels: event.event ? [event.event] : [],
+      summary: truncateText(event.message, 100) || `${getStageLabel(stage)}事件组`,
     });
   });
 
@@ -218,7 +296,100 @@ function buildRunMeta(run: AnalysisHistoryRunSummary) {
     `策略 ${run.request_summary?.strategy || "-"}`,
     `模型 ${run.request_summary?.model_provider?.model || run.request_summary?.model_provider?.label || "-"}`,
     `数据源 ${dbSources.length > 0 ? dbSources.map((item) => item.label || item.db_type).filter(Boolean).join(" / ") : "无数据库"}`,
+    `报告 ${(run.request_summary?.report_types || []).join(" / ") || "-"}`,
   ];
+}
+
+function buildRecentSessions(runs: AnalysisHistoryRunSummary[]): RecentSessionSummary[] {
+  if (runs.length === 0) return [];
+
+  const ordered = [...runs].sort((left, right) => parseTimestamp(right.started_at) - parseTimestamp(left.started_at));
+  const grouped = new Map<string, AnalysisHistoryRunSummary[]>();
+
+  ordered.forEach((run) => {
+    const key = run.session_id || run.run_id;
+    const bucket = grouped.get(key);
+    if (bucket) {
+      bucket.push(run);
+    } else {
+      grouped.set(key, [run]);
+    }
+  });
+
+  return Array.from(grouped.entries())
+    .map(([sessionId, sessionRuns]) => ({
+      sessionId,
+      latestRun: sessionRuns[0],
+      runs: sessionRuns,
+      startedAtMs: parseTimestamp(sessionRuns[0].started_at),
+      summary: truncateText(sessionRuns[0].last_problem || sessionRuns[0].last_message || "无额外说明", 90) || "无额外说明",
+    }))
+    .sort((left, right) => right.startedAtMs - left.startedAtMs)
+    .slice(0, 5);
+}
+
+function pushDetailRow(rows: DetailRow[], label: string, value: string) {
+  const normalizedLabel = label.trim();
+  const normalizedValue = value.trim();
+  if (!normalizedLabel || !normalizedValue) return;
+  if (rows.some((row) => row.label === normalizedLabel && row.value === normalizedValue)) return;
+  rows.push({ label: normalizedLabel, value: normalizedValue });
+}
+
+function buildImportantDetailRows(event: AnalysisHistoryEvent): DetailRow[] {
+  const details = event.details;
+  if (!details || typeof details !== "object") return [];
+
+  const rows: DetailRow[] = [];
+  const detailObject = details as Record<string, unknown>;
+  const provider = detailObject.provider;
+  if (provider && typeof provider === "object") {
+    const providerObject = provider as Record<string, unknown>;
+    pushDetailRow(
+      rows,
+      "模型服务",
+      truncateText(
+        [providerObject.label, providerObject.providerType, providerObject.model]
+          .map((item) => String(item || "").trim())
+          .filter(Boolean)
+          .join(" / "),
+        140,
+      ) || "",
+    );
+    pushDetailRow(rows, "接口地址", truncateText(String(providerObject.baseUrl || ""), 140) || "");
+  }
+
+  const activeSources = detailObject.active_database_sources;
+  if (Array.isArray(activeSources)) {
+    const sourceSummary = activeSources
+      .map((item) => {
+        if (!item || typeof item !== "object") return "";
+        const source = item as Record<string, unknown>;
+        return String(source.label || source.db_type || "").trim();
+      })
+      .filter(Boolean)
+      .join(" / ");
+    pushDetailRow(rows, "数据源", truncateText(sourceSummary, 140) || "");
+  }
+
+  ["round", "analysis_mode", "analysis_language", "dataset_name", "row_count", "rows", "table_count", "column_count", "message_count", "raw_message_count", "retry_count", "source_label", "snapshot_file", "file_path", "artifact_path", "report_types", "model"].forEach((key) => {
+    const summary = summarizeDetailValue(detailObject[key]);
+    if (summary) {
+      pushDetailRow(rows, humanizeDetailLabel(key), summary);
+    }
+  });
+
+  Object.entries(detailObject).forEach(([key, value]) => {
+    if (detailIgnoredKeys.has(key)) return;
+    if (rows.length >= 6) return;
+    if (detailLabelMap[key]) return;
+    const summary = summarizeDetailValue(value);
+    if (summary) {
+      pushDetailRow(rows, humanizeDetailLabel(key), summary);
+    }
+  });
+
+  return rows.slice(0, 6);
 }
 
 export function AnalysisHistorySettingsPanel({
@@ -237,8 +408,23 @@ export function AnalysisHistorySettingsPanel({
 }: AnalysisHistorySettingsPanelProps) {
   const [selectedGroup, setSelectedGroup] = useState<AnalysisEventGroup | null>(null);
   const [detailKeyword, setDetailKeyword] = useState("");
-  const selectedRequestSummary = selectedRun?.request_summary;
+
+  const recentSessions = useMemo(() => buildRecentSessions(runs), [runs]);
   const groupedEvents = useMemo(() => buildEventGroups(events), [events]);
+  const visibleEventCount = useMemo(() => groupedEvents.reduce((total, group) => total + group.events.length, 0), [groupedEvents]);
+  const hiddenEventCount = Math.max(events.length - visibleEventCount, 0);
+  const selectedRequestSummary = selectedRun?.request_summary;
+  const selectedSession = useMemo(() => {
+    if (!selectedRun) return recentSessions[0] || null;
+    return recentSessions.find((item) => item.sessionId === (selectedRun.session_id || selectedRun.run_id)) || recentSessions[0] || null;
+  }, [recentSessions, selectedRun]);
+  const selectedRunMeta = useMemo(() => (selectedRun ? buildRunMeta(selectedRun) : []), [selectedRun]);
+
+  useEffect(() => {
+    if (!selectedRun && recentSessions[0]) {
+      onSelectRun(recentSessions[0].latestRun.run_id);
+    }
+  }, [recentSessions, selectedRun, onSelectRun]);
 
   useEffect(() => {
     if (!selectedRun || groupedEvents.length === 0) {
@@ -247,12 +433,8 @@ export function AnalysisHistorySettingsPanel({
     }
 
     setSelectedGroup((previous) => {
-      if (!previous) {
-        return groupedEvents[0];
-      }
-      const next = groupedEvents.find(
-        (group) => group.id === previous.id && group.firstEvent.sequence === previous.firstEvent.sequence
-      );
+      if (!previous) return groupedEvents[0];
+      const next = groupedEvents.find((group) => group.id === previous.id && group.firstEvent.sequence === previous.firstEvent.sequence);
       return next || groupedEvents[0];
     });
   }, [groupedEvents, selectedRun]);
@@ -266,13 +448,7 @@ export function AnalysisHistorySettingsPanel({
 
     return currentGroup.events.filter((event) => {
       const detailJson = formatDetailJson(event.details as Record<string, unknown> | undefined);
-      const haystack = [
-        event.event,
-        event.stage,
-        event.status,
-        event.message,
-        detailJson,
-      ]
+      const haystack = [event.event, event.stage, event.status, event.message, detailJson]
         .map((item) => String(item || "").toLowerCase())
         .join("\n");
       return haystack.includes(keyword);
@@ -281,182 +457,118 @@ export function AnalysisHistorySettingsPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
-      <section className="grid shrink-0 gap-4 xl:grid-cols-[1.35fr_1fr]">
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-[linear-gradient(120deg,rgba(15,23,42,1),rgba(8,47,73,0.96))] px-4 py-3 text-white dark:border-slate-800">
-            <div>
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <History className="h-4 w-4" />
-                分析历史与过程追踪
-              </div>
-              <div className="mt-1 text-xs leading-5 text-cyan-100/90">
-                主视图只显示可滚动的分层过程。点击阶段分组，例如“SQL取数 2 个事件”，再展开原始事件和 details。
-              </div>
+      <section className="shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-[linear-gradient(120deg,rgba(15,23,42,1),rgba(8,47,73,0.96))] px-4 py-3 text-white dark:border-slate-800">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <History className="h-4 w-4" />
+              分析历史与过程追踪
             </div>
-            <div className="flex items-center gap-2">
-              <Button variant="secondary" size="sm" onClick={onRefresh} disabled={isLoading}>
-                {isLoading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}
-                刷新记录
-              </Button>
-              <Button size="sm" onClick={onSave} disabled={isSaving}>
-                {isSaving ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
-                保存设置
-              </Button>
+            <div className="mt-1 text-xs leading-5 text-cyan-100/90">
+              最近 5 个 session、关键阶段摘要和重要 details 集中显示；非关键噪声默认收起。
             </div>
           </div>
-
-          <div className="px-4 py-4">
-            <div className="rounded-lg border border-slate-200 bg-white p-3 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-gray-950 dark:text-slate-400">
-              <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-                <Workflow className="h-4 w-4 text-cyan-600" />
-                {selectedRun ? "当前选中 run" : "选中 run 后显示摘要"}
-              </div>
-              {selectedRun ? (
-                <div className="mt-3 space-y-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 truncate text-[12px] font-medium text-slate-800 dark:text-slate-200">{selectedRun.run_id}</div>
-                    <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[selectedRun.status] || statusTone.info}`}>{selectedRun.status}</span>
-                  </div>
-                  <div>开始: <span className="text-slate-700 dark:text-slate-300">{formatDateTime(selectedRun.started_at)}</span></div>
-                  <div>耗时: <span className="text-slate-700 dark:text-slate-300">{formatDuration(selectedRun.duration_ms)}</span> · 事件: <span className="text-slate-700 dark:text-slate-300">{selectedRun.event_count || 0}</span></div>
-                  <div>最近阶段: <span className="text-slate-700 dark:text-slate-300">{getStageLabel(selectedRun.last_stage)} / {selectedRun.last_event || "-"}</span></div>
-                  <div>最近提示: <span className="text-slate-700 dark:text-slate-300">{selectedRun.last_problem || selectedRun.last_message || "-"}</span></div>
-                </div>
-              ) : (
-                <div className="mt-2 leading-5">选择左侧某次运行后，这里会显示它的摘要，主滚动区则展示它的分层过程。</div>
-              )}
-            </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={onRefresh} disabled={isLoading}>
+              {isLoading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}
+              刷新记录
+            </Button>
+            <Button size="sm" onClick={onSave} disabled={isSaving}>
+              {isSaving ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
+              保存设置
+            </Button>
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
-          <div className="space-y-4 px-4 py-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-medium">启用详细记录</div>
-                    <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">每次分析写入独立 run 和事件流。</div>
-                  </div>
-                  <Switch checked={settings.enabled} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, enabled: Boolean(checked) }))} />
-                </div>
-              </div>
+        <div className="space-y-3 px-4 py-3">
+          <div className="flex flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-700 dark:bg-slate-900"><Activity className="h-3.5 w-3.5" /> 总 run {stats.total}</span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300"><ShieldCheck className="h-3.5 w-3.5" /> 完成 {stats.completed}</span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5" /> 警告 {stats.warning}</span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"><Clock3 className="h-3.5 w-3.5" /> 失败 {stats.failed}</span>
+          </div>
 
-              <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-medium">记录流式进度</div>
-                    <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">帮助定位卡在哪一轮 token 推进。</div>
-                  </div>
-                  <Switch checked={settings.capture_stream_progress} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, capture_stream_progress: Boolean(checked) }))} />
+          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-6">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">启用详细记录</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">保存 run 与关键事件</div>
                 </div>
-              </div>
-
-              <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800 sm:col-span-2">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-sm font-medium">记录提示词预览</div>
-                    <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">用于排查提示词膨胀、上下文注入和策略变化。</div>
-                  </div>
-                  <Switch checked={settings.capture_prompt_preview} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, capture_prompt_preview: Boolean(checked) }))} />
-                </div>
+                <Switch checked={settings.enabled} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, enabled: Boolean(checked) }))} />
               </div>
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="analysis-history-max-runs">保留 run 数量</Label>
-                <Input
-                  id="analysis-history-max-runs"
-                  type="number"
-                  min={10}
-                  value={settings.max_runs}
-                  onChange={(event) => setSettings((prev) => ({ ...prev, max_runs: Math.max(10, Number(event.target.value || prev.max_runs)) }))}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="analysis-history-chunk-interval">流式 chunk 间隔</Label>
-                <Input
-                  id="analysis-history-chunk-interval"
-                  type="number"
-                  min={5}
-                  value={settings.stream_progress_chunk_interval}
-                  onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_chunk_interval: Math.max(5, Number(event.target.value || prev.stream_progress_chunk_interval)) }))}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="analysis-history-char-interval">流式字符间隔</Label>
-                <Input
-                  id="analysis-history-char-interval"
-                  type="number"
-                  min={200}
-                  value={settings.stream_progress_char_interval}
-                  onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_char_interval: Math.max(200, Number(event.target.value || prev.stream_progress_char_interval)) }))}
-                />
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">记录流式进度</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">仅用于排查卡顿</div>
+                </div>
+                <Switch checked={settings.capture_stream_progress} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, capture_stream_progress: Boolean(checked) }))} />
               </div>
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/40">
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400"><Activity className="h-3.5 w-3.5" /> 总 run</div>
-                <div className="mt-2 text-xl font-semibold text-slate-900 dark:text-slate-100">{stats.total}</div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">提示词预览</div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">只在提示词排错时开启</div>
+                </div>
+                <Switch checked={settings.capture_prompt_preview} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, capture_prompt_preview: Boolean(checked) }))} />
               </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/40">
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400"><ShieldCheck className="h-3.5 w-3.5" /> 完成</div>
-                <div className="mt-2 text-xl font-semibold text-slate-900 dark:text-slate-100">{stats.completed}</div>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/40">
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400"><AlertTriangle className="h-3.5 w-3.5" /> 警告</div>
-                <div className="mt-2 text-xl font-semibold text-slate-900 dark:text-slate-100">{stats.warning}</div>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/40">
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400"><Clock3 className="h-3.5 w-3.5" /> 失败</div>
-                <div className="mt-2 text-xl font-semibold text-slate-900 dark:text-slate-100">{stats.failed}</div>
-              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+              <Label htmlFor="analysis-history-max-runs" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">保留 run 数量</Label>
+              <Input id="analysis-history-max-runs" className="mt-2 h-8 text-xs" type="number" min={10} value={settings.max_runs} onChange={(event) => setSettings((prev) => ({ ...prev, max_runs: Math.max(10, Number(event.target.value || prev.max_runs)) }))} />
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+              <Label htmlFor="analysis-history-chunk-interval" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">流式 chunk 间隔</Label>
+              <Input id="analysis-history-chunk-interval" className="mt-2 h-8 text-xs" type="number" min={5} value={settings.stream_progress_chunk_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_chunk_interval: Math.max(5, Number(event.target.value || prev.stream_progress_chunk_interval)) }))} />
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+              <Label htmlFor="analysis-history-char-interval" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">流式字符间隔</Label>
+              <Input id="analysis-history-char-interval" className="mt-2 h-8 text-xs" type="number" min={200} value={settings.stream_progress_char_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_char_interval: Math.max(200, Number(event.target.value || prev.stream_progress_char_interval)) }))} />
             </div>
           </div>
         </div>
       </section>
 
-      <section className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(300px,360px)_1fr]">
+      <section className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[280px_240px_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
             <div>
-              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">最近分析 run</div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">选中某次运行后，右侧直接看分层过程。</div>
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">最近 5 个 session</div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">点击 session 后，在右侧合并查看当前 run 与关键过程。</div>
             </div>
             {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : null}
           </div>
 
           <div className="flex-1 min-h-0 space-y-2 overflow-y-auto p-3">
-            {runs.length === 0 ? (
-              <div className="text-xs leading-6 text-slate-500 dark:text-slate-400">暂无分析历史。启用后，从下一次分析开始会持续记录每一步。</div>
+            {recentSessions.length === 0 ? (
+              <div className="text-xs leading-6 text-slate-500 dark:text-slate-400">暂无分析历史。启用后，从下一次分析开始会持续记录关键过程。</div>
             ) : (
-              runs.map((run) => {
-                const active = selectedRun?.run_id === run.run_id;
+              recentSessions.map((session) => {
+                const active = selectedSession?.sessionId === session.sessionId;
+                const run = session.latestRun;
                 return (
                   <button
-                    key={run.run_id}
+                    key={session.sessionId}
                     type="button"
                     onClick={() => onSelectRun(run.run_id)}
                     className={`w-full rounded-lg border p-3 text-left transition-colors ${active ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/20" : "border-slate-200 hover:border-cyan-300 dark:border-slate-800 dark:hover:border-cyan-900"}`}
                   >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0 truncate text-[12px] font-medium text-slate-900 dark:text-slate-100">{run.run_id}</div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="truncate text-[12px] font-semibold text-slate-900 dark:text-slate-100" title={session.sessionId}>{truncateText(session.sessionId, 44) || session.sessionId}</div>
+                        <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{formatDateTime(run.started_at)} · 最近 {session.runs.length} 次 run</div>
+                      </div>
                       <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[run.status] || statusTone.info}`}>{run.status}</span>
                     </div>
-                    <div className="mt-2 space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                      <div className="break-all" title={run.session_id}>Session: {run.session_id}</div>
-                      <div>开始: {formatDateTime(run.started_at)}</div>
-                      <div>耗时: {formatDuration(run.duration_ms)} · 事件: {run.event_count || 0}</div>
-                    </div>
                     <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-                      {buildRunMeta(run).map((item) => (
-                        <span key={item} className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">{item}</span>
-                      ))}
+                      <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">耗时 {formatDuration(run.duration_ms)}</span>
+                      <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">事件 {run.event_count || 0}</span>
+                      <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">{run.request_summary?.model_provider?.model || run.request_summary?.model_provider?.label || "未标注模型"}</span>
                     </div>
-                    {run.last_message ? <div className="mt-2 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{truncateText(run.last_message, 100)}</div> : null}
-                    {run.last_problem ? <div className="mt-2 text-[11px] leading-5 text-amber-700 dark:text-amber-300">{truncateText(run.last_problem, 100)}</div> : null}
+                    <div className="mt-2 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{session.summary}</div>
                   </button>
                 );
               })
@@ -464,109 +576,126 @@ export function AnalysisHistorySettingsPanel({
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
-          <div className="shrink-0 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <div className="flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
+          <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
             <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
               <Workflow className="h-4 w-4 text-cyan-600" />
-              {selectedRun ? "分层过程记录" : "选择左侧 run 查看分层过程"}
+              关键阶段
             </div>
-            {selectedRun ? (
-              <>
-                <div className="mt-3 grid gap-2 text-[11px] text-slate-500 dark:text-slate-400 md:grid-cols-2 xl:grid-cols-3">
-                  <div>运行状态: <span className="text-slate-800 dark:text-slate-200">{selectedRun.status}</span></div>
-                  <div>耗时: <span className="text-slate-800 dark:text-slate-200">{formatDuration(selectedRun.duration_ms)}</span></div>
-                  <div>最近事件: <span className="text-slate-800 dark:text-slate-200">{getStageLabel(selectedRun.last_stage)} / {selectedRun.last_event || "-"}</span></div>
-                  <div>报告类型: <span className="text-slate-800 dark:text-slate-200">{(selectedRequestSummary?.report_types || []).join(", ") || "-"}</span></div>
-                  <div>语言: <span className="text-slate-800 dark:text-slate-200">{selectedRequestSummary?.analysis_language || "-"}</span></div>
-                  <div>Provider: <span className="text-slate-800 dark:text-slate-200">{selectedRequestSummary?.model_provider?.providerType || "-"}</span></div>
-                  <div className="md:col-span-2 xl:col-span-3">问题提示: <span className="text-slate-800 dark:text-slate-200">{selectedRun.last_problem || selectedRun.last_message || "-"}</span></div>
-                </div>
-                <div className="mt-2 text-xs text-cyan-700 dark:text-cyan-300">左侧先选分组，右侧立即查看原始事件与 details，不再弹窗跳转。</div>
-              </>
-            ) : (
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">选中 run 后即可在同屏连续浏览分组与原始 details。</div>
-            )}
+            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">按阶段聚合同类事件，先看关键过程，再展开细节。</div>
           </div>
 
-          <div className="flex min-h-0 flex-1 gap-3 overflow-hidden bg-slate-50/80 p-4 dark:bg-slate-950/70">
-            {isLoadingDetail ? (
-              <div className="flex h-full items-center justify-center text-sm text-slate-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />正在加载运行明细...</div>
-            ) : !selectedRun ? (
-              <div className="flex h-full items-center justify-center text-sm text-slate-500">请先选择左侧的一次分析运行。</div>
+          <div className="flex-1 min-h-0 overflow-y-auto p-2">
+            {!selectedRun ? (
+              <div className="flex h-full items-center justify-center px-4 text-center text-xs leading-6 text-slate-500 dark:text-slate-400">
+                先在左侧选择一个 session。
+              </div>
             ) : groupedEvents.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-sm text-slate-500">当前 run 暂无事件明细。</div>
+              <div className="flex h-full items-center justify-center px-4 text-center text-xs leading-6 text-slate-500 dark:text-slate-400">
+                当前 run 没有可读的关键事件，可按需提高追踪粒度。
+              </div>
             ) : (
-              <>
-                <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950 xl:w-[360px]">
-                  <div className="shrink-0 border-b border-slate-200 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                    分组列表 · 共 {groupedEvents.length} 组
-                  </div>
-                  <div className="flex-1 space-y-2 overflow-auto p-2">
-                    {groupedEvents.map((group) => {
-                      const active = currentGroup && group.id === currentGroup.id && group.firstEvent.sequence === currentGroup.firstEvent.sequence;
-                      return (
-                        <button
-                          key={`${group.id}-${group.firstEvent.sequence}`}
-                          type="button"
-                          onClick={() => setSelectedGroup(group)}
-                          className={`w-full rounded-lg border p-3 text-left transition-colors ${active ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/20" : "border-slate-200 bg-white hover:border-cyan-300 dark:border-slate-800 dark:bg-gray-950 dark:hover:border-cyan-900"}`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                                {group.count > 1 ? `${group.stageLabel} ${group.count} 个事件` : `${group.stageLabel} / ${group.firstEvent.event}`}
-                              </div>
-                              <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">{group.roundLabel} · 序号 {group.firstEvent.sequence}-{group.lastEvent.sequence}</div>
-                              <div className="mt-1 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{group.summary || "查看详情"}</div>
-                            </div>
-                            <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[group.status] || statusTone.info}`}>{group.status}</span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+              <div className="space-y-2">
+                {groupedEvents.map((group) => {
+                  const active = currentGroup && group.id === currentGroup.id && group.firstEvent.sequence === currentGroup.firstEvent.sequence;
+                  return (
+                    <button
+                      key={`${group.id}-${group.firstEvent.sequence}`}
+                      type="button"
+                      onClick={() => setSelectedGroup(group)}
+                      className={`w-full rounded-lg border p-3 text-left transition-colors ${active ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/20" : "border-slate-200 bg-white hover:border-cyan-300 dark:border-slate-800 dark:bg-gray-950 dark:hover:border-cyan-900"}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-slate-900 dark:text-slate-100">{group.count > 1 ? `${group.stageLabel} ${group.count} 条` : `${group.stageLabel} / ${group.firstEvent.event}`}</div>
+                          <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">{group.roundLabel} · 序号 {group.firstEvent.sequence}-{group.lastEvent.sequence}</div>
+                          <div className="mt-1 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{group.summary || "查看详情"}</div>
+                        </div>
+                        <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[group.status] || statusTone.info}`}>{group.status}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
+          <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
+                  <Workflow className="h-4 w-4 text-cyan-600" />
+                  {selectedRun ? "详细信息" : "选择左侧 session 查看重要过程"}
+                  {selectedRun ? <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusTone[selectedRun.status] || statusTone.info}`}>{selectedRun.status}</span> : null}
+                </div>
+                {selectedRun ? (
+                  <>
+                    <div className="mt-2 truncate text-sm font-semibold text-slate-900 dark:text-slate-100" title={selectedRun.session_id}>{selectedRun.session_id}</div>
+                    <div className="mt-1 grid gap-2 text-[11px] text-slate-500 dark:text-slate-400 md:grid-cols-2 xl:grid-cols-4">
+                      <div>开始: <span className="text-slate-800 dark:text-slate-200">{formatDateTime(selectedRun.started_at)}</span></div>
+                      <div>耗时: <span className="text-slate-800 dark:text-slate-200">{formatDuration(selectedRun.duration_ms)}</span></div>
+                      <div>事件: <span className="text-slate-800 dark:text-slate-200">{selectedRun.event_count || 0}</span></div>
+                      <div>噪声折叠: <span className="text-slate-800 dark:text-slate-200">{hiddenEventCount} 条</span></div>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                      {selectedRunMeta.map((item) => (
+                        <span key={item} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900">{item}</span>
+                      ))}
+                      {selectedRequestSummary?.analysis_language ? <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900">语言 {selectedRequestSummary.analysis_language}</span> : null}
+                      {selectedRequestSummary?.model_provider?.providerType || selectedRequestSummary?.model_provider?.label ? (
+                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900">Provider {selectedRequestSummary?.model_provider?.providerType || selectedRequestSummary?.model_provider?.label}</span>
+                      ) : null}
+                    </div>
+                    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-[12px] leading-6 text-slate-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-200">
+                      {selectedRun.last_problem || selectedRun.last_message || selectedSession?.summary || "暂无重要提示"}
+                    </div>
+                  </>
+                ) : (
+                  <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">下方内容专注展示配置、阶段摘要和关键 details，重复元信息默认压缩。</div>
+                )}
+              </div>
+
+              <div className="w-full shrink-0 xl:w-[240px]">
+                <Input value={detailKeyword} onChange={(event) => setDetailKeyword(event.target.value)} placeholder="按事件名、消息或 details 过滤" className="h-8" />
+                <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">当前显示 {selectedGroupEvents.length} / {currentGroup?.events.length || 0} 条关键事件</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1 overflow-hidden bg-slate-50/80 p-4 dark:bg-slate-950/70">
+            {isLoadingDetail ? (
+              <div className="flex h-full w-full items-center justify-center text-sm text-slate-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" />正在加载运行明细...</div>
+            ) : !selectedRun ? (
+              <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">请先在左侧选择一个最近 session。</div>
+            ) : groupedEvents.length === 0 ? (
+              <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">当前 run 没有可读的关键事件。若需要排查流式细节，可开启更高粒度记录。</div>
+            ) : (
+              <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
+                <div className="border-b border-slate-200 px-3 py-3 dark:border-slate-800">
+                  {currentGroup ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{currentGroup.count > 1 ? `${currentGroup.stageLabel} ${currentGroup.count} 条关键事件` : `${currentGroup.stageLabel} / ${currentGroup.firstEvent.event}`}</div>
+                        <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusTone[currentGroup.status] || statusTone.info}`}>{currentGroup.status}</span>
+                      </div>
+                      <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">{currentGroup.roundLabel} · {formatDateTime(currentGroup.firstEvent.timestamp)} 至 {formatDateTime(currentGroup.lastEvent.timestamp)}</div>
+                    </>
+                  ) : (
+                    <div className="text-sm text-slate-500">请选择一个分组</div>
+                  )}
                 </div>
 
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
-                  <div className="shrink-0 border-b border-slate-200 px-3 py-3 dark:border-slate-800">
-                    {currentGroup ? (
-                      <>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                            {currentGroup.count > 1 ? `${currentGroup.stageLabel} ${currentGroup.count} 个事件` : `${currentGroup.stageLabel} / ${currentGroup.firstEvent.event}`}
-                          </div>
-                          <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusTone[currentGroup.status] || statusTone.info}`}>{currentGroup.status}</span>
-                        </div>
-                        <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-                          {currentGroup.roundLabel} · {formatDateTime(currentGroup.firstEvent.timestamp)} 至 {formatDateTime(currentGroup.lastEvent.timestamp)}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="text-sm text-slate-500">请选择一个分组</div>
-                    )}
-                    <div className="mt-3">
-                      <Input
-                        value={detailKeyword}
-                        onChange={(event) => setDetailKeyword(event.target.value)}
-                        placeholder="按事件名、消息、details 关键词过滤"
-                        className="h-8"
-                      />
-                    </div>
-                    <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                      当前显示 {selectedGroupEvents.length} / {currentGroup?.events.length || 0} 条原始事件
-                    </div>
-                  </div>
-
-                  <div className="flex-1 space-y-3 overflow-auto p-3">
+                <div className="flex-1 space-y-3 overflow-y-auto p-3">
                     {selectedGroupEvents.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                        没有匹配到事件，请调整关键词。
-                      </div>
+                      <div className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">没有匹配到事件，请调整关键词。</div>
                     ) : (
                       selectedGroupEvents.map((event) => {
+                        const detailRows = buildImportantDetailRows(event);
                         const detailJson = formatDetailJson(event.details as Record<string, unknown> | undefined);
                         return (
-                          <div key={`${event.run_id}-${event.sequence}`} className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-gray-950">
+                          <div key={`${event.run_id}-${event.sequence}`} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-gray-950">
                             <div className="flex items-center justify-between gap-3">
                               <div className="flex min-w-0 items-center gap-2">
                                 <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-slate-900 px-2 text-[10px] text-white">{event.sequence}</span>
@@ -582,9 +711,19 @@ export function AnalysisHistorySettingsPanel({
                               <span>{getRoundLabel(event)}</span>
                             </div>
                             {event.message ? <div className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-800 dark:text-slate-200">{event.message}</div> : null}
+                            {detailRows.length > 0 ? (
+                              <div className="mt-3 grid gap-2 md:grid-cols-2">
+                                {detailRows.map((row) => (
+                                  <div key={`${event.sequence}-${row.label}-${row.value}`} className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-700 dark:bg-slate-900/40">
+                                    <div className="text-[10px] uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400">{row.label}</div>
+                                    <div className="mt-1 text-[12px] leading-5 text-slate-800 dark:text-slate-200">{row.value}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
                             {detailJson ? (
                               <details className="mt-3 rounded-md border border-slate-200 bg-slate-50/80 p-2 text-[11px] dark:border-slate-700 dark:bg-slate-900/40">
-                                <summary className="cursor-pointer select-none text-[11px] text-slate-600 dark:text-slate-300">查看 details JSON</summary>
+                                <summary className="cursor-pointer select-none text-[11px] text-slate-600 dark:text-slate-300">查看原始 details JSON</summary>
                                 <pre className="mt-2 overflow-auto rounded-md bg-slate-950 p-3 text-[11px] leading-5 text-cyan-100">{detailJson}</pre>
                               </details>
                             ) : null}
@@ -594,15 +733,7 @@ export function AnalysisHistorySettingsPanel({
                     )}
                   </div>
                 </div>
-              </>
             )}
-          </div>
-
-          <div className="shrink-0 border-t border-slate-200 px-4 py-3 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            <div className="flex items-center gap-2">
-              <Database className="h-3.5 w-3.5" />
-              历史明细已改为“同屏浏览”：左侧分组，右侧连续查看事件与 details，便于逐条复盘。
-            </div>
           </div>
         </div>
       </section>

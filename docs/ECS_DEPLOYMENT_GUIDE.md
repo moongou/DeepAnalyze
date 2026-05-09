@@ -1,13 +1,15 @@
 # ECS Deployment Guide
 
-本指南对应当前仓库中的实际一键部署方式。
+本指南对应当前仓库中的实际 ECS 一键部署与人工接管方式。
 
 当前现状：
 
-- 一键脚本部署的是 API 服务，使用 SSH 同步代码到 ECS，再由 systemd 托管。
+- 一键脚本部署的是 `demo/chat/backend.py` 加 `demo/chat/frontend` 这套真实用户界面栈，不是 `API/` 目录下的独立服务。
+- 部署脚本使用 detached release 流程：本地通过 SSH/rsync 推送代码，远程在 release 目录内构建，再由 systemd 接管前后端。
 - 本地开发前端仍由 `demo/chat/start.sh` 或根目录 `start.sh` 启动，默认端口是 `4000`。
 - ECS 管理命令都在本地终端执行，脚本会自动通过 SSH 到远程机器执行 systemd 命令。
 - HTTPS 8420 入口由 `scripts/ecs_enable_https_8420.sh` 负责修复和幂等维护，证书默认读取 Let's Encrypt 目录。
+- 公网正确结果应当是：`https://rainforgrain.top:8420/` 返回前端登录页 HTML，`https://rainforgrain.top:8420/health` 返回后端健康检查 JSON。
 
 ## 1. 准备条件
 
@@ -64,10 +66,11 @@ bash scripts/deploy_ecs.sh
 2. 通过 SSH 在 ECS 上创建 release 目录
 3. 用 rsync 同步仓库文件
 4. 在远程共享目录创建或复用 Python 虚拟环境
-5. 安装依赖
-6. 写入 systemd 服务文件
-7. 启动或重启 `deepanalyze-api`
-8. 做远程健康检查
+5. 安装 Python 与报表导出依赖
+6. 为 `demo/chat/frontend` 安装或复用前端依赖并执行 `next build`
+7. 写入后端和前端的 systemd 服务文件
+8. 启动或重启 `deepanalyze-api` 与 `deepanalyze-web`
+9. 做远程后端和前端健康检查
 
 如果你还要同时修复 HTTPS 8420 入口，可以直接执行：
 
@@ -116,6 +119,41 @@ bash scripts/ecs_service.sh health
 - `REMOTE_CORS_ALLOW_ORIGINS` 是否和实际前端来源一致
 - 目标端口是否已被别的服务占用
 
+如果 `bash scripts/deploy_ecs_with_https.sh` 长时间停在 `Remote release pending`，不要直接判定失败，先按下面顺序确认它是在正常构建还是已经卡住：
+
+1. 可选但推荐，先建立复用 SSH 主连接，避免反复握手导致误报：
+
+```bash
+ssh -fN -o ControlMaster=yes -o ControlPersist=600 -o ControlPath=/tmp/da-ssh-%C aliyun
+```
+
+1. 查看 detached release 的状态和日志：
+
+```bash
+ssh -o ControlPath=/tmp/da-ssh-%C aliyun \
+  'cat /opt/deepanalyze/run/release-<release-id>.status; echo ---; tail -n 80 /opt/deepanalyze/logs/release-<release-id>.log'
+```
+
+1. 查看远程是否仍在正常安装或构建前端：
+
+```bash
+ssh -o ControlPath=/tmp/da-ssh-%C aliyun \
+  'ps -ef | egrep "ecs_remote_release|npm install|npm ci|next build|next start" | grep -v grep'
+
+ssh -o ControlPath=/tmp/da-ssh-%C aliyun \
+  'du -sh /opt/deepanalyze/releases/<release-id>/demo/chat/frontend/node_modules'
+```
+
+1. 如果状态仍是 `running`，同时 `npm install` 或 `npm ci` 还在运行，并且 `node_modules` 大小持续增长，说明 release 还在正常推进，应继续等待。
+
+1. 最终判定不要只看日志尾部，必须同时看状态文件和本机健康检查：
+
+```bash
+ssh -o ControlPath=/tmp/da-ssh-%C aliyun 'cat /opt/deepanalyze/run/release-<release-id>.status'
+ssh -o ControlPath=/tmp/da-ssh-%C aliyun 'curl -fsS http://127.0.0.1:18420/health'
+ssh -o ControlPath=/tmp/da-ssh-%C aliyun 'curl -fsSI http://127.0.0.1:18400/ | sed -n "1,6p"'
+```
+
 如果公网 `https://rainforgrain.top:8420/health` 打不开，但 `bash scripts/ecs_service.sh health` 正常，按下面顺序处理：
 
 1. 执行 `curl -vkI https://rainforgrain.top:8420/health`
@@ -131,6 +169,29 @@ bash scripts/ecs_service.sh health
 - 明确启用 `TLSv1.2` 和 `TLSv1.3`
 - 如果 `frps` 仍占用 8420，会先停止并禁用它
 - 如果 8420 仍被其他非 nginx 进程占用，会直接失败并打印占用信息
+
+如果公网 `https://rainforgrain.top:8420/health` 已经正常，但 `https://rainforgrain.top:8420/` 仍返回 JSON `404`，说明 live nginx 8420 根路径还在错误地代理到 API，而不是前端。按下面顺序处理：
+
+1. 执行：
+
+```bash
+bash scripts/ecs_enable_https_8420.sh
+```
+
+1. 检查 live nginx 8420 配置块：
+
+```bash
+ssh aliyun 'nginx -T 2>/dev/null | sed -n "/deepanalyze-8420 begin/,/deepanalyze-8420 end/p"'
+```
+
+1. 确认 `location /` 代理到了前端端口，`/health`、`/api`、`/v1` 和 `/workspace-files` 分别代理到了正确后端。
+
+1. 重新验证：
+
+```bash
+curl -vkI https://rainforgrain.top:8420/
+curl -vk https://rainforgrain.top:8420/health
+```
 
 ## 6. 常见命令清单
 
@@ -186,7 +247,18 @@ bash scripts/ecs_service.sh health
 
 ```bash
 curl -vkI https://rainforgrain.top:8420/health
+curl -vkI https://rainforgrain.top:8420/
 ```
+
+## 8. 未来模型部署检查表
+
+让任何后续模型或人工部署时，都先按这份最小检查表执行，不要跳步：
+
+1. 确认目标仍然是 `demo/chat` 前后端栈，而不是 `API/` 服务。
+2. 优先执行 `bash scripts/deploy_ecs_with_https.sh`，不要把 HTTPS 8420 修复遗漏到部署之后的口头步骤里。
+3. 如果脚本显示 `pending`，先看 release 状态文件、release 日志、远端进程和 `node_modules` 增长，再决定是否中止。
+4. 只有在远端 release 状态为 `success`、后端本机健康检查通过、前端本机 `HEAD /` 返回 `200`、公网根路径返回 HTML、公网 `/health` 返回 JSON 后，才能宣布成功。
+5. 如果公网 `/health` 正常但 `/` 仍是 JSON `404`，优先处理 nginx 8420 根路径代理，不要误判成前端构建失败。
 
 ## 7. 与当前仓库保持一致的说明
 

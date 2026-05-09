@@ -34,6 +34,7 @@ import {
   Send,
   Sparkles,
   User,
+  CloudRain,
   Paperclip,
   X,
   Check,
@@ -167,6 +168,39 @@ function normalizeReportDisplayMarkdown(content: string): string {
     normalized = normalized.replace(pattern, replacement);
   }
   return normalized;
+}
+
+const RAIN_DROP_STYLES = [
+  { left: "8px", delay: "0s", duration: "1.2s", height: "14px", opacity: 0.95 },
+  { left: "18px", delay: "0.18s", duration: "1s", height: "12px", opacity: 0.8 },
+  { left: "28px", delay: "0.3s", duration: "1.15s", height: "15px", opacity: 0.9 },
+  { left: "38px", delay: "0.12s", duration: "0.95s", height: "11px", opacity: 0.75 },
+  { left: "48px", delay: "0.26s", duration: "1.1s", height: "13px", opacity: 0.88 },
+];
+
+function RainStatusPill() {
+  return (
+    <div className="relative flex shrink-0 items-center gap-2 overflow-hidden rounded-full border border-sky-300/80 bg-[linear-gradient(135deg,rgba(224,242,254,0.98),rgba(219,234,254,0.94))] px-3 py-1.5 text-sky-700 shadow-[0_12px_28px_rgba(14,165,233,0.2)] dark:border-sky-500/50 dark:bg-[linear-gradient(135deg,rgba(8,47,73,0.88),rgba(12,74,110,0.78))] dark:text-sky-100">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.28),transparent_52%)]" />
+      <div className="relative flex h-8 w-14 shrink-0 items-start justify-center">
+        <div className="absolute inset-x-1 top-0 h-3.5 rounded-full bg-gradient-to-r from-sky-200/85 via-cyan-100 to-sky-300/85 dark:from-sky-300/40 dark:via-cyan-200/25 dark:to-sky-400/45" />
+        {RAIN_DROP_STYLES.map((drop, index) => (
+          <span
+            key={`${drop.left}-${index}`}
+            className="absolute top-1 w-[2px] rounded-full bg-sky-500/90 animate-bounce dark:bg-sky-300"
+            style={{ left: drop.left, animationDelay: drop.delay, animationDuration: drop.duration, height: drop.height, opacity: drop.opacity }}
+          />
+        ))}
+      </div>
+      <div className="relative min-w-0 leading-none">
+        <div className="flex items-center gap-1 text-[11px] font-semibold tracking-[0.08em] text-sky-800 dark:text-sky-100">
+          <CloudRain className="h-3.5 w-3.5" />
+          青雨入卷
+        </div>
+        <div className="mt-1 text-[10px] text-sky-700/90 dark:text-sky-200/80">观雨正循迹推演</div>
+      </div>
+    </div>
+  );
 }
 
 interface FileAttachment {
@@ -1294,6 +1328,15 @@ export function ThreePanelInterface() {
   }, [effectiveSelectedDbSourceIds, savedDbConnections]);
 
   const hasSelectedDataSource = selectedDatabaseSources.length > 0 || hasWorkspaceDataSource;
+  const hasKnowledgeSeed = useMemo(() => {
+    return workspaceDataSourceFiles.length > 0 || dataDictionaryEntries.length > 0 || Boolean(String(dbKnowledgeSummary || "").trim());
+  }, [dataDictionaryEntries.length, dbKnowledgeSummary, workspaceDataSourceFiles.length]);
+  const canUseKnowledgeCard = isDbTested || hasKnowledgeSeed;
+  const knowledgeCardTitle = canUseKnowledgeCard
+    ? "生成数据探查 SKILL 文档"
+    : savedDbConnections.length > 0 || String(dbConfig.database || "").trim()
+      ? "请先在系统设置中测试数据库连接，或先上传数据文件/数据知识"
+      : "请先上传数据文件/数据知识，或先配置并测试数据库连接";
 
   const isModelProviderConfigured = useMemo(() => {
     const normalized = normalizeModelProviderEntry(modelProviderConfig);
@@ -1816,22 +1859,25 @@ export function ThreePanelInterface() {
       return;
     }
 
-    const selectedIdSet = new Set(effectiveSelectedDbSourceIds);
-    const databaseSourcesForReport = savedDbConnections
-      .filter((connection) => selectedIdSet.has(connection.id))
-      .map((connection) => ({
-        id: connection.id,
-        label: connection.label,
-        dbType: connection.dbType,
-        config: connection.config,
-      }));
+    const allowDatabaseSources = Boolean(isDbTested);
+    const selectedIdSet = allowDatabaseSources ? new Set(effectiveSelectedDbSourceIds) : new Set<string>();
+    const databaseSourcesForReport = allowDatabaseSources
+      ? savedDbConnections
+          .filter((connection) => selectedIdSet.has(connection.id))
+          .map((connection) => ({
+            id: connection.id,
+            label: connection.label,
+            dbType: connection.dbType,
+            config: connection.config,
+          }))
+      : [];
 
     let fallbackPayload: ReturnType<typeof buildDbRequestPayload> | null = null;
-    if (!databaseSourcesForReport.length && dbConfig.database?.trim()) {
+    if (!databaseSourcesForReport.length && allowDatabaseSources && dbConfig.database?.trim()) {
       fallbackPayload = buildDbRequestPayload();
     }
 
-    if (!databaseSourcesForReport.length && !fallbackPayload && workspaceDataSourceFiles.length === 0) {
+    if (!databaseSourcesForReport.length && !fallbackPayload && !hasKnowledgeSeed) {
       toast({ description: "请先连接数据库或上传数据文件后再生成数据探查报告", variant: "destructive" });
       return;
     }
@@ -1876,7 +1922,8 @@ export function ThreePanelInterface() {
     savedDbConnections,
     sessionId,
     toast,
-    workspaceDataSourceFiles.length,
+    hasKnowledgeSeed,
+    isDbTested,
   ]);
 
   const loadAnalysisHistoryDetail = useCallback(async (runId: string, options?: { silent?: boolean }) => {
@@ -6316,9 +6363,9 @@ ${analysisContent}
                     <button
                       type="button"
                       onClick={handleGenerateDataProfileReport}
-                      disabled={isGeneratingDataProfileReport}
+                      disabled={isGeneratingDataProfileReport || !canUseKnowledgeCard}
                       className="group relative h-20 w-full overflow-hidden rounded-lg border border-amber-300/60 bg-[linear-gradient(135deg,rgba(41,28,16,1),rgba(88,52,19,0.94)_52%,rgba(17,24,39,1))] text-left text-amber-50 shadow-[0_10px_26px_rgba(120,53,15,0.18)] transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-[0_18px_34px_rgba(245,158,11,0.18)] active:translate-y-[1px] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/70 disabled:cursor-not-allowed disabled:opacity-70"
-                      title="生成数据探查 SKILL 文档"
+                      title={knowledgeCardTitle}
                     >
                       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(251,191,36,0.18),transparent_40%),linear-gradient(90deg,rgba(245,158,11,0.14)_1px,transparent_1px),linear-gradient(0deg,rgba(245,158,11,0.08)_1px,transparent_1px)] bg-[size:auto,18px_18px,18px_18px]" />
                       <div className="absolute inset-0 opacity-0 transition-opacity duration-200 group-hover:opacity-100 bg-[radial-gradient(circle_at_center,rgba(251,191,36,0.12),transparent_52%)]" />
@@ -6344,6 +6391,7 @@ ${analysisContent}
                         <div className="min-w-0 transition-transform duration-200 group-hover:translate-x-0.5">
                           <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-amber-200/70">Knowledge</div>
                           <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-amber-50">数据知识</div>
+                          <div className="mt-1 text-[10px] text-amber-100/70">{canUseKnowledgeCard ? "可进入" : "待数据或连通校验"}</div>
                         </div>
                       </div>
                     </button>
@@ -6686,11 +6734,8 @@ ${analysisContent}
                 <div className="flex min-w-0 items-center gap-3 overflow-hidden">
                   <div className="flex min-w-0 items-center gap-2 overflow-hidden">
                     <h1 className="text-sm font-medium">观雨</h1>
-                    {isTyping && (
-                      <div className="flex shrink-0 items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
-                        <div className="w-3 h-3 border-2 border-gray-400 border-t-transparent rounded-full animate-spin"></div>
-                        <span>执行中…</span>
-                      </div>
+                    {(isAnalyzing || runtimeAnalysisRun?.status === "running") && (
+                      <RainStatusPill />
                     )}
                     {isLoggedIn && (
                       <div className="flex shrink-0 items-center gap-2 px-2 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-full text-[10px] font-medium">

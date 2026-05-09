@@ -18,7 +18,7 @@ const ToastViewport = React.forwardRef<
   <ToastPrimitives.Viewport
     ref={ref}
     className={cn(
-      'fixed bottom-0 z-[100] flex max-h-screen w-[70vw] max-w-[70vw] flex-col-reverse p-4 sm:bottom-0 sm:top-auto sm:flex-col',
+      'fixed bottom-0 z-[100] flex max-h-screen w-[min(26rem,calc(100vw-1.5rem))] max-w-[min(26rem,calc(100vw-1.5rem))] flex-col-reverse p-4 sm:bottom-0 sm:top-auto sm:w-[24rem] sm:max-w-[24rem] sm:flex-col lg:w-[26rem] lg:max-w-[26rem]',
       placement === 'system'
         ? 'left-0 right-auto items-start'
         : 'right-0 left-auto items-end',

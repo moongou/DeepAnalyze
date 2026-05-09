@@ -1,5 +1,55 @@
 # Changelog
 
+## v1.1.28 - 2026-05-09
+
+### Added (v1.1.28)
+
+- Added a live “青雨入卷 / 观雨正循迹推演” run-state badge in the main header so active analysis sessions surface immediate runtime feedback without opening the history drawer.
+
+### Changed (v1.1.28)
+
+- Changed the analysis-history settings page into a denser operator layout with inline tracking toggles, session-focused detail panes, and scrollable grouped event views instead of a long flat settings-and-events stack.
+- Changed the in-app product handbook sidebar to use grouped section headings and to switch into the two-column navigation layout earlier on common-width windows.
+- Changed ECS release defaults to publish the demo/chat frontend and backend in CPU-only remote-API mode, including matching build-time and runtime provider defaults for the deployed site.
+
+### Fixed (v1.1.28)
+
+- Fixed knowledge-card and data-profile entry gating so they stay disabled until operators either validate a database connection or provide uploaded knowledge or data artifacts.
+- Fixed the data-profile generation path to stop building database fallback payloads when the current database configuration has not actually passed connectivity validation.
+
+## v1.1.27 - 2026-05-09
+
+### Added (v1.1.27)
+
+- Added a page-sized “智能体介绍” product atlas dialog that now opens with the same page-like footprint as System Settings and includes a navigable table of contents, per-section page numbers, visual workflow diagrams, capability maps, usage guidance, deployment notes, and operational cautions.
+
+### Changed (v1.1.27)
+
+- Changed the in-app agent introduction from a short role summary into a comprehensive product handbook covering current DeepAnalyze features, strengths, workspace structure, recommended usage path, and validated local/ECS deployment practices.
+
+## v1.1.26 - 2026-05-09
+
+### Added (v1.1.26)
+
+- Added a root `AGENTS.md` with project-wide ECS deployment guidance so future models default to the validated `demo/chat` deployment target, required verification gates, and known ingress pitfalls.
+
+### Changed (v1.1.26)
+
+- Changed `docs/ECS_DEPLOYMENT_GUIDE.md` to document the actual detached ECS release flow, long-running `pending` diagnosis, root-path `404` nginx recovery, and a compact future-model deployment checklist.
+
+## v1.1.25 - 2026-05-09
+
+### Changed (v1.1.25)
+
+- Changed ECS deployment SSH handling to reuse multiplexed control connections, extend the detached release polling window, and report poll-time SSH dropouts explicitly instead of treating them as endless pending states.
+- Changed the detached ECS release flow to seed frontend dependencies from the largest prior release cache with a matching `package-lock.json`, reducing repeated full `npm ci` work on the server.
+
+### Fixed (v1.1.25)
+
+- Fixed detached ECS release status tracking so successful and failed runs always write a final state instead of leaving the status file stuck at `running`.
+- Fixed the ECS frontend systemd unit to launch Next.js with absolute `node` and `next` paths, avoiding PATH-dependent `status=127` startup failures.
+- Fixed the live 8420 ingress cutover by reapplying the full nginx route split so `/` serves the frontend login page while `/health`, `/api`, `/v1`, and `/workspace-files` continue routing to the correct backend services.
+
 ## v1.1.24 - 2026-05-08
 
 ### Changed (v1.1.24)
