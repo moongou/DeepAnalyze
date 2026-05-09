@@ -36,7 +36,9 @@ export function useAuth({ onWorkspaceRefresh, clearMessages, setSessionId }: Use
     staleTime: 60 * 1000,
     enabled: showAuthModal,
   });
-  const registeredUsers = registeredUsersData || [];
+  const registeredUsers = Array.isArray(registeredUsersData)
+    ? registeredUsersData.slice(0, 5)
+    : [];
 
   const loadRegisteredUsers = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["registered-users"] });

@@ -12,13 +12,13 @@ import {
 
 export function Toaster() {
   const { toasts } = useToast()
-
-  return (
-    <ToastProvider>
-      {toasts.map(function ({ id, title, description, action, ...props }) {
+  const renderToasts = (placement: 'system' | 'user') =>
+    toasts
+      .filter((toast) => (toast.placement || 'user') === placement)
+      .map(function ({ id, title, description, action, placement: _placement, ...props }) {
         return (
           <Toast key={id} {...props}>
-            <div className="grid gap-1">
+            <div className="grid min-w-0 flex-1 gap-1">
               {title && <ToastTitle>{title}</ToastTitle>}
               {description && (
                 <ToastDescription>{description}</ToastDescription>
@@ -28,8 +28,18 @@ export function Toaster() {
             <ToastClose />
           </Toast>
         )
-      })}
-      <ToastViewport />
-    </ToastProvider>
+      })
+
+  return (
+    <>
+      <ToastProvider>
+        {renderToasts('system')}
+        <ToastViewport placement="system" />
+      </ToastProvider>
+      <ToastProvider>
+        {renderToasts('user')}
+        <ToastViewport placement="user" />
+      </ToastProvider>
+    </>
   )
 }

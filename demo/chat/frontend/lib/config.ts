@@ -28,6 +28,16 @@ export interface ModelProviderConfig {
   supportsOpenAICompatible?: boolean;
 }
 
+export type StartupMode = "auto" | "cpu_only";
+
+export const STARTUP_MODE: StartupMode =
+  process.env.NEXT_PUBLIC_STARTUP_MODE === "cpu_only" ? "cpu_only" : "auto";
+
+export const isLikelyLocalModelBaseUrl = (value: string) => {
+  const normalized = String(value || "").trim();
+  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/i.test(normalized);
+};
+
 const DEFAULT_PROVIDER_TYPE =
   (process.env.NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE as ModelProviderType) ||
   "deepanalyze";
@@ -40,6 +50,7 @@ const DEFAULT_PROVIDER_BASE_URL =
   process.env.NEXT_PUBLIC_AI_API_URL || "http://localhost:8000/v1";
 const DEFAULT_PROVIDER_MODEL =
   process.env.NEXT_PUBLIC_DEFAULT_MODEL_NAME || "DeepAnalyze-8B";
+const DEFAULT_PROVIDER_IS_LOCAL = isLikelyLocalModelBaseUrl(DEFAULT_PROVIDER_BASE_URL);
 
 export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
   {
@@ -50,7 +61,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
     baseUrl: DEFAULT_PROVIDER_BASE_URL,
     model: DEFAULT_PROVIDER_MODEL,
     apiKey: "",
-    isLocal: true,
+    isLocal: DEFAULT_PROVIDER_IS_LOCAL,
     supportsOpenAICompatible: true,
   },
   {
@@ -258,14 +269,19 @@ export const API_CONFIG = {
 
     // 数据库连接
     DB_TEST: "/v1/database/test",
+    DB_LIST: "/v1/database/list",
+    DB_CONTEXT_LOAD: "/v1/database/context/load",
+    DB_SCHEMA_GRAPH: "/v1/database/schema/graph",
     DB_GENERATE_SQL: "/v1/database/generate-sql",
     DB_EXECUTE: "/v1/database/execute",
+    DATA_PROFILE_REPORT: "/v1/data/profile-report",
 
     // 导出报告
     EXPORT_REPORT: "/v1/export/report",
 
     // 系统设置
     MODEL_LIST: "/v1/models",
+    MODEL_TEST: "/v1/model/test",
     SETTINGS_HARDWARE: "/health",
     SETTINGS_DEFAULTS: "/health",
 
@@ -290,6 +306,17 @@ export const API_CONFIG = {
     CONFIG_DATABASES_DELETE: "/v1/config/databases",
     CONFIG_KNOWLEDGE_GET: "/v1/config/knowledge",
     CONFIG_KNOWLEDGE_SAVE: "/v1/config/knowledge",
+    CONFIG_MARKETPLACE_GET: "/v1/config/marketplace",
+    CONFIG_MARKETPLACE_INSTALL: "/v1/config/marketplace/install",
+    CONFIG_MARKETPLACE_STATUS: "/v1/config/marketplace/status",
+    CONFIG_MARKETPLACE_SKILL_REGISTER: "/v1/config/marketplace/skills/register",
+    CONFIG_DATA_DICTIONARY_GET: "/v1/config/data-dictionary",
+    CONFIG_DATA_DICTIONARY_SAVE: "/v1/config/data-dictionary",
+    CONFIG_DATA_DICTIONARY_IMPORT: "/v1/config/data-dictionary/import",
+    CONFIG_DATA_DICTIONARY_DELETE: "/v1/config/data-dictionary",
+    CONFIG_ANALYSIS_HISTORY_GET: "/v1/config/analysis-history",
+    CONFIG_ANALYSIS_HISTORY_SAVE: "/v1/config/analysis-history",
+    ANALYSIS_HISTORY_LIST: "/v1/analysis/history",
 
     // 知识库设置
     KB_SETTINGS_GET: "/v1/knowledge/settings",
@@ -351,14 +378,19 @@ export const API_URLS = {
 
   // 数据库
   DB_TEST: buildApiUrl(API_CONFIG.ENDPOINTS.DB_TEST),
+  DB_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.DB_LIST),
+  DB_CONTEXT_LOAD: buildApiUrl(API_CONFIG.ENDPOINTS.DB_CONTEXT_LOAD),
+  DB_SCHEMA_GRAPH: buildApiUrl(API_CONFIG.ENDPOINTS.DB_SCHEMA_GRAPH),
   DB_GENERATE_SQL: buildApiUrl(API_CONFIG.ENDPOINTS.DB_GENERATE_SQL),
   DB_EXECUTE: buildApiUrl(API_CONFIG.ENDPOINTS.DB_EXECUTE),
+  DATA_PROFILE_REPORT: buildApiUrl(API_CONFIG.ENDPOINTS.DATA_PROFILE_REPORT),
 
   // 导出
   EXPORT_REPORT: buildApiUrl(API_CONFIG.ENDPOINTS.EXPORT_REPORT),
 
   // 系统
   MODEL_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.MODEL_LIST),
+  MODEL_TEST: buildApiUrl(API_CONFIG.ENDPOINTS.MODEL_TEST),
 
   // 用户列表
   USERS_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.USERS_LIST),
@@ -404,6 +436,17 @@ export const API_URLS = {
   CONFIG_DATABASES_DELETE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_DATABASES_DELETE),
   CONFIG_KNOWLEDGE_GET: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_KNOWLEDGE_GET),
   CONFIG_KNOWLEDGE_SAVE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_KNOWLEDGE_SAVE),
+  CONFIG_MARKETPLACE_GET: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_MARKETPLACE_GET),
+  CONFIG_MARKETPLACE_INSTALL: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_MARKETPLACE_INSTALL),
+  CONFIG_MARKETPLACE_STATUS: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_MARKETPLACE_STATUS),
+  CONFIG_MARKETPLACE_SKILL_REGISTER: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_MARKETPLACE_SKILL_REGISTER),
+  CONFIG_DATA_DICTIONARY_GET: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_DATA_DICTIONARY_GET),
+  CONFIG_DATA_DICTIONARY_SAVE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_DATA_DICTIONARY_SAVE),
+  CONFIG_DATA_DICTIONARY_IMPORT: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_DATA_DICTIONARY_IMPORT),
+  CONFIG_DATA_DICTIONARY_DELETE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_DATA_DICTIONARY_DELETE),
+  CONFIG_ANALYSIS_HISTORY_GET: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_ANALYSIS_HISTORY_GET),
+  CONFIG_ANALYSIS_HISTORY_SAVE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_ANALYSIS_HISTORY_SAVE),
+  ANALYSIS_HISTORY_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.ANALYSIS_HISTORY_LIST),
 
   // 知识库设置
   KB_SETTINGS_GET: buildApiUrl(API_CONFIG.ENDPOINTS.KB_SETTINGS_GET),

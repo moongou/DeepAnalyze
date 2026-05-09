@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -50,6 +50,9 @@ export function KnowledgeSettingsDialog({
               <BookOpen className="h-5 w-5" />
               知识库设置
             </DialogTitle>
+            <DialogDescription className="sr-only">
+              控制知识库启用状态，并查看分析过程如何使用雨途斩棘录。
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="flex items-center justify-between p-3 border rounded-lg">
@@ -92,6 +95,9 @@ export function KnowledgeSettingsDialog({
           <DialogContent className="sm:max-w-[600px]">
             <DialogHeader>
               <DialogTitle>编辑错误记录</DialogTitle>
+              <DialogDescription className="sr-only">
+                修改错误类型、错误消息、解决方案代码和置信度等知识记录字段。
+              </DialogDescription>
             </DialogHeader>
             <div className="space-y-4 py-4 max-h-[70vh] overflow-y-auto">
               <div className="space-y-2">

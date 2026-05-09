@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -7,11 +8,38 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelProviderConfig } from "@/lib/config";
-import { Database, RefreshCw, Sparkles, Play } from "lucide-react";
+import { MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelProviderConfig, type StartupMode } from "@/lib/config";
+import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  AnalysisHistorySettingsPanel,
+  type AnalysisHistoryEvent,
+  type AnalysisHistoryRunSummary,
+  type AnalysisHistorySettings,
+} from "./AnalysisHistorySettingsPanel";
+import {
+  DataDictionarySettingsPanel,
+  type DataDictionaryKnowledgeEntry,
+} from "./DataDictionarySettingsPanel";
+import {
+  MarketplaceSettingsPanel,
+  type MarketplaceCatalog,
+  type MarketplaceInstallOptions,
+  type MarketplaceItemType,
+  type MarketplaceSkillDraft,
+} from "./MarketplaceSettingsPanel";
 
 interface DbConfig {
   host: string;
@@ -19,6 +47,19 @@ interface DbConfig {
   user: string;
   password: string;
   database: string;
+}
+
+interface SavedDatabaseConnection {
+  id: string;
+  dbType: string;
+  label: string;
+  config: {
+    host?: string;
+    port?: string;
+    user?: string;
+    password?: string;
+    database: string;
+  };
 }
 
 interface OnyxConfig {
@@ -41,13 +82,16 @@ interface ModelTestStatus {
   status: string;
   message: string;
   testedAt: string | null;
+  latencyMs?: number | null;
+  responseExcerpt?: string;
 }
 
 interface SystemSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  systemSettingsTab: "model" | "database" | "knowledge";
-  setSystemSettingsTab: (tab: "model" | "database" | "knowledge") => void;
+  startupMode: StartupMode;
+  systemSettingsTab: "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace";
+  setSystemSettingsTab: (tab: "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace") => void;
   // Model tab
   modelProviderConfig: ModelProviderConfig;
   setModelProviderConfig: React.Dispatch<React.SetStateAction<ModelProviderConfig>>;
@@ -58,17 +102,26 @@ interface SystemSettingsDialogProps {
   setModelHeadersInput: (v: string) => void;
   handleFetchModelList: () => void;
   isFetchingModelList: boolean;
+  handleTestModelConnection: () => void;
+  isTestingModelConnection: boolean;
   handleSaveModelConfig: () => void;
   modelTestStatus: ModelTestStatus;
   availableModels: string[];
-  analysisStrategy: string;
-  temperature: number | null;
   // Database tab
   dbType: string;
   handleDbTypeChange: (type: string) => void;
   dbConfig: DbConfig;
   setDbConfig: (config: DbConfig) => void;
   getDefaultPort: (type: string) => string;
+  availableDatabaseNames: string[];
+  isLoadingDatabaseNames: boolean;
+  databaseListError: string;
+  dbContextSummary: string;
+  dbKnowledgeSummary: string;
+  dbKnowledgeUpdatedAt: string | null;
+  isLoadingDbContext: boolean;
+  handleLoadDbContext: () => void;
+  handleFetchDatabaseNames: () => void;
   handleTestConnection: () => void;
   isTestingDb: boolean;
   isDbTested: boolean;
@@ -82,9 +135,45 @@ interface SystemSettingsDialogProps {
   setDbDatasetName: (v: string) => void;
   dbExecuteMode: "overwrite" | "append";
   setDbExecuteMode: (v: any) => void;
+  dbPreviewColumns: string[];
+  dbPreviewRows: Record<string, unknown>[];
+  dbPreviewRowCount: number;
+  dbPreviewTruncated: boolean;
+  dbPreviewMaxRows: number;
+  handlePreviewSql: () => void;
+  isPreviewingDbSql: boolean;
   handleExecuteDbSql: () => void;
   isExecutingDbSql: boolean;
   handleSaveDatabaseConfig: () => void;
+  savedDbConnections: SavedDatabaseConnection[];
+  selectedDbSourceIds: string[];
+  handleToggleSavedDbSourceSelection: (connectionId: string, checked: boolean) => void;
+  handleApplySavedDbConnection: (connectionId: string) => void;
+  handleDeleteSavedDbConnection: (connectionId: string) => void;
+  deletingDbConnectionId: string | null;
+  // Analysis history tab
+  analysisHistorySettings: AnalysisHistorySettings;
+  setAnalysisHistorySettings: React.Dispatch<React.SetStateAction<AnalysisHistorySettings>>;
+  analysisHistoryRuns: AnalysisHistoryRunSummary[];
+  analysisHistoryStats: { total: number; completed: number; failed: number; warning: number };
+  selectedAnalysisHistoryRun: AnalysisHistoryRunSummary | null;
+  analysisHistoryEvents: AnalysisHistoryEvent[];
+  isLoadingAnalysisHistory: boolean;
+  isLoadingAnalysisHistoryDetail: boolean;
+  isSavingAnalysisHistorySettings: boolean;
+  handleRefreshAnalysisHistory: () => void;
+  handleSelectAnalysisHistoryRun: (runId: string) => void;
+  handleSaveAnalysisHistorySettings: () => void;
+  // Data dictionary tab
+  dataDictionaryEntries: DataDictionaryKnowledgeEntry[];
+  dataDictionaryTotal: number;
+  isLoadingDataDictionary: boolean;
+  isDeletingDataDictionary: boolean;
+  isImportingDataDictionary: boolean;
+  handleRefreshDataDictionary: () => void;
+  handleDeleteDataDictionaryEntries: (ids: string[]) => Promise<void>;
+  handleSaveDataDictionaryEntry: (id: string, aiUnderstanding: string) => Promise<void>;
+  handleImportDataDictionaryFile: (file: File) => Promise<void>;
   // Knowledge tab
   isLoadingKnowledgeConfig: boolean;
   loadKnowledgeConfig: () => void;
@@ -111,6 +200,14 @@ interface SystemSettingsDialogProps {
   isSavingKnowledgeConfig: boolean;
   handleSaveKnowledgeConfig: () => void;
   knowledgeSettingsLoaded: boolean;
+  marketplaceCatalog: MarketplaceCatalog | null;
+  isLoadingMarketplace: boolean;
+  isMarketplaceActionPending: boolean;
+  handleRefreshMarketplace: () => void;
+  handleInstallMarketplaceItem: (itemType: MarketplaceItemType, itemId: string, options?: MarketplaceInstallOptions) => void;
+  handleUpdateMarketplaceItemStatus: (itemType: MarketplaceItemType, itemId: string, status: "installed" | "disabled") => void;
+  handleUninstallMarketplaceItem: (itemType: MarketplaceItemType, itemId: string) => void;
+  handleRegisterMarketplaceSkill: (draft: MarketplaceSkillDraft) => void;
 }
 
 const DB_TYPES = [
@@ -122,17 +219,35 @@ const DB_TYPES = [
 ];
 
 export function SystemSettingsDialog({
-  open, onOpenChange, systemSettingsTab, setSystemSettingsTab,
+  open, onOpenChange, startupMode, systemSettingsTab, setSystemSettingsTab,
   modelProviderConfig, setModelProviderConfig, applyModelPreset,
   showRawModelHeaders, setShowRawModelHeaders, modelHeadersInput, setModelHeadersInput,
-  handleFetchModelList, isFetchingModelList, handleSaveModelConfig,
-  modelTestStatus, availableModels, analysisStrategy, temperature,
+  handleFetchModelList, isFetchingModelList, handleTestModelConnection, isTestingModelConnection, handleSaveModelConfig,
+  modelTestStatus, availableModels,
   dbType, handleDbTypeChange, dbConfig, setDbConfig, getDefaultPort,
+  availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
+  dbContextSummary, dbKnowledgeSummary, dbKnowledgeUpdatedAt,
+  isLoadingDbContext, handleLoadDbContext, handleFetchDatabaseNames,
   handleTestConnection, isTestingDb, isDbTested,
   dbPrompt, setDbPrompt, handleGenerateSql, isGeneratingSql,
   dbGeneratedSql, setDbGeneratedSql, dbDatasetName, setDbDatasetName,
-  dbExecuteMode, setDbExecuteMode, handleExecuteDbSql, isExecutingDbSql,
+  dbExecuteMode, setDbExecuteMode,
+  dbPreviewColumns, dbPreviewRows, dbPreviewRowCount, dbPreviewTruncated, dbPreviewMaxRows,
+  handlePreviewSql, isPreviewingDbSql,
+  handleExecuteDbSql, isExecutingDbSql,
   handleSaveDatabaseConfig,
+  savedDbConnections, selectedDbSourceIds,
+  handleToggleSavedDbSourceSelection, handleApplySavedDbConnection, handleDeleteSavedDbConnection,
+  deletingDbConnectionId,
+  analysisHistorySettings, setAnalysisHistorySettings,
+  analysisHistoryRuns, analysisHistoryStats,
+  selectedAnalysisHistoryRun, analysisHistoryEvents,
+  isLoadingAnalysisHistory, isLoadingAnalysisHistoryDetail,
+  isSavingAnalysisHistorySettings,
+  handleRefreshAnalysisHistory, handleSelectAnalysisHistoryRun, handleSaveAnalysisHistorySettings,
+  dataDictionaryEntries, dataDictionaryTotal,
+  isLoadingDataDictionary, isDeletingDataDictionary, isImportingDataDictionary,
+  handleRefreshDataDictionary, handleDeleteDataDictionaryEntries, handleSaveDataDictionaryEntry, handleImportDataDictionaryFile,
   isLoadingKnowledgeConfig, loadKnowledgeConfig,
   knowledgeBaseEnabled, setKnowledgeBaseEnabled,
   yutuRecords, currentUser, isRecordingKnowledge,
@@ -143,8 +258,130 @@ export function SystemSettingsDialog({
   onyxConfig, setOnyxConfig, difyConfig, setDifyConfig,
   knowledgeTestResults, handleTestKnowledgeProvider, knowledgeTestTarget,
   isSavingKnowledgeConfig, handleSaveKnowledgeConfig, knowledgeSettingsLoaded,
+  marketplaceCatalog, isLoadingMarketplace, isMarketplaceActionPending,
+  handleRefreshMarketplace, handleInstallMarketplaceItem, handleUpdateMarketplaceItemStatus,
+  handleUninstallMarketplaceItem, handleRegisterMarketplaceSkill,
 }: SystemSettingsDialogProps) {
+  const availablePresets = useMemo(
+    () =>
+      startupMode === "cpu_only"
+        ? MODEL_PROVIDER_PRESETS.filter((preset) => !preset.isLocal)
+        : MODEL_PROVIDER_PRESETS,
+    [startupMode]
+  );
+
+  const formattedDbKnowledgeUpdatedAt = dbKnowledgeUpdatedAt
+    ? (() => {
+        const parsed = new Date(dbKnowledgeUpdatedAt);
+        if (Number.isNaN(parsed.getTime())) {
+          return dbKnowledgeUpdatedAt;
+        }
+        return parsed.toLocaleString("zh-CN", { hour12: false });
+      })()
+    : "-";
+
+  const [expandedDbGroups, setExpandedDbGroups] = useState<Record<string, boolean>>({});
+  const [pendingDeleteConnection, setPendingDeleteConnection] = useState<SavedDatabaseConnection | null>(null);
+  const dbGroupStateStorageKey = useMemo(() => {
+    const normalizedUser = String(currentUser || "default").trim() || "default";
+    return `dbGroupExpandedState:${normalizedUser}`;
+  }, [currentUser]);
+
+  const dbTypeMeta = useMemo(() => {
+    const typeMap: Record<string, { label: string; icon: string }> = {};
+    DB_TYPES.forEach((item) => {
+      typeMap[item.id] = { label: item.label, icon: item.icon };
+    });
+    return typeMap;
+  }, []);
+
+  const groupedSavedConnections = useMemo(() => {
+    const grouped: Record<string, SavedDatabaseConnection[]> = {};
+    savedDbConnections.forEach((connection) => {
+      const key = connection.dbType || "unknown";
+      if (!grouped[key]) {
+        grouped[key] = [];
+      }
+      grouped[key].push(connection);
+    });
+
+    const order = DB_TYPES.map((item) => item.id);
+    return Object.entries(grouped).sort((left, right) => {
+      const leftIndex = order.indexOf(left[0]);
+      const rightIndex = order.indexOf(right[0]);
+      const normalizedLeft = leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex;
+      const normalizedRight = rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex;
+      if (normalizedLeft !== normalizedRight) {
+        return normalizedLeft - normalizedRight;
+      }
+      return left[0].localeCompare(right[0]);
+    });
+  }, [savedDbConnections]);
+
+  const selectedDbSourceIdSet = useMemo(() => new Set(selectedDbSourceIds), [selectedDbSourceIds]);
+
+  const isGroupExpanded = (groupType: string) => {
+    if (expandedDbGroups[groupType] !== undefined) {
+      return expandedDbGroups[groupType];
+    }
+    return groupType === dbType;
+  };
+
+  const toggleDbGroup = (groupType: string) => {
+    setExpandedDbGroups((prev) => {
+      const nextValue = !(prev[groupType] ?? groupType === dbType);
+      return {
+        ...prev,
+        [groupType]: nextValue,
+      };
+    });
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    try {
+      const raw = localStorage.getItem(dbGroupStateStorageKey);
+      if (!raw) {
+        setExpandedDbGroups({});
+        return;
+      }
+
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        setExpandedDbGroups({});
+        return;
+      }
+
+      const normalized: Record<string, boolean> = {};
+      Object.entries(parsed as Record<string, unknown>).forEach(([key, value]) => {
+        if (typeof value === "boolean") {
+          normalized[key] = value;
+        }
+      });
+
+      setExpandedDbGroups(normalized);
+    } catch {
+      setExpandedDbGroups({});
+    }
+  }, [dbGroupStateStorageKey]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    try {
+      localStorage.setItem(dbGroupStateStorageKey, JSON.stringify(expandedDbGroups));
+    } catch {
+      // 忽略浏览器存储异常，保持界面可用
+    }
+  }, [dbGroupStateStorageKey, expandedDbGroups]);
+
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="dialog-page-like max-w-none w-auto h-auto p-0 overflow-hidden flex flex-col">
         <DialogHeader className="px-6 py-4 border-b">
@@ -153,20 +390,73 @@ export function SystemSettingsDialog({
             系统设置
           </DialogTitle>
           <DialogDescription>
-            统一管理模型配置、数据库连接和知识库设置。
+            统一管理模型配置、数据库连接、知识库、数据字典与分析历史追踪设置。
           </DialogDescription>
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
-          <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as "model" | "database" | "knowledge")} className="h-full flex flex-col">
-            <TabsList className="grid w-full grid-cols-3 max-w-[520px]">
+          <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace")} className="h-full flex flex-col">
+            <TabsList className="grid w-full grid-cols-6 max-w-[1120px]">
               <TabsTrigger value="model">模型设置</TabsTrigger>
               <TabsTrigger value="database">数据库设置</TabsTrigger>
               <TabsTrigger value="knowledge">知识库设置</TabsTrigger>
+              <TabsTrigger value="marketplace">工具与技能</TabsTrigger>
+              <TabsTrigger value="dictionary">数据字典</TabsTrigger>
+              <TabsTrigger value="history">分析历史</TabsTrigger>
             </TabsList>
 
-            <TabsContent value="model" className="mt-4 flex-1 overflow-y-auto space-y-6">
+            <TabsContent value="model" className="mt-4 flex-1 overflow-y-auto">
               <section className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+                {startupMode === "cpu_only" ? (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+                    当前服务以 ONLY CPU 模式启动。本地 MLX / vLLM 模型已禁用，请配置远程 API 模型后再开始分析。
+                  </div>
+                ) : null}
+
+                <div className="rounded-lg border bg-white p-4 dark:bg-gray-950">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="space-y-1">
+                      <div className="text-sm font-medium">模型配置测试</div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400">
+                        先获取当前提供商可用模型，再直接选择目标模型。
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleFetchModelList}
+                        disabled={isFetchingModelList}
+                      >
+                        {isFetchingModelList ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
+                        获取模型名称
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleTestModelConnection}
+                        disabled={isTestingModelConnection}
+                      >
+                        {isTestingModelConnection ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
+                        连通测试
+                      </Button>
+                      <Button size="sm" onClick={handleSaveModelConfig}>
+                        保存当前提供商
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="mt-3 grid gap-2 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">状态：{modelTestStatus.status}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">结果：{modelTestStatus.message}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">响应时间：{typeof modelTestStatus.latencyMs === "number" ? `${modelTestStatus.latencyMs} ms` : "-"}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">当前模型：{modelProviderConfig.model || "-"}</div>
+                  </div>
+                  <div className="mt-2 grid gap-2 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2">
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">测试时间：{modelTestStatus.testedAt || "-"}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">响应摘录：{modelTestStatus.responseExcerpt || "-"}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="model-preset">预设模型</Label>
                     <Select value={modelProviderConfig.id} onValueChange={applyModelPreset}>
@@ -174,7 +464,7 @@ export function SystemSettingsDialog({
                         <SelectValue placeholder="选择模型预设" />
                       </SelectTrigger>
                       <SelectContent>
-                        {MODEL_PROVIDER_PRESETS.map((preset) => (
+                        {availablePresets.map((preset) => (
                           <SelectItem key={preset.id} value={preset.id}>
                             {preset.label}
                           </SelectItem>
@@ -182,6 +472,7 @@ export function SystemSettingsDialog({
                       </SelectContent>
                     </Select>
                   </div>
+
                   <div className="space-y-1.5">
                     <Label htmlFor="model-provider-type">Provider 类型</Label>
                     <Input
@@ -195,6 +486,7 @@ export function SystemSettingsDialog({
                       }
                     />
                   </div>
+
                   <div className="space-y-1.5">
                     <Label htmlFor="model-label">显示名称</Label>
                     <Input
@@ -205,15 +497,9 @@ export function SystemSettingsDialog({
                       }
                     />
                   </div>
+
                   <div className="space-y-1.5">
                     <Label htmlFor="model-name">模型名</Label>
-                    <Input
-                      id="model-name"
-                      value={modelProviderConfig.model}
-                      onChange={(e) =>
-                        setModelProviderConfig((prev) => ({ ...prev, model: e.target.value }))
-                      }
-                    />
                     {availableModels.length > 0 ? (
                       <Select
                         value={modelProviderConfig.model}
@@ -221,7 +507,7 @@ export function SystemSettingsDialog({
                           setModelProviderConfig((prev) => ({ ...prev, model: value }))
                         }
                       >
-                        <SelectTrigger className="mt-2">
+                        <SelectTrigger id="model-name">
                           <SelectValue placeholder="从已获取模型列表中选择" />
                         </SelectTrigger>
                         <SelectContent>
@@ -232,19 +518,23 @@ export function SystemSettingsDialog({
                           ))}
                         </SelectContent>
                       </Select>
-                    ) : null}
+                    ) : (
+                      <Input
+                        id="model-name"
+                        value={modelProviderConfig.model}
+                        onChange={(e) =>
+                          setModelProviderConfig((prev) => ({ ...prev, model: e.target.value }))
+                        }
+                      />
+                    )}
+                    <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                      {availableModels.length > 0
+                        ? `已获取 ${availableModels.length} 个模型，选择即生效。`
+                        : "未获取模型列表时可手动输入模型名称。"}
+                    </div>
                   </div>
-                  <div className="col-span-2 space-y-1.5">
-                    <Label htmlFor="model-description">描述</Label>
-                    <Input
-                      id="model-description"
-                      value={modelProviderConfig.description}
-                      onChange={(e) =>
-                        setModelProviderConfig((prev) => ({ ...prev, description: e.target.value }))
-                      }
-                    />
-                  </div>
-                  <div className="col-span-2 space-y-1.5">
+
+                  <div className="space-y-1.5 md:col-span-2 xl:col-span-2">
                     <Label htmlFor="model-base-url">Base URL</Label>
                     <Input
                       id="model-base-url"
@@ -254,7 +544,8 @@ export function SystemSettingsDialog({
                       }
                     />
                   </div>
-                  <div className="col-span-2 space-y-1.5">
+
+                  <div className="space-y-1.5 md:col-span-2 xl:col-span-1">
                     <Label htmlFor="model-api-key">API Key</Label>
                     <Input
                       id="model-api-key"
@@ -265,9 +556,20 @@ export function SystemSettingsDialog({
                       }
                     />
                   </div>
+
+                  <div className="space-y-1.5 md:col-span-2 xl:col-span-3">
+                    <Label htmlFor="model-description">描述</Label>
+                    <Input
+                      id="model-description"
+                      value={modelProviderConfig.description}
+                      onChange={(e) =>
+                        setModelProviderConfig((prev) => ({ ...prev, description: e.target.value }))
+                      }
+                    />
+                  </div>
                 </div>
 
-                <div className="rounded-lg border p-4 space-y-3 bg-gray-50 dark:bg-gray-900/30">
+                <div className="rounded-lg border bg-gray-50 p-4 dark:bg-gray-900/30">
                   <div className="flex items-center justify-between">
                     <div>
                       <div className="text-sm font-medium">自定义请求头</div>
@@ -290,49 +592,10 @@ export function SystemSettingsDialog({
                           headers: parseModelHeadersInput(nextValue),
                         }));
                       }}
-                      className="min-h-[120px] font-mono text-xs"
+                      className="mt-3 min-h-[96px] font-mono text-xs"
                       placeholder={"Authorization: Bearer xxx\nX-Trace-Id: demo"}
                     />
                   ) : null}
-                </div>
-
-                <div className="rounded-lg border p-4 space-y-4 bg-white dark:bg-gray-950">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-medium">模型配置测试</div>
-                      <div className="text-xs text-gray-500 dark:text-gray-400">
-                        获取当前提供商可用模型名称，并从列表中确认实际使用的模型。
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={handleFetchModelList}
-                        disabled={isFetchingModelList}
-                      >
-                        {isFetchingModelList ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
-                        获取模型名称
-                      </Button>
-                      <Button size="sm" onClick={handleSaveModelConfig}>
-                        保存模型配置
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="rounded-md border bg-gray-50 dark:bg-gray-900/30 p-3 text-xs text-gray-600 dark:text-gray-300 space-y-1">
-                    <div>状态：{modelTestStatus.status}</div>
-                    <div>结果：{modelTestStatus.message}</div>
-                    <div>时间：{modelTestStatus.testedAt || "-"}</div>
-                    <div>当前生效模型：{modelProviderConfig.model || "-"}</div>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border p-4 space-y-2 bg-blue-50 dark:bg-blue-950/20 text-sm">
-                  <div className="font-medium text-blue-700 dark:text-blue-300">当前分析参数</div>
-                  <div className="text-xs text-blue-700 dark:text-blue-300">分析策略与温度仍保留在聊天输入区，不从那里移除，避免影响现有分析流程。</div>
-                  <div className="text-xs text-gray-600 dark:text-gray-300">当前模型：{modelProviderConfig.model}</div>
-                  <div className="text-xs text-gray-600 dark:text-gray-300">当前分析策略：{analysisStrategy}</div>
-                  <div className="text-xs text-gray-600 dark:text-gray-300">当前温度：{temperature ?? "自动"}</div>
                 </div>
               </section>
             </TabsContent>
@@ -386,15 +649,158 @@ export function SystemSettingsDialog({
                             </div>
                             <div className="col-span-2 space-y-1.5">
                               <Label htmlFor="system-db-name">{dbType === "sqlite" ? "SQLite 文件绝对路径" : "数据库名称"}</Label>
-                              <Input id="system-db-name" value={dbConfig.database} onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
+                              {dbType !== "sqlite" && availableDatabaseNames.length > 0 ? (
+                                <Select
+                                  value={dbConfig.database || undefined}
+                                  onValueChange={(value) => setDbConfig({ ...dbConfig, database: value })}
+                                >
+                                  <SelectTrigger id="system-db-name">
+                                    <SelectValue placeholder="请选择数据库名称" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {availableDatabaseNames.map((name) => (
+                                      <SelectItem key={name} value={name}>
+                                        {name}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              ) : (
+                                <Input id="system-db-name" value={dbConfig.database} onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
+                              )}
+                              {databaseListError ? <div className="text-xs text-amber-600">数据库列表加载失败：{databaseListError}</div> : null}
                             </div>
                           </div>
                           <div className="flex gap-2 justify-end">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={handleLoadDbContext}
+                              disabled={isLoadingDbContext}
+                            >
+                              {isLoadingDbContext ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
+                              将当前数据库所有信息作为上下文
+                            </Button>
+                            <Button variant="outline" size="sm" onClick={handleFetchDatabaseNames} disabled={isLoadingDatabaseNames || dbType === "sqlite"}>
+                              {isLoadingDatabaseNames ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
+                              刷新数据库列表
+                            </Button>
                             <Button variant="outline" size="sm" onClick={handleTestConnection} disabled={isTestingDb}>
                               {isTestingDb ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                               测试连接
                             </Button>
                           </div>
+                          <div className="rounded-lg border p-4 space-y-3 bg-white dark:bg-gray-950">
+                            <div className="flex items-center justify-between">
+                              <div>
+                                <div className="text-sm font-medium">已保存连接管理</div>
+                                <div className="text-xs text-gray-500 dark:text-gray-400">
+                                  共 {savedDbConnections.length} 条连接，已勾选 {selectedDbSourceIds.length} 条作为分析数据源
+                                </div>
+                              </div>
+                              <Button size="sm" variant="outline" onClick={handleSaveDatabaseConfig}>
+                                保存当前连接
+                              </Button>
+                            </div>
+
+                            {groupedSavedConnections.length === 0 ? (
+                              <div className="text-xs text-gray-500 dark:text-gray-400">
+                                当前暂无已保存连接。可先填写上方配置并点击“保存当前连接”。
+                              </div>
+                            ) : (
+                              <div className="space-y-3">
+                                {groupedSavedConnections.map(([groupType, connections]) => {
+                                  const expanded = isGroupExpanded(groupType);
+                                  const selectedCount = connections.filter((item) => selectedDbSourceIdSet.has(item.id)).length;
+                                  const typeInfo = dbTypeMeta[groupType] || {
+                                    label: groupType.toUpperCase(),
+                                    icon: "🗂️",
+                                  };
+
+                                  return (
+                                    <div key={groupType} className="rounded-md border border-gray-200 dark:border-gray-800 overflow-hidden">
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleDbGroup(groupType)}
+                                        className="w-full flex items-center justify-between px-3 py-2 bg-gray-50 dark:bg-gray-900/40 hover:bg-gray-100 dark:hover:bg-gray-900/70 transition-colors"
+                                      >
+                                        <div className="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-100">
+                                          {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                                          <span>{typeInfo.icon}</span>
+                                          <span>{typeInfo.label}</span>
+                                          <span className="text-xs text-gray-500 dark:text-gray-400">({connections.length})</span>
+                                        </div>
+                                        <span className="text-xs text-gray-500 dark:text-gray-400">已选 {selectedCount} 条</span>
+                                      </button>
+
+                                      {expanded ? (
+                                        <div className="p-3 space-y-2 border-t border-gray-200 dark:border-gray-800">
+                                          {connections.map((connection) => {
+                                            const selected = selectedDbSourceIdSet.has(connection.id);
+                                            const deleting = deletingDbConnectionId === connection.id;
+                                            const endpointText =
+                                              connection.dbType === "sqlite"
+                                                ? `文件: ${connection.config.database}`
+                                                : `用户: ${connection.config.user || "(未填写)"} | ${connection.config.host || "localhost"}:${connection.config.port || "default"}/${connection.config.database}`;
+
+                                            return (
+                                              <div
+                                                key={connection.id}
+                                                className="rounded-md border border-gray-200 dark:border-gray-800 p-3 space-y-2"
+                                              >
+                                                <div className="flex items-start justify-between gap-3">
+                                                  <div className="min-w-0">
+                                                    <div className="text-sm font-medium text-gray-800 dark:text-gray-100 break-all">
+                                                      {connection.label}
+                                                    </div>
+                                                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-1 break-all">
+                                                      {endpointText}
+                                                    </div>
+                                                  </div>
+                                                  <Switch
+                                                    checked={selected}
+                                                    onCheckedChange={(checked) =>
+                                                      handleToggleSavedDbSourceSelection(connection.id, Boolean(checked))
+                                                    }
+                                                  />
+                                                </div>
+                                                <div className="flex justify-end gap-2">
+                                                  <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => handleApplySavedDbConnection(connection.id)}
+                                                  >
+                                                    应用
+                                                  </Button>
+                                                  <Button
+                                                    size="sm"
+                                                    variant="destructive"
+                                                    onClick={() => setPendingDeleteConnection(connection)}
+                                                    disabled={deleting}
+                                                  >
+                                                    {deleting ? "删除中..." : "删除"}
+                                                  </Button>
+                                                </div>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                          {dbContextSummary ? (
+                            <div className="space-y-1 text-right">
+                              <div className="text-xs text-emerald-600 dark:text-emerald-400">{dbContextSummary}</div>
+                              {dbKnowledgeSummary ? (
+                                <div className="text-xs text-sky-600 dark:text-sky-400">知识库摘要：{dbKnowledgeSummary}</div>
+                              ) : null}
+                              <div className="text-xs text-gray-500 dark:text-gray-400">最近一次知识库更新时间：{formattedDbKnowledgeUpdatedAt}</div>
+                            </div>
+                          ) : null}
                         </section>
 
                         <section className={`space-y-3 transition-opacity ${!isDbTested ? "opacity-50 pointer-events-none" : ""}`}>
@@ -444,6 +850,53 @@ export function SystemSettingsDialog({
                                 </Select>
                               </div>
                             </div>
+                            <div className="flex justify-end">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handlePreviewSql}
+                                disabled={isPreviewingDbSql || !dbGeneratedSql.trim()}
+                              >
+                                {isPreviewingDbSql ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
+                                预览结果样本
+                              </Button>
+                            </div>
+                            {dbPreviewColumns.length > 0 ? (
+                              <div className="space-y-2 rounded-lg border bg-white dark:bg-gray-950 p-4">
+                                <div className="flex items-center justify-between gap-4 text-xs text-gray-500">
+                                  <span>结果样本 {dbPreviewRows.length} 行</span>
+                                  <span>
+                                    {dbPreviewTruncated
+                                      ? `仅展示前 ${dbPreviewMaxRows} 行，可确认后推送为独立数据源`
+                                      : `当前预览共 ${dbPreviewRowCount} 行`}
+                                  </span>
+                                </div>
+                                <div className="max-h-56 overflow-auto rounded border">
+                                  <table className="min-w-full border-collapse text-xs">
+                                    <thead className="sticky top-0 bg-slate-100 dark:bg-slate-900">
+                                      <tr>
+                                        {dbPreviewColumns.map((column) => (
+                                          <th key={column} className="border-b px-3 py-2 text-left font-medium whitespace-nowrap">
+                                            {column}
+                                          </th>
+                                        ))}
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {dbPreviewRows.map((row, rowIndex) => (
+                                        <tr key={rowIndex} className="odd:bg-white even:bg-slate-50 dark:odd:bg-gray-950 dark:even:bg-gray-900/60">
+                                          {dbPreviewColumns.map((column) => (
+                                            <td key={`${rowIndex}-${column}`} className="border-b px-3 py-2 align-top whitespace-nowrap">
+                                              {String(row[column] ?? "")}
+                                            </td>
+                                          ))}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            ) : null}
                           </div>
                         </section>
                       </div>
@@ -462,7 +915,7 @@ export function SystemSettingsDialog({
                           ) : (
                             <>
                               <Play className="mr-2 h-4 w-4" />
-                              立即执行并导入
+                              推送为分析数据源
                             </>
                           )}
                         </Button>
@@ -471,6 +924,37 @@ export function SystemSettingsDialog({
                   </ResizablePanel>
                 </ResizablePanelGroup>
               </div>
+            </TabsContent>
+
+            <TabsContent value="history" className="mt-0 flex-1 min-h-0 overflow-hidden">
+              <AnalysisHistorySettingsPanel
+                settings={analysisHistorySettings}
+                setSettings={setAnalysisHistorySettings}
+                runs={analysisHistoryRuns}
+                stats={analysisHistoryStats}
+                selectedRun={selectedAnalysisHistoryRun}
+                events={analysisHistoryEvents}
+                isLoading={isLoadingAnalysisHistory}
+                isLoadingDetail={isLoadingAnalysisHistoryDetail}
+                isSaving={isSavingAnalysisHistorySettings}
+                onRefresh={handleRefreshAnalysisHistory}
+                onSave={handleSaveAnalysisHistorySettings}
+                onSelectRun={handleSelectAnalysisHistoryRun}
+              />
+            </TabsContent>
+
+            <TabsContent value="dictionary" className="mt-0 flex-1 overflow-hidden">
+              <DataDictionarySettingsPanel
+                entries={dataDictionaryEntries}
+                total={dataDictionaryTotal}
+                isLoading={isLoadingDataDictionary}
+                isDeleting={isDeletingDataDictionary}
+                isImporting={isImportingDataDictionary}
+                onRefresh={handleRefreshDataDictionary}
+                onDelete={handleDeleteDataDictionaryEntries}
+                onSaveUnderstanding={handleSaveDataDictionaryEntry}
+                onImportFile={handleImportDataDictionaryFile}
+              />
             </TabsContent>
 
             <TabsContent value="knowledge" className="mt-4 flex-1 overflow-y-auto space-y-6">
@@ -636,14 +1120,73 @@ export function SystemSettingsDialog({
                 </div>
               </section>
             </TabsContent>
+
+            <TabsContent value="marketplace" className="mt-4 flex-1 overflow-y-auto">
+              <MarketplaceSettingsPanel
+                catalog={marketplaceCatalog}
+                isLoading={isLoadingMarketplace}
+                isActing={isMarketplaceActionPending}
+                onRefresh={handleRefreshMarketplace}
+                onInstall={handleInstallMarketplaceItem}
+                onUpdateStatus={handleUpdateMarketplaceItemStatus}
+                onUninstall={handleUninstallMarketplaceItem}
+                onRegisterSkill={handleRegisterMarketplaceSkill}
+              />
+            </TabsContent>
           </Tabs>
         </div>
+        <AlertDialog
+          open={Boolean(pendingDeleteConnection)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setPendingDeleteConnection(null);
+            }
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>确认删除数据库连接？</AlertDialogTitle>
+              <AlertDialogDescription>
+                将删除连接“{pendingDeleteConnection?.label || ""}”，此操作不可撤销。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>取消</AlertDialogCancel>
+              <AlertDialogAction asChild>
+                <Button
+                  variant="destructive"
+                  disabled={
+                    !pendingDeleteConnection || deletingDbConnectionId === pendingDeleteConnection.id
+                  }
+                  onClick={async () => {
+                    if (!pendingDeleteConnection) {
+                      return;
+                    }
+                    const target = pendingDeleteConnection;
+                    await handleDeleteSavedDbConnection(target.id);
+                    setPendingDeleteConnection(null);
+                  }}
+                >
+                  {pendingDeleteConnection && deletingDbConnectionId === pendingDeleteConnection.id
+                    ? "删除中..."
+                    : "确认删除"}
+                </Button>
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <DialogFooter className="px-6 py-4 border-t justify-between">
           <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
             {systemSettingsTab === "model"
-              ? `当前模型：${modelProviderConfig.model || "-"}`
+              ? "模型提供商配置编辑中"
               : systemSettingsTab === "database"
                 ? `数据库测试状态：${isDbTested ? "已通过" : "未测试"}`
+                : systemSettingsTab === "dictionary"
+                  ? `AI 数据字典理解 ${dataDictionaryTotal} 条`
+                : systemSettingsTab === "history"
+                  ? `已加载分析历史 ${analysisHistoryRuns.length} 条`
+                : systemSettingsTab === "marketplace"
+                  ? `已安装 ${marketplaceCatalog?.summary.installed_count || 0} 项，启用 ${marketplaceCatalog?.summary.enabled_count || 0} 项，已接入 ${marketplaceCatalog?.summary.ready_count || 0} 项`
                 : knowledgeSettingsLoaded
                   ? "配置已加载"
                   : "尚未加载配置"}
@@ -654,6 +1197,12 @@ export function SystemSettingsDialog({
             ) : null}
             {systemSettingsTab === "database" ? (
               <Button onClick={handleSaveDatabaseConfig}>保存数据库配置</Button>
+            ) : null}
+            {systemSettingsTab === "history" ? (
+              <Button onClick={handleSaveAnalysisHistorySettings} disabled={isSavingAnalysisHistorySettings}>
+                {isSavingAnalysisHistorySettings ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+                保存历史配置
+              </Button>
             ) : null}
             {systemSettingsTab === "knowledge" ? (
               <Button onClick={handleSaveKnowledgeConfig} disabled={isSavingKnowledgeConfig || isLoadingKnowledgeConfig}>
@@ -666,5 +1215,6 @@ export function SystemSettingsDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    </>
   );
 }

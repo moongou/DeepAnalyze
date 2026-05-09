@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,6 +38,9 @@ export function ProjectManagerDialog({
       <DialogContent className="sm:max-w-[600px] max-h-[80vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>项目中心</DialogTitle>
+          <DialogDescription className="sr-only">
+            浏览、打开或删除当前账号已保存的分析项目。
+          </DialogDescription>
         </DialogHeader>
         <div className="flex-1 overflow-y-auto py-4">
           {userProjects.length === 0 ? (

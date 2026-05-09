@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 interface AuthDialogProps {
   open: boolean;
@@ -32,6 +32,9 @@ export function AuthDialog({
         <DialogHeader>
           <div className="flex flex-col items-center mb-4">
             <DialogTitle className="text-xl font-bold">雨途欢迎您一起前行</DialogTitle>
+            <DialogDescription className="sr-only">
+              登录或注册用户账号后进入智能分析工作台。
+            </DialogDescription>
           </div>
         </DialogHeader>
         <div className="space-y-4 py-4">

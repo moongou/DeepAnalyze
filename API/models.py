@@ -466,6 +466,7 @@ class AnalysisWorkflowObject(BaseModel):
     ]
     steps: List[AnalysisWorkflowStepObject] = Field(default_factory=list)
     selected_skills: List[str] = Field(default_factory=list)
+    selected_tools: List[str] = Field(default_factory=list)
     constraints: Dict[str, Any] = Field(default_factory=dict)
     estimated_duration_sec: int = 0
     estimated_cost_usd: float = 0.0
@@ -483,6 +484,7 @@ class AnalysisWorkflowPlanRequest(BaseModel):
     preferred_depth: Literal["shallow", "standard", "deep"] = "standard"
     constraints: Dict[str, Any] = Field(default_factory=dict)
     selected_skills: List[str] = Field(default_factory=list)
+    selected_tools: List[str] = Field(default_factory=list)
     trace_id: str = ""
 
 

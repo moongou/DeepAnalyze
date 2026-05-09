@@ -40,7 +40,7 @@ export function useKnowledgeBase({ currentUser }: UseKnowledgeBaseOptions) {
       return data.html || "";
     },
     staleTime: 60 * 1000,
-    enabled: showYutuPanel,
+    enabled: showYutuPanel && Boolean(currentUser),
   });
   const yutuHtmlContent = yutuHtmlData || "";
 
@@ -49,6 +49,10 @@ export function useKnowledgeBase({ currentUser }: UseKnowledgeBaseOptions) {
   }, [queryClient]);
 
   const loadYutuRecords = useCallback(async (keywords: string[] = [], errorType = "") => {
+    if (!currentUser) {
+      setYutuRecords([]);
+      return;
+    }
     try {
       const res = await fetch(API_URLS.YUTU_SEARCH, {
         method: "POST",
@@ -62,7 +66,16 @@ export function useKnowledgeBase({ currentUser }: UseKnowledgeBaseOptions) {
     } catch (e) {
       console.error("加载记录失败:", e);
     }
-  }, []);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (currentUser) {
+      return;
+    }
+    setYutuRecords([]);
+    setSearchKeyword("");
+    setShowYutuPanel(false);
+  }, [currentUser]);
 
   const invalidateYutu = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["yutu-html"] });

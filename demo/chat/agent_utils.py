@@ -83,11 +83,264 @@ def init_fpdf_chinese():
 
     return pdf
 
-def generate_report_pdf(md_text, output_path, title="Analysis Report"):
+
+def _normalize_report_items(value):
+    if value is None:
+        return []
+
+    if isinstance(value, (list, tuple, set)):
+        normalized = []
+        for item in value:
+            normalized.extend(_normalize_report_items(item))
+        return normalized
+
+    if isinstance(value, dict):
+        normalized = []
+        for key, item in value.items():
+            key_text = str(key or "").strip()
+            item_text = str(item or "").strip()
+            if key_text and item_text:
+                normalized.append(f"- {key_text}：{item_text}")
+            elif item_text:
+                normalized.append(item_text)
+        return normalized
+
+    text = str(value or "").strip()
+    return [text] if text else []
+
+
+def _append_report_section(sections, title, *values, charts=None):
+    content_items = []
+    for value in values:
+        for item in _normalize_report_items(value):
+            if item not in content_items:
+                content_items.append(item)
+
+    chart_items = []
+    for chart_path in _normalize_report_items(charts):
+        if chart_path not in chart_items:
+            chart_items.append(chart_path)
+
+    if content_items or chart_items:
+        sections.append(
+            {
+                "title": title,
+                "content": content_items,
+                "charts": chart_items,
+            }
+        )
+
+
+def _build_default_report_sections(report_content):
+    synthesized_sections = []
+    _append_report_section(
+        synthesized_sections,
+        "执行摘要",
+        report_content.get("executive_summary") or report_content.get("summary"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "任务目标与问题定义",
+        report_content.get("objective"),
+        report_content.get("problem_definition"),
+        report_content.get("analysis_goal"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "数据概览与分析口径",
+        report_content.get("data_overview"),
+        report_content.get("dataset_overview"),
+        report_content.get("data_scope"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "分析方法与流程",
+        report_content.get("methodology"),
+        report_content.get("workflow_summary"),
+        report_content.get("stage_summary"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "关键指标与核心发现",
+        report_content.get("key_metrics"),
+        report_content.get("key_findings"),
+        report_content.get("findings"),
+        charts=report_content.get("key_charts"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "专题分析与证据链",
+        report_content.get("detailed_analysis"),
+        report_content.get("behavior_analysis"),
+        report_content.get("topic_analysis"),
+        report_content.get("object_analysis"),
+        report_content.get("evidence_chain"),
+        charts=report_content.get("analysis_charts"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "图表解读",
+        report_content.get("chart_insights"),
+        report_content.get("visual_insights"),
+        charts=report_content.get("charts"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "建议与行动方向",
+        report_content.get("recommendations"),
+        report_content.get("suggestions"),
+        report_content.get("actions"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "结论与下一步",
+        report_content.get("conclusion"),
+        report_content.get("next_steps"),
+        report_content.get("future_work"),
+    )
+    _append_report_section(
+        synthesized_sections,
+        "完成的工作与交付清单",
+        report_content.get("completion_summary"),
+        report_content.get("delivery_summary"),
+        report_content.get("work_completed"),
+        charts=report_content.get("deliverables"),
+    )
+
+    if synthesized_sections:
+        return synthesized_sections
+
+    fallback_body = []
+    for item in _normalize_report_items(report_content.get("body")):
+        if item not in fallback_body:
+            fallback_body.append(item)
+    for item in _normalize_report_items(report_content.get("content")):
+        if item not in fallback_body:
+            fallback_body.append(item)
+    for item in _normalize_report_items(report_content.get("text")):
+        if item not in fallback_body:
+            fallback_body.append(item)
+
+    fallback_charts = []
+    for item in _normalize_report_items(report_content.get("charts")):
+        if item not in fallback_charts:
+            fallback_charts.append(item)
+
+    if fallback_body or fallback_charts:
+        return [
+            {
+                "title": "报告正文",
+                "content": fallback_body,
+                "charts": fallback_charts,
+            }
+        ]
+
+    return []
+
+
+def _report_content_to_markdown(report_content):
+    if isinstance(report_content, str):
+        return report_content, "Analysis Report"
+
+    if not isinstance(report_content, dict):
+        text = str(report_content or "")
+        return text, "Analysis Report"
+
+    title = str(report_content.get("title") or "Analysis Report").strip() or "Analysis Report"
+    subtitle = str(report_content.get("subtitle") or "").strip()
+    report_date = str(report_content.get("date") or "").strip()
+    sections = report_content.get("sections") or []
+    if not sections:
+        sections = _build_default_report_sections(report_content)
+
+    lines = [f"# {title}"]
+    if subtitle:
+        lines.extend(["", subtitle])
+    if report_date:
+        lines.extend(["", f"**日期：** {report_date}"])
+
+    for section in sections:
+        if not isinstance(section, dict):
+            text = str(section or "").strip()
+            if text:
+                lines.extend(["", text])
+            continue
+
+        section_title = str(section.get("title") or "").strip()
+        if section_title:
+            lines.extend(["", f"## {section_title}"])
+
+        content_items = []
+        for value in (
+            section.get("content"),
+            section.get("summary"),
+            section.get("analysis"),
+            section.get("findings"),
+            section.get("evidence"),
+            section.get("recommendations"),
+            section.get("conclusion"),
+        ):
+            for item in _normalize_report_items(value):
+                if item not in content_items:
+                    content_items.append(item)
+        for item in content_items:
+            text = str(item or "").strip()
+            if text:
+                lines.extend(["", text])
+
+        chart_items = []
+        for value in (section.get("charts"), section.get("figures"), section.get("images")):
+            for item in _normalize_report_items(value):
+                if item not in chart_items:
+                    chart_items.append(item)
+        for chart_path in chart_items:
+            chart_text = str(chart_path or "").strip()
+            if chart_text:
+                chart_name = os.path.basename(chart_text) or "chart"
+                lines.extend(["", f"![{chart_name}]({chart_text})"])
+
+    md_text = "\n".join(lines).strip() + "\n"
+    return md_text, title
+
+
+def _prepare_report_args(md_text=None, output_path=None, title="Analysis Report", default_filename="analysis_report.pdf", **kwargs):
+    report_content = kwargs.pop("report_content", None)
+    output_filename = kwargs.pop("output_filename", None)
+    output_dir = kwargs.pop("output_dir", None)
+
+    if isinstance(md_text, dict) and report_content is None:
+        report_content = md_text
+        md_text = None
+
+    if report_content is not None:
+        md_text, derived_title = _report_content_to_markdown(report_content)
+        if not title or title == "Analysis Report":
+            title = derived_title
+
+    resolved_output_path = output_path or output_filename or default_filename
+    if output_dir and not os.path.isabs(resolved_output_path):
+        resolved_output_path = os.path.join(output_dir, resolved_output_path)
+
+    output_dirname = os.path.dirname(resolved_output_path)
+    if output_dirname:
+        os.makedirs(output_dirname, exist_ok=True)
+
+    return str(md_text or ""), resolved_output_path, title
+
+
+def generate_report_pdf(md_text=None, output_path=None, title="Analysis Report", **kwargs):
     """
     Generate a PDF report from Markdown text using the best available method.
     Priority: 1. reportlab (via pdf_utils), 2. fpdf2
     """
+    md_text, output_path, title = _prepare_report_args(
+        md_text,
+        output_path,
+        title=title,
+        default_filename="analysis_report.pdf",
+        **kwargs,
+    )
+
     if gen_pdf_rl:
         return gen_pdf_rl(md_text, output_path, title=title)
 
@@ -121,17 +374,33 @@ def generate_report_pdf(md_text, output_path, title="Analysis Report"):
     pdf.output(output_path)
     return True
 
-def generate_report_docx(md_text, output_path, title="Analysis Report"):
+
+def generate_report_docx(md_text=None, output_path=None, title="Analysis Report", **kwargs):
     """Generate a DOCX report from Markdown text."""
+    md_text, output_path, title = _prepare_report_args(
+        md_text,
+        output_path,
+        title=title,
+        default_filename="analysis_report.docx",
+        **kwargs,
+    )
     if gen_docx_impl:
         return gen_docx_impl(md_text, output_path, title=title)
     return False
 
-def generate_report_pptx(md_text, output_path, title="Analysis Report"):
+
+def generate_report_pptx(md_text=None, output_path=None, title="Analysis Report", **kwargs):
     """
     Generate a PPTX report from Markdown text.
     Uses python-pptx with Chinese font support, multi-paragraph formatting, and image embedding.
     """
+    md_text, output_path, title = _prepare_report_args(
+        md_text,
+        output_path,
+        title=title,
+        default_filename="analysis_report.pptx",
+        **kwargs,
+    )
     try:
         from pptx import Presentation
         from pptx.util import Inches, Pt

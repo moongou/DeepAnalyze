@@ -12,6 +12,7 @@ import sys
 import re
 import traceback
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
@@ -57,13 +58,32 @@ if not FONTS_DIR.exists():
 # 中文字体定义（按优先级排序）
 # 格式: (字体文件名, 字体名称, 字体类型, 描述)
 CHINESE_FONTS = [
-    # assets/fonts 目录下的纯 TTF 字体（reportlab 兼容性最好）
     ("simhei.ttf", "SimHei", "normal", "黑体 - 主标题/重点内容"),
     ("simkai.ttf", "SimKai", "normal", "楷体 - 引用/强调"),
     ("STFangSong.ttf", "STFangSong", "normal", "仿宋 - 正文/报告"),
     ("STHeiti.ttf", "STHeiti", "normal", "黑体备选"),
-    ("LiSongPro.ttf", "LiSongPro", "normal", "隶书 - 可选"),
+    ("LiSongPro.ttf", "LiSongPro", "normal", "宋体风格补充"),
 ]
+
+AGENT_BRAND_NAME = "观雨"
+AGENT_BRAND_FULL = "观雨出口"
+AGENT_COVER_MOTTO = "观雨安澜 察微御险"
+
+
+def _resolve_font_for_role(role: str) -> str:
+    if not _REGISTERED_FONTS:
+        register_chinese_fonts()
+
+    role_candidates = {
+        "title": ["SimHei", "STHeiti", "LiSongPro"],
+        "heading": ["SimHei", "STHeiti"],
+        "body": ["STFangSong", "LiSongPro", "SimHei"],
+        "quote": ["SimKai", "STFangSong", "SimHei"],
+    }
+    for candidate in role_candidates.get(role, []):
+        if candidate in _REGISTERED_FONTS:
+            return candidate
+    return get_chinese_font_name()
 
 # 字体注册状态缓存
 _REGISTERED_FONTS: Dict[str, str] = {}  # font_name -> font_path
@@ -177,7 +197,10 @@ def get_chinese_style(style_type: str = "normal") -> ParagraphStyle:
     if not _REGISTERED_FONTS:
         register_chinese_fonts()
 
-    font_name = get_chinese_font_name()
+    heading_font = _resolve_font_for_role("heading")
+    body_font = _resolve_font_for_role("body")
+    quote_font = _resolve_font_for_role("quote")
+    title_font = _resolve_font_for_role("title")
     styles = getSampleStyleSheet()
 
     # 样式配置字典
@@ -185,62 +208,64 @@ def get_chinese_style(style_type: str = "normal") -> ParagraphStyle:
         "normal": {
             "name": "ChineseNormal",
             "parent": styles["Normal"],
-            "fontName": font_name,
-            "fontSize": 11,
-            "leading": 16,
+            "fontName": body_font,
+            "fontSize": 12,
+            "leading": 20,
             "spaceAfter": 8,
-            "alignment": 0,  # 左对齐
+            "firstLineIndent": 24,
+            "alignment": 4,
         },
         "heading1": {
             "name": "ChineseHeading1",
             "parent": styles["Heading1"],
-            "fontName": font_name,
-            "fontSize": 22,
-            "leading": 26,
-            "spaceAfter": 12,
-            "spaceBefore": 14,
-            "alignment": 1,  # 居中
+            "fontName": title_font,
+            "fontSize": 20,
+            "leading": 28,
+            "spaceAfter": 16,
+            "spaceBefore": 10,
+            "alignment": 1,
             "bold": True,
+            "textColor": colors.HexColor("#111827"),
         },
         "heading2": {
             "name": "ChineseHeading2",
             "parent": styles["Heading2"],
-            "fontName": font_name,
-            "fontSize": 16,
-            "leading": 20,
-            "spaceAfter": 8,
+            "fontName": heading_font,
+            "fontSize": 15,
+            "leading": 22,
+            "spaceAfter": 10,
             "spaceBefore": 10,
-            "alignment": 0,  # 左对齐
+            "alignment": 0,
             "bold": True,
         },
         "heading3": {
             "name": "ChineseHeading3",
             "parent": styles["Heading3"],
-            "fontName": font_name,
+            "fontName": heading_font,
             "fontSize": 13,
-            "leading": 16,
+            "leading": 18,
             "spaceAfter": 6,
             "spaceBefore": 8,
-            "alignment": 0,  # 左对齐
+            "alignment": 0,
             "bold": True,
         },
         "list": {
             "name": "ChineseList",
             "parent": styles["Normal"],
-            "fontName": font_name,
-            "fontSize": 11,
-            "leading": 16,
+            "fontName": body_font,
+            "fontSize": 12,
+            "leading": 20,
             "spaceAfter": 6,
             "leftIndent": 20,
         },
         "caption": {
             "name": "ChineseCaption",
             "parent": styles["Normal"],
-            "fontName": font_name,
-            "fontSize": 9,
+            "fontName": quote_font,
+            "fontSize": 10,
             "leading": 12,
             "spaceAfter": 8,
-            "alignment": 1,  # 居中
+            "alignment": 1,
             "italic": True,
         },
     }
@@ -282,6 +307,8 @@ def extract_markdown_sections(md_text: str) -> List[Dict[str, Any]]:
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        stripped = re.sub(r'^[•●▪▫·]\s*', '', stripped)
+        stripped = re.sub(r'^(?:[-*]\s+|\d+[.)、]\s+)(?=#{1,6}\s+)', '', stripped)
 
         # 跳过空行
         if not stripped:
@@ -383,7 +410,7 @@ def extract_markdown_sections(md_text: str) -> List[Dict[str, Any]]:
                 line = lines[i].strip()
                 if line.startswith('- ') or line.startswith('* ') or re.match(r'^\d+\.\s', line):
                     # 移除列表标记
-                    content = re.sub(r'^[-*1.]\s+', '', line)
+                    content = re.sub(r'^(?:[•●▪▫·]\s*|[-*]\s+|\d+[.)、]\s*)+', '', line)
                     list_items.append(content)
                     i += 1
                 elif not line:
@@ -440,8 +467,40 @@ def clean_md_text(md_text: str) -> str:
     text = re.sub(r'\\[a-zA-Z]+\{[^}]*\}', '', text)
     # 移除 HTML 注释
     text = re.sub(r'<!--[^>]*-->', '', text)
+    # 去除图片 Markdown 后紧跟的重复斜体图题，避免 PDF 中同一图题出现两次
+    text = re.sub(
+        r'(!\[(?P<caption>[^\]]+)\]\([^)]+\))\s*\n\s*\*(?P=caption)\*\s*(?=\n|$)',
+        r'\1',
+        text,
+        flags=re.MULTILINE,
+    )
 
-    return text.strip()
+    normalized_lines = []
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        stripped = re.sub(r'^[•●▪▫·]\s*', '', stripped)
+        stripped = re.sub(r'^(?:[-*]\s+|\d+[.)、]\s+)(?=#{1,6}\s+)', '', stripped)
+        if re.match(r'^#{1,6}\s+', stripped):
+            normalized_lines.append(stripped)
+        else:
+            normalized_lines.append(line)
+
+    return "\n".join(normalized_lines).strip()
+
+
+def clean_inline_markdown(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = str(text)
+    cleaned = re.sub(r'^[•●▪▫·]\s*', '', cleaned.strip())
+    cleaned = re.sub(r'^(?:[-*]\s+|\d+[.)、]\s*)+', '', cleaned)
+    cleaned = re.sub(r'^#{1,6}\s*', '', cleaned)
+    cleaned = re.sub(r'\*\*(.*?)\*\*', r'\1', cleaned)
+    cleaned = re.sub(r'(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)', r'\1', cleaned)
+    cleaned = re.sub(r'`([^`]*)`', r'\1', cleaned)
+    cleaned = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', cleaned)
+    return cleaned.strip()
 
 
 def generate_pdf(
@@ -449,7 +508,8 @@ def generate_pdf(
     output_path: str,
     title: Optional[str] = None,
     author: Optional[str] = None,
-    keywords: Optional[List[str]] = None
+    keywords: Optional[List[str]] = None,
+    cover_note: Optional[str] = None,
 ) -> bool:
     """
     从 Markdown 文本生成 PDF 文件
@@ -469,6 +529,11 @@ def generate_pdf(
         output_dir = os.path.dirname(output_path)
         if output_dir:
             os.makedirs(output_dir, exist_ok=True)
+
+        register_chinese_fonts()
+        heading_font = _resolve_font_for_role("heading")
+        body_font = _resolve_font_for_role("body")
+        title_font = _resolve_font_for_role("title")
 
         # 初始化 PDF 文档
         doc = SimpleDocTemplate(
@@ -496,6 +561,89 @@ def generate_pdf(
 
         # 提取并处理各个块
         blocks = extract_markdown_sections(clean_text)
+        report_title = (title or "").strip()
+        if not report_title:
+            for block in blocks:
+                if block.get("type") == "heading1":
+                    report_title = str(block.get("content") or "").strip()
+                    if report_title:
+                        break
+        if not report_title:
+            report_title = "分析报告"
+
+        if blocks and blocks[0].get("type") == "heading1":
+            first_heading = str(blocks[0].get("content") or "").strip()
+            if first_heading == report_title:
+                blocks = blocks[1:]
+
+        cover_title_style = ParagraphStyle(
+            name="ChineseCoverTitle",
+            parent=get_chinese_style("heading1"),
+            fontName=title_font,
+            fontSize=28,
+            leading=34,
+            alignment=1,
+            textColor=colors.white,
+            spaceAfter=12,
+        )
+        cover_subtitle_style = ParagraphStyle(
+            name="ChineseCoverSubtitle",
+            parent=get_chinese_style("normal"),
+            fontName=heading_font,
+            fontSize=12,
+            leading=18,
+            alignment=1,
+            textColor=colors.HexColor("#DCE6F2"),
+            spaceAfter=6,
+        )
+        cover_meta_style = ParagraphStyle(
+            name="ChineseCoverMeta",
+            parent=get_chinese_style("normal"),
+            fontName=body_font,
+            fontSize=10,
+            leading=14,
+            alignment=1,
+            textColor=colors.HexColor("#EEF3F8"),
+        )
+
+        story.append(Spacer(1, A4[1] * 0.16))
+        cover_card = Table(
+            [[
+                Paragraph(report_title, cover_title_style),
+            ], [
+                Paragraph(AGENT_COVER_MOTTO, cover_subtitle_style),
+            ], [
+                Paragraph(f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}", cover_meta_style),
+            ]],
+            colWidths=[doc.width],
+        )
+        cover_card.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#0F3D66')),
+            ('BOX', (0, 0), (-1, -1), 0.8, colors.HexColor('#0F3D66')),
+            ('LEFTPADDING', (0, 0), (-1, -1), 28),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 28),
+            ('TOPPADDING', (0, 0), (-1, -1), 24),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 24),
+        ]))
+        story.append(cover_card)
+        story.append(Spacer(1, 18))
+        intro_style = get_chinese_style("normal")
+        intro_text = str(cover_note or "").strip() or (
+            f"本报告根据用户提出的分析目标和要求，对所选数据源开展分析生成，并整合{AGENT_BRAND_NAME}智能体在聊天区域最终输出的结论内容。"
+        )
+        story.append(Paragraph(clean_inline_markdown(intro_text), intro_style))
+        story.append(PageBreak())
+
+        def _draw_page(canvas, pdf_doc):
+            canvas.saveState()
+            canvas.setStrokeColor(colors.HexColor('#D7DFE9'))
+            canvas.setLineWidth(0.5)
+            canvas.line(pdf_doc.leftMargin, A4[1] - 24, A4[0] - pdf_doc.rightMargin, A4[1] - 24)
+            canvas.line(pdf_doc.leftMargin, 24, A4[0] - pdf_doc.rightMargin, 24)
+            canvas.setFont(body_font, 9)
+            canvas.setFillColor(colors.HexColor('#4A5C73'))
+            canvas.drawRightString(A4[0] - pdf_doc.rightMargin, 14, f"第 {canvas.getPageNumber()} 页")
+            canvas.restoreState()
 
         for block in blocks:
             block_type = block["type"]
@@ -503,17 +651,17 @@ def generate_pdf(
 
             if block_type == "heading1":
                 style = get_chinese_style("heading1")
-                story.append(Paragraph(content, style))
+                story.append(Paragraph(clean_inline_markdown(content), style))
                 story.append(Spacer(1, 12))
 
             elif block_type == "heading2":
                 style = get_chinese_style("heading2")
-                story.append(Paragraph(content, style))
+                story.append(Paragraph(clean_inline_markdown(content), style))
                 story.append(Spacer(1, 8))
 
             elif block_type == "heading3":
                 style = get_chinese_style("heading3")
-                story.append(Paragraph(content, style))
+                story.append(Paragraph(clean_inline_markdown(content), style))
                 story.append(Spacer(1, 6))
 
             elif block_type == "image":
@@ -532,19 +680,34 @@ def generate_pdf(
 
                     if os.path.exists(full_img_path):
                         img = Image(full_img_path)
-                        # 自动调整图像大小以适应页面宽度
-                        available_width = doc.width
-                        if img.drawWidth > available_width:
-                            ratio = available_width / img.drawWidth
-                            img.drawWidth = available_width
-                            img.drawHeight = img.drawHeight * ratio
-
+                        # 自动缩放图像，兼顾页面宽度与视觉高度，避免“撑满整页”
+                        available_width = doc.width * 0.92
+                        max_height = A4[1] * 0.43
+                        width_ratio = available_width / img.drawWidth if img.drawWidth else 1.0
+                        height_ratio = max_height / img.drawHeight if img.drawHeight else 1.0
+                        ratio = min(width_ratio, height_ratio, 1.0)
+                        img.drawWidth = max(1, img.drawWidth * ratio)
+                        img.drawHeight = max(1, img.drawHeight * ratio)
                         img.hAlign = 'CENTER'
-                        story.append(img)
+
+                        # 使用卡片容器包裹图像，提升阅读层次感
+                        image_card = Table([[img]], colWidths=[doc.width], hAlign='CENTER')
+                        image_card.setStyle(TableStyle([
+                            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FAFBFD')),
+                            ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#D7DFE9')),
+                            ('LEFTPADDING', (0, 0), (-1, -1), 10),
+                            ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+                            ('TOPPADDING', (0, 0), (-1, -1), 8),
+                            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+                        ]))
+
+                        story.append(Spacer(1, 4))
+                        story.append(image_card)
                         # 添加图片说明
-                        if block.get("alt"):
+                        caption_text = (block.get("alt") or Path(full_img_path).stem).strip()
+                        if caption_text:
                             caption_style = get_chinese_style("caption")
-                            story.append(Paragraph(block["alt"], caption_style))
+                            story.append(Paragraph(clean_inline_markdown(caption_text), caption_style))
                         story.append(Spacer(1, 12))
                     else:
                         logger.warning(f"图像文件不存在，跳过: {full_img_path}")
@@ -555,7 +718,7 @@ def generate_pdf(
 
             elif block_type == "paragraph":
                 style = get_chinese_style("normal")
-                story.append(Paragraph(content, style))
+                story.append(Paragraph(clean_inline_markdown(content), style))
                 story.append(Spacer(1, 8))
 
             elif block_type == "table":
@@ -613,13 +776,16 @@ def generate_pdf(
                 style = get_chinese_style("list")
                 for item in content:
                     # 添加列表项标记
-                    para_text = f"• {item}"
+                    cleaned_item = clean_inline_markdown(item)
+                    if not cleaned_item:
+                        continue
+                    para_text = f"• {cleaned_item}"
                     story.append(Paragraph(para_text, style))
                     story.append(Spacer(1, 4))
                 story.append(Spacer(1, 8))
 
         # 构建 PDF
-        doc.build(story)
+        doc.build(story, onFirstPage=_draw_page, onLaterPages=_draw_page)
 
         logger.info(f"PDF 生成成功: {output_path}")
         return True

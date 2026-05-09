@@ -46,6 +46,14 @@ class Storage:
 
         self._lock = threading.Lock()
 
+    def _ensure_column(self, table: str, column: str, definition: str) -> None:
+        cur = self._db_conn.execute(f"PRAGMA table_info({table})")
+        existing_columns = {row["name"] for row in cur.fetchall()}
+        if column in existing_columns:
+            return
+        self._db_conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        self._db_conn.commit()
+
     def _init_main_db(self) -> None:
         cur = self._db_conn.cursor()
         cur.executescript(
@@ -53,7 +61,8 @@ class Storage:
             CREATE TABLE IF NOT EXISTS users (
                 username TEXT PRIMARY KEY,
                 password_hash TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                last_login_at INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS api_keys (
@@ -102,6 +111,10 @@ class Storage:
             CREATE INDEX IF NOT EXISTS idx_knowledge_hash
             ON knowledge_entries(error_hash);
             """
+        )
+        self._ensure_column("users", "last_login_at", "INTEGER NOT NULL DEFAULT 0")
+        cur.execute(
+            "UPDATE users SET last_login_at = created_at WHERE COALESCE(last_login_at, 0) = 0"
         )
         self._db_conn.commit()
 
@@ -684,11 +697,16 @@ class Storage:
         with self._lock:
             now = int(time.time())
             self._db_conn.execute(
-                "INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
-                (username, password_hash, now),
+                "INSERT INTO users (username, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?)",
+                (username, password_hash, now, now),
             )
             self._db_conn.commit()
-            return {"username": username, "password_hash": password_hash, "created_at": now}
+            return {
+                "username": username,
+                "password_hash": password_hash,
+                "created_at": now,
+                "last_login_at": now,
+            }
 
     def get_user(self, username: str) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -696,9 +714,20 @@ class Storage:
             row = cur.fetchone()
             return dict(row) if row else None
 
-    def list_users(self) -> List[str]:
+    def mark_user_login(self, username: str) -> None:
         with self._lock:
-            cur = self._db_conn.execute("SELECT username FROM users")
+            self._db_conn.execute(
+                "UPDATE users SET last_login_at = ? WHERE username = ?",
+                (int(time.time()), username),
+            )
+            self._db_conn.commit()
+
+    def list_users(self, limit: int = 5) -> List[str]:
+        with self._lock:
+            cur = self._db_conn.execute(
+                "SELECT username FROM users ORDER BY COALESCE(last_login_at, created_at) DESC, created_at DESC LIMIT ?",
+                (max(int(limit), 1),),
+            )
             return [r["username"] for r in cur.fetchall()]
 
     def create_api_key(self, key_id: str, username: str, key_hash: str, key_prefix: str, label: str) -> None:

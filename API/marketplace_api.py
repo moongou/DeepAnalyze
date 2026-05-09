@@ -25,7 +25,17 @@ from models import (
     SkillRunObject,
     SkillRunsListResponse,
 )
-from skill_marketplace_service import skill_marketplace_service
+from skill_marketplace_service import ExternalExecutorSchemaError, skill_marketplace_service
+
+
+def _config_validation_http_exception(exc: ExternalExecutorSchemaError) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "message": str(exc),
+            "field_errors": exc.field_errors,
+        },
+    )
 
 
 router = APIRouter(prefix="/v1/marketplace", tags=["marketplace"])
@@ -111,6 +121,8 @@ async def install_skill(req: SkillInstallRequest):
             approve_high_risk_permissions=req.approve_high_risk_permissions,
         )
         return SkillInstallObject(**installed)
+    except ExternalExecutorSchemaError as exc:
+        raise _config_validation_http_exception(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -185,6 +197,8 @@ async def quick_load_marketplace_skill(skill_id: str, req: Optional[SkillQuickLo
             approve_high_risk_permissions=payload.approve_high_risk_permissions,
         )
         return SkillInstallObject(**installed)
+    except ExternalExecutorSchemaError as exc:
+        raise _config_validation_http_exception(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -199,6 +213,8 @@ async def run_marketplace_skill(req: SkillRunRequest):
             trace_id=req.trace_id,
         )
         return SkillRunObject(**run)
+    except ExternalExecutorSchemaError as exc:
+        raise _config_validation_http_exception(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

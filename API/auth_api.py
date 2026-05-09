@@ -108,6 +108,7 @@ def login(body: LoginRequest):
     if not user or not verify_password(body.password, user.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
+    storage.mark_user_login(body.username)
     token = create_access_token(body.username)
     return TokenResponse(access_token=token, username=body.username)
 
@@ -159,9 +160,8 @@ def list_api_keys(username: Optional[str] = Depends(get_current_user)):
 
 
 @router.get("/users")
-def list_users(username: Optional[str] = Depends(get_current_user)):
-    require_auth(username)
-    users = storage.list_users()
+def list_users():
+    users = storage.list_users(limit=5)
     return {"users": users}
 
 

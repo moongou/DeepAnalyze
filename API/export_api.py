@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 
 from storage import storage
 from auth_api import get_current_user, require_auth
-from utils import get_thread_workspace, generate_report_from_messages
+from utils import get_thread_workspace, generate_report_from_messages, build_report_markdown_from_messages
 
 router = APIRouter(prefix="/v1/export", tags=["export"])
 
@@ -46,36 +46,38 @@ def export_report(
     if not assistant_reply:
         raise HTTPException(status_code=400, detail="No assistant reply found in messages")
 
-    # Generate the report using utils
+    md_text = build_report_markdown_from_messages(messages, assistant_reply)
+    if not md_text:
+        raise HTTPException(status_code=400, detail="Unable to build report content from messages")
+
+    # Generate the report using utils for workspace persistence / file block side effects.
     generated_files = []
-    report_content = generate_report_from_messages(
-        messages, assistant_reply, workspace_dir, thread_id or "", generated_files
-    )
+    generate_report_from_messages(messages, assistant_reply, workspace_dir, thread_id or "", generated_files)
 
     if format == "md":
         filename = f"report_{uuid.uuid4().hex[:8]}.md"
         filepath = os.path.join(workspace_dir, filename)
         with open(filepath, "w", encoding="utf-8") as f:
-            f.write(assistant_reply)
+            f.write(md_text)
         return FileResponse(filepath, filename=filename, media_type="text/markdown")
 
     # For PDF/DOCX/PPTX, try to use the existing demo modules
     if format == "pdf":
         try:
-            from demo.chat.pdf_utils import generate_pdf as gen_pdf, extract_markdown_sections
+            from demo.chat.agent_utils import generate_report_pdf
             filename = f"report_{uuid.uuid4().hex[:8]}.pdf"
             filepath = os.path.join(workspace_dir, filename)
-            gen_pdf(assistant_reply, filepath)
+            generate_report_pdf(md_text, filepath, title="DeepAnalyze 分析报告")
             return FileResponse(filepath, filename=filename, media_type="application/pdf")
         except ImportError:
             raise HTTPException(status_code=501, detail="PDF generation module not available")
 
     if format == "docx":
         try:
-            from demo.chat.docx_utils import generate_docx as gen_docx
+            from demo.chat.agent_utils import generate_report_docx
             filename = f"report_{uuid.uuid4().hex[:8]}.docx"
             filepath = os.path.join(workspace_dir, filename)
-            gen_docx(assistant_reply, filepath)
+            generate_report_docx(md_text, filepath, title="DeepAnalyze 分析报告")
             return FileResponse(
                 filepath, filename=filename,
                 media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -85,15 +87,10 @@ def export_report(
 
     if format == "pptx":
         try:
-            from pptx import Presentation
-            from pptx.util import Inches
+            from demo.chat.agent_utils import generate_report_pptx
             filename = f"report_{uuid.uuid4().hex[:8]}.pptx"
             filepath = os.path.join(workspace_dir, filename)
-            prs = Presentation()
-            slide = prs.slides.add_slide(prs.slide_layouts[1])
-            slide.shapes.title.text = "DeepAnalyze Report"
-            slide.placeholders[1].text = assistant_reply[:500] + "..."
-            prs.save(filepath)
+            generate_report_pptx(md_text, filepath, title="DeepAnalyze 分析报告")
             return FileResponse(
                 filepath, filename=filename,
                 media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation"

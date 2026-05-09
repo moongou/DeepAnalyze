@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -39,6 +39,9 @@ export function ProjectSaveDialog({
         <DialogContent className="sm:max-w-[450px]">
           <DialogHeader>
             <DialogTitle>保存分析项目</DialogTitle>
+            <DialogDescription className="sr-only">
+              为当前聊天、工作区文件和分析结果指定项目名称并保存。
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">

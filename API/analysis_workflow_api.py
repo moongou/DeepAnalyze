@@ -29,6 +29,7 @@ async def create_analysis_workflow_plan(req: AnalysisWorkflowPlanRequest):
             preferred_depth=req.preferred_depth,
             constraints=req.constraints,
             selected_skills=req.selected_skills,
+            selected_tools=req.selected_tools,
             trace_id=req.trace_id,
         )
         return AnalysisWorkflowObject(**workflow)

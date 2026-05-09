@@ -19,6 +19,7 @@ python-docx
 reportlab
 python-pptx
 pypandoc
+weasyprint
 lxml
 
 # --- Data Processing ---

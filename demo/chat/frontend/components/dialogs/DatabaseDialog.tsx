@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   ResizablePanelGroup,
@@ -30,6 +30,13 @@ interface DatabaseDialogProps {
   dbConfig: DbConfig;
   setDbConfig: (config: DbConfig) => void;
   getDefaultPort: (type: string) => string;
+  availableDatabaseNames: string[];
+  isLoadingDatabaseNames: boolean;
+  databaseListError: string;
+  dbContextSummary: string;
+  isLoadingDbContext: boolean;
+  onLoadDbContext: () => void;
+  onFetchDatabaseNames: () => void;
   onTestConnection: () => void;
   isTestingDb: boolean;
   isDbTested: boolean;
@@ -43,6 +50,13 @@ interface DatabaseDialogProps {
   setDbDatasetName: (v: string) => void;
   dbExecuteMode: "overwrite" | "append";
   setDbExecuteMode: (v: any) => void;
+  dbPreviewColumns: string[];
+  dbPreviewRows: Record<string, unknown>[];
+  dbPreviewRowCount: number;
+  dbPreviewTruncated: boolean;
+  dbPreviewMaxRows: number;
+  onPreviewSql: () => void;
+  isPreviewingDbSql: boolean;
   onExecuteSql: () => void;
   isExecutingDbSql: boolean;
 }
@@ -57,10 +71,15 @@ const DB_TYPES = [
 
 export function DatabaseDialog({
   open, onOpenChange, dbType, onDbTypeChange, dbConfig, setDbConfig,
-  getDefaultPort, onTestConnection, isTestingDb, isDbTested,
+  getDefaultPort, availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
+  dbContextSummary, isLoadingDbContext, onLoadDbContext, onFetchDatabaseNames,
+  onTestConnection, isTestingDb, isDbTested,
   dbPrompt, setDbPrompt, onGenerateSql, isGeneratingSql,
   dbGeneratedSql, setDbGeneratedSql, dbDatasetName, setDbDatasetName,
-  dbExecuteMode, setDbExecuteMode, onExecuteSql, isExecutingDbSql,
+  dbExecuteMode, setDbExecuteMode,
+  dbPreviewColumns, dbPreviewRows, dbPreviewRowCount, dbPreviewTruncated, dbPreviewMaxRows,
+  onPreviewSql, isPreviewingDbSql,
+  onExecuteSql, isExecutingDbSql,
 }: DatabaseDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -70,6 +89,9 @@ export function DatabaseDialog({
             <Database className="h-5 w-5 text-blue-600" />
             连接数据库并查询数据
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            配置数据库连接、生成 SQL、并将查询结果导入当前分析工作区。
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 min-h-0 overflow-hidden">
@@ -123,15 +145,50 @@ export function DatabaseDialog({
                       </div>
                       <div className="col-span-2 space-y-1.5">
                         <Label htmlFor="db-name">{dbType === "sqlite" ? "SQLite 文件绝对路径" : "数据库名称"}</Label>
-                        <Input id="db-name" value={dbConfig.database} onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
+                        {dbType !== "sqlite" && availableDatabaseNames.length > 0 ? (
+                          <Select
+                            value={dbConfig.database || undefined}
+                            onValueChange={(value) => setDbConfig({ ...dbConfig, database: value })}
+                          >
+                            <SelectTrigger id="db-name">
+                              <SelectValue placeholder="请选择数据库名称" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {availableDatabaseNames.map((name) => (
+                                <SelectItem key={name} value={name}>
+                                  {name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        ) : (
+                          <Input id="db-name" value={dbConfig.database} onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
+                        )}
+                        {databaseListError ? <div className="text-xs text-amber-600">数据库列表加载失败：{databaseListError}</div> : null}
                       </div>
                     </div>
                     <div className="flex gap-2 justify-end">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={onLoadDbContext}
+                        disabled={isLoadingDbContext}
+                      >
+                        {isLoadingDbContext ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
+                        将当前数据库所有信息作为上下文
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={onFetchDatabaseNames} disabled={isLoadingDatabaseNames || dbType === "sqlite"}>
+                        {isLoadingDatabaseNames ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
+                        刷新数据库列表
+                      </Button>
                       <Button variant="outline" size="sm" onClick={onTestConnection} disabled={isTestingDb}>
                         {isTestingDb ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                         测试连接
                       </Button>
                     </div>
+                    {dbContextSummary ? (
+                      <div className="text-xs text-emerald-600 dark:text-emerald-400 text-right">{dbContextSummary}</div>
+                    ) : null}
                   </section>
 
                   {/* 2. 自然语言生成 SQL */}
@@ -188,6 +245,53 @@ export function DatabaseDialog({
                           </Select>
                         </div>
                       </div>
+                      <div className="flex justify-end">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={onPreviewSql}
+                          disabled={isPreviewingDbSql || !dbGeneratedSql.trim()}
+                        >
+                          {isPreviewingDbSql ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
+                          预览结果样本
+                        </Button>
+                      </div>
+                      {dbPreviewColumns.length > 0 ? (
+                        <div className="space-y-2 rounded-lg border bg-white dark:bg-gray-950 p-4">
+                          <div className="flex items-center justify-between gap-4 text-xs text-gray-500">
+                            <span>结果样本 {dbPreviewRows.length} 行</span>
+                            <span>
+                              {dbPreviewTruncated
+                                ? `仅展示前 ${dbPreviewMaxRows} 行，可确认后推送为独立数据源`
+                                : `当前预览共 ${dbPreviewRowCount} 行`}
+                            </span>
+                          </div>
+                          <div className="max-h-56 overflow-auto rounded border">
+                            <table className="min-w-full border-collapse text-xs">
+                              <thead className="sticky top-0 bg-slate-100 dark:bg-slate-900">
+                                <tr>
+                                  {dbPreviewColumns.map((column) => (
+                                    <th key={column} className="border-b px-3 py-2 text-left font-medium whitespace-nowrap">
+                                      {column}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {dbPreviewRows.map((row, rowIndex) => (
+                                  <tr key={rowIndex} className="odd:bg-white even:bg-slate-50 dark:odd:bg-gray-950 dark:even:bg-gray-900/60">
+                                    {dbPreviewColumns.map((column) => (
+                                      <td key={`${rowIndex}-${column}`} className="border-b px-3 py-2 align-top whitespace-nowrap">
+                                        {String(row[column] ?? "")}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   </section>
                 </div>
@@ -209,7 +313,7 @@ export function DatabaseDialog({
                     ) : (
                       <>
                         <Play className="mr-2 h-4 w-4" />
-                        立即执行并导入
+                        推送为分析数据源
                       </>
                     )}
                   </Button>
