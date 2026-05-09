@@ -3,6 +3,7 @@ Analysis workflow service for plan-confirm-execute lifecycle.
 Implements user-confirmed analytics execution with step-level control.
 """
 
+import importlib
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -299,6 +300,35 @@ class AnalysisWorkflowService:
         }
 
     @staticmethod
+    def _probe_tool_runtime(tool_id: str) -> Dict[str, Any]:
+        module_requirements = {
+            "agent_excel": ["openpyxl"],
+            "agent_word": ["docx"],
+            "agent_ppt": ["pptx"],
+            "agent_browser": ["requests"],
+            "markdown2pdf": ["reportlab"],
+            "markdown2word": ["docx"],
+            "markdown2ppt": ["pptx"],
+        }
+        required_modules = module_requirements.get(tool_id, [])
+        missing_modules: List[str] = []
+        for module_name in required_modules:
+            try:
+                importlib.import_module(module_name)
+            except Exception:
+                missing_modules.append(module_name)
+
+        if missing_modules:
+            return {
+                "ready": False,
+                "message": f"runtime dependencies missing: {', '.join(missing_modules)}",
+            }
+        return {
+            "ready": True,
+            "message": "runtime dependency probe passed",
+        }
+
+    @staticmethod
     def _build_tool_check_result(tool_id: str) -> Dict[str, Any]:
         spec = dict(MARKETPLACE_TOOL_CHECK_SPECS.get(tool_id) or {})
         if not spec:
@@ -307,10 +337,19 @@ class AnalysisWorkflowService:
                 "integration_status": "not_ready",
                 "message": f"Marketplace tool {tool_id} is recorded, but no execution mapping is registered yet.",
             }
+
+        runtime_probe = AnalysisWorkflowService._probe_tool_runtime(tool_id)
+        if not runtime_probe.get("ready"):
+            return {
+                "tool_id": tool_id,
+                "integration_status": "partial",
+                "message": f"{spec.get('integration_message') or spec.get('description') or 'Tool integration inspected.'} Runtime probe warning: {runtime_probe.get('message')}",
+            }
+
         return {
             "tool_id": tool_id,
             "integration_status": spec.get("integration_status", "partial"),
-            "message": spec.get("integration_message") or spec.get("description") or "Tool integration inspected.",
+            "message": f"{spec.get('integration_message') or spec.get('description') or 'Tool integration inspected.'} Runtime probe: {runtime_probe.get('message')}",
         }
 
     def create_workflow_plan(

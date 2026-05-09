@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.1.29 - 2026-05-09
+
+### Added (v1.1.29)
+
+- Added an independent installable skill, `Customs-risk-analysis-skill`, with a dedicated main module at `API/local_skills/customs_risk_analysis_skill.py` that consolidates customs risk analysis methods for pricing anomalies, HS classification checks, regulatory certificate compliance, penetrative relationship analysis, and evidence-chain delivery.
+- Added automatic default install seeding for `customs-risk-analysis-skill` in the marketplace service so local environments boot with this core domain skill already available.
+- Added a local marketplace external executor bridge endpoint at `/v1/marketplace/external-executor/dispatch` to provide a deterministic default HTTP executor target for external-reference skills.
+- Added a top-level `VERSION` file pinned to `1.1.29` for release tracking and deployment scripting.
+
+### Changed (v1.1.29)
+
+- Changed marketplace bootstrap behavior to backfill `external_executor` defaults for installed `builtin:external_skill_reference` skills when missing, so integrations can move from metadata-only toward runnable status without manual per-skill edits.
+- Changed demo/chat skill market catalog and integration specs to include and surface `customs-risk-analysis-skill` as a ready, platform-loadable capability.
+- Changed API version constants to `1.1.29` (`API/config.py`, `API/__init__.py`) to match this release cut.
+
 ## v1.1.28 - 2026-05-09
 
 ### Added (v1.1.28)
@@ -8,6 +23,7 @@
 
 ### Changed (v1.1.28)
 
+- Changed the demo/chat report-generation prompts and fallback report assembler to prefer dynamic, evidence-backed, non-template professional reports with explicit reasoning, assumptions, chart placement, and conclusion boundaries.
 - Changed the analysis-history settings page into a denser operator layout with inline tracking toggles, session-focused detail panes, and scrollable grouped event views instead of a long flat settings-and-events stack.
 - Changed the in-app product handbook sidebar to use grouped section headings and to switch into the two-column navigation layout earlier on common-width windows.
 - Changed ECS release defaults to publish the demo/chat frontend and backend in CPU-only remote-API mode, including matching build-time and runtime provider defaults for the deployed site.

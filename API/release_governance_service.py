@@ -119,6 +119,17 @@ class ReleaseGovernanceService:
         return None
 
     @staticmethod
+    def _is_metadata_only_run(run: Dict[str, Any]) -> bool:
+        meta = run.get("meta") if isinstance(run.get("meta"), dict) else {}
+        output = run.get("output") if isinstance(run.get("output"), dict) else {}
+        execution_mode = str(meta.get("execution_mode") or "").strip().lower()
+        if execution_mode == "metadata_only":
+            return True
+        if bool(output.get("external_reference")) and not bool(output.get("executed")):
+            return True
+        return False
+
+    @staticmethod
     def _extract_retry_flag(run: Dict[str, Any]) -> bool:
         context = run.get("context") if isinstance(run.get("context"), dict) else {}
         meta = run.get("meta") if isinstance(run.get("meta"), dict) else {}
@@ -196,12 +207,16 @@ class ReleaseGovernanceService:
             window_hours=window_hours,
         )
 
-        request_count = len(runs)
-        completed_count = sum(1 for r in runs if str(r.get("status") or "") == "completed")
-        failed_count = sum(1 for r in runs if str(r.get("status") or "") == "failed")
-        durations = [d for d in (self._extract_duration_ms(r) for r in runs) if d is not None]
-        costs = [c for c in (self._extract_cost_usd(r) for r in runs) if c is not None]
-        retry_count = sum(1 for r in runs if self._extract_retry_flag(r))
+        raw_request_count = len(runs)
+        metadata_only_count = sum(1 for r in runs if self._is_metadata_only_run(r))
+        effective_runs = [r for r in runs if not self._is_metadata_only_run(r)]
+
+        request_count = len(effective_runs)
+        completed_count = sum(1 for r in effective_runs if str(r.get("status") or "") == "completed")
+        failed_count = sum(1 for r in effective_runs if str(r.get("status") or "") == "failed")
+        durations = [d for d in (self._extract_duration_ms(r) for r in effective_runs) if d is not None]
+        costs = [c for c in (self._extract_cost_usd(r) for r in effective_runs) if c is not None]
+        retry_count = sum(1 for r in effective_runs if self._extract_retry_flag(r))
 
         deny_count = sum(1 for d in policy_decisions if str(d.get("effect") or "") == "deny")
         policy_count = len(policy_decisions)
@@ -215,8 +230,10 @@ class ReleaseGovernanceService:
             "candidate_id": candidate_id,
             "candidate_type": candidate_type,
             "window_hours": int(window_hours),
-            "sample_count": request_count,
+            "sample_count": raw_request_count,
+            "raw_request_count": raw_request_count,
             "request_count": request_count,
+            "metadata_only_count": metadata_only_count,
             "success_rate": round(success_rate, 6),
             "failure_rate": round(failure_rate, 6),
             "p95_latency_ms": round(self._percentile(durations, 0.95), 3),

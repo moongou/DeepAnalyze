@@ -268,6 +268,7 @@ def _dataset_id_from_context(context: Dict[str, Any]) -> Optional[str]:
 def _external_reference_metadata_output(skill: Dict[str, Any], message: str) -> Dict[str, Any]:
     return {
         "external_reference": True,
+        "executed": False,
         "skill_id": skill.get("id"),
         "name": skill.get("name"),
         "description": skill.get("description"),
@@ -850,7 +851,6 @@ def _run_external_skill_reference(
 
 
 def _run_workflow_builtin(skill: Dict[str, Any], install_state: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-    _ = install_state
     entrypoint = str(skill.get("entrypoint") or "")
     if not entrypoint.startswith("builtin:"):
         raise SkillExecutionError("Workflow runtime currently supports builtin:<name> entrypoint")
@@ -917,6 +917,19 @@ def _run_workflow_builtin(skill: Dict[str, Any], install_state: Dict[str, Any], 
                 "published": bool(report_text),
                 "report_length": len(report_text),
             },
+            "meta": {
+                "builtin": builtin_name,
+            },
+        }
+
+    if builtin_name == "customs_risk_analysis_skill":
+        from local_skills.customs_risk_analysis_skill import run_customs_risk_analysis_skill
+
+        install_config = install_state.get("config") if isinstance(install_state.get("config"), dict) else {}
+        output = run_customs_risk_analysis_skill(context=context, config=install_config)
+        return {
+            "runtime": "workflow",
+            "output": output,
             "meta": {
                 "builtin": builtin_name,
             },

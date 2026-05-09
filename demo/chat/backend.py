@@ -759,6 +759,109 @@ def execute_r_code_safe(code_str: str, workspace_dir: str = None, timeout_sec: i
             pass
 
 
+def _normalize_sql_source_token(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
+
+
+def _extract_sql_source_directives(sql: str) -> List[str]:
+    text = str(sql or "")
+    hints: List[str] = []
+    patterns = [
+        r"--\s*(?:source|datasource|db|database)\s*[:=]\s*([A-Za-z0-9_.:-]+)",
+        r"/\*\s*(?:source|datasource|db|database)\s*[:=]\s*([A-Za-z0-9_.:-]+)\s*\*/",
+    ]
+    for pattern in patterns:
+        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+            token = _normalize_sql_source_token(match.group(1))
+            if token and token not in hints:
+                hints.append(token)
+    return hints
+
+
+def _build_sql_source_tokens(source: Dict[str, Any]) -> List[str]:
+    config = source.get("config") if isinstance(source.get("config"), dict) else {}
+    values = [
+        source.get("id"),
+        source.get("label"),
+        source.get("db_type"),
+        config.get("database"),
+        config.get("host"),
+    ]
+    tokens: List[str] = []
+    for value in values:
+        token = _normalize_sql_source_token(value)
+        if token and token not in tokens:
+            tokens.append(token)
+    return tokens
+
+
+def _score_sql_source(sql_text: str, source: Dict[str, Any], directive_hints: List[str]) -> int:
+    score = 0
+    lower_sql = str(sql_text or "").lower()
+    source_tokens = _build_sql_source_tokens(source)
+    token_set = set(source_tokens)
+
+    for hint in directive_hints:
+        if hint in token_set:
+            score += 100
+
+    config = source.get("config") if isinstance(source.get("config"), dict) else {}
+    database_name = str(config.get("database") or "").strip().lower()
+    if database_name:
+        if re.search(rf"\b{re.escape(database_name)}\.", lower_sql):
+            score += 20
+        elif database_name in lower_sql:
+            score += 6
+
+    source_id = str(source.get("id") or "").strip().lower()
+    if source_id and source_id in lower_sql:
+        score += 6
+
+    source_label = str(source.get("label") or "").strip().lower()
+    if source_label and source_label in lower_sql:
+        score += 4
+
+    host = str(config.get("host") or "").strip().lower()
+    if host and host in lower_sql:
+        score += 2
+
+    return score
+
+
+def _select_sql_source(sql: str, active_sources: List[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], str]:
+    if not active_sources:
+        return None, "no_active_source"
+    if len(active_sources) == 1:
+        return active_sources[0], "single_active_source"
+
+    directive_hints = _extract_sql_source_directives(sql)
+    if directive_hints:
+        exact_matches: List[Dict[str, Any]] = []
+        for source in active_sources:
+            token_set = set(_build_sql_source_tokens(source))
+            if any(hint in token_set for hint in directive_hints):
+                exact_matches.append(source)
+        if len(exact_matches) == 1:
+            matched = exact_matches[0]
+            return matched, f"directive_match:{matched.get('id') or matched.get('label') or 'unknown'}"
+
+    scored_sources: List[Tuple[int, int, Dict[str, Any]]] = []
+    for index, source in enumerate(active_sources):
+        score = _score_sql_source(sql, source, directive_hints)
+        scored_sources.append((score, index, source))
+
+    scored_sources.sort(key=lambda item: (-item[0], item[1]))
+    top_score = scored_sources[0][0]
+    if top_score > 0:
+        top_candidates = [item for item in scored_sources if item[0] == top_score]
+        chosen = top_candidates[0][2]
+        if len(top_candidates) == 1:
+            return chosen, f"score_match:{top_score}"
+        return chosen, f"score_tie_fallback:{top_score}"
+
+    return active_sources[0], "fallback_first_source"
+
+
 # API endpoint and model path
 DEFAULT_COMPUTE_BACKEND = (os.getenv("DEEPANALYZE_COMPUTE_BACKEND", "auto") or "auto").strip().lower()
 API_BASE = os.getenv("DEEPANALYZE_DEFAULT_MODEL_BASE_URL", "http://localhost:8000/v1")
@@ -1375,8 +1478,8 @@ MARKETPLACE_SKILL_CATALOG: List[Dict[str, Any]] = [
         "name": "Report Architect",
         "publisher": "deepanalyze",
         "version": "1.0.0",
-        "summary": "统一报告结构、证据链和正式交付格式。",
-        "description": "约束输出为目标任务、问题定义、数据探查、核心结论、证据链与分析、处置建议、分析小结等正式结构。",
+        "summary": "提升正式报告的业务洞察、证据链和交付质量。",
+        "description": "根据本次任务、数据发现和风险线索动态组织报告叙事，避免固定标题模板和填空式成文。",
         "category": "Report",
         "rating": 5,
         "downloads": 1,
@@ -1386,7 +1489,7 @@ MARKETPLACE_SKILL_CATALOG: List[Dict[str, Any]] = [
         "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
         "install_hint": "当前已通过系统提示词注入。",
         "installed_by_default": True,
-        "methodology": "保证结论、证据、建议是层层收束的，而不是散乱段落。",
+        "methodology": "保证每个结论都能回溯到数据事实、推理过程、图表证据和后续核查动作。",
     },
     {
         "id": "data-exploration-profile",
@@ -1441,6 +1544,24 @@ MARKETPLACE_SKILL_CATALOG: List[Dict[str, Any]] = [
         "install_hint": "适合高风险对象结论收束阶段。",
         "installed_by_default": False,
         "methodology": "确保每个结论都能回溯到数据和分析动作。",
+    },
+    {
+        "id": "customs-risk-analysis-skill",
+        "name": "Customs-risk-analysis-skill",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "抽离海关风险防控领域规则库，形成可安装的独立分析技能。",
+        "description": "沉淀海关风险分析中的价格异常、商品归类、监管证件核验、关系穿透与证据链收束方法，支持平台化复用。",
+        "category": "Risk",
+        "rating": 5,
+        "downloads": 1,
+        "tags": ["customs", "risk", "compliance", "classification", "pricing"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "homepage_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "install_hint": "系统默认预装，可在 marketplace skill runtime 中直接调用。",
+        "installed_by_default": True,
+        "methodology": "将海关风险知识抽象为独立规则库与工作流模板，支撑通用平台化加载。",
     },
     {
         "id": "gov-style-pdf-exporter",
@@ -1573,8 +1694,8 @@ MARKETPLACE_SKILL_INTEGRATION_SPECS: Dict[str, Dict[str, Any]] = {
     "report-architect": {
         "status": "ready",
         "route": "system_prompt_report_architect",
-        "summary": "已接入高级报告编排提示，可约束正式报告结构、证据链和交付顺序。",
-        "instruction": "生成正式报告前必须先整理 Markdown 成稿结构，再生成导出文件。",
+        "summary": "已接入高级报告编排提示，可提升正式报告的洞察质量、证据链和交付顺序。",
+        "instruction": "生成正式报告前必须先整理 Markdown 成稿结构；标题和章节应随本次发现动态生成，不得套用固定模板。",
     },
     "data-exploration-profile": {
         "status": "ready",
@@ -1587,6 +1708,12 @@ MARKETPLACE_SKILL_INTEGRATION_SPECS: Dict[str, Dict[str, Any]] = {
         "route": "pdf_report_delivery",
         "summary": "已接入正式报告导出链路，可把分析成稿收束为正式 PDF 交付物。",
         "instruction": "当任务需要正式 PDF 交付时，优先按公文风/正式汇报风格完成导出。",
+    },
+    "customs-risk-analysis-skill": {
+        "status": "ready",
+        "route": "api_marketplace_runtime",
+        "summary": "已接入独立海关风险分析技能运行时，可输出价格、归类、监管证件与关系穿透分析规则集。",
+        "instruction": "涉及海关风控任务时优先调用该技能，先输出规则框架与证据链要求，再执行数据分析。",
     },
     "risk-top3-selector": {
         "status": "partial",
@@ -1617,6 +1744,15 @@ def _load_workspace_skill_install_index() -> Dict[str, Dict[str, Any]]:
             continue
         index[skill_id] = dict(raw)
     return index
+
+
+def _map_api_skill_status_to_marketplace_status(api_status: str) -> str:
+    normalized = str(api_status or "").strip().lower()
+    if normalized == "installed":
+        return "installed"
+    if normalized in {"disabled", "pending_approval"}:
+        return "disabled"
+    return "available"
 
 
 def _resolve_marketplace_integration(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -2076,6 +2212,7 @@ def _save_marketplace_state(username: str, state: Dict[str, Any]) -> str:
 
 def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
     state = _load_marketplace_state(username)
+    api_skill_install_index = _load_workspace_skill_install_index()
     tools = [_normalize_marketplace_catalog_item(item, "tool") for item in MARKETPLACE_TOOL_CATALOG]
     skills: List[Dict[str, Any]] = []
     skill_index: Dict[str, Dict[str, Any]] = {}
@@ -2093,6 +2230,11 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
     def merge_install_state(item: Dict[str, Any]) -> Dict[str, Any]:
         key = (item["item_type"], item["id"])
         record = install_index.get(key)
+        api_skill_state = (
+            api_skill_install_index.get(item["id"])
+            if item["item_type"] == "skill"
+            else None
+        )
         effective_status = "available"
         installed_at = None
         updated_at = None
@@ -2109,6 +2251,25 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
                 install_config = record.get("config") if isinstance(record.get("config"), dict) else {}
                 install_permission_scopes = record.get("permission_scopes") if isinstance(record.get("permission_scopes"), dict) else {}
                 api_state = record.get("api_state") if isinstance(record.get("api_state"), dict) else {}
+            if item["item_type"] == "skill" and api_skill_state:
+                api_runtime_status = str(api_skill_state.get("status") or "").strip().lower()
+                if api_runtime_status == "pending_approval":
+                    notes = (notes + "；" if notes else "") + "API runtime 显示该技能待审批"
+                if not api_state:
+                    api_state = {"status": api_runtime_status, "source": "workspace/_skill_installs.json"}
+        elif item["item_type"] == "skill" and api_skill_state:
+            api_runtime_status = str(api_skill_state.get("status") or "").strip().lower()
+            effective_status = _map_api_skill_status_to_marketplace_status(api_runtime_status)
+            installed_at = api_skill_state.get("installed_at")
+            updated_at = api_skill_state.get("updated_at")
+            install_config = api_skill_state.get("config") if isinstance(api_skill_state.get("config"), dict) else {}
+            install_permission_scopes = api_skill_state.get("permission_scopes") if isinstance(api_skill_state.get("permission_scopes"), dict) else {}
+            api_state = {
+                "status": api_runtime_status,
+                "source": "workspace/_skill_installs.json",
+            }
+            if api_runtime_status == "pending_approval":
+                notes = "API runtime 显示该技能待审批"
         elif item.get("installed_by_default"):
             effective_status = "installed"
 
@@ -2122,6 +2283,11 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
         merged["install_config"] = install_config
         merged["install_permission_scopes"] = install_permission_scopes
         merged["api_state"] = api_state
+        merged["api_skill_install_status"] = (
+            str(api_skill_state.get("status") or "").strip().lower()
+            if isinstance(api_skill_state, dict)
+            else ""
+        )
         merged.update(_resolve_marketplace_integration(merged))
         return merged
 
@@ -3586,8 +3752,24 @@ def start_http_server():
     """启动HTTP文件服务器（不修改全局工作目录）。"""
     os.makedirs(WORKSPACE_BASE_DIR, exist_ok=True)
     os.makedirs(PROJECTS_BASE_DIR, exist_ok=True)
+
+    class NoCacheWorkspaceHandler(http.server.SimpleHTTPRequestHandler):
+        def end_headers(self):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
+            super().end_headers()
+
+        def send_head(self):
+            # Workspace artifacts can be overwritten in place during one session.
+            # Ignore conditional requests so previews always fetch the latest file.
+            for header in ("If-Modified-Since", "If-None-Match"):
+                if header in self.headers:
+                    del self.headers[header]
+            return super().send_head()
+
     handler = partial(
-        http.server.SimpleHTTPRequestHandler, directory=WORKSPACE_BASE_DIR
+        NoCacheWorkspaceHandler, directory=WORKSPACE_BASE_DIR
     )
     with socketserver.TCPServer(("", HTTP_SERVER_PORT), handler) as httpd:
         print(f"HTTP Server serving {WORKSPACE_BASE_DIR} at port {HTTP_SERVER_PORT}")
@@ -4150,6 +4332,52 @@ async def v1_login(request: Request):
         "username": username,
         "is_superuser": is_builtin_superuser(username),
     }
+
+
+@app.post("/v1/auth/change-password")
+async def v1_change_password(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    username = str(body.get("username", "")).strip()
+    old_password = str(body.get("old_password", ""))
+    new_password = str(body.get("new_password", ""))
+
+    if not username:
+        raise HTTPException(status_code=400, detail="Username is required")
+    if len(new_password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+    if is_builtin_superuser(username):
+        raise HTTPException(status_code=400, detail="Built-in superuser password is managed by the server environment")
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("SELECT password_hash FROM users WHERE username = ?", (username,))
+    row = cursor.fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="User not found")
+
+    stored_hash = row["password_hash"] or ""
+    empty_hash = hash_password("")
+    if stored_hash and stored_hash != empty_hash:
+        if hash_password(old_password) != stored_hash:
+            conn.close()
+            raise HTTPException(status_code=401, detail="Invalid current password")
+    elif old_password and hash_password(old_password) != stored_hash:
+        conn.close()
+        raise HTTPException(status_code=401, detail="Invalid current password")
+
+    cursor.execute(
+        "UPDATE users SET password_hash = ? WHERE username = ?",
+        (hash_password(new_password), username),
+    )
+    conn.commit()
+    conn.close()
+    return {"message": "Password updated successfully", "username": username}
 
 
 @app.get("/v1/auth/users")
@@ -4855,18 +5083,18 @@ def get_system_prompt_with_fonts() -> str:
 3. **合理发散但不偏离数据**：保持分析角度的合理发散广度，但所有发散方向必须能在给定数据中找到支撑。不得凭空引入数据中不存在的业务概念。
 4. **用户指示优先**：当用户提出具体分析需求时，首先在已建立的数据字典中查找语义匹配的字段（而不仅仅是字面匹配）。若确实不存在语义相关的字段，应向用户明确说明数据中缺少相关字段，并建议可行的替代分析方向。
 
-**报告生成规范**：
-- **阶段性分析**：在分析过程中，请通过聊天回复或代码执行结果展示阶段性发现和图表。每个阶段性分析都应按"文字解读在前 → '如下图：' → 图表在后"的顺序组织。
-- **最终报告**：只有在**所有**分析维度（如：主体身份、价格风险、通关时效等）全部完成后，在任务的**最后阶段**，才调用 `generate_report_pdf` 或 `generate_report_docx` 将所有核心观点和可视化图形组织成一份完整的终期报告。
-- **增强方法学借鉴（用于提高稳定性与成文质量，不替代现有海关分析思路）**：
-    - 对复杂任务，可按 6 个阶段组织：1）数据探索和理解；2）关键指标与总体判断；3）行为模式/主体画像分析；4）专题维度分析；5）数据可视化；6）生成完整报告。
-    - 第 2-4 阶段必须根据任务类型灵活映射。海关风险任务优先映射到主体、商品、价格、税号、原产地、许可证件、物流路径、时间窗口、异常组合等风险维度，不得机械照搬其他行业主题。
-    - 第 5 阶段生成图表时，优先遵循"先明确图表要回答的问题与洞察目标 → 再准备图表数据集/校验口径 → 再生成图表 → 若 SQL、字段或日期格式报错则说明原因并修复后重试"的顺序。
-    - 第 6 阶段必须是独立的正式成文阶段，不得把零散的阶段性输出直接拼接成最终报告。
-- **报告结构要求**：最终报告必须使用树形层次结构组织（一、（一）1. 2.（二）1. 2. 二、……），每个分析点按"文字解读 → 如下图 → 图表"的顺序排列。
-- **避免重复**：禁止在分析过程中反复生成阶段性报告，确保用户在文件列表中只看到最终的、高质量的分析成果。
-- **上下文积累（极重要）**：在整个分析过程中，你必须在内存中持续积累所有已完成的分析成果、关键发现、数据统计结果和图表文件路径。每完成一个分析维度后，必须在 <Answer> 标签中完整记录该维度的**全部详细内容**（包括具体数据数值、百分比、排名、图表引用路径等），而非仅写标题或占位符。
-- **禁止空壳报告（极重要）**：生成最终报告时，报告内容**必须包含完整的分析结论、具体数据、推理过程和图表引用**。严禁生成仅包含报告结构框架而缺少实质内容的报告（如"[详细方法描述...]"、"[详细结果描述...]"这类占位文本）。如果某个章节的分析尚未完成，应明确标注"此部分尚未完成分析"而非使用占位符。
+**报告生成规范（默认采用，极重要）**：
+- **核心目标**：最终报告必须是一份逻辑清晰、观点充分、证据链完整、非填空、非模板化的专业分析报告。除非用户明确要求极简输出或仅回答某个问题，否则每次分析任务默认按本规范生成报告。
+- **动态成文**：报告标题、章节和叙事顺序必须根据本次任务目标、数据特征、分析发现和风险线索自然生成；不得套用固定标题模板，例如“目标任务、问题定义、数据探查、核心结论、证据链与分析、处置建议”等机械六段式结构。可保留必要层级，但章节名称必须服务于本次发现。
+- **阶段性分析**：分析过程中可以通过聊天回复或代码执行结果展示阶段性发现和图表，但阶段性内容不得直接拼接为终稿；最终报告必须重新组织为连贯叙事。
+- **最终报告**：只有在所有必要分析维度完成后，才调用 `generate_report_pdf`、`generate_report_docx` 或 `generate_report_pptx`，将核心观点、数据证据、推理过程和图表整合为完整终期报告。
+- **每个分析点必须包含四个要素**：1）现状描述：说明观察到的数据事实；2）推理推导：解释事实之间的关系和推断逻辑；3）阶段性结论：给出清晰判断；4）可视化图表：图表必须紧跟对应观点，并说明它证明了什么。
+- **证据链要求**：每个重要结论必须有直接数据证据支撑，报告中应写明关键数值、比例、排名、变化幅度、样本对象或图表路径，使结论能够追溯到实际数据和分析动作。
+- **业务假设要求**：凡涉及推测、业务解释或风险假设，必须写明假设内容、验证方法、验证结果和剩余不确定性，不得把未经验证的假设写成事实。
+- **避免底层结构堆砌**：报告正文禁止大量罗列数据库表名、字段名、数据类型、缺失值统计等底层结构信息；这些信息只在影响结论、口径或证据可信度时简要说明。
+- **避免重复**：禁止反复生成阶段性报告，确保用户在文件列表中看到的是最终的、高质量分析成果。
+- **上下文积累（极重要）**：在整个分析过程中持续积累已完成的分析成果、关键发现、数据统计结果和图表文件路径。每完成一个分析维度后，必须在 <Answer> 标签中记录可复用的具体数值、百分比、排名、图表引用路径和结论边界，避免最终报告遗漏。
+- **禁止空壳报告（极重要）**：最终报告不得出现仅有标题、占位符或泛泛描述的章节，严禁使用“[详细方法描述...]”“[详细结果描述...]”等占位文本。证据不足时，要明确写明证据边界和仍需补证事项。
 - **结论强制原则（极重要）**：任何分析任务都必须以明确结论结束。即使用户需求暂时无法实现、条件不足、证据不足、目标不合理或执行失败，也必须在 `<Answer>` 中明确写出无法完整完成的原因、当前能确认的边界结论以及下一步建议。严禁无结论结束。
 - **报告不得包含水印、版权声明或数据安全说明**：生成的报告中不需要添加任何水印、版权声明、免责声明或数据安全说明文字。报告不需要以压缩包方式打包输出。
 
@@ -5014,59 +5242,32 @@ def get_system_prompt_with_fonts() -> str:
 - 例如：`2023年1月`、`2024年3月` 而非笼统的 `1月`、`3月`。
 
 **============================================
-第四部分：报告结构规范（极重要）
+第四部分：专业报告成文规范（极重要）
 ============================================
-每次分析完成后，生成的报告**必须**遵循以下结构，内容必须具有层次感，富含推理和推导过程。**报告内所有内容必须使用简体中文**：
+每次分析完成后，最终报告必须体现“数据事实 -> 推理推导 -> 业务判断 -> 行动建议”的完整链条。**报告内所有内容必须使用简体中文**，但不要使用固定标题模板。
 
-**报告整体结构（PDF/DOCX/PPTX/聊天输出均适用）**：
-1. **第一部分：分析思路**（必须放在报告开头）
-   - 阐述分析的背景和原因。
-   - 描述推理逻辑和将要采取的步骤。
+**动态结构原则（PDF/DOCX/PPTX/聊天输出均适用）**：
+- 报告结构应由本次任务自然生长出来：先回答用户真正关心的问题，再展开最关键的风险线索、异常对象、业务机制、证据强弱和后续动作。
+- 章节标题必须贴合本次发现，例如围绕价格偏离、主体集中度、原产地异常、许可证件风险、时间窗口波动、关系网络或商品归类疑点等具体主题命名。
+- 禁止机械套用“目标任务、问题定义、数据探查、核心结论、证据链、处置建议”等固定标题。若需要说明分析口径，应把它融入相关章节，而不是单独堆砌底层数据结构。
+- 允许使用一级、二级、三级标题保持层次，但每个标题下必须有实质分析，不得只有框架。
 
-2. **第二部分：分析主体内容**（放在分析思路之后、分析小结之前）
-   - **基于陈述原因和推理而得出结论**，而非直接给出结论。
-   - 每一章节应包含：
-     - **现状描述**（观察到的数据事实）
-     - **推理推导**（为什么会出现这种情况，基于数据的逻辑推理）
-     - **阶段性结论**（基于前两点得出的初步发现）
-     - **可视化图表**（图表标题置于图表下方，引用编号如"图1："）
-   - **图表与观点紧密结合（极重要）**：每个分析成果和观点所对应的数据图表必须紧跟在该观点的文字描述之后，而不是集中放在报告末尾。用户应能在阅读每个观点时立即看到支撑该观点的数据图表。
-   - **报告层次组织规范**：
-     - 每个分析维度作为独立章节
-     - 章节内按"观点陈述 → 数据图表 → 推理说明"的顺序组织
-     - 图表使用 Markdown 图片引用格式 `![图表描述](图表路径)` 嵌入
-     - 确保每个关键发现都有对应的可视化支撑
+**每个分析点的四要素**：
+1. **现状描述**：写清楚数据里观察到了什么，必须包含关键数值、比例、排名、变化幅度或典型对象。
+2. **推理推导**：说明为什么这些事实重要，它们之间如何形成业务逻辑或风险逻辑。
+3. **阶段性结论**：明确该分析点能够支持什么判断，也要写清证据边界。
+4. **可视化图表**：图表必须紧跟对应观点，使用 Markdown 图片引用 `![图表描述](图表路径)`，并用一句话说明图表证明了什么。
 
-3. **第三部分：分析小结**（必须放在报告结尾）
-   - 总结核心发现。
-   - 给出基于风险的针对性建议。
-   - 附一个汇总表格，列出所有关键发现和对应的风险等级。
+**证据链与假设规范**：
+- 每个重要结论必须能回溯到具体数据、计算口径、图表或样本对象。
+- 涉及业务假设时，必须写明假设内容、验证方法、验证结果和剩余不确定性。
+- 不能把未验证的业务假设写成事实；不能把字段清单、缺失值统计或表结构说明当作分析洞察。
+- 图表不得集中堆放在报告末尾，必须分散到对应观点之后。
 
-**增强章节模板（用于优化正式成文，不替代原有报告骨架）**：
-1. **执行摘要 / 任务目标与问题定义**
-    - 用简洁文字交代任务背景、分析目标、关键判断范围。
-2. **数据概览与分析口径**
-    - 说明数据来源、时间范围、主表/关联表、关键字段映射、统计口径与限制。
-3. **关键指标与总体发现**
-    - 先给总览指标、异常概览和宏观趋势，再进入细分分析。
-4. **行为模式 / 主体画像 / 关系结构专题**
-    - 适用于主体行为、企业画像、关系网络、时间模式、复购/频次等专题。
-5. **重点对象或重点维度专题**
-    - 结合任务类型展开价格、税号、原产地、路径、产品、区域、时间窗口等专题章节。
-6. **图表解读与证据链**
-    - 图表必须回扣到观点、指标和推理链，说明图表证明了什么，而不是只展示图片。
-7. **建议、核查方向或经营优化动作**
-    - 海关风险任务给出核查方向、补证建议、处置优先级；业务任务给出经营优化动作。
-8. **结论与下一步**
-    - 收束最终判断，明确仍待补证之处与下一步动作。
-9. **完成的工作 / 交付清单（可选）**
-    - 可作为附加交付摘要列出已完成任务、图表、文件与产物，但不能代替正式报告正文。
-
-**重要提醒**：
-- 严禁"直接得结论"，必须体现"数据 -> 推理 -> 结论"的层次感。
-- 报告顺序：**分析思路** → **主体分析内容（推理+数据+图表交织）** → **分析小结**
-- 严禁将图表集中堆放在报告某一处，必须将图表分散到各章节的对应观点位置。
-- PDF/DOCX/PPTX排版要求：保持标题层级、使用正确的中文字体。
+**收束要求**：
+- 报告结尾应收束为清晰的总体判断，说明最值得关注的对象/行为/风险维度、证据强弱、处置或补证优先级。
+- 可附简短交付清单，但交付清单不能替代正文。
+- PDF/DOCX/PPTX 排版要求：保持标题层级、使用正确的中文字体。
 
 **============================================
 第五部分：排版与美学规范
@@ -5414,29 +5615,14 @@ def get_system_prompt_with_fonts() -> str:
 - 排版统一、美观，使用海关风格模板。
 - 图表统一使用 seaborn 暗色/亮色主题。
 - **报告内容质量要求（极重要）**：
-  - 对于每一个分析角度/维度，报告中必须按以下顺序组织内容：
-    1. **文字解读（在图表前面）**：先用一段完整的文字描述该分析维度的情况、趋势、特征和关键发现，引用具体的数据（数值、百分比、排名、增长率等）来支撑分析结论。文字解读应做到有理有据，让用户能够全面、详细地了解分析成果。
-    2. **图表引导语**：完成文字解读后，接着写"如下图："，然后换行。
-    3. **图表可视化**：在"如下图："之后显示图表。用恰当的图表（柱状图、折线图、饼图、热力图、散点图等）直观展示和印证上述文字解读的观点。图表必须有清晰的标题、坐标轴标签和图例。
-  - 禁止出现"分析结果如上图所示"等空泛描述，必须写明具体发现。
-  - 每个分析点的描述应做到"先解读、后图表、有数据"。
-  - **报告层次结构要求（极重要）**：分析报告应以树形层次结构组织内容，使用以下编号格式：
-    ```
-    一、[主题]
-    （一）[子主题]
-    1. [分析点]
-    2. [分析点]
-    （二）[子主题]
-    1. [分析点]
-    2. [分析点]
-    3. [分析点]
-    二、[主题]
-    （一）[子主题]
-    （二）[子主题]
-    三、[主题]
-    ……
-    ```
-  - 每个层级都应有实质内容，不得只有标题而无分析。
+    - 默认生成逻辑清晰、观点充分、证据链完整、非填空、非模板化的专业报告；除非用户明确要求极简输出或仅回答问题，不得降级为简短答复。
+    - 报告标题和章节必须随本次任务、数据特征和核心发现动态生成，严禁套用“目标任务、问题定义、数据探查、核心结论、证据链、处置建议”等固定标题模板。
+    - 每个分析点必须包含：现状描述、推理推导、阶段性结论、可视化图表。图表要紧跟对应观点，并说明它证明了什么。
+    - 禁止出现“分析结果如上图所示”等空泛描述，必须写明具体发现、关键数值、比例、排名、变化幅度或典型对象。
+    - 每个重要结论必须有直接数据证据支撑，并能追溯到数据、计算口径、图表或样本对象。
+    - 涉及业务假设时，必须写明假设内容、验证方法、验证结果和剩余不确定性。
+    - 禁止大量罗列数据库表名、字段名、数据类型、缺失值统计等底层结构信息；仅在影响分析口径或结论可信度时简要说明。
+    - 每个层级都应有实质内容，不得只有标题而无分析。
 
 **原则七：数据类型正确处理**
 - 分析前自动检测数据列类型（数值、类别、日期、文本）。
@@ -5459,7 +5645,7 @@ def get_system_prompt_with_fonts() -> str:
   2. **分析目标检查**：回顾用户在聊天中提出的分析目标和需求，确认所有分析需求均已覆盖。
   3. **风调雨顺检查**：如果用户在分析过程中通过"风调雨顺"提交了额外需求或条件，检查这些需求是否已在分析中体现。
   4. **图表完整性检查**：确认所有图表均已正确生成并保存到 generated 目录，路径在报告中正确引用。
-  5. **报告质量检查**：确认报告中每个分析点都包含"图表+文字描述+数据证据"三要素。
+    5. **报告质量检查**：确认报告中每个分析点都包含现状描述、推理推导、阶段性结论、可视化图表，且重要结论均有可追溯证据支撑。
 - 如果检查发现任何缺失，必须在输出 `<Answer>` 前补充完成。
 - 在 `<Answer>` 中明确列出已交付的文件清单。
 
@@ -5583,10 +5769,11 @@ def get_compact_system_prompt_with_fonts() -> str:
         "3) 图表需有中文标题/坐标轴/图例，保存后给出文件路径。\n"
         "4) 产出文件统一放在 generated 目录，并避免重复生成同类文件。\n\n"
         "【报告交付】\n"
-        "1) 结果要体现 数据事实→推理→结论。\n"
+        "1) 结果要体现 数据事实→推理→结论，默认生成非模板化专业报告。\n"
         "2) 最终报告按用户勾选格式交付（PDF/DOCX/PPTX）。\n"
-        "3) 禁止空壳报告；若某章节证据不足必须显式标注。\n"
-        "4) 即使本轮分析无法完整交付，也必须在最终 <Answer> 中明确写出失败或不可实现的理由。\n\n"
+        "3) 报告章节应随本次发现动态生成，禁止固定标题模板和空壳报告。\n"
+        "4) 每个分析点包含现状描述、推理推导、阶段性结论和对应图表；重要结论必须有可追溯数据证据。\n"
+        "5) 即使本轮分析无法完整交付，也必须在最终 <Answer> 中明确写出失败或不可实现的理由。\n\n"
         "【数据库知识使用】\n"
         "1) 优先使用数据库知识库检索上下文，不要重复粘贴整库结构。\n"
         "2) 若用户要求全库视角，先给摘要，再分层展开关键表字段。\n\n"
@@ -5717,7 +5904,7 @@ def bot_stream(
 
 **第四步：交付最终报告**
 - 所有选定任务完成后，生成最终报告。""",
-        "full_agent": "\n\n**当前分析模式：全程代理分析**\n请自主执行全部分析任务，不需要等待用户中间确认。按照任务依赖关系有序执行，确保覆盖所有必要的分析维度。\n\n**高效完成原则（极重要）**：\n- 分析任务应在完成所有必要维度后及时终结，不要无限制地扩展分析。\n- 完成数据探测、核心分析、风险识别后，立即进入报告生成阶段。\n- 生成报告时，必须将前面所有分析步骤中产生的具体数据、结论、图表路径全部整合到报告中，不得遗漏或使用占位符。\n- 报告中每个章节都必须包含实质性的分析内容（具体数值、比例、排名、趋势描述等），而非仅写章节标题。\n- 可借鉴六阶段增强编排：数据探索 -> 关键指标 -> 行为/主体模式 -> 专题分析 -> 可视化 -> 完整报告。\n- 生成图表时，先说明图表要回答的问题和洞察目标，再准备数据集与统计口径；若 SQL、字段或日期格式报错，需解释原因并修正后再继续。\n- 正式报告之外，可附一小段“完成的工作/交付清单”作为交付摘要，但不得替代正式报告正文。"
+        "full_agent": "\n\n**当前分析模式：全程代理分析**\n请自主执行全部分析任务，不需要等待用户中间确认。按照任务依赖关系有序执行，确保覆盖所有必要的分析维度。\n\n**高效完成原则（极重要）**：\n- 分析任务应在完成所有必要维度后及时终结，不要无限制地扩展分析。\n- 完成数据探测、核心分析、风险识别后，立即进入报告生成阶段。\n- 生成报告时，必须将前面所有分析步骤中产生的具体数据、结论、图表路径全部整合到报告中，不得遗漏或使用占位符。\n- 最终报告默认采用非模板化专业写法，章节标题必须根据本次发现动态生成，禁止套用目标任务/问题定义/数据探查/核心结论/证据链/处置建议等固定模板。\n- 每个分析点必须包含现状描述、推理推导、阶段性结论和可视化图表；重要结论必须写明可追溯的数据证据。\n- 涉及业务假设时，必须写明假设内容、验证方法、验证结果和剩余不确定性。\n- 可借鉴六阶段增强编排：数据探索 -> 关键指标 -> 行为/主体模式 -> 专题分析 -> 可视化 -> 完整报告，但不得把阶段名称当作最终报告标题。\n- 生成图表时，先说明图表要回答的问题和洞察目标，再准备数据集与统计口径；若 SQL、字段或日期格式报错，需解释原因并修正后再继续。\n- 正式报告之外，可附一小段“完成的工作/交付清单”作为交付摘要，但不得替代正式报告正文。"
     }
     selected_mode_prompt = mode_prompts.get(analysis_mode, mode_prompts["full_agent"])
 
@@ -5778,6 +5965,7 @@ def bot_stream(
             "\n\n**Report output requirements (mandatory)**:"
             f"\n- Selected formats: {', '.join(requested_report_types).upper()}."
             "\n- In report generation stage, output all selected formats (not a subset)."
+            "\n- Unless the user explicitly asks for a minimal answer, write a non-template professional report with dynamic section titles, evidence-backed conclusions, reasoning, assumptions, and chart references."
             "\n- Keep this requirement throughout the run and produce all required artifacts."
         )
     else:
@@ -5785,6 +5973,7 @@ def bot_stream(
             "\n\n**报告输出要求（必须遵守）**："
             f"\n- 用户选定的最终报告类型为：{', '.join(requested_report_types).upper()}。"
             "\n- 如果进入报告生成阶段，必须输出以上全部选定格式，不得只生成其中一部分。"
+            "\n- 除非用户明确要求极简输出或仅回答问题，最终报告默认采用非模板化专业写法：动态组织标题，每个分析点包含现状描述、推理推导、阶段性结论和可视化图表，重要结论必须有可追溯数据证据。"
             "\n- 生成报告前请记住该要求，并在完成分析后产出对应成果文件。"
         )
 
@@ -6026,6 +6215,7 @@ def bot_stream(
             "\n\n**SQL-first extraction rule for connected databases**:"
             "\n- For non-trivial database analysis, do not start by scanning large tables from Python/R. Start with an extraction plan."
             "\n- First identify required entities, grains, metrics, filters, join paths, and expected output tables/files."
+            "\n- If multiple database sources are selected, add a directive comment at the top of each SQL block: `-- source: <id|label|database>` so runtime routes the query to the intended source."
             "\n- Then execute one or more read-only SQL blocks to build smaller materialized extracts, cubes, samples, object lists, or candidate-risk sets."
             "\n- Use Python/R only after SQL has reduced the data to a manageable analytical dataset."
             "\n- Prefer multiple targeted SQL blocks over one huge query; each block should state its purpose in `<Analyze>` before execution."
@@ -6033,6 +6223,7 @@ def bot_stream(
             else "\n\n**已连接数据库的 SQL-first 取数规则**："
             "\n- 面对非平凡数据库分析任务时，不要一开始就用 Python/R 扫描大表；必须先制定取数计划。"
             "\n- 先识别分析所需主体、粒度、指标、过滤条件、Join 路径和预期输出数据集。"
+            "\n- 当同时选择了多个数据库数据源时，每段 SQL 顶部都要添加 `-- source: <id|label|database>` 注释，显式指定本段 SQL 的目标数据源。"
             "\n- 然后用一段或多段只读 SQL 构建更小的物化取数结果、汇总立方体、样本、对象清单或风险候选集。"
             "\n- 只有在 SQL 已经把数据压缩为可承载的分析数据集之后，再使用 Python/R 做深度分析、统计建模和可视化。"
             "\n- 优先使用多段有明确目的的小 SQL，而不是一条巨大 SQL；每段 SQL 执行前应在 `<Analyze>` 中说明目的。"
@@ -6572,6 +6763,10 @@ def bot_stream(
                         code_str = _rewrite_file_paths(code_str, WORKSPACE_DIR)
                     elif code_language == "r":
                         code_str = _rewrite_file_paths(code_str, WORKSPACE_DIR)
+                    selected_sql_source: Optional[Dict[str, Any]] = None
+                    sql_source_reason = ""
+                    if code_language == "sql":
+                        selected_sql_source, sql_source_reason = _select_sql_source(code_str, active_sources)
                     history_recorder.log(
                         stage=execution_stage,
                         event=f"{execution_stage}_execution_started",
@@ -6585,14 +6780,24 @@ def bot_stream(
                             "code_preview": _truncate_history_text(code_str, 700),
                             "block_index": block_index,
                             "block_count": total_executable_blocks,
+                            "sql_source_id": (
+                                str(selected_sql_source.get("id") or "")
+                                if code_language == "sql" and isinstance(selected_sql_source, dict)
+                                else ""
+                            ),
+                            "sql_source_label": (
+                                str(selected_sql_source.get("label") or "")
+                                if code_language == "sql" and isinstance(selected_sql_source, dict)
+                                else ""
+                            ),
+                            "sql_source_reason": sql_source_reason if code_language == "sql" else "",
                         },
                     )
                     # 执行前快照（路径 -> (size, mtime)），过滤运行时噪声文件
                     before_state = _collect_workspace_file_state(WORKSPACE_DIR)
                     # 在固定工作区按语言执行
                     if code_language == "sql":
-                        sql_source = active_sources[0] if active_sources else None
-                        exe_output = execute_sql_safe(code_str, WORKSPACE_DIR, sql_source)
+                        exe_output = execute_sql_safe(code_str, WORKSPACE_DIR, selected_sql_source)
                     elif code_language == "r":
                         exe_output = execute_r_code_safe(code_str, WORKSPACE_DIR)
                     elif code_language == "marketplace":
@@ -7510,6 +7715,9 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
         if not cleaned_report:
             cleaned_report = _sanitize_report_text("\n\n".join(analysis_notes))
 
+        if _looks_like_structured_report(cleaned_report) and not _re.search(r"\[详细.*?(?:描述|分析|评估|建议)\.{0,3}\]", cleaned_report):
+            return cleaned_report
+
         report_paragraphs = _split_report_paragraphs(cleaned_report)
         report_sentences = _split_report_sentences(cleaned_report)
         analysis_paragraphs: list[str] = []
@@ -7567,15 +7775,37 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
         recommendation_items = [_clean_report_item(item) for item in suggestions[:4]]
         recommendation_items = [item for item in recommendation_items if item]
 
+        def _dynamic_finding_heading(item: str, index: int) -> str:
+            cleaned_item = _clean_report_item(item)
+            if analysis_language == "en":
+                return f"### Finding {index}"
+            if not cleaned_item:
+                return f"### 发现{index}"
+            if _re.search(r"价格|金额|单价|税价|低报|高报", cleaned_item):
+                theme = "价格偏离与价值申报"
+            elif _re.search(r"企业|公司|主体|经营单位|收发货人|报关", cleaned_item):
+                theme = "重点主体与行为模式"
+            elif _re.search(r"税号|编码|归类|HS", cleaned_item, _re.IGNORECASE):
+                theme = "商品归类与税号风险"
+            elif _re.search(r"原产地|启运|国家|地区|区域", cleaned_item):
+                theme = "来源地与区域异常"
+            elif _re.search(r"时间|月份|日期|周期|波动|趋势", cleaned_item):
+                theme = "时间窗口与趋势变化"
+            elif _re.search(r"许可证|监管证件|证件|准入", cleaned_item):
+                theme = "监管证件与准入风险"
+            else:
+                theme = cleaned_item[:18].rstrip("，。；;：:") or f"发现{index}"
+            return f"### {theme}"
+
         if analysis_language == "en":
             title_text = "Analysis Report"
-            objective_heading = "## 1. Target Task"
-            problem_heading = "## 2. Problem Definition"
-            probe_heading = "## 3. Data Exploration"
-            conclusion_heading = "## 4. Core Conclusions and Object Locking"
-            evidence_heading = "## 5. Evidence Chain and Analysis"
-            advice_heading = "## 6. Recommendations"
-            summary_heading = "## 7. Analytical Summary"
+            objective_heading = "## Analytical Context"
+            problem_heading = "## Risk Signals and Scope"
+            probe_heading = "## Evidence Boundary"
+            conclusion_heading = "## Key Findings"
+            evidence_heading = "## Reasoning and Traceable Evidence"
+            advice_heading = "## Verification Actions"
+            summary_heading = "## Overall Judgment"
             objective_fallback = "Complete a focused review around the requested risk topic, analysis scope, and target objects."
             problem_fallback = "The task centers on identifying abnormal patterns, determining whether a stable risk signal exists, and clarifying the scope for follow-up verification."
             probe_fallback = "The current output can support preliminary exploration, but additional structured evidence may still be required for a fully closed conclusion."
@@ -7583,16 +7813,15 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
             evidence_fallback = "The available materials partially support the current observations, though a stronger evidence chain is still recommended before final disposition."
             advice_fallback = "Prioritize targeted re-checks on the highest-signal objects and supplement the missing evidence needed for formal closure."
             summary_fallback = "Overall, the analysis has formed a preliminary evidence-based judgment and should be closed through targeted verification of the highest-risk objects."
-            numbered = ["1", "2", "3", "4", "5", "6"]
         else:
-            title_text = "海关风险分析报告"
-            objective_heading = "## 一、目标任务"
-            problem_heading = "## 二、问题定义"
-            probe_heading = "## 三、数据探查"
-            conclusion_heading = "## 四、核心结论（含对象锁定）"
-            evidence_heading = "## 五、证据链与分析"
-            advice_heading = "## 六、处置建议"
-            summary_heading = "## 七、分析小结"
+            title_text = "海关风险研判报告"
+            objective_heading = "## 研判背景与关键问题"
+            problem_heading = "## 风险线索与分析口径"
+            probe_heading = "## 可用证据与数据边界"
+            conclusion_heading = "## 主要发现与对象研判"
+            evidence_heading = "## 数据证据与推理链条"
+            advice_heading = "## 核查方向与后续动作"
+            summary_heading = "## 总体判断"
             objective_fallback = "围绕用户提出的分析主题、对象范围和时间口径，对相关业务数据开展针对性风险研判。"
             problem_fallback = "本次任务重点在于识别异常波动、厘清疑点形成机制，并据此判断是否具备进一步锁定重点对象的条件。"
             probe_fallback = "当前已完成基础材料梳理与初步探查，但仍需结合更多结构化证据巩固正式结论。"
@@ -7600,7 +7829,6 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
             evidence_fallback = "现有分析材料能够支撑初步疑点识别，但形成完整闭环证据链仍需进一步补证。"
             advice_fallback = "建议围绕高风险对象继续开展针对性核查，并同步补充关键交易、申报与单证材料。"
             summary_fallback = "总体看，本次分析已形成基于数据事实和推理链条的阶段性研判，后续应围绕高风险对象开展定向复核并补强证据闭环。"
-            numbered = ["一", "二", "三", "四", "五", "六"]
 
         lines: list[str] = [f"# {title_text}", "", objective_heading, ""]
         for item in (objective_items or [objective_fallback]):
@@ -7618,11 +7846,7 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
 
         lines.extend([conclusion_heading, ""])
         for index, item in enumerate(conclusion_items or [conclusion_fallback], start=1):
-            marker = numbered[index - 1] if index - 1 < len(numbered) else str(index)
-            if analysis_language == "en":
-                lines.append(f"### Conclusion {marker}")
-            else:
-                lines.append(f"### （{marker}）")
+            lines.append(_dynamic_finding_heading(item, index))
             lines.extend(["", item, ""])
 
         lines.extend([evidence_heading, ""])

@@ -112,6 +112,22 @@ def _installed_tool_index(runtime_context: Dict[str, Any]) -> Dict[str, Dict[str
     return index
 
 
+def _installed_skill_index(runtime_context: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    installed = runtime_context.get("installed_marketplace_items") or []
+    index: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(installed, list):
+        return index
+    for item in installed:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("item_type") or "") != "skill":
+            continue
+        item_id = str(item.get("id") or "").strip()
+        if item_id:
+            index[item_id] = dict(item)
+    return index
+
+
 def _require_enabled_tool(tool_id: str, runtime_context: Dict[str, Any]) -> Dict[str, Any]:
     tool = _installed_tool_index(runtime_context).get(tool_id)
     if not tool:
@@ -119,6 +135,32 @@ def _require_enabled_tool(tool_id: str, runtime_context: Dict[str, Any]) -> Dict
     if not bool(tool.get("enabled")):
         raise MarketplaceRuntimeError(f"tool is installed but disabled: {tool_id}")
     return tool
+
+
+def _require_enabled_skill(skill_id: str, runtime_context: Dict[str, Any]) -> Dict[str, Any]:
+    skill = _installed_skill_index(runtime_context).get(skill_id)
+    if not skill:
+        raise MarketplaceRuntimeError(f"skill is not installed for current user: {skill_id}")
+    if not bool(skill.get("enabled")):
+        raise MarketplaceRuntimeError(f"skill is installed but disabled: {skill_id}")
+
+    integration_status = str(skill.get("integration_status") or "").strip().lower()
+    integration_route = str(skill.get("integration_route") or "").strip().lower()
+    integration_summary = str(skill.get("integration_summary") or "").strip()
+
+    if integration_status != "ready":
+        details = f" ({integration_summary})" if integration_summary else ""
+        raise MarketplaceRuntimeError(
+            f"skill is installed but not runtime-ready: {skill_id}{details}"
+        )
+
+    executable_routes = {"api_marketplace_runtime", "external_skill_reference_executor"}
+    if integration_route not in executable_routes:
+        raise MarketplaceRuntimeError(
+            f"skill is integrated via non-executable route for direct marketplace runtime: {skill_id} ({integration_route or 'unknown'})"
+        )
+
+    return skill
 
 
 def _write_json(path: Path, payload: Any) -> None:
@@ -684,6 +726,7 @@ def execute_marketplace_code_safe(
         if request["kind"] == "tool":
             _require_enabled_tool(request["id"], context)
             return _tool_dispatch(request, workspace_dir)
+        _require_enabled_skill(request["id"], context)
         return _run_skill_bridge(request, workspace_dir, context)
     except Exception as exc:
         return f"[Marketplace Error]: {str(exc)}"
