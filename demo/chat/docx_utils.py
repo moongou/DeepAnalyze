@@ -14,6 +14,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from urllib.parse import unquote, urlparse
 from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt
@@ -25,6 +26,64 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+def _normalize_asset_reference(asset_ref: str) -> str:
+    raw = str(asset_ref or "").strip().strip("'\"")
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme in {"http", "https", "file"}:
+        raw = parsed.path or raw
+    else:
+        raw = raw.split("#", 1)[0].split("?", 1)[0]
+    return unquote(raw).strip()
+
+
+def _resolve_report_asset_path(asset_ref: str, output_path: str) -> Optional[str]:
+    normalized_ref = _normalize_asset_reference(asset_ref)
+    if not normalized_ref:
+        return None
+    output_dir = Path(output_path).resolve().parent
+    session_dir = output_dir.parent if output_dir.name == "generated" else output_dir
+    ref_path = Path(normalized_ref)
+    candidates: List[Path] = []
+
+    def add_candidate(path: Path) -> None:
+        if path not in candidates:
+            candidates.append(path)
+
+    if ref_path.is_absolute():
+        add_candidate(ref_path)
+    else:
+        add_candidate(output_dir / ref_path)
+        if output_dir.name == "generated" and ref_path.parts[:1] == ("generated",):
+            add_candidate(session_dir / ref_path)
+            add_candidate(output_dir / ref_path.name)
+        else:
+            add_candidate(session_dir / ref_path)
+            add_candidate(output_dir / "generated" / ref_path.name)
+        add_candidate(output_dir / ref_path.name)
+        add_candidate(session_dir / "generated" / ref_path.name)
+
+    for candidate in candidates:
+        try:
+            if candidate.exists() and candidate.is_file():
+                return str(candidate.resolve())
+        except Exception:
+            continue
+    file_name = ref_path.name
+    if file_name:
+        for root in [output_dir, session_dir / "generated", session_dir]:
+            try:
+                if root.exists() and root.is_dir():
+                    found = next(root.rglob(file_name), None)
+                    if found and found.is_file():
+                        return str(found.resolve())
+            except Exception:
+                continue
+    logger.warning("DOCX 图像解析失败: %s", asset_ref)
+    return None
 
 # ==================== 字体配置 ====================
 # 使用中央配置模块
@@ -464,11 +523,8 @@ def generate_docx(
         for block in blocks:
             if block["type"] == "image":
                 img_path = block["content"]
-                if not os.path.isabs(img_path):
-                    full_img_path = os.path.join(output_dir, img_path)
-                    if not os.path.exists(full_img_path):
-                        # 如果还没找到，尝试当前目录
-                        full_img_path = os.path.abspath(img_path)
+                full_img_path = _resolve_report_asset_path(img_path, output_path)
+                if full_img_path:
                     block["content"] = full_img_path
             add_block_to_docx(doc, block, font_name)
 

@@ -140,7 +140,7 @@ def _build_default_report_sections(report_content):
     )
     _append_report_section(
         synthesized_sections,
-        "任务目标与问题定义",
+        "研判背景与关键问题",
         report_content.get("objective"),
         report_content.get("problem_definition"),
         report_content.get("analysis_goal"),
@@ -154,14 +154,14 @@ def _build_default_report_sections(report_content):
     )
     _append_report_section(
         synthesized_sections,
-        "分析方法与流程",
+        "分析路径与验证口径",
         report_content.get("methodology"),
         report_content.get("workflow_summary"),
         report_content.get("stage_summary"),
     )
     _append_report_section(
         synthesized_sections,
-        "关键指标与核心发现",
+        "关键指标与主要发现",
         report_content.get("key_metrics"),
         report_content.get("key_findings"),
         report_content.get("findings"),
@@ -169,7 +169,7 @@ def _build_default_report_sections(report_content):
     )
     _append_report_section(
         synthesized_sections,
-        "专题分析与证据链",
+        "专题研判与证据追溯",
         report_content.get("detailed_analysis"),
         report_content.get("behavior_analysis"),
         report_content.get("topic_analysis"),
@@ -179,21 +179,21 @@ def _build_default_report_sections(report_content):
     )
     _append_report_section(
         synthesized_sections,
-        "图表解读",
+        "图表揭示的变化",
         report_content.get("chart_insights"),
         report_content.get("visual_insights"),
         charts=report_content.get("charts"),
     )
     _append_report_section(
         synthesized_sections,
-        "建议与行动方向",
+        "核查建议与行动方向",
         report_content.get("recommendations"),
         report_content.get("suggestions"),
         report_content.get("actions"),
     )
     _append_report_section(
         synthesized_sections,
-        "结论与下一步",
+        "结论边界与下一步",
         report_content.get("conclusion"),
         report_content.get("next_steps"),
         report_content.get("future_work"),

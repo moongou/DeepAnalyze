@@ -297,6 +297,8 @@ function buildRunMeta(run: AnalysisHistoryRunSummary) {
     `模型 ${run.request_summary?.model_provider?.model || run.request_summary?.model_provider?.label || "-"}`,
     `数据源 ${dbSources.length > 0 ? dbSources.map((item) => item.label || item.db_type).filter(Boolean).join(" / ") : "无数据库"}`,
     `报告 ${(run.request_summary?.report_types || []).join(" / ") || "-"}`,
+    `语言 ${run.request_summary?.analysis_language || "-"}`,
+    `Provider ${run.request_summary?.model_provider?.providerType || run.request_summary?.model_provider?.label || "-"}`,
   ];
 }
 
@@ -625,30 +627,30 @@ export function AnalysisHistorySettingsPanel({
           <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-                  <Workflow className="h-4 w-4 text-cyan-600" />
-                  {selectedRun ? "详细信息" : "选择左侧 session 查看重要过程"}
-                  {selectedRun ? <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusTone[selectedRun.status] || statusTone.info}`}>{selectedRun.status}</span> : null}
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
+                  <Workflow className="h-4 w-4 shrink-0 text-cyan-600" />
+                  <span className="shrink-0">{selectedRun ? "详细信息" : "选择左侧 session 查看重要过程"}</span>
+                  {selectedRun ? <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[selectedRun.status] || statusTone.info}`}>{selectedRun.status}</span> : null}
+                  {selectedRun ? (
+                    <span className="ml-auto min-w-0 max-w-full truncate rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300" title={selectedRun.session_id}>
+                      {selectedRun.session_id}
+                    </span>
+                  ) : null}
                 </div>
                 {selectedRun ? (
                   <>
-                    <div className="mt-2 truncate text-sm font-semibold text-slate-900 dark:text-slate-100" title={selectedRun.session_id}>{selectedRun.session_id}</div>
-                    <div className="mt-1 grid gap-2 text-[11px] text-slate-500 dark:text-slate-400 md:grid-cols-2 xl:grid-cols-4">
+                    <div className="mt-2 grid gap-2 text-[11px] text-slate-500 dark:text-slate-400 md:grid-cols-2 xl:grid-cols-4">
                       <div>开始: <span className="text-slate-800 dark:text-slate-200">{formatDateTime(selectedRun.started_at)}</span></div>
                       <div>耗时: <span className="text-slate-800 dark:text-slate-200">{formatDuration(selectedRun.duration_ms)}</span></div>
                       <div>事件: <span className="text-slate-800 dark:text-slate-200">{selectedRun.event_count || 0}</span></div>
                       <div>噪声折叠: <span className="text-slate-800 dark:text-slate-200">{hiddenEventCount} 条</span></div>
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    <div className="mt-2 grid gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-7">
                       {selectedRunMeta.map((item) => (
-                        <span key={item} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900">{item}</span>
+                        <span key={item} className="min-w-0 truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900" title={item}>{item}</span>
                       ))}
-                      {selectedRequestSummary?.analysis_language ? <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900">语言 {selectedRequestSummary.analysis_language}</span> : null}
-                      {selectedRequestSummary?.model_provider?.providerType || selectedRequestSummary?.model_provider?.label ? (
-                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900">Provider {selectedRequestSummary?.model_provider?.providerType || selectedRequestSummary?.model_provider?.label}</span>
-                      ) : null}
                     </div>
-                    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-[12px] leading-6 text-slate-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-200">
+                    <div className="mt-2 max-h-16 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-[12px] leading-5 text-slate-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-200">
                       {selectedRun.last_problem || selectedRun.last_message || selectedSession?.summary || "暂无重要提示"}
                     </div>
                   </>

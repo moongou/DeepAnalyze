@@ -40,6 +40,9 @@ import {
   type MarketplaceItemType,
   type MarketplaceSkillDraft,
 } from "./MarketplaceSettingsPanel";
+import { CaseFindingSettingsPanel } from "./CaseFindingSettingsPanel";
+
+export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "caseFinding";
 
 interface DbConfig {
   host: string;
@@ -90,8 +93,8 @@ interface SystemSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   startupMode: StartupMode;
-  systemSettingsTab: "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace";
-  setSystemSettingsTab: (tab: "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace") => void;
+  systemSettingsTab: SystemSettingsTab;
+  setSystemSettingsTab: (tab: SystemSettingsTab) => void;
   // Model tab
   modelProviderConfig: ModelProviderConfig;
   setModelProviderConfig: React.Dispatch<React.SetStateAction<ModelProviderConfig>>;
@@ -394,13 +397,14 @@ export function SystemSettingsDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
-          <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace")} className="h-full flex flex-col">
-            <TabsList className="grid w-full grid-cols-6 max-w-[1120px]">
+          <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as SystemSettingsTab)} className="h-full flex flex-col">
+            <TabsList className="grid w-full grid-cols-7 max-w-[1280px]">
               <TabsTrigger value="model">模型设置</TabsTrigger>
               <TabsTrigger value="database">数据库设置</TabsTrigger>
               <TabsTrigger value="knowledge">知识库设置</TabsTrigger>
               <TabsTrigger value="marketplace">工具与技能</TabsTrigger>
               <TabsTrigger value="dictionary">数据字典</TabsTrigger>
+              <TabsTrigger value="caseFinding">以案找案</TabsTrigger>
               <TabsTrigger value="history">分析历史</TabsTrigger>
             </TabsList>
 
@@ -957,6 +961,10 @@ export function SystemSettingsDialog({
               />
             </TabsContent>
 
+            <TabsContent value="caseFinding" className="mt-0 flex-1 min-h-0 overflow-hidden">
+              <CaseFindingSettingsPanel currentUser={currentUser} />
+            </TabsContent>
+
             <TabsContent value="knowledge" className="mt-4 flex-1 overflow-y-auto space-y-6">
               <section className="space-y-6">
                 <div className="rounded-lg border p-4 bg-white dark:bg-gray-950 space-y-4">
@@ -1187,6 +1195,8 @@ export function SystemSettingsDialog({
                   ? `已加载分析历史 ${analysisHistoryRuns.length} 条`
                 : systemSettingsTab === "marketplace"
                   ? `已安装 ${marketplaceCatalog?.summary.installed_count || 0} 项，启用 ${marketplaceCatalog?.summary.enabled_count || 0} 项，已接入 ${marketplaceCatalog?.summary.ready_count || 0} 项`
+                : systemSettingsTab === "caseFinding"
+                  ? "以案找案自动化配置"
                 : knowledgeSettingsLoaded
                   ? "配置已加载"
                   : "尚未加载配置"}

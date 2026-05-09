@@ -34,7 +34,9 @@ import {
   Send,
   Sparkles,
   User,
-  CloudRain,
+  KeyRound,
+  History,
+  LogOut,
   Paperclip,
   X,
   Check,
@@ -88,7 +90,7 @@ import { DatabaseDialog } from "@/components/dialogs/DatabaseDialog";
 import { YutuPanel } from "@/components/dialogs/YutuPanel";
 import { SimpleSettingsDialog } from "@/components/dialogs/SimpleSettingsDialog";
 import { KnowledgeSettingsDialog } from "@/components/dialogs/KnowledgeSettingsDialog";
-import { SystemSettingsDialog } from "@/components/dialogs/SystemSettingsDialog";
+import { SystemSettingsDialog, type SystemSettingsTab } from "@/components/dialogs/SystemSettingsDialog";
 import { type DataDictionaryKnowledgeEntry } from "@/components/dialogs/DataDictionarySettingsPanel";
 import {
   type MarketplaceCatalog,
@@ -128,6 +130,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
 
 interface Message {
@@ -152,13 +162,13 @@ function createWelcomeMessage(id = `welcome-${Date.now()}`): Message {
 }
 
 const REPORT_HEADING_ALIASES: Array<[RegExp, string]> = [
-  [/^#\s+(?:DeepAnalyze Analytics Report|Analytics Report|Analysis Report)\s*$/gim, "# DeepAnalyze 分析报告"],
+  [/^#\s+(?:DeepAnalyze Analytics Report|Analytics Report|Analysis Report)\s*$/gim, "# 观雨分析报告"],
   [/^#\s+Analysis Workflow\s*$/gim, "# 分析工作流与执行约束"],
   [/^##\s+(?:Executive Summary|Summary)\s*$/gim, "## 执行摘要"],
-  [/^##\s+(?:Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition|Task Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition)\s*$/gim, "## 任务目标与问题定义"],
-  [/^##\s+(?:Methodology|Analysis Method(?:s)?|Process Highlights|Method(?:s)? and Process Highlights)\s*$/gim, "## 分析方法与过程要点"],
-  [/^##\s+(?:Formal Report|Main Report Body|Report Body|Formal Analysis Body)\s*$/gim, "## 正式报告正文"],
-  [/^##\s+(?:Evidence(?:\s*(?:and|&)\s*)Artifacts|Evidence|Artifacts)\s*$/gim, "## 证据与产物"],
+  [/^##\s+(?:Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition|Task Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition)\s*$/gim, "## 研判背景与关键问题"],
+  [/^##\s+(?:Methodology|Analysis Method(?:s)?|Process Highlights|Method(?:s)? and Process Highlights)\s*$/gim, "## 分析路径与验证口径"],
+  [/^##\s+(?:Formal Report|Main Report Body|Report Body|Formal Analysis Body)\s*$/gim, "## 主体研判正文"],
+  [/^##\s+(?:Evidence(?:\s*(?:and|&)\s*)Artifacts|Evidence|Artifacts)\s*$/gim, "## 证据追溯与图表"],
   [/^##\s+(?:Completed Work(?:\s*(?:and|&)\s*)Deliverables|Completed Work|Deliverables)\s*$/gim, "## 完成的工作与交付清单"],
 ];
 
@@ -171,33 +181,110 @@ function normalizeReportDisplayMarkdown(content: string): string {
 }
 
 const RAIN_DROP_STYLES = [
-  { left: "8px", delay: "0s", duration: "1.2s", height: "14px", opacity: 0.95 },
-  { left: "18px", delay: "0.18s", duration: "1s", height: "12px", opacity: 0.8 },
-  { left: "28px", delay: "0.3s", duration: "1.15s", height: "15px", opacity: 0.9 },
-  { left: "38px", delay: "0.12s", duration: "0.95s", height: "11px", opacity: 0.75 },
-  { left: "48px", delay: "0.26s", duration: "1.1s", height: "13px", opacity: 0.88 },
+  { left: "10%", delay: "0s", duration: "1.08s", height: "18px", opacity: 0.95, blur: "0px" },
+  { left: "22%", delay: "0.16s", duration: "0.92s", height: "14px", opacity: 0.7, blur: "0px" },
+  { left: "34%", delay: "0.31s", duration: "1.14s", height: "20px", opacity: 0.88, blur: "0px" },
+  { left: "48%", delay: "0.09s", duration: "0.86s", height: "12px", opacity: 0.68, blur: "0.2px" },
+  { left: "61%", delay: "0.24s", duration: "1.2s", height: "16px", opacity: 0.92, blur: "0px" },
+  { left: "73%", delay: "0.12s", duration: "0.97s", height: "15px", opacity: 0.8, blur: "0px" },
+  { left: "84%", delay: "0.28s", duration: "1.03s", height: "17px", opacity: 0.86, blur: "0px" },
 ];
 
 function RainStatusPill() {
   return (
-    <div className="relative flex shrink-0 items-center gap-2 overflow-hidden rounded-full border border-sky-300/80 bg-[linear-gradient(135deg,rgba(224,242,254,0.98),rgba(219,234,254,0.94))] px-3 py-1.5 text-sky-700 shadow-[0_12px_28px_rgba(14,165,233,0.2)] dark:border-sky-500/50 dark:bg-[linear-gradient(135deg,rgba(8,47,73,0.88),rgba(12,74,110,0.78))] dark:text-sky-100">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.28),transparent_52%)]" />
-      <div className="relative flex h-8 w-14 shrink-0 items-start justify-center">
-        <div className="absolute inset-x-1 top-0 h-3.5 rounded-full bg-gradient-to-r from-sky-200/85 via-cyan-100 to-sky-300/85 dark:from-sky-300/40 dark:via-cyan-200/25 dark:to-sky-400/45" />
+    <div className="relative flex shrink-0 overflow-hidden rounded-[24px] border border-sky-300/80 bg-[linear-gradient(145deg,rgba(239,249,255,0.98),rgba(219,234,254,0.94))] px-3 py-2 text-sky-700 shadow-[0_14px_34px_rgba(14,165,233,0.22)] dark:border-sky-500/45 dark:bg-[linear-gradient(145deg,rgba(8,47,73,0.88),rgba(12,74,110,0.78))] dark:text-sky-100">
+      <style jsx>{`
+        @keyframes guanyu-rain-fall {
+          0% {
+            transform: translate3d(5px, -18px, 0) scaleY(0.65);
+            opacity: 0;
+          }
+          18% {
+            opacity: 1;
+          }
+          100% {
+            transform: translate3d(-7px, 42px, 0) scaleY(1.22);
+            opacity: 0;
+          }
+        }
+
+        @keyframes guanyu-rain-ripple {
+          0% {
+            transform: scaleX(0.42);
+            opacity: 0;
+          }
+          32% {
+            opacity: 0.52;
+          }
+          100% {
+            transform: scaleX(1.14);
+            opacity: 0;
+          }
+        }
+
+        @keyframes guanyu-cloud-float {
+          0%,
+          100% {
+            transform: translateX(-50%) translateY(0px);
+          }
+          50% {
+            transform: translateX(-50%) translateY(1.5px);
+          }
+        }
+
+        @keyframes guanyu-text-blink {
+          0%,
+          100% {
+            opacity: 0.82;
+            filter: saturate(1) brightness(1);
+            text-shadow: 0 0 0 rgba(125, 211, 252, 0);
+          }
+          33% {
+            opacity: 1;
+            filter: hue-rotate(-10deg) saturate(1.45) brightness(1.08);
+            text-shadow: 0 0 12px rgba(56, 189, 248, 0.28);
+          }
+          66% {
+            opacity: 0.94;
+            filter: hue-rotate(12deg) saturate(1.7) brightness(1.14);
+            text-shadow: 0 0 18px rgba(34, 211, 238, 0.34);
+          }
+        }
+      `}</style>
+      <div className="relative h-[46px] w-[112px] shrink-0">
+        <div
+          className="absolute left-1/2 top-[3px] h-4 w-[60px] -translate-x-1/2 rounded-full bg-gradient-to-b from-white/95 via-sky-100/85 to-sky-200/80 shadow-[0_8px_18px_rgba(125,211,252,0.28)] dark:from-sky-100/30 dark:via-sky-200/20 dark:to-sky-400/18"
+          style={{ animation: "guanyu-cloud-float 4s ease-in-out infinite" }}
+        />
+        <div className="absolute left-[28px] top-[7px] h-5 w-5 rounded-full bg-white/90 blur-[1px] dark:bg-sky-100/35" />
+        <div className="absolute right-[30px] top-[8px] h-4 w-4 rounded-full bg-sky-50/85 blur-[1px] dark:bg-sky-100/30" />
         {RAIN_DROP_STYLES.map((drop, index) => (
           <span
             key={`${drop.left}-${index}`}
-            className="absolute top-1 w-[2px] rounded-full bg-sky-500/90 animate-bounce dark:bg-sky-300"
-            style={{ left: drop.left, animationDelay: drop.delay, animationDuration: drop.duration, height: drop.height, opacity: drop.opacity }}
+            className="absolute top-[10px] w-[3px] rounded-full bg-gradient-to-b from-cyan-100 via-sky-400 to-blue-500 shadow-[0_0_12px_rgba(56,189,248,0.45)] dark:from-cyan-100 dark:via-sky-300 dark:to-blue-300"
+            style={{
+              left: drop.left,
+              height: drop.height,
+              opacity: drop.opacity,
+              filter: `blur(${drop.blur})`,
+              animation: `guanyu-rain-fall ${drop.duration} linear infinite`,
+              animationDelay: drop.delay,
+            }}
           />
         ))}
-      </div>
-      <div className="relative min-w-0 leading-none">
-        <div className="flex items-center gap-1 text-[11px] font-semibold tracking-[0.08em] text-sky-800 dark:text-sky-100">
-          <CloudRain className="h-3.5 w-3.5" />
-          青雨入卷
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span
+            className="relative px-1 text-xs leading-none font-semibold tracking-normal text-center text-sky-800 dark:text-sky-100"
+            style={{ animation: "guanyu-text-blink 1.8s ease-in-out infinite" }}
+          >
+            嚓擦推演，滴滴入卷
+          </span>
         </div>
-        <div className="mt-1 text-[10px] text-sky-700/90 dark:text-sky-200/80">观雨正循迹推演</div>
+        <span
+          className="absolute inset-x-5 bottom-1.5 h-2 rounded-[999px] bg-[radial-gradient(circle,rgba(56,189,248,0.34),rgba(56,189,248,0.04)_68%,transparent_82%)] dark:bg-[radial-gradient(circle,rgba(125,211,252,0.4),rgba(125,211,252,0.06)_68%,transparent_82%)]"
+          style={{ animation: "guanyu-rain-ripple 1.9s ease-out infinite" }}
+        />
+        <span className="absolute inset-x-6 bottom-1 h-[1px] rounded-full bg-sky-400/25 dark:bg-sky-200/25" />
       </div>
     </div>
   );
@@ -1111,6 +1198,12 @@ export function ThreePanelInterface() {
   >({});
   const [autoCollapseEnabled, setAutoCollapseEnabled] = useState(true);
   const [manualLocks, setManualLocks] = useState<Record<string, boolean>>({});
+  const [showAccountDetailsDialog, setShowAccountDetailsDialog] = useState(false);
+  const [showChangePasswordDialog, setShowChangePasswordDialog] = useState(false);
+  const [currentPasswordInput, setCurrentPasswordInput] = useState("");
+  const [newPasswordInput, setNewPasswordInput] = useState("");
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState("");
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   // Session ID：用于区分不同浏览器用户（无需登录）
   const [sessionId, setSessionId] = useState<string>("");
@@ -1193,7 +1286,7 @@ export function ThreePanelInterface() {
   // 数据库连接相关状态
   const [showSystemSettings, setShowSystemSettings] = useState(false);
   const [showDatabaseRelationshipDialog, setShowDatabaseRelationshipDialog] = useState(false);
-  const [systemSettingsTab, setSystemSettingsTab] = useState<"model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace">("model");
+  const [systemSettingsTab, setSystemSettingsTab] = useState<SystemSettingsTab>("model");
   const [modelProviderConfig, setModelProviderConfig] = useState<ModelProviderConfig>(
     cloneModelProviderConfig()
   );
@@ -2438,6 +2531,59 @@ export function ThreePanelInterface() {
       setIsLoadingRuntimeAnalysisTrace(false);
     }
   }, [currentUser, runtimeAnalysisEvents.length, runtimeAnalysisRun?.event_count, runtimeAnalysisRun?.run_id, runtimeAnalysisRun?.updated_at, sessionId, toast]);
+
+  const submitPasswordChange = useCallback(async () => {
+    if (!currentUser) {
+      toast({ description: "请先登录后再修改密码", variant: "destructive" });
+      return;
+    }
+    if (!newPasswordInput || newPasswordInput.length < 8) {
+      toast({ description: "新密码至少需要 8 位", variant: "destructive" });
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      toast({ description: "两次输入的新密码不一致", variant: "destructive" });
+      return;
+    }
+    if (isChangingPassword) return;
+
+    setIsChangingPassword(true);
+    try {
+      const response = await fetch(API_URLS.AUTH_CHANGE_PASSWORD, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: currentUser,
+          old_password: currentPasswordInput,
+          new_password: newPasswordInput,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.detail || payload?.message || "修改密码失败");
+      }
+
+      setAuthPassword(newPasswordInput);
+      setCurrentPasswordInput("");
+      setNewPasswordInput("");
+      setConfirmPasswordInput("");
+      setShowChangePasswordDialog(false);
+      toast({ description: "密码已更新" });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "修改密码失败";
+      toast({ description: message, variant: "destructive" });
+    } finally {
+      setIsChangingPassword(false);
+    }
+  }, [
+    confirmPasswordInput,
+    currentPasswordInput,
+    currentUser,
+    isChangingPassword,
+    newPasswordInput,
+    setAuthPassword,
+    toast,
+  ]);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false); // 是否正在分析中
 
@@ -4701,22 +4847,26 @@ ${analysisContent}
     const allMatches: Array<{
       type: keyof typeof sectionConfigs;
       position: number;
+      isComplete: boolean;
     }> = [];
 
-    Object.keys(sectionConfigs).forEach((type) => {
-      const regex = new RegExp(`<${type}>([\\s\\S]*?)</${type}>`, "gi");
-      let match;
-
-      while ((match = regex.exec(content)) !== null) {
-        allMatches.push({
-          type: type as keyof typeof sectionConfigs,
-          position: match.index,
-        });
-      }
-    });
-
-    // 按位置排序，然后生成 sectionKey（与 renderMessageWithSections 逻辑一致）
-    allMatches.sort((a, b) => a.position - b.position);
+    const openRe = /<(Analyze|Understand|Code|Execute|Answer|File|TaskTree|DataDictionary)>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = openRe.exec(content)) !== null) {
+      const rawType = (match[1] || "") as keyof typeof sectionConfigs;
+      const closeRe = new RegExp(`</${rawType}>`, "i");
+      const afterOpen = match.index + match[0].length;
+      const closeMatch = closeRe.exec(content.slice(afterOpen));
+      const closeEnd = closeMatch
+        ? afterOpen + closeMatch.index + closeMatch[0].length
+        : content.length;
+      allMatches.push({
+        type: rawType,
+        position: match.index,
+        isComplete: Boolean(closeMatch),
+      });
+      openRe.lastIndex = closeEnd;
+    }
 
     return allMatches.map((m, index) => ({
       type: m.type,
@@ -4725,8 +4875,37 @@ ${analysisContent}
           ? `msg${messageIndex}-${m.type}-${index}` // 包含消息索引
           : `${m.type}-${index}`, // 兼容旧逻辑
       config: sectionConfigs[m.type],
+      isComplete: m.isComplete,
     }));
   };
+
+  const analysisStepSections = useMemo(() => {
+    let lastAiMsgIndex = -1;
+    let lastAiMsg: Message | null = null;
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].sender === "ai" && !messages[i].localOnly) {
+        lastAiMsg = messages[i];
+        lastAiMsgIndex = i;
+        break;
+      }
+    }
+
+    if (!lastAiMsg || lastAiMsgIndex === -1) return [];
+    return extractSections(lastAiMsg.content, lastAiMsgIndex);
+  }, [messages]);
+
+  useEffect(() => {
+    if (!analysisStepSections.length) return;
+    const currentSection = analysisStepSections.find((section) => !section.isComplete) || analysisStepSections[analysisStepSections.length - 1];
+    if (!currentSection) return;
+    setActiveSection((prev) => {
+      const stillVisible = analysisStepSections.some((section) => section.sectionKey === prev);
+      if (!stillVisible) return currentSection.sectionKey;
+      if (isTyping) return currentSection.sectionKey;
+      return prev || currentSection.sectionKey;
+    });
+  }, [analysisStepSections, isTyping]);
 
   // 滚动到指定步骤
   const scrollToSection = (sectionKey: string) => {
@@ -6128,15 +6307,6 @@ ${analysisContent}
                   <Button
                     variant="ghost"
                     size="sm"
-                    className={panelToggleButtonClass}
-                    title="展开左侧面板"
-                    onClick={() => setIsLeftPanelDocked(false)}
-                  >
-                    <PanelLeftOpen className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
                     className="h-8 w-8 p-0"
                     title="文件区（点击展开）"
                     onClick={() => setIsLeftPanelDocked(false)}
@@ -6212,6 +6382,15 @@ ${analysisContent}
                       </AlertDialogFooter>
                     </AlertDialogContent>
                   </AlertDialog>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={panelToggleButtonClass}
+                    title="展开左侧面板"
+                    onClick={() => setIsLeftPanelDocked(false)}
+                  >
+                    <PanelLeftOpen className="h-4 w-4" />
+                  </Button>
                 </div>
 
                 <div className="flex flex-col items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-900/60">
@@ -6237,15 +6416,6 @@ ${analysisContent}
                   <h2 className="text-sm font-medium text-gray-600 dark:text-gray-400">
                     Files
                   </h2>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={panelToggleButtonClass}
-                    title="收起为工具栏"
-                    onClick={() => setIsLeftPanelDocked(true)}
-                  >
-                    <PanelLeftClose className="h-4 w-4" />
-                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -6351,6 +6521,15 @@ ${analysisContent}
                       </AlertDialogFooter>
                     </AlertDialogContent>
                   </AlertDialog>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={panelToggleButtonClass}
+                    title="收起为工具栏"
+                    onClick={() => setIsLeftPanelDocked(true)}
+                  >
+                    <PanelLeftClose className="h-4 w-4" />
+                  </Button>
                 </div>
               </div>
 
@@ -6737,13 +6916,6 @@ ${analysisContent}
                     {(isAnalyzing || runtimeAnalysisRun?.status === "running") && (
                       <RainStatusPill />
                     )}
-                    {isLoggedIn && (
-                      <div className="flex shrink-0 items-center gap-2 px-2 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-full text-[10px] font-medium">
-                        <User className="h-2.5 w-2.5" />
-                        <span>{currentUser}</span>
-                        <button onClick={handleLogout} className="hover:text-red-500 ml-1">退出</button>
-                      </div>
-                    )}
                   </div>
                   <div className="hidden xl:flex shrink-0 items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
                     <span>自动折叠</span>
@@ -6960,26 +7132,14 @@ ${analysisContent}
 
               {/* Step Navigator - Top Horizontal */}
               {(() => {
-                // 只显示最后一条 AI 消息的步骤
-                let lastAiMsgIndex = -1;
-                let lastAiMsg = null;
-
-                for (let i = messages.length - 1; i >= 0; i--) {
-                  if (messages[i].sender === "ai") {
-                    lastAiMsg = messages[i];
-                    lastAiMsgIndex = i;
-                    break;
-                  }
-                }
-
-                if (!lastAiMsg || lastAiMsgIndex === -1) return null;
-
-                const allSections = extractSections(
-                  lastAiMsg.content,
-                  lastAiMsgIndex
-                );
+                const allSections = analysisStepSections;
 
                 if (allSections.length === 0) return null;
+                const hasRunningStep = isTyping || allSections.some((section) => !section.isComplete);
+                const fallbackActiveSection = allSections.find((section) => !section.isComplete)?.sectionKey || allSections[allSections.length - 1]?.sectionKey || "";
+                const effectiveActiveSection = allSections.some((section) => section.sectionKey === activeSection)
+                  ? activeSection
+                  : fallbackActiveSection;
 
                 return (
                   <div className="relative border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-950 px-6 py-4 overflow-hidden">
@@ -6991,63 +7151,12 @@ ${analysisContent}
                       className="relative flex items-center gap-1 overflow-x-auto pb-1 scrollbar-thin"
                     >
                       {allSections.map((section, idx) => {
-                        const isActive = activeSection === section.sectionKey;
+                        const isActive = hasRunningStep && effectiveActiveSection === section.sectionKey;
                         const activeIdx = allSections.findIndex(
-                          (s) => s.sectionKey === activeSection
+                          (s) => s.sectionKey === effectiveActiveSection
                         );
-                        const isCompleted = activeIdx > idx;
-                        const isPending = activeIdx < idx;
-
-                        // 颜色映射
-                        const colorMap: Record<
-                          string,
-                          {
-                            bg: string;
-                            border: string;
-                            glow: string;
-                            text: string;
-                          }
-                        > = {
-                          "bg-blue-500": {
-                            bg: "bg-blue-500",
-                            border: "border-blue-400",
-                            glow: "shadow-blue-500/50",
-                            text: "text-blue-600",
-                          },
-                          "bg-cyan-500": {
-                            bg: "bg-cyan-500",
-                            border: "border-cyan-400",
-                            glow: "shadow-cyan-500/50",
-                            text: "text-cyan-600",
-                          },
-                          "bg-gray-500": {
-                            bg: "bg-gray-500",
-                            border: "border-gray-400",
-                            glow: "shadow-gray-500/50",
-                            text: "text-gray-600",
-                          },
-                          "bg-orange-500": {
-                            bg: "bg-orange-500",
-                            border: "border-orange-400",
-                            glow: "shadow-orange-500/50",
-                            text: "text-orange-600",
-                          },
-                          "bg-green-500": {
-                            bg: "bg-green-500",
-                            border: "border-green-400",
-                            glow: "shadow-green-500/50",
-                            text: "text-green-600",
-                          },
-                          "bg-purple-500": {
-                            bg: "bg-purple-500",
-                            border: "border-purple-400",
-                            glow: "shadow-purple-500/50",
-                            text: "text-purple-600",
-                          },
-                        };
-                        const colors =
-                          colorMap[section.config.color] ||
-                          colorMap["bg-gray-500"];
+                        const isCompleted = !isActive && (section.isComplete || (!section.isComplete && activeIdx > idx));
+                        const isPending = hasRunningStep && activeIdx < idx;
 
                         return (
                           <div
@@ -7077,18 +7186,14 @@ ${analysisContent}
                                 {/* 脉动动画背景 */}
                                 {isActive && (
                                   <div
-                                    className={`absolute inset-0 ${colors.bg} rounded-full animate-ping opacity-20`}
+                                    className="absolute inset-0 rounded-full bg-red-500 animate-ping opacity-20"
                                   />
                                 )}
 
                                 {/* 主圆圈 */}
                                 <div
                                   className={`relative w-9 h-9 rounded-full flex items-center justify-center font-semibold text-base transition-all duration-500 ${isActive
-                                    ? `${colors.bg} text-white shadow-lg ${colors.glow
-                                    } ring-2 ring-offset-1 ${colors.border.replace(
-                                      "border-",
-                                      "ring-"
-                                    )} ring-opacity-30 dark:ring-offset-gray-950`
+                                    ? "bg-red-500 text-white shadow-lg shadow-red-500/45 ring-2 ring-offset-1 ring-red-400 ring-opacity-40 dark:ring-offset-gray-950"
                                     : isCompleted
                                       ? "bg-gradient-to-br from-green-400 to-green-600 text-white shadow-md shadow-green-500/30"
                                       : "bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-700 border-2 border-gray-300 dark:border-gray-600 text-gray-400 dark:text-gray-500"
@@ -7114,7 +7219,7 @@ ${analysisContent}
                                   {/* 进度指示小点 */}
                                   {isActive && (
                                     <div className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-white dark:bg-gray-950 rounded-full flex items-center justify-center">
-                                      <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
+                                      <div className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" />
                                     </div>
                                   )}
                                 </div>
@@ -7123,7 +7228,7 @@ ${analysisContent}
                               {/* 标签 */}
                               <div
                                 className={`text-[11px] font-semibold whitespace-nowrap transition-all duration-300 ${isActive
-                                  ? `${colors.text} dark:text-white scale-105`
+                                  ? "text-red-600 dark:text-red-300 scale-105"
                                   : isCompleted
                                     ? "text-green-600 dark:text-green-400"
                                     : "text-gray-500 dark:text-gray-400 group-hover:text-gray-700 dark:group-hover:text-gray-300"
@@ -7135,7 +7240,7 @@ ${analysisContent}
                               {/* 序号 */}
                               <div
                                 className={`absolute top-0 left-0 w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold transition-all duration-300 ${isActive
-                                  ? `${colors.bg} text-white shadow-sm`
+                                  ? "bg-red-500 text-white shadow-sm"
                                   : isCompleted
                                     ? "bg-green-500 text-white"
                                     : "bg-gray-300 dark:bg-gray-600 text-gray-600 dark:text-gray-300"
@@ -7432,6 +7537,15 @@ ${analysisContent}
                 <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-800">
                   <div className="flex items-center gap-2">
                     <Button
+                      variant="ghost"
+                      size="sm"
+                      className={panelToggleButtonClass}
+                      title="收起为工具栏"
+                      onClick={() => setIsRightPanelDocked(true)}
+                    >
+                      <PanelRightClose className="h-4 w-4" />
+                    </Button>
+                    <Button
                       variant="outline"
                       size="sm"
                       onClick={() => setShowSettingsDialog(true)}
@@ -7440,15 +7554,6 @@ ${analysisContent}
                     >
                       <Bot className="mr-1 h-3.5 w-3.5" />
                       策略与技能
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className={panelToggleButtonClass}
-                      title="收起为工具栏"
-                      onClick={() => setIsRightPanelDocked(true)}
-                    >
-                      <PanelRightClose className="h-4 w-4" />
                     </Button>
                   </div>
 
@@ -7466,6 +7571,54 @@ ${analysisContent}
                       <BookOpen className="mr-1 h-3.5 w-3.5" />
                       <span>雨途斩棘录</span>
                     </Button>
+                    {isLoggedIn ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-xs text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+                            title="账号中心"
+                          >
+                            <User className="mr-1 h-3.5 w-3.5" />
+                            <span className="max-w-[120px] truncate">{currentUser}</span>
+                            <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-56">
+                          <DropdownMenuLabel className="flex flex-col gap-1">
+                            <span className="text-[11px] text-gray-500 dark:text-gray-400">已登录账号</span>
+                            <span className="text-sm font-medium text-gray-900 dark:text-gray-100">{currentUser}</span>
+                          </DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onClick={() => setShowAccountDetailsDialog(true)}>
+                            <User className="mr-2 h-4 w-4" />
+                            账号详情
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => {
+                            setCurrentPasswordInput("");
+                            setNewPasswordInput("");
+                            setConfirmPasswordInput("");
+                            setShowChangePasswordDialog(true);
+                          }}>
+                            <KeyRound className="mr-2 h-4 w-4" />
+                            修改密码
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => {
+                            setSystemSettingsTab("history");
+                            setShowSystemSettings(true);
+                          }}>
+                            <History className="mr-2 h-4 w-4" />
+                            帐号使用记录
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" onClick={handleLogout}>
+                            <LogOut className="mr-2 h-4 w-4" />
+                            退出登录
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : null}
                     {showCodeEditor ? (
                       <div className="flex gap-2">
                         <Button
@@ -7967,6 +8120,83 @@ ${analysisContent}
         onOpenChange={setShowLogoutConfirm}
         onConfirm={performLogout}
       />
+
+      <Dialog open={showAccountDetailsDialog} onOpenChange={setShowAccountDetailsDialog}>
+        <DialogContent className="sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>账号详情</DialogTitle>
+            <DialogDescription>
+              查看当前登录账号的基础信息与工作台状态。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 py-2 text-sm text-gray-700 dark:text-gray-200">
+            <div className="grid grid-cols-[92px_1fr] gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
+              <span className="text-gray-500 dark:text-gray-400">用户名</span>
+              <span className="font-medium">{currentUser}</span>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
+              <span className="text-gray-500 dark:text-gray-400">登录状态</span>
+              <span className="font-medium text-emerald-600 dark:text-emerald-400">已登录</span>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
+              <span className="text-gray-500 dark:text-gray-400">会话编号</span>
+              <span className="font-medium break-all">{sessionId}</span>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
+              <span className="text-gray-500 dark:text-gray-400">消息数量</span>
+              <span className="font-medium">{messages.length} 条</span>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showChangePasswordDialog} onOpenChange={setShowChangePasswordDialog}>
+        <DialogContent className="sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>修改密码</DialogTitle>
+            <DialogDescription>
+              输入当前密码和新密码，提交后立即生效。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-200">当前密码</label>
+              <Input
+                type="password"
+                value={currentPasswordInput}
+                onChange={(event) => setCurrentPasswordInput(event.target.value)}
+                placeholder="请输入当前密码"
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-200">新密码</label>
+              <Input
+                type="password"
+                value={newPasswordInput}
+                onChange={(event) => setNewPasswordInput(event.target.value)}
+                placeholder="至少 8 位"
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-200">确认新密码</label>
+              <Input
+                type="password"
+                value={confirmPasswordInput}
+                onChange={(event) => setConfirmPasswordInput(event.target.value)}
+                placeholder="再次输入新密码"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => setShowChangePasswordDialog(false)} disabled={isChangingPassword}>
+                取消
+              </Button>
+              <Button onClick={() => void submitPasswordChange()} disabled={isChangingPassword}>
+                {isChangingPassword ? "提交中..." : "确认修改"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* 雨途斩棘录面板 */}
       <YutuPanel

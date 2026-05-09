@@ -1,5 +1,42 @@
 # Changelog
 
+## v1.1.31 - 2026-05-09
+
+### Added (v1.1.31)
+
+- Added a runtime SQL-first guard for connected database sessions so the first executable database access must be a read-only SQL block that materializes compact results before Python/R analysis.
+- Added `tabulate` to project dependency manifests so DataFrame Markdown/table output can be treated as a pre-provisioned reporting dependency instead of an ad hoc install during analysis.
+
+### Changed (v1.1.31)
+
+- Changed PDF and DOCX report image resolution to search relative to both the report output directory and the session root, preventing `generated/generated/...` path duplication and improving chart insertion robustness.
+- Changed PDF Markdown table rendering to wrap cell text with ReportLab paragraphs, repeat header rows, and keep long Chinese table content inside page bounds.
+- Changed the report cover note builder to summarize the user objective, selected data source, TaskTree selections, and 风调雨顺 additions in the requested first-page structure.
+- Changed Python plotting bootstrap injection to register only verified project fonts instead of scanning system font directories on every code block.
+- Changed the main UI step navigator to recognize streaming/incomplete analysis tags immediately, auto-follow the current step, mark completed steps green, and mark the current running step red.
+- Changed the rain status badge to use a narrower rain graphic and larger label text, and moved the expanded left-panel collapse button to the right of the workspace clear button.
+
+### Fixed (v1.1.31)
+
+- Fixed final report extraction so the service completion line “分析完成，最终报告已生成。” is stripped from exported report body content.
+
+## v1.1.30 - 2026-05-09
+
+### Added (v1.1.30)
+
+- Added a System Settings “以案找案” page for external case-source intake, local case storage, hypothesis generation, task queue visibility, output configuration, and manual push simulation.
+- Added demo/chat case-finding APIs under `/v1/case-finding/*` with local SQLite persistence for case items, generated hypotheses, queued analysis tasks, and generated Markdown task plans.
+
+### Changed (v1.1.30)
+
+- Changed the analysis-history detail header so the selected `session_*` name sits beside the “详细信息” status header instead of consuming a separate content row.
+- Changed analysis-history run metadata chips into a compact truncating grid so mode, strategy, model, data source, report type, language, and provider fit into one or two rows.
+- Confirmed the `docs/` Markdown diagnostics are clean after batch normalization review.
+
+### Fixed (v1.1.30)
+
+- Fixed analysis-history detail overflow pressure by reducing header height and making the summary block scrollable, leaving more vertical room for the event detail list.
+
 ## v1.1.29 - 2026-05-09
 
 ### Added (v1.1.29)

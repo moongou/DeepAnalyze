@@ -61,10 +61,11 @@ except ImportError:
 
 # 注册中文字体到 matplotlib
 if os.path.exists(_FONT_DIR):
-    for font_file in os.listdir(_FONT_DIR):
-        if font_file.lower().endswith(('.ttf', '.ttc', '.otf')):
+    for font_file in ("simhei.ttf", "simkai.ttf", "STFangSong.ttf", "STHeiti.ttf", "LiSongPro.ttf"):
+        font_path = os.path.join(_FONT_DIR, font_file)
+        if os.path.exists(font_path):
             try:
-                font_manager.fontManager.addfont(os.path.join(_FONT_DIR, font_file))
+                font_manager.fontManager.addfont(font_path)
             except Exception as e:
                 print(f"Error registering font {font_file}: {e}")
 
@@ -85,6 +86,7 @@ from pdf_utils import (
     generate_pdf as generate_pdf_module,
 )
 from marketplace_runtime import execute_marketplace_code_safe
+from case_finding_service import CaseFindingService
 
 from docx_utils import (
     generate_docx as generate_docx_module,
@@ -265,7 +267,7 @@ def generate_solution_suggestion(error_type: str, error_message: str, code_str: 
     ):
         return "检查函数/方法定义与调用签名是否一致，确认位置参数数量、关键字参数名称、默认值以及所用库版本下的 API 写法完全匹配。对于自定义函数，先统一定义再调用；对于 pandas / matplotlib / report 相关方法，务必按当前版本文档传参。"
     suggestions = {
-        "ImportError": "检查是否已安装所需的Python包，可能需要使用 pip install 安装缺失的模块。",
+        "ImportError": "不要在分析代码中临时 pip install；先确认是否为必要依赖。必要依赖应纳入平台预置环境，非必要依赖改用 pandas/matplotlib/reportlab/agent_utils 等已预置能力。",
         "ValueError": "检查输入数据的类型和格式，确保参数值在有效范围内。",
         "TypeError": "检查变量类型，确保操作符两边的数据类型兼容。",
         "FileNotFoundError": "检查文件路径是否正确，确保文件存在于指定位置。",
@@ -274,7 +276,7 @@ def generate_solution_suggestion(error_type: str, error_message: str, code_str: 
         "KeyError": "检查字典键是否存在，使用 .get() 方法或先检查键是否存在。",
         "IndexError": "检查列表/数组索引是否越界，确保索引值在有效范围内。",
         "AttributeError": "检查对象是否有该属性，确保使用正确的属性名。",
-        "FontNotFoundError": "检查字体文件路径是否正确，确保字体文件存在。",
+        "FontNotFoundError": "使用平台预置的 assets/fonts 字体和 agent_utils 报告工具，不要猜测或扫描不存在的系统字体路径。",
         "FPDFDeprecationWarning": "使用 fpdf2 替代 fpdf，或更新 FPDF 库到最新版本。",
     }
     return suggestions.get(error_type, f"遇到 {error_type} 错误，请检查代码逻辑并参考错误消息进行修复。")
@@ -299,15 +301,14 @@ summary = build_summary(df, metrics, top_n=5)
 # 例如：不要给不支持的参数名，不要遗漏必填位置参数
 '''
     fix_examples = {
-        "ImportError": '''# 解决方案：确保所有依赖已安装
-import subprocess
-import sys
-
-def install_package(package_name):
-    subprocess.check_call([sys.executable, "-m", "pip", "install", package_name])
-
-# 示例：安装缺失的包
-# install_package("package_name")
+        "ImportError": '''# 解决方案：不要在分析代码中临时安装依赖
+# 1. 优先使用平台已预置库：pandas、numpy、matplotlib、seaborn、reportlab、agent_utils 等
+# 2. 如果确属必要依赖，将模块名记录到“环境预置待办”，由平台管理员统一安装
+# 3. 当前分析先给出可替代实现或明确说明该依赖缺失导致的范围限制
+try:
+    import pandas as pd
+except ImportError as exc:
+    raise RuntimeError("平台必要依赖 pandas 未就绪，请纳入环境预置") from exc
 ''',
         "FileNotFoundError": '''# 解决方案：检查文件是否存在，或使用绝对路径
 import os
@@ -363,22 +364,15 @@ import matplotlib.pyplot as plt
 import matplotlib.font_manager as fm
 import os
 
-# 使用动态解析的字体目录
+# 平台已预置中文字体；这里只注册 assets/fonts 下的少量已验证字体，避免每轮扫描系统字体目录。
 _ASSETS_FONTS = "{font_dir}"
-_FONT_DIRS = [
-    _ASSETS_FONTS,
-    "/System/Library/Fonts",
-    "/Library/Fonts",
-    "/System/Library/Fonts/Supplemental",
-]
-for _d in _FONT_DIRS:
-    if os.path.exists(_d):
-        for _ff in os.listdir(_d):
-            if _ff.lower().endswith(('.ttf', '.ttc', '.otf')):
-                try:
-                    fm.fontManager.addfont(os.path.join(_d, _ff))
-                except Exception:
-                    pass
+for _ff in ('simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf'):
+    _fp = os.path.join(_ASSETS_FONTS, _ff)
+    if os.path.exists(_fp):
+        try:
+            fm.fontManager.addfont(_fp)
+        except Exception:
+            pass
 
 # 优先使用支持中文的字体系列（按优先级排序）
 plt.rcParams['font.sans-serif'] = [
@@ -720,6 +714,40 @@ def execute_sql_safe(
         return f"[SQL Error]: {str(exc)}"
 
 
+def _python_code_appears_to_query_database(code_str: str) -> bool:
+    code = str(code_str or "")
+    if not code.strip():
+        return False
+    db_patterns = [
+        r"\bread_sql(?:_query|_table)?\s*\(",
+        r"\bcreate_engine\s*\(",
+        r"\bsqlalchemy\b",
+        r"\bpsycopg2\b",
+        r"\bpymysql\b",
+        r"\bmysql\.connector\b",
+        r"\bpyodbc\b",
+        r"\bcx_Oracle\b",
+        r"\boracledb\b",
+        r"\bsqlite3\.connect\s*\(",
+        r"\bcursor\.execute\s*\(\s*[furbFURB]*['\"]\s*(?:select|with|explain)\b",
+    ]
+    return any(re.search(pattern, code, re.IGNORECASE) for pattern in db_patterns)
+
+
+def _build_sql_first_guard_message(analysis_language: str = "zh-CN") -> str:
+    if normalize_analysis_language(analysis_language) == "en":
+        return (
+            "[SQL-first Guard]: Connected database sources are active. "
+            "The first executable database access must be a read-only `<Code>```sql` block that materializes a compact dataset under generated/. "
+            "Python/R may be used after SQL has reduced the data, or directly only for uploaded CSV/Excel/small local files."
+        )
+    return (
+        "[SQL-first Guard]: 当前已连接数据库数据源。第一次可执行数据库访问必须先使用只读 "
+        "`<Code>```sql` 查询，生成 generated/ 下的较小 CSV 数据集；之后才能用 Python/R 做统计、建模和可视化。"
+        "只有上传的 CSV/Excel 或明确的小型本地文件分析可以直接使用 Python/R。"
+    )
+
+
 def execute_r_code_safe(code_str: str, workspace_dir: str = None, timeout_sec: int = 120) -> str:
     """Execute R code through Rscript in the session workspace."""
     if shutil.which("Rscript") is None:
@@ -905,6 +933,7 @@ WORKSPACE_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "w
 PROJECTS_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects")
 CONFIG_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs")
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deepanalyze.db")
+case_finding_service = CaseFindingService(CONFIG_BASE_DIR, WORKSPACE_BASE_DIR)
 
 # Built-in superuser credentials can be configured via environment variables.
 # Default keeps backward compatibility with existing empty-password local setups.
@@ -3692,6 +3721,11 @@ _V1_REWRITE = {
     "/v1/data/profile-report":     "/api/data/profile-report",
     "/v1/export/report":          "/export/report",
     "/v1/analysis/history":       "/api/analysis/history",
+    "/v1/case-finding/config":    "/api/case-finding/config",
+    "/v1/case-finding/overview":  "/api/case-finding/overview",
+    "/v1/case-finding/items":     "/api/case-finding/items",
+    "/v1/case-finding/tasks":     "/api/case-finding/tasks",
+    "/v1/case-finding/ingest":    "/api/case-finding/ingest",
     "/v1/chat/guidance":          "/api/chat/guidance",
     "/v1/code/execute":           "/execute",
 }
@@ -3700,6 +3734,7 @@ _V1_PREFIX_REWRITE = {
     "/v1/projects/":        "/api/projects/",
     "/v1/files/":           "/workspace/",
     "/v1/analysis/history/": "/api/analysis/history/",
+    "/v1/case-finding/":     "/api/case-finding/",
 }
 
 
@@ -5298,9 +5333,9 @@ def get_system_prompt_with_fonts() -> str:
 - 确保中文显示正常，使用支持中文的字体
 
 **表格数据输出规范（极重要）**：
-- 在报告中输出表格数据时，**禁止使用 Markdown 表格语法**（即 `| 列1 | 列2 |` 格式），因为 PDF 渲染引擎无法正确对齐 Markdown 表格。
-- **正确做法**：使用代码将表格数据导出为格式化的文本或图片。推荐方案：
-  1. **使用 matplotlib 渲染表格为图片（首选）**：
+- 报告中的紧凑表格可以使用 Markdown 表格语法，PDF/DOCX 渲染器会自动对单元格文字换行。
+- 对列数很多、长字段很多或需要保留复杂格式的宽表，使用代码将表格数据导出为格式化图片或 CSV 附件。推荐方案：
+    1. **使用 matplotlib 渲染宽表为图片**：
      ```python
      import matplotlib.pyplot as plt
      import pandas as pd
@@ -5314,8 +5349,8 @@ def get_system_prompt_with_fonts() -> str:
      plt.savefig('table_output.png', dpi=150, bbox_inches='tight', pad_inches=0.1)
      plt.close()
      ```
-  2. **使用 `df.to_string()` 输出格式化文本**（备选）。
-- 这确保表格在 PDF、DOCX、PPTX 中都能正确显示且列对齐。
+    2. **使用 `df.to_string()` 输出格式化文本**（备选）。
+- 表格字段值较长时应主动缩短列名、控制列宽，并在正文解释关键数值，不要把未筛选的明细大表直接塞进报告。
 
 **============================================
 第六部分：任务执行与输出规范（极重要）
@@ -5779,7 +5814,8 @@ def get_compact_system_prompt_with_fonts() -> str:
         "2) 若用户要求全库视角，先给摘要，再分层展开关键表字段。\n\n"
         "【工具提示】\n"
         "- 可优先使用 agent_utils.generate_report_pdf/docx/pptx。\n"
-        f"- 中文字体目录: {fonts_dir}"
+        f"- 中文字体目录: {fonts_dir}\n"
+        "- 字体已由平台预置；不要在分析代码中遍历 /System/Library/Fonts、/Library/Fonts 等系统字体目录，也不要临时安装字体或 Python 包。"
     )
 
 
@@ -6046,6 +6082,7 @@ def bot_stream(
                 f"\n{chr(10).join(source_lines)}"
                 "\n- Start from these connected databases directly. Do not wait for file uploads when they are available."
                 "\n- Use these credentials exactly as provided by the user configuration; do not fabricate or hardcode credentials."
+                "\n- The first executable database access in this run must be a read-only SQL block that materializes a compact extract before Python/R analysis."
             )
             database_data_context = (
                 "Connected database sources for this run:\n"
@@ -6058,6 +6095,7 @@ def bot_stream(
                 f"\n{chr(10).join(source_lines)}"
                 "\n- 当存在上述连接时，直接从数据库开始分析，不必等待用户上传文件。"
                 "\n- 连接参数必须严格使用用户配置值，不得臆造或硬编码。"
+                "\n- 本轮第一次可执行数据库访问必须先写只读 SQL，物化小数据集后再使用 Python/R。"
             )
             database_data_context = (
                 "本轮已选择数据库数据源：\n"
@@ -6213,6 +6251,8 @@ def bot_stream(
     if active_sources:
         sql_first_prompt = (
             "\n\n**SQL-first extraction rule for connected databases**:"
+            "\n- Hard rule: when connected database sources are active, the first executable database access must be a read-only `<Code>```sql` block. Do not connect to the database from Python/R first."
+            "\n- Python/R may run before SQL only for uploaded CSV/Excel files or clearly small local files that are not queried from the connected database."
             "\n- For non-trivial database analysis, do not start by scanning large tables from Python/R. Start with an extraction plan."
             "\n- First identify required entities, grains, metrics, filters, join paths, and expected output tables/files."
             "\n- If multiple database sources are selected, add a directive comment at the top of each SQL block: `-- source: <id|label|database>` so runtime routes the query to the intended source."
@@ -6221,6 +6261,8 @@ def bot_stream(
             "\n- Prefer multiple targeted SQL blocks over one huge query; each block should state its purpose in `<Analyze>` before execution."
             if analysis_language == "en"
             else "\n\n**已连接数据库的 SQL-first 取数规则**："
+            "\n- 硬性规则：只要本轮已连接数据库数据源，第一次可执行数据库访问必须是只读 `<Code>```sql` 块。禁止先用 Python/R 连接数据库、read_sql 或扫描表。"
+            "\n- Python/R 只允许在两种情况下先于 SQL：用户上传的 CSV/Excel 文件，或明确的小型本地文件；不得用于首次访问已连接数据库。"
             "\n- 面对非平凡数据库分析任务时，不要一开始就用 Python/R 扫描大表；必须先制定取数计划。"
             "\n- 先识别分析所需主体、粒度、指标、过滤条件、Join 路径和预期输出数据集。"
             "\n- 当同时选择了多个数据库数据源时，每段 SQL 顶部都要添加 `-- source: <id|label|database>` 注释，显式指定本段 SQL 的目标数据源。"
@@ -6232,6 +6274,8 @@ def bot_stream(
         "\n\n**Data scale processing skill (mandatory routing rule)**:"
         "\n- Before analysis, classify the source as LARGE database, MEDIUM database/dataset, or SMALL file/dataset by row count, table width, join complexity, and memory risk."
         "\n- LARGE SQL databases: start from business objective + data dictionary, decompose required datasets one by one, then run targeted read-only SQL extracts/aggregations. Never load full large tables into Python/R. Use explicit columns, CTEs, filters, date ranges, join keys, GROUP BY, LIMIT for previews, and materialize compact result datasets before Python/R analysis."
+        "\n- Connected SQL databases: the first executable query layer is always SQL-first. Generate compact CSV/Parquet extracts before Python/R, except for uploaded CSV/Excel or clearly small local files."
+        "\n- LARGE SQL databases: start from business objective + data dictionary, decompose required datasets one by one, then run targeted read-only SQL extracts/aggregations. Never load full large tables into Python/R. Use explicit columns, CTEs, filters, date ranges, join keys, GROUP BY, LIMIT for previews, and materialize compact result datasets before Python/R analysis."
         "\n- MEDIUM datasets: push joins/filters/aggregations to SQL when connected to a database; otherwise use chunked reads, dtype selection, selected columns, sampling only for exploration, and persist intermediate CSV/Parquet outputs."
         "\n- SMALL files: direct Python/R analysis is acceptable after schema profiling, but still inspect shape, missing values, keys, and time ranges first."
         "\n- In `<Analyze>`, present a clear task queue: dataset needed -> fields/tables -> SQL or Python/R method -> output artifact -> validation check."
@@ -6239,6 +6283,8 @@ def bot_stream(
         if analysis_language == "en"
         else "\n\n**数据规模处理技能（必须执行的路由规则）**："
         "\n- 分析开始前，必须按记录量、字段宽度、Join 复杂度和内存风险，将数据源判定为大型数据库、中等数据库/数据集，或小型数据文件。"
+        "\n- 大型 SQL 数据库：起点是理解业务目标并对照数据字典，把任务拆成逐个所需数据集；随后使用只读 SQL 分步取数、过滤、聚合和物化结果。禁止用 Python/R 直接全表扫描或一次性拉取大表。SQL 必须显式字段、CTE 命名、过滤条件、时间范围、Join 键、GROUP BY、预览 LIMIT，并先产出紧凑分析数据集。"
+        "\n- 已连接 SQL 数据库：第一次可执行查询层总是 SQL-first，先生成紧凑 CSV/Parquet 结果再进入 Python/R；CSV/Excel 上传文件或明确小文件除外。"
         "\n- 大型 SQL 数据库：起点是理解业务目标并对照数据字典，把任务拆成逐个所需数据集；随后使用只读 SQL 分步取数、过滤、聚合和物化结果。禁止用 Python/R 直接全表扫描或一次性拉取大表。SQL 必须显式字段、CTE 命名、过滤条件、时间范围、Join 键、GROUP BY、预览 LIMIT，并先产出紧凑分析数据集。"
         "\n- 中等数据库/数据集：优先把 Join、过滤、聚合下推到数据库；若为文件数据，使用分块读取、dtype/列选择、必要抽样探查和中间 CSV/Parquet 落盘，避免无意义全量常驻内存。"
         "\n- 小型数据文件：完成结构探测后可直接用 Python/R 分析，但仍必须先检查行列规模、缺失值、主键/关联键、时间覆盖范围和异常值。"
@@ -6419,6 +6465,7 @@ def bot_stream(
     consecutive_empty_llm_rounds = 0
     history_final_status = "completed"
     history_final_message = "analysis session finished"
+    sql_materialized_this_run = False
     while not finished and round_count < MAX_AGENT_ROUNDS:
         round_count += 1
         history_recorder.log(
@@ -6734,6 +6781,8 @@ def bot_stream(
                 for block_index, executable_block in enumerate(executable_blocks, start=1):
                     code_str = executable_block.get("code") or None
                     code_language = executable_block.get("language") or "python"
+                    raw_code_str = code_str or ""
+                    sql_first_guard_output = ""
                     execution_stage = (
                         "sql"
                         if code_language == "sql"
@@ -6758,6 +6807,12 @@ def bot_stream(
 
                     execution_started_ts = time_module.time()
                     if code_language == "python":
+                        if (
+                            active_sources
+                            and not sql_materialized_this_run
+                            and _python_code_appears_to_query_database(raw_code_str)
+                        ):
+                            sql_first_guard_output = _build_sql_first_guard_message(analysis_language)
                         code_str = Chinese_matplot_str + "\n" + code_str
                         # 自动将用户提及的原始文件名映射为 converted/ 目录下的实际文件
                         code_str = _rewrite_file_paths(code_str, WORKSPACE_DIR)
@@ -6798,6 +6853,10 @@ def bot_stream(
                     # 在固定工作区按语言执行
                     if code_language == "sql":
                         exe_output = execute_sql_safe(code_str, WORKSPACE_DIR, selected_sql_source)
+                        if str(exe_output or "").startswith("[SQL OK]"):
+                            sql_materialized_this_run = True
+                    elif sql_first_guard_output:
+                        exe_output = sql_first_guard_output
                     elif code_language == "r":
                         exe_output = execute_r_code_safe(code_str, WORKSPACE_DIR)
                     elif code_language == "marketplace":
@@ -7431,13 +7490,92 @@ def _collect_generated_image_names(generated_dir: str) -> List[str]:
 
 
 def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-CN") -> str:
+    def _clean_cover_fragment(text: str, max_len: int = 220) -> str:
+        fragment = str(text or "")
+        instruction_match = re.search(r"#\s*Instruction\s*(.*?)(?:\n\s*#\s*Data\b|\Z)", fragment, re.IGNORECASE | re.DOTALL)
+        if instruction_match:
+            fragment = instruction_match.group(1)
+        fragment = re.sub(r"<[^>]+>", " ", fragment)
+        fragment = re.sub(r"[`*_#>\[\]()]", " ", fragment)
+        fragment = re.sub(r"\s+", " ", fragment).strip(" ：:，,。\n\t")
+        if len(fragment) > max_len:
+            fragment = fragment[: max_len - 1].rstrip() + "…"
+        return fragment
+
+    def _sanitize_source_line(line: str) -> str:
+        cleaned = _clean_cover_fragment(line, max_len=240)
+        cleaned = re.sub(r"password\s*=\s*[^,，\s]+", "password=***", cleaned, flags=re.IGNORECASE)
+        type_match = re.search(r"type=([^,，\s]+)", cleaned, re.IGNORECASE)
+        host_match = re.search(r"host=([^,，\s]+)", cleaned, re.IGNORECASE)
+        port_match = re.search(r"port=([^,，\s]+)", cleaned, re.IGNORECASE)
+        db_match = re.search(r"database=([^,，\s]+)", cleaned, re.IGNORECASE)
+        user_match = re.search(r"user=([^,，\s]+)", cleaned, re.IGNORECASE)
+        if db_match:
+            db_type = type_match.group(1) if type_match else "database"
+            host = host_match.group(1) if host_match else "localhost"
+            port = f":{port_match.group(1)}" if port_match else ""
+            user = f"，用户 {user_match.group(1)}" if user_match else ""
+            return f"{db_match.group(1)}（{db_type}@{host}{port}{user}）"
+        return cleaned
+
     latest_user_goal = ""
+    selected_tasks: list[str] = []
+    side_guidance_items: list[str] = []
+    source_items: list[str] = []
     skip_patterns = [
         r"用户已选择以下数据源",
+        r"用户选择了以下分析任务",
         r"用户已确认以下数据字典条目",
+        r"风调雨顺\s*-\s*过程指导",
+        r"分析完成，最终报告已生成",
         r"The user selected the following data sources",
+        r"The user selected the following analysis tasks",
         r"The user confirmed the following data dictionary entries",
     ]
+
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role", "") or "").strip().lower()
+        content = str(message.get("content") or "")
+        if role != "user" or not content.strip():
+            continue
+
+        task_match = re.search(r"用户选择了以下分析任务\s*[:：]\s*(.+)", content, re.IGNORECASE | re.DOTALL)
+        if task_match:
+            task_blob = task_match.group(1)
+            task_blob = re.split(r"\n\s*(?:#\s*Data|请|Please)\b", task_blob, maxsplit=1)[0]
+            chunks = re.split(r"(?=\[\d+(?:\.\d+)*\])", task_blob)
+            for chunk in chunks:
+                item = _clean_cover_fragment(chunk, max_len=140)
+                item = re.sub(r"^\d+(?:\.\d+)*\s*", "", item).strip()
+                if item and item not in selected_tasks:
+                    selected_tasks.append(item)
+
+        guidance_match = re.search(r"【风调雨顺\s*-\s*过程指导/Side Task】\s*[:：]\s*(.+)", content, re.IGNORECASE | re.DOTALL)
+        if guidance_match:
+            guidance = re.split(r"\n\s*\n", guidance_match.group(1), maxsplit=1)[0]
+            guidance = _clean_cover_fragment(guidance, max_len=160)
+            if guidance and guidance not in side_guidance_items:
+                side_guidance_items.append(guidance)
+
+        source_section = ""
+        source_match = re.search(r"本轮已选择数据库数据源\s*[:：]\s*(.+?)(?:\n\s*\n|\Z)", content, re.IGNORECASE | re.DOTALL)
+        if source_match:
+            source_section = source_match.group(1)
+        elif re.search(r"用户已选择以下数据源", content, re.IGNORECASE):
+            source_section = content
+        if source_section:
+            for raw_line in source_section.splitlines():
+                raw_line = raw_line.strip(" -\t")
+                if not raw_line:
+                    continue
+                if not ("database=" in raw_line.lower() or "type=" in raw_line.lower() or "数据源" in raw_line):
+                    continue
+                source_line = _sanitize_source_line(raw_line)
+                if source_line and source_line not in source_items:
+                    source_items.append(source_line)
+
     for message in reversed(messages or []):
         if not isinstance(message, dict):
             continue
@@ -7448,30 +7586,37 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
             continue
         if any(re.search(pattern, content, re.IGNORECASE) for pattern in skip_patterns):
             continue
-        content = re.sub(r"<[^>]+>", " ", content)
-        content = re.sub(r"[`*_#>\[\]()]", " ", content)
-        content = re.sub(r"\s+", " ", content).strip()
+        content = _clean_cover_fragment(content)
+        if content in {"继续", "请继续", "好的", "确认", "开始", "执行", "继续分析", "按此执行"}:
+            continue
         if content:
-            latest_user_goal = content[:180]
+            latest_user_goal = content
             break
 
-    if normalize_analysis_language(analysis_language) == "en":
-        if latest_user_goal:
-            return (
-                f"This report is generated according to the user's analytical objective and requirements: {latest_user_goal}. "
-                "It analyzes the selected data sources and integrates the final answer produced by the assistant in the chat workspace."
-            )
-        return (
-            "This report is generated according to the user's analytical objective and requirements. "
-            "It analyzes the selected data sources and integrates the final answer produced by the assistant in the chat workspace."
-        )
+    source_summary = "、".join(source_items[:3]) if source_items else ("the selected data sources" if normalize_analysis_language(analysis_language) == "en" else "所选数据源")
+    task_summary = "；".join(f"{idx}. {item}" for idx, item in enumerate(selected_tasks[:8], start=1))
+    guidance_summary = "；".join(side_guidance_items[:3])
 
-    if latest_user_goal:
-        return (
-            f"本报告根据用户提出的“{latest_user_goal}”分析目标和要求，对所选数据源开展分析生成，"
-            "并整合聊天区域中智能体最终输出的结论内容。"
-        )
-    return "本报告根据用户提出的分析目标和要求，对所选数据源开展分析生成，并整合聊天区域中智能体最终输出的结论内容。"
+    if normalize_analysis_language(analysis_language) == "en":
+        goal = latest_user_goal or "the analytical objective and requirements provided by the user"
+        note = f"This report analyzes {source_summary} according to the user's objective: {goal}."
+        if task_summary:
+            note += f" After analysis started, the user selected these TaskTree tasks: {task_summary}."
+        if guidance_summary:
+            note += f" During the process, additional side-guidance requirements were added: {guidance_summary}."
+        note += " The report follows."
+        return note
+
+    goal = latest_user_goal or "分析目标和要求"
+    note = f"本报告根据用户提出的{goal}，基于{source_summary}开展分析。"
+    if task_summary:
+        note += f"分析开始后，用户选择了 TaskTree 的以下任务：{task_summary}。"
+    else:
+        note += "分析开始后，用户未在 TaskTree 中单独限定任务范围，报告按本轮主要分析目标组织。"
+    if guidance_summary:
+        note += f"观雨分析过程中，用户增加了{guidance_summary}等分析需求。"
+    note += "分析报告如下："
+    return note
 
 
 def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str, cover_note: Optional[str] = None) -> bool:
@@ -7531,6 +7676,8 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
     file_sections = []
 
     fallback_report_patterns = [
+        r"^\*?\*?\s*分析完成，最终报告已生成。?\s*\*?\*?$",
+        r"^\*?\*?\s*最终报告已生成。?\s*\*?\*?$",
         r"本次分析未能自然产出完整结论",
         r"当前结论由服务端兜底生成",
         r"无法按原要求完整完成的原因",
@@ -11722,6 +11869,58 @@ async def get_analysis_history_run(run_id: str, username: str = Query("default")
         "events": events,
         "settings": _load_analysis_history_settings(username),
     }
+
+
+@app.get("/api/case-finding/config")
+async def get_case_finding_config(username: str = Query("default")):
+    config = case_finding_service.get_config(username)
+    return {"success": True, "config": config}
+
+
+@app.post("/api/case-finding/config")
+async def save_case_finding_config(body: dict = Body(...)):
+    username = body.get("username", "default")
+    config = case_finding_service.save_config(username, body.get("config", {}))
+    return {"success": True, "config": config, "message": "以案找案配置已保存"}
+
+
+@app.get("/api/case-finding/overview")
+async def get_case_finding_overview(username: str = Query("default")):
+    return {
+        "success": True,
+        "config": case_finding_service.get_config(username),
+        "overview": case_finding_service.overview(username),
+    }
+
+
+@app.get("/api/case-finding/items")
+async def list_case_finding_items(username: str = Query("default"), limit: int = Query(30, ge=1, le=100)):
+    return {"success": True, "items": case_finding_service.list_items(username, limit=limit)}
+
+
+@app.get("/api/case-finding/tasks")
+async def list_case_finding_tasks(username: str = Query("default"), limit: int = Query(30, ge=1, le=100)):
+    return {"success": True, "tasks": case_finding_service.list_tasks(username, limit=limit)}
+
+
+@app.post("/api/case-finding/ingest")
+async def ingest_case_finding_item(body: dict = Body(...)):
+    username = body.get("username", "default")
+    try:
+        result = case_finding_service.ingest(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/tasks/{task_id}/enqueue")
+async def enqueue_case_finding_task(task_id: str, body: Optional[dict] = Body(default=None)):
+    username = body.get("username", "default") if isinstance(body, dict) else "default"
+    try:
+        result = case_finding_service.enqueue_task(username, task_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="以案找案任务不存在")
+    return {"success": True, **result}
 
 
 @app.get("/api/config/export")

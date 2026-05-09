@@ -32,6 +32,7 @@ openpyxl
 statsmodels
 plotly
 xlsxwriter
+tabulate
 
 # --- PDF Processing ---
 pdfplumber

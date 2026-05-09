@@ -15,6 +15,8 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
+from urllib.parse import unquote, urlparse
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -503,6 +505,90 @@ def clean_inline_markdown(text: str) -> str:
     return cleaned.strip()
 
 
+def _paragraph_safe_text(text: Any) -> str:
+    """Clean text for ReportLab Paragraph while preserving line breaks."""
+    cleaned = clean_inline_markdown(str(text or ""))
+    cleaned = xml_escape(cleaned, entities={"'": "&apos;", '"': "&quot;"})
+    return cleaned.replace("\n", "<br/>")
+
+
+def _normalize_asset_reference(asset_ref: str) -> str:
+    raw = str(asset_ref or "").strip().strip("'\"")
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme in {"http", "https", "file"}:
+        raw = parsed.path or raw
+    else:
+        raw = raw.split("#", 1)[0].split("?", 1)[0]
+    return unquote(raw).strip()
+
+
+def _resolve_report_asset_path(asset_ref: str, output_path: str) -> Optional[str]:
+    """Resolve report assets relative to report output without duplicating generated/."""
+    normalized_ref = _normalize_asset_reference(asset_ref)
+    if not normalized_ref:
+        return None
+
+    output_dir = Path(output_path).resolve().parent
+    session_dir = output_dir.parent if output_dir.name == "generated" else output_dir
+    ref_path = Path(normalized_ref)
+    candidates: List[Path] = []
+
+    def add_candidate(path: Path) -> None:
+        try:
+            if path not in candidates:
+                candidates.append(path)
+        except Exception:
+            candidates.append(path)
+
+    if ref_path.is_absolute():
+        add_candidate(ref_path)
+    else:
+        add_candidate(output_dir / ref_path)
+        if output_dir.name == "generated" and ref_path.parts[:1] == ("generated",):
+            add_candidate(session_dir / ref_path)
+            add_candidate(output_dir / ref_path.name)
+        else:
+            add_candidate(session_dir / ref_path)
+            add_candidate(output_dir / "generated" / ref_path.name)
+        add_candidate(output_dir / ref_path.name)
+        add_candidate(session_dir / "generated" / ref_path.name)
+
+    if ref_path.name:
+        add_candidate(output_dir / ref_path.name)
+        add_candidate(session_dir / "generated" / ref_path.name)
+
+    for candidate in candidates:
+        try:
+            if candidate.exists() and candidate.is_file():
+                return str(candidate.resolve())
+        except Exception:
+            continue
+
+    search_roots = [output_dir, session_dir / "generated"]
+    if output_dir.name == "generated":
+        search_roots.append(session_dir)
+    file_name = ref_path.name
+    if file_name:
+        for root in search_roots:
+            try:
+                if root.exists() and root.is_dir():
+                    found = next(root.rglob(file_name), None)
+                    if found and found.is_file():
+                        return str(found.resolve())
+            except Exception:
+                continue
+
+    logger.warning(
+        "报告图像解析失败: raw=%s normalized=%s candidates=%s",
+        asset_ref,
+        normalized_ref,
+        [str(item) for item in candidates[:8]],
+    )
+    return None
+
+
 def generate_pdf(
     md_text: str,
     output_path: str,
@@ -668,17 +754,9 @@ def generate_pdf(
                 try:
                     # 尝试寻找图像文件
                     img_path = content
-                    if not os.path.isabs(img_path):
-                        # 如果是相对路径，尝试在输出目录寻找
-                        base_dir = os.path.dirname(output_path)
-                        full_img_path = os.path.join(base_dir, img_path)
-                        if not os.path.exists(full_img_path):
-                            # 如果还没找到，尝试当前目录
-                            full_img_path = os.path.abspath(img_path)
-                    else:
-                        full_img_path = img_path
+                    full_img_path = _resolve_report_asset_path(img_path, output_path)
 
-                    if os.path.exists(full_img_path):
+                    if full_img_path and os.path.exists(full_img_path):
                         img = Image(full_img_path)
                         # 自动缩放图像，兼顾页面宽度与视觉高度，避免“撑满整页”
                         available_width = doc.width * 0.92
@@ -710,7 +788,7 @@ def generate_pdf(
                             story.append(Paragraph(clean_inline_markdown(caption_text), caption_style))
                         story.append(Spacer(1, 12))
                     else:
-                        logger.warning(f"图像文件不存在，跳过: {full_img_path}")
+                        logger.warning(f"图像文件不存在，跳过: {img_path}")
                         style = get_chinese_style("normal")
                         story.append(Paragraph(f"[图像缺失: {img_path}]", style))
                 except Exception as img_err:
@@ -742,19 +820,49 @@ def generate_pdf(
 
                     if normalized and max_cols > 0:
                         # Calculate column widths (proportional to page width)
-                        available_width = A4[0] - 100  # page width minus margins
+                        available_width = doc.width
                         col_width = available_width / max_cols
+                        cell_style = ParagraphStyle(
+                            name="ChineseTableCell",
+                            parent=get_chinese_style("normal"),
+                            fontName=font_name,
+                            fontSize=8.5,
+                            leading=11,
+                            firstLineIndent=0,
+                            alignment=0,
+                            wordWrap="CJK",
+                            splitLongWords=1,
+                        )
+                        header_style = ParagraphStyle(
+                            name="ChineseTableHeader",
+                            parent=cell_style,
+                            fontName=font_name,
+                            fontSize=9,
+                            leading=11,
+                            alignment=1,
+                            textColor=colors.white,
+                            wordWrap="CJK",
+                            splitLongWords=1,
+                        )
+                        wrapped_rows = []
+                        for row_index, row in enumerate(normalized):
+                            row_style = header_style if row_index == 0 else cell_style
+                            wrapped_rows.append([
+                                Paragraph(_paragraph_safe_text(cell), row_style)
+                                for cell in row
+                            ])
 
-                        table = Table(normalized, colWidths=[col_width] * max_cols)
+                        table = Table(wrapped_rows, colWidths=[col_width] * max_cols, repeatRows=1)
                         table.setStyle(TableStyle([
                             ('FONTNAME', (0, 0), (-1, -1), font_name),
-                            ('FONTSIZE', (0, 0), (-1, -1), 9),
+                            ('FONTSIZE', (0, 0), (-1, -1), 8.5),
                             ('FONTNAME', (0, 0), (-1, 0), font_name),
-                            ('FONTSIZE', (0, 0), (-1, 0), 10),
+                            ('FONTSIZE', (0, 0), (-1, 0), 9),
                             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#003366')),
                             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                            ('ALIGN', (0, 1), (-1, -1), 'LEFT'),
+                            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                             ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
                             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#F0F4F8')]),
                             ('TOPPADDING', (0, 0), (-1, -1), 4),
