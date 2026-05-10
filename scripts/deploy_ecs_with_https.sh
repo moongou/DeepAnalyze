@@ -13,11 +13,6 @@ ECS_USER="${ECS_USER:-root}"
 ECS_SSH_PORT="${ECS_SSH_PORT:-22}"
 ECS_SSH_CONNECT_TIMEOUT="${ECS_SSH_CONNECT_TIMEOUT:-15}"
 
-# shellcheck source=./ecs_ssh_common.sh
-source "$SCRIPT_DIR/ecs_ssh_common.sh"
-ecs_init_ssh_common
-ecs_prime_ssh_connection
-
 "$SCRIPT_DIR/deploy_ecs.sh"
 "$SCRIPT_DIR/ecs_enable_https_8420.sh"
 

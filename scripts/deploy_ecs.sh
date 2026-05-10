@@ -14,8 +14,11 @@ ECS_HOST="${ECS_HOST:-39.97.253.10}"
 ECS_USER="${ECS_USER:-root}"
 ECS_SSH_PORT="${ECS_SSH_PORT:-22}"
 ECS_SSH_CONNECT_TIMEOUT="${ECS_SSH_CONNECT_TIMEOUT:-15}"
-DEPLOY_REMOTE_POLL_INTERVAL="${DEPLOY_REMOTE_POLL_INTERVAL:-10}"
-DEPLOY_REMOTE_POLL_ATTEMPTS="${DEPLOY_REMOTE_POLL_ATTEMPTS:-180}"
+DEPLOY_REMOTE_INITIAL_WAIT="${DEPLOY_REMOTE_INITIAL_WAIT:-45}"
+DEPLOY_REMOTE_POLL_INTERVAL="${DEPLOY_REMOTE_POLL_INTERVAL:-30}"
+DEPLOY_REMOTE_POLL_ATTEMPTS="${DEPLOY_REMOTE_POLL_ATTEMPTS:-60}"
+DEPLOY_REMOTE_POLL_BACKOFF_INTERVAL="${DEPLOY_REMOTE_POLL_BACKOFF_INTERVAL:-90}"
+DEPLOY_REMOTE_MAX_SSH_POLL_FAILURES="${DEPLOY_REMOTE_MAX_SSH_POLL_FAILURES:-4}"
 REMOTE_BASE_DIR="${REMOTE_BASE_DIR:-/opt/deepanalyze}"
 REMOTE_SERVICE_NAME="${REMOTE_SERVICE_NAME:-deepanalyze-api}"
 REMOTE_FRONTEND_SERVICE_NAME="${REMOTE_FRONTEND_SERVICE_NAME:-deepanalyze-web}"
@@ -188,6 +191,11 @@ echo "==> Remote release job PID: $REMOTE_JOB_PID"
 echo "==> Remote release log: $REMOTE_RELEASE_LOG_FILE"
 echo "==> Polling remote release status..."
 
+if [ "$DEPLOY_REMOTE_INITIAL_WAIT" -gt 0 ] 2>/dev/null; then
+    echo "==> Initial quiet period: waiting ${DEPLOY_REMOTE_INITIAL_WAIT}s before the first SSH status poll"
+    sleep "$DEPLOY_REMOTE_INITIAL_WAIT"
+fi
+
 read_remote_release_state() {
     ecs_ssh_quiet "$SSH_TARGET" "test -f '$REMOTE_RELEASE_STATUS_FILE' && cat '$REMOTE_RELEASE_STATUS_FILE' || true" 2>/dev/null
 }
@@ -201,6 +209,17 @@ for attempt in $(seq 1 "$DEPLOY_REMOTE_POLL_ATTEMPTS"); do
         REMOTE_RELEASE_STATE=""
         REMOTE_POLL_SSH_FAILURES=$((REMOTE_POLL_SSH_FAILURES + 1))
         echo "==> Remote release status poll lost SSH connectivity ($REMOTE_POLL_SSH_FAILURES consecutive)"
+
+        if [ "$REMOTE_POLL_SSH_FAILURES" -ge "$DEPLOY_REMOTE_MAX_SSH_POLL_FAILURES" ]; then
+            echo "Error: stopping active SSH polling after $REMOTE_POLL_SSH_FAILURES consecutive failures to protect the ECS host."
+            echo "Check the release status later with one targeted command after connectivity stabilizes:"
+            echo "  ssh $SSH_TARGET 'cat $REMOTE_RELEASE_STATUS_FILE; tail -n 120 $REMOTE_RELEASE_LOG_FILE'"
+            exit 1
+        fi
+
+        echo "==> Backing off status polling for ${DEPLOY_REMOTE_POLL_BACKOFF_INTERVAL}s to avoid hammering sshd"
+        sleep "$DEPLOY_REMOTE_POLL_BACKOFF_INTERVAL"
+        continue
     fi
     if [ "$REMOTE_RELEASE_STATE" = "success" ]; then
         echo "==> Remote release completed successfully"
@@ -211,7 +230,11 @@ for attempt in $(seq 1 "$DEPLOY_REMOTE_POLL_ATTEMPTS"); do
         ecs_ssh "$SSH_TARGET" "tail -n 120 '$REMOTE_RELEASE_LOG_FILE'" || true
         exit 1
     fi
-    echo "==> Remote release pending (attempt $attempt/$DEPLOY_REMOTE_POLL_ATTEMPTS)"
+    if [ "$REMOTE_RELEASE_STATE" = "running" ]; then
+        echo "==> Remote release still running (attempt $attempt/$DEPLOY_REMOTE_POLL_ATTEMPTS)"
+    else
+        echo "==> Remote release pending (attempt $attempt/$DEPLOY_REMOTE_POLL_ATTEMPTS)"
+    fi
     sleep "$DEPLOY_REMOTE_POLL_INTERVAL"
 done
 
@@ -225,9 +248,10 @@ if [ "$REMOTE_RELEASE_STATE" != "success" ]; then
 fi
 
 echo "==> Deployment finished"
-EFFECTIVE_API_PORT_REMOTE="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_API_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
-EFFECTIVE_FILE_PORT_REMOTE="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_HTTP_SERVER_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
-EFFECTIVE_FRONTEND_PORT_REMOTE="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_FRONTEND_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
+REMOTE_DEPLOY_ENV_SNAPSHOT="$(ecs_ssh_quiet "$SSH_TARGET" "awk -F= '/^(DEEPANALYZE_API_PORT|DEEPANALYZE_HTTP_SERVER_PORT|DEEPANALYZE_FRONTEND_PORT)=/ { print }' '$REMOTE_BASE_DIR/shared/deploy.env' 2>/dev/null" 2>/dev/null || true)"
+EFFECTIVE_API_PORT_REMOTE="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_API_PORT=//p' | head -n 1)"
+EFFECTIVE_FILE_PORT_REMOTE="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_HTTP_SERVER_PORT=//p' | head -n 1)"
+EFFECTIVE_FRONTEND_PORT_REMOTE="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_FRONTEND_PORT=//p' | head -n 1)"
 
 if [ -z "$EFFECTIVE_API_PORT_REMOTE" ]; then
     EFFECTIVE_API_PORT_REMOTE="$REMOTE_API_PORT"

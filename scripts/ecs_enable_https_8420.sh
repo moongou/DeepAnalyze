@@ -22,9 +22,10 @@ source "$SCRIPT_DIR/ecs_ssh_common.sh"
 ecs_init_ssh_common
 ecs_prime_ssh_connection
 
-EFFECTIVE_API_PORT="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_API_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
-EFFECTIVE_FILE_PORT="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_HTTP_SERVER_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
-EFFECTIVE_FRONTEND_PORT="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_FRONTEND_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
+REMOTE_DEPLOY_ENV_SNAPSHOT="$(ecs_ssh_quiet "$SSH_TARGET" "awk -F= '/^(DEEPANALYZE_API_PORT|DEEPANALYZE_HTTP_SERVER_PORT|DEEPANALYZE_FRONTEND_PORT)=/ { print }' /opt/deepanalyze/shared/deploy.env 2>/dev/null" || true)"
+EFFECTIVE_API_PORT="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_API_PORT=//p' | head -n 1)"
+EFFECTIVE_FILE_PORT="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_HTTP_SERVER_PORT=//p' | head -n 1)"
+EFFECTIVE_FRONTEND_PORT="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_FRONTEND_PORT=//p' | head -n 1)"
 if [ -z "$EFFECTIVE_API_PORT" ]; then
     echo "Error: cannot read DEEPANALYZE_API_PORT from /opt/deepanalyze/shared/deploy.env"
     exit 1

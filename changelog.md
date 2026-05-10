@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1.36 - 2026-05-10
+
+### Changed (v1.1.36)
+
+- Changed ECS deployment pacing to insert an initial quiet period before the first release-status probe, reduce steady-state SSH polling frequency, and back off for longer after connectivity loss so fragile hosts are not hammered during restart or recovery windows.
+- Changed deployment wrappers to collapse repeated remote `deploy.env` reads into a single SSH query and removed redundant SSH prewarm work from the HTTPS wrapper, further reducing connection churn during one deploy run.
+
+### Fixed (v1.1.36)
+
+- Fixed SSH and rsync retry wrappers that could log a misleading `exit 0` on failed attempts because they captured the shell `if` compound status instead of the underlying command exit code.
+
 ## v1.1.35 - 2026-05-10
 
 ### Changed (v1.1.35)
