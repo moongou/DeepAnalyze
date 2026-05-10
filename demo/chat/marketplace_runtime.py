@@ -11,12 +11,21 @@ from html import unescape
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from pdf_utils import generate_pdf as generate_pdf_module
+
 
 class MarketplaceRuntimeError(Exception):
     """Raised when a marketplace tool or skill request is invalid or fails."""
 
 
-TOOL_RUNTIME_IDS = {"agent_excel", "agent_word", "agent_ppt", "agent_browser"}
+TOOL_RUNTIME_IDS = {
+    "agent_excel",
+    "agent_word",
+    "agent_ppt",
+    "agent_browser",
+    "markdown2pdf",
+    "gov-style-pdf-exporter",
+}
 
 
 def _workspace_root(workspace_dir: str) -> Path:
@@ -582,6 +591,56 @@ def _run_browser_tool(request: Dict[str, Any], workspace_dir: str) -> str:
     )
 
 
+def _pdf_output_path(workspace_dir: str, explicit_output: Optional[str], suggested_name: str) -> Path:
+    if explicit_output:
+        return _resolve_workspace_path(workspace_dir, explicit_output)
+    generated = _generated_dir(workspace_dir)
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", suggested_name).strip("_") or "report"
+    return _uniquify_path(generated / f"{safe_name}.pdf")
+
+
+def _run_markdown_pdf_tool(request: Dict[str, Any], workspace_dir: str) -> str:
+    action = request.get("action") or "convert"
+    if action not in {"convert", "render", "export"}:
+        raise MarketplaceRuntimeError(f"unsupported markdown2pdf action: {action}")
+
+    markdown_text = str(request.get("markdown") or request.get("content") or "")
+    source_path: Optional[Path] = None
+    if request.get("path"):
+        source_path = _resolve_workspace_path(workspace_dir, str(request.get("path")), must_exist=True)
+        markdown_text = source_path.read_text(encoding="utf-8", errors="replace")
+
+    markdown_text = markdown_text.strip()
+    if not markdown_text:
+        raise MarketplaceRuntimeError("markdown2pdf requires markdown/content or path")
+
+    title = str(request.get("title") or "").strip()
+    if not title and source_path is not None:
+        title = source_path.stem
+    if not title:
+        title = "分析报告"
+
+    output_path = _pdf_output_path(
+        workspace_dir,
+        str(request.get("output_path") or "").strip() or None,
+        source_path.stem if source_path is not None else title,
+    )
+    _ensure_parent(output_path)
+
+    success = generate_pdf_module(
+        markdown_text,
+        str(output_path),
+        title=title,
+        author=str(request.get("author") or "").strip() or None,
+        keywords=request.get("keywords") if isinstance(request.get("keywords"), list) else None,
+        cover_note=str(request.get("cover_note") or "").strip() or None,
+    )
+    if not success or not output_path.exists() or output_path.stat().st_size <= 0:
+        raise MarketplaceRuntimeError("markdown2pdf failed to produce a valid PDF file")
+
+    return f"[Marketplace OK] tool={request['id']} action={action}\n[Marketplace Output] {output_path.name}"
+
+
 def _tool_dispatch(request: Dict[str, Any], workspace_dir: str) -> str:
     tool_id = request["id"]
     if tool_id == "agent_excel":
@@ -592,6 +651,8 @@ def _tool_dispatch(request: Dict[str, Any], workspace_dir: str) -> str:
         return _run_ppt_tool(request, workspace_dir)
     if tool_id == "agent_browser":
         return _run_browser_tool(request, workspace_dir)
+    if tool_id in {"markdown2pdf", "gov-style-pdf-exporter"}:
+        return _run_markdown_pdf_tool(request, workspace_dir)
     raise MarketplaceRuntimeError(f"unsupported marketplace tool runtime: {tool_id}")
 
 

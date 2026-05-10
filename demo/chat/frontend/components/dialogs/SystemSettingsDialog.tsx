@@ -164,9 +164,11 @@ interface SystemSettingsDialogProps {
   isLoadingAnalysisHistory: boolean;
   isLoadingAnalysisHistoryDetail: boolean;
   isSavingAnalysisHistorySettings: boolean;
+  isDeletingAnalysisHistory: boolean;
   handleRefreshAnalysisHistory: () => void;
   handleSelectAnalysisHistoryRun: (runId: string) => void;
   handleSaveAnalysisHistorySettings: () => void;
+  handleDeleteAnalysisHistorySessions: (sessionIds: string[]) => void;
   // Data dictionary tab
   dataDictionaryEntries: DataDictionaryKnowledgeEntry[];
   dataDictionaryTotal: number;
@@ -246,8 +248,8 @@ export function SystemSettingsDialog({
   analysisHistoryRuns, analysisHistoryStats,
   selectedAnalysisHistoryRun, analysisHistoryEvents,
   isLoadingAnalysisHistory, isLoadingAnalysisHistoryDetail,
-  isSavingAnalysisHistorySettings,
-  handleRefreshAnalysisHistory, handleSelectAnalysisHistoryRun, handleSaveAnalysisHistorySettings,
+  isSavingAnalysisHistorySettings, isDeletingAnalysisHistory,
+  handleRefreshAnalysisHistory, handleSelectAnalysisHistoryRun, handleSaveAnalysisHistorySettings, handleDeleteAnalysisHistorySessions,
   dataDictionaryEntries, dataDictionaryTotal,
   isLoadingDataDictionary, isDeletingDataDictionary, isImportingDataDictionary,
   handleRefreshDataDictionary, handleDeleteDataDictionaryEntries, handleSaveDataDictionaryEntry, handleImportDataDictionaryFile,
@@ -462,10 +464,10 @@ export function SystemSettingsDialog({
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                   <div className="space-y-1.5">
-                    <Label htmlFor="model-preset">预设模型</Label>
+                    <Label htmlFor="model-preset">提供商预设</Label>
                     <Select value={modelProviderConfig.id} onValueChange={applyModelPreset}>
                       <SelectTrigger id="model-preset">
-                        <SelectValue placeholder="选择模型预设" />
+                        <SelectValue placeholder="选择提供商预设" />
                       </SelectTrigger>
                       <SelectContent>
                         {availablePresets.map((preset) => (
@@ -475,10 +477,13 @@ export function SystemSettingsDialog({
                         ))}
                       </SelectContent>
                     </Select>
+                    <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                      {modelProviderConfig.description || "选择预设后可继续微调模型、Base URL 与认证信息。"}
+                    </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="model-provider-type">Provider 类型</Label>
+                    <Label htmlFor="model-provider-type">Provider 协议类型</Label>
                     <Input
                       id="model-provider-type"
                       value={modelProviderConfig.providerType}
@@ -941,9 +946,11 @@ export function SystemSettingsDialog({
                 isLoading={isLoadingAnalysisHistory}
                 isLoadingDetail={isLoadingAnalysisHistoryDetail}
                 isSaving={isSavingAnalysisHistorySettings}
+                isDeleting={isDeletingAnalysisHistory}
                 onRefresh={handleRefreshAnalysisHistory}
                 onSave={handleSaveAnalysisHistorySettings}
                 onSelectRun={handleSelectAnalysisHistoryRun}
+                onDeleteSessions={handleDeleteAnalysisHistorySessions}
               />
             </TabsContent>
 

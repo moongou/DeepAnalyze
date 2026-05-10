@@ -330,7 +330,10 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       return data;
     },
     onSuccess: async (data) => {
-      const summary = `已导入 ${data.table_count ?? 0} 张表、${data.column_count ?? 0} 个字段到当前上下文`;
+      const relationCount = Number(data.relationship_count ?? 0) || 0;
+      const summary = relationCount > 0
+        ? `已导入 ${data.table_count ?? 0} 张表、${data.column_count ?? 0} 个字段、${relationCount} 条关系到当前上下文`
+        : `已导入 ${data.table_count ?? 0} 张表、${data.column_count ?? 0} 个字段到当前上下文`;
       setDbContextSummary(summary);
       const knowledgeSummary = String(data.knowledge_summary || "").trim();
       setDbKnowledgeSummary(knowledgeSummary || summary);

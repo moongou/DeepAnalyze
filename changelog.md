@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.1.32 - 2026-05-10
+
+### Added (v1.1.32)
+
+- Added explicit Ollama local and Ollama cloud provider presets in demo/chat system settings so operators can distinguish workstation and ECS/cloud model routes directly from the provider list.
+- Added a dedicated "上下文" output category in the left workspace panel for generated database context snapshots and data-knowledge exploration documents.
+
+### Changed (v1.1.32)
+
+- Changed database knowledge refresh so connected-database context generation now persists full table, field, comment, and relationship knowledge as reusable session/context documents instead of stopping at a shallow schema summary.
+- Changed the report export pipeline to prefer the validated formal Markdown report when regenerating downstream PDF output, keeping the exported report aligned with the best generated analysis body.
+- Changed marketplace-backed Markdown/PDF export handling to route supported format-conversion tools through the built-in report export path instead of depending on ad hoc runtime PDF stacks.
+- Changed ECS release defaults to enforce a cloud model gateway, avoid shipping local weight artifacts, and purge stale local model directories on the server during release.
+- Changed demo/chat report Markdown normalization so the metadata header lines for report generation time, data source, analysis time range, and analysis object now preserve explicit line breaks instead of collapsing into one paragraph in the UI preview.
+- Changed the left workspace output category controls from the previous 2x2 card layout into a compact single-row tab strip and added a dedicated "上下文" category for context-oriented artifacts.
+- Changed workspace generated-file categorization so database context snapshots and Data Exploration SKILL documents are routed into the new context category instead of mixing with generic reports.
+
+### Fixed (v1.1.32)
+
+- Fixed temporary generated Python execution scripts that could fail with split-string literal syntax errors by adding pre-execution syntax checking and targeted repair before runtime execution.
+- Fixed report export/runtime failures for marketplace markdown-to-PDF style tools by wiring them to the platform's stable internal report renderer.
+- Fixed the report first-section display readability regression where single-line Markdown metadata blocks were rendered as one fused paragraph.
+
 ## v1.1.31 - 2026-05-09
 
 ### Added (v1.1.31)

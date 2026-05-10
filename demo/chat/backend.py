@@ -14,6 +14,7 @@ from urllib.parse import quote
 import subprocess
 import sys
 import tempfile
+import zipfile
 import requests
 import threading
 import http.server
@@ -27,6 +28,7 @@ import jwt
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query, Depends, Request
 from fastapi.responses import JSONResponse, Response, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.background import BackgroundTask
 from typing import List, Optional
 import httpx
 import uvicorn
@@ -59,15 +61,16 @@ except ImportError:
     print("警告: 无法导入 config 模块，使用回退路径解析")
     _FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../assets/fonts")
 
+from font_allowlist import (
+    build_matplotlib_setup_snippet,
+    get_allowed_font_manifest,
+    get_allowed_font_prompt_lines,
+    register_matplotlib_fonts,
+)
+
 # 注册中文字体到 matplotlib
 if os.path.exists(_FONT_DIR):
-    for font_file in ("simhei.ttf", "simkai.ttf", "STFangSong.ttf", "STHeiti.ttf", "LiSongPro.ttf"):
-        font_path = os.path.join(_FONT_DIR, font_file)
-        if os.path.exists(font_path):
-            try:
-                font_manager.fontManager.addfont(font_path)
-            except Exception as e:
-                print(f"Error registering font {font_file}: {e}")
+    register_matplotlib_fonts(font_manager)
 
 import chardet
 from docx import Document
@@ -200,6 +203,14 @@ def detect_and_record_error(exe_output: str, code_str: str, workspace_dir: str) 
         "Successfully" in exe_output or
         "successfully" in exe_output
     )
+
+    # 纯 FPDF 弃用警告不应触发自修复循环；真正的异常会由 Traceback/Exception/Error 模式命中。
+    if error_type == "FPDFDeprecationWarning" and not re.search(
+        r"Traceback \(most recent call last\)|\b(?:RuntimeError|ValueError|TypeError|KeyError|FileNotFoundError|AttributeError|ImportError|ModuleNotFoundError|Exception)\b",
+        exe_output,
+        re.IGNORECASE,
+    ):
+        return result
 
     # 进一步检测：如果输出中包含 "Error" 但不是真正的错误，也需要过滤
     if "Error" in exe_output and "[Error]:" in exe_output:
@@ -351,50 +362,11 @@ def get_chinese_matplotlib_setup() -> str:
     生成 matplotlib 中文支持代码
     使用动态路径避免硬编码
     """
-    # 使用已解析的字体目录
     font_dir = _FONT_DIR if '_FONT_DIR' in globals() else os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
         "../../assets/fonts"
     )
-
-    return f"""
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-import matplotlib.font_manager as fm
-import os
-
-# 平台已预置中文字体；这里只注册 assets/fonts 下的少量已验证字体，避免每轮扫描系统字体目录。
-_ASSETS_FONTS = "{font_dir}"
-for _ff in ('simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf'):
-    _fp = os.path.join(_ASSETS_FONTS, _ff)
-    if os.path.exists(_fp):
-        try:
-            fm.fontManager.addfont(_fp)
-        except Exception:
-            pass
-
-# 优先使用支持中文的字体系列（按优先级排序）
-plt.rcParams['font.sans-serif'] = [
-    # assets/fonts 中的中文字体（优先，纯 TTF）
-    'SimHei',           # assets/simhei.ttf（黑体，主标题）
-    'SimKai',           # assets/simkai.ttf（楷体，引用/强调）
-    'STFangSong',       # assets/STFangSong.ttf（仿宋，正文）
-    'STHeiti',          # assets/STHeiti.ttf（黑体，备选）
-    # macOS 系统 CJK 字体
-    'Heiti TC',         # macOS 繁体黑体
-    'PingFang SC',      # macOS 苹方简体中文
-    'PingFang TC',      # macOS 苹方繁体中文
-    'Kaiti SC',         # macOS 楷体
-    'Songti SC',        # macOS 宋体
-    'Arial Unicode MS', # macOS 内置
-    'DejaVu Sans',
-    'sans-serif',
-]
-plt.rcParams['axes.unicode_minus'] = False
-# 额外：确保数据标签、图例、标题全部使用 sans-serif 字体族
-plt.rcParams['font.family'] = 'sans-serif'
-"""
+    return build_matplotlib_setup_snippet(font_dir)
 
 # 初始化时生成一次（如果 _FONT_DIR 已可用）
 Chinese_matplot_str = get_chinese_matplotlib_setup() if '_FONT_DIR' in globals() else get_chinese_matplotlib_setup()
@@ -410,10 +382,11 @@ def execute_code_safe(
     os.makedirs(exec_cwd, exist_ok=True)
     tmp_path = None
     try:
+        normalized_code = _prepare_python_code_for_execution(code_str)
         fd, tmp_path = tempfile.mkstemp(suffix=".py", dir=exec_cwd)
         os.close(fd)
         with open(tmp_path, "w", encoding="utf-8") as f:
-            f.write(code_str)
+            f.write(normalized_code)
         # 在子进程中设置无界面环境变量，避免 GUI 后端
         child_env = os.environ.copy()
         child_env.setdefault("MPLBACKEND", "Agg")
@@ -494,6 +467,62 @@ def execute_code_safe(
                 os.remove(tmp_path)
         except Exception:
             pass
+
+
+def _attempt_join_split_newline_literals(code_str: str) -> str:
+    lines = str(code_str or "").splitlines()
+    if len(lines) < 2:
+        return str(code_str or "")
+
+    merged_lines: List[str] = []
+    index = 0
+    while index < len(lines):
+        current = lines[index]
+        if index + 1 < len(lines):
+            next_line = lines[index + 1]
+            stripped_current = current.rstrip()
+            stripped_next = next_line.lstrip()
+            repaired = False
+            for quote in ("'", '"'):
+                if stripped_current.endswith(quote) and stripped_next.startswith(quote):
+                    merged_lines.append(f"{stripped_current[:-1]}{quote}\\n{quote}{stripped_next[1:]}")
+                    index += 2
+                    repaired = True
+                    break
+            if repaired:
+                continue
+        merged_lines.append(current)
+        index += 1
+
+    return "\n".join(merged_lines)
+
+
+def _prepare_python_code_for_execution(code_str: str) -> str:
+    normalized_code = str(code_str or "")
+    try:
+        compile(normalized_code, "<deepanalyze-runtime>", "exec")
+        return normalized_code
+    except SyntaxError as exc:
+        repaired_code = normalized_code
+        syntax_message = str(exc)
+        if "unterminated string literal" in syntax_message or "EOL while scanning string literal" in syntax_message:
+            repaired_code = _attempt_join_split_newline_literals(normalized_code)
+            try:
+                compile(repaired_code, "<deepanalyze-runtime-repaired>", "exec")
+                return repaired_code
+            except SyntaxError:
+                pass
+
+        line_no = int(getattr(exc, "lineno", 0) or 0)
+        context_lines = normalized_code.splitlines()
+        start = max(0, line_no - 2)
+        end = min(len(context_lines), line_no + 1)
+        snippet = "\n".join(
+            f"{idx + 1}: {context_lines[idx]}" for idx in range(start, end)
+        )
+        raise RuntimeError(
+            f"Python syntax precheck failed before execution: {exc.msg} at line {line_no}.\n{snippet}"
+        ) from exc
 
 
 READONLY_SQL_START_KEYWORDS = {"select", "with", "explain"}
@@ -630,13 +659,44 @@ def _strip_sql_comments(sql: str) -> str:
     return sql.strip()
 
 
-def _validate_readonly_sql(sql: str) -> str:
-    cleaned = _strip_sql_comments(sql).strip()
+def _split_sql_statements(sql: str) -> List[str]:
+    statements: List[str] = []
+    current: List[str] = []
+    in_single_quote = False
+    in_double_quote = False
+    escaped = False
+
+    for char in str(sql or ""):
+        if char == "'" and not in_double_quote and not escaped:
+            in_single_quote = not in_single_quote
+        elif char == '"' and not in_single_quote and not escaped:
+            in_double_quote = not in_double_quote
+
+        if char == ";" and not in_single_quote and not in_double_quote:
+            statement = "".join(current).strip()
+            if statement:
+                statements.append(statement)
+            current = []
+            escaped = False
+            continue
+
+        current.append(char)
+        if char == "\\" and (in_single_quote or in_double_quote):
+            escaped = not escaped
+        else:
+            escaped = False
+
+    tail = "".join(current).strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
+def _validate_single_readonly_sql(statement: str) -> str:
+    cleaned = str(statement or "").strip()
     if not cleaned:
         raise ValueError("SQL 不能为空")
     cleaned = cleaned.rstrip(";\n\t ")
-    if ";" in cleaned:
-        raise ValueError("当前 SQL Runner 仅允许单条只读 SQL 语句")
     first_keyword_match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\b", cleaned)
     first_keyword = first_keyword_match.group(1).lower() if first_keyword_match else ""
     if first_keyword not in READONLY_SQL_START_KEYWORDS:
@@ -646,6 +706,23 @@ def _validate_readonly_sql(sql: str) -> str:
     if blocked:
         raise ValueError(f"SQL 包含禁止的写入或管理关键字: {', '.join(blocked)}")
     return cleaned
+
+
+def _parse_readonly_sql_statements(sql: str, allow_multiple: bool = False) -> List[str]:
+    cleaned = _strip_sql_comments(sql).strip()
+    if not cleaned:
+        raise ValueError("SQL 不能为空")
+
+    statements = [_validate_single_readonly_sql(part) for part in _split_sql_statements(cleaned)]
+    if not statements:
+        raise ValueError("SQL 不能为空")
+    if not allow_multiple and len(statements) > 1:
+        raise ValueError("当前 SQL Runner 仅允许单条只读 SQL 语句")
+    return statements
+
+
+def _validate_readonly_sql(sql: str) -> str:
+    return _parse_readonly_sql_statements(sql, allow_multiple=False)[0]
 
 
 def execute_sql_safe(
@@ -660,15 +737,12 @@ def execute_sql_safe(
         return "[SQL Error]: 当前分析未选择可执行 SQL 的数据库数据源"
 
     try:
-        safe_sql = _validate_readonly_sql(sql)
+        safe_sql_statements = _parse_readonly_sql_statements(sql, allow_multiple=True)
         db_type = normalize_db_type(db_source.get("db_type") or db_source.get("dbType"))
         config = db_source.get("config") if isinstance(db_source.get("config"), dict) else {}
         source_label = str(db_source.get("label") or db_source.get("id") or db_type)
         engine = build_db_engine(db_type, config)
-        started_at = time_module.time()
-        rows = []
-        columns: List[str] = []
-        truncated = False
+        outputs: List[str] = []
 
         with engine.connect() as conn:
             try:
@@ -679,37 +753,49 @@ def execute_sql_safe(
             except Exception:
                 pass
 
-            result = conn.execute(text(safe_sql))
-            if result.returns_rows:
-                columns = list(result.keys())
-                fetched = result.fetchmany(max_rows + 1)
-                if len(fetched) > max_rows:
-                    truncated = True
-                    fetched = fetched[:max_rows]
-                rows = [tuple(row) for row in fetched]
+            for statement_index, safe_sql in enumerate(safe_sql_statements, start=1):
+                started_at = time_module.time()
+                rows = []
+                columns: List[str] = []
+                truncated = False
+
+                result = conn.execute(text(safe_sql))
+                if result.returns_rows:
+                    columns = list(result.keys())
+                    fetched = result.fetchmany(max_rows + 1)
+                    if len(fetched) > max_rows:
+                        truncated = True
+                        fetched = fetched[:max_rows]
+                    rows = [tuple(row) for row in fetched]
+
+                generated_dir = Path(workspace_dir) / "generated"
+                generated_dir.mkdir(parents=True, exist_ok=True)
+                safe_source = re.sub(r"[^A-Za-z0-9_.-]+", "_", source_label).strip("_") or "database"
+                output_path = uniquify_path(generated_dir / f"sql_result_{safe_source}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
+                dataframe = pd.DataFrame(rows, columns=columns)
+                dataframe.to_csv(output_path, index=False, encoding="utf-8-sig")
+
+                elapsed_ms = int((time_module.time() - started_at) * 1000)
+                preview_lines: List[str] = []
+                if columns:
+                    preview_lines.append(" | ".join(map(str, columns[:12])))
+                    for row in rows[:8]:
+                        preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:12]))
+                preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
+                statement_suffix = (
+                    f", statement={statement_index}/{len(safe_sql_statements)}"
+                    if len(safe_sql_statements) > 1
+                    else ""
+                )
+                outputs.append(
+                    f"[SQL OK] source={source_label}, dialect={db_type}{statement_suffix}, rows={len(rows)}, "
+                    f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}\n"
+                    f"[SQL Output] {output_path.name}\n"
+                    f"[SQL Preview]\n{preview_text}"
+                )
 
         engine.dispose()
-
-        generated_dir = Path(workspace_dir) / "generated"
-        generated_dir.mkdir(parents=True, exist_ok=True)
-        safe_source = re.sub(r"[^A-Za-z0-9_.-]+", "_", source_label).strip("_") or "database"
-        output_path = uniquify_path(generated_dir / f"sql_result_{safe_source}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
-        dataframe = pd.DataFrame(rows, columns=columns)
-        dataframe.to_csv(output_path, index=False, encoding="utf-8-sig")
-
-        elapsed_ms = int((time_module.time() - started_at) * 1000)
-        preview_lines: List[str] = []
-        if columns:
-            preview_lines.append(" | ".join(map(str, columns[:12])))
-            for row in rows[:8]:
-                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:12]))
-        preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
-        return (
-            f"[SQL OK] source={source_label}, dialect={db_type}, rows={len(rows)}, "
-            f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}\n"
-            f"[SQL Output] {output_path.name}\n"
-            f"[SQL Preview]\n{preview_text}"
-        )
+        return "\n\n".join(outputs)
     except Exception as exc:
         return f"[SQL Error]: {str(exc)}"
 
@@ -1745,16 +1831,16 @@ MARKETPLACE_SKILL_INTEGRATION_SPECS: Dict[str, Dict[str, Any]] = {
         "instruction": "涉及海关风控任务时优先调用该技能，先输出规则框架与证据链要求，再执行数据分析。",
     },
     "risk-top3-selector": {
-        "status": "partial",
-        "route": "methodology_only",
-        "summary": "方法学目录已建立，但尚未形成独立的自动执行器；当前主要作为分析提示和结论收束参考。",
-        "instruction": "可以借鉴其 Top-K 风险对象锁定方法，但不要宣称已经触发独立运行时。",
+        "status": "ready",
+        "route": "api_marketplace_runtime",
+        "summary": "已接入独立 Top-K 风险对象筛选技能，可返回排序口径、风险信号与优先核查清单。",
+        "instruction": "当任务需要先锁定高风险对象时，优先调用该技能，输出排序维度、Top-K 名单和复核动作。",
     },
     "evidence-chain-builder": {
-        "status": "partial",
-        "route": "methodology_only",
-        "summary": "方法学目录已建立，但尚未形成独立的自动执行器；当前主要作为证据链编排提示。",
-        "instruction": "可以按证据链方法收束结论，但不要宣称已经触发独立运行时。",
+        "status": "ready",
+        "route": "api_marketplace_runtime",
+        "summary": "已接入独立证据链编排技能，可把异常现象、验证动作和结论边界收束成结构化链路。",
+        "instruction": "当需要整理图表、样本、规则依据和结论边界时，优先调用该技能输出证据链模板。",
     },
 }
 
@@ -2024,51 +2110,51 @@ def _marketplace_bridge_http_exception(prefix: str, exc: Exception) -> HTTPExcep
 
 
 def _call_api_skill_marketplace_bridge(action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    bridge_script = f"""
-import json
-import sys
-sys.path.insert(0, {str(MARKETPLACE_API_ROOT_PATH)!r})
-sys.path.insert(0, {str(MARKETPLACE_API_ROOT_PATH.parent)!r})
-from skill_marketplace_service import skill_marketplace_service
-
-request = json.load(sys.stdin)
-action = str(request.get('action') or '').strip().lower()
-payload = request.get('payload') or {{}}
-
-try:
-    if action == 'install':
-        result = skill_marketplace_service.install_skill(
-            skill_id=str(payload.get('skill_id') or ''),
-            version=(payload.get('version') or None),
-            config=(payload.get('config') if isinstance(payload.get('config'), dict) else {{}}),
-            permission_scopes=(payload.get('permission_scopes') if isinstance(payload.get('permission_scopes'), dict) else {{}}),
-            trace_id=(payload.get('trace_id') or None),
-            approve_high_risk_permissions=bool(payload.get('approve_high_risk_permissions', False)),
-        )
-    elif action == 'status':
-        result = skill_marketplace_service.set_install_status(
-            skill_id=str(payload.get('skill_id') or ''),
-            status=str(payload.get('status') or ''),
-        )
-    elif action == 'uninstall':
-        result = {{
-            'skill_id': str(payload.get('skill_id') or ''),
-            'deleted': bool(skill_marketplace_service.uninstall_skill(str(payload.get('skill_id') or ''))),
-        }}
-    else:
-        raise ValueError(f'Unsupported bridge action: {{action}}')
-
-    print(json.dumps({{'ok': True, 'result': result}}, ensure_ascii=False))
-except Exception as exc:
-    field_errors = getattr(exc, 'field_errors', None)
-    print(json.dumps({
-        'ok': False,
-        'error': str(exc),
-        'error_type': exc.__class__.__name__,
-        'field_errors': field_errors if isinstance(field_errors, list) else [],
-    }, ensure_ascii=False))
-    sys.exit(2)
-""".strip()
+    bridge_script = "\n".join([
+        "import json",
+        "import sys",
+        f"sys.path.insert(0, {str(MARKETPLACE_API_ROOT_PATH)!r})",
+        f"sys.path.insert(0, {str(MARKETPLACE_API_ROOT_PATH.parent)!r})",
+        "from skill_marketplace_service import skill_marketplace_service",
+        "",
+        "request = json.load(sys.stdin)",
+        "action = str(request.get('action') or '').strip().lower()",
+        "payload = request.get('payload') or {}",
+        "",
+        "try:",
+        "    if action == 'install':",
+        "        result = skill_marketplace_service.install_skill(",
+        "            skill_id=str(payload.get('skill_id') or ''),",
+        "            version=(payload.get('version') or None),",
+        "            config=(payload.get('config') if isinstance(payload.get('config'), dict) else {}),",
+        "            permission_scopes=(payload.get('permission_scopes') if isinstance(payload.get('permission_scopes'), dict) else {}),",
+        "            trace_id=(payload.get('trace_id') or None),",
+        "            approve_high_risk_permissions=bool(payload.get('approve_high_risk_permissions', False)),",
+        "        )",
+        "    elif action == 'status':",
+        "        result = skill_marketplace_service.set_install_status(",
+        "            skill_id=str(payload.get('skill_id') or ''),",
+        "            status=str(payload.get('status') or ''),",
+        "        )",
+        "    elif action == 'uninstall':",
+        "        result = {",
+        "            'skill_id': str(payload.get('skill_id') or ''),",
+        "            'deleted': bool(skill_marketplace_service.uninstall_skill(str(payload.get('skill_id') or ''))),",
+        "        }",
+        "    else:",
+        "        raise ValueError(f'Unsupported bridge action: {action}')",
+        "",
+        "    print(json.dumps({'ok': True, 'result': result}, ensure_ascii=False))",
+        "except Exception as exc:",
+        "    field_errors = getattr(exc, 'field_errors', None)",
+        "    print(json.dumps({",
+        "        'ok': False,",
+        "        'error': str(exc),",
+        "        'error_type': exc.__class__.__name__,",
+        "        'field_errors': field_errors if isinstance(field_errors, list) else [],",
+        "    }, ensure_ascii=False))",
+        "    sys.exit(2)",
+    ])
 
     completed = subprocess.run(
         [sys.executable, "-c", bridge_script],
@@ -2587,6 +2673,63 @@ def _save_analysis_history_index(username: str, data: Dict[str, Any]) -> str:
     return path
 
 
+def _delete_analysis_history_runs(username: str, run_ids: List[str]) -> Dict[str, Any]:
+    normalized_ids = sorted({str(item or "").strip() for item in run_ids if str(item or "").strip()})
+    if not normalized_ids:
+        return {
+            "removed_count": 0,
+            "removed_run_ids": [],
+            "removed_session_ids": [],
+            "remaining_total": len(_normalize_analysis_history_index(username).get("runs", [])),
+        }
+
+    data = _normalize_analysis_history_index(username)
+    existing_runs = [item for item in data.get("runs", []) if isinstance(item, dict)]
+    removed_runs = [
+        item for item in existing_runs
+        if str(item.get("run_id", "") or "") in normalized_ids
+    ]
+    if not removed_runs:
+        return {
+            "removed_count": 0,
+            "removed_run_ids": [],
+            "removed_session_ids": [],
+            "remaining_total": len(existing_runs),
+        }
+
+    removed_run_id_set = {str(item.get("run_id", "") or "") for item in removed_runs}
+    remaining_runs = [
+        item for item in existing_runs
+        if str(item.get("run_id", "") or "") not in removed_run_id_set
+    ]
+    data["runs"] = remaining_runs
+    _save_analysis_history_index(username, data)
+
+    for item in removed_runs:
+        run_id = str(item.get("run_id", "") or "")
+        if not run_id:
+            continue
+        run_path = _get_analysis_history_run_path(username, run_id)
+        if os.path.exists(run_path):
+            try:
+                os.remove(run_path)
+            except Exception as exc:
+                print(f"Warning: failed to remove analysis history file {run_path}: {exc}")
+
+    removed_session_ids = sorted({
+        str(item.get("session_id", "") or "")
+        for item in removed_runs
+        if str(item.get("session_id", "") or "")
+    })
+    removed_run_ids = sorted(removed_run_id_set)
+    return {
+        "removed_count": len(removed_run_ids),
+        "removed_run_ids": removed_run_ids,
+        "removed_session_ids": removed_session_ids,
+        "remaining_total": len(remaining_runs),
+    }
+
+
 def _upsert_analysis_history_summary(username: str, summary: Dict[str, Any], max_runs: int = 120) -> None:
     if not isinstance(summary, dict) or not summary.get("run_id"):
         return
@@ -2731,6 +2874,8 @@ class AnalysisHistoryRecorder:
             return
         normalized_status = status if status in {"completed", "failed", "warning"} else "completed"
         self.current_status = normalized_status
+        if normalized_status == "completed":
+            self.summary.pop("last_problem", None)
         self.log(
             stage="session",
             event="session_completed" if normalized_status == "completed" else "session_finished_with_issues",
@@ -3037,7 +3182,14 @@ def normalize_model_provider_config(payload: Optional[Dict[str, Any]]) -> Dict[s
     raw_model = _upgrade_legacy_default_local_mlx_model_name((merged.get("model") or MODEL_PATH).strip() or MODEL_PATH, merged["baseUrl"])
     resolved_model = _resolve_local_mlx_model_name(raw_model, merged["baseUrl"])
     merged["model"] = _resolve_local_served_model_name(resolved_model, merged["baseUrl"], merged["headers"])
-    merged["apiKey"] = (merged.get("apiKey") or "").strip()
+    merged_api_key = (merged.get("apiKey") or "").strip()
+    if not merged_api_key and DEFAULT_PROVIDER_API_KEY:
+        try:
+            if normalize_base_url(merged["baseUrl"]) == normalize_base_url(API_BASE):
+                merged_api_key = DEFAULT_PROVIDER_API_KEY
+        except Exception:
+            pass
+    merged["apiKey"] = merged_api_key
     return merged
 
 
@@ -4020,10 +4172,23 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
     支持：pd.read_csv("data.csv") → pd.read_csv("converted/data (1).csv")
     """
     mapping = _build_filename_mapping(workspace_dir)
+    generated_dir = (Path(workspace_dir) / "generated").as_posix()
+    converted_dir = "converted"
+
+    def _replace_generated_path(match: re.Match[str]) -> str:
+        quote = match.group("quote")
+        suffix = (match.group("suffix") or "").lstrip("/")
+        replacement_path = generated_dir if not suffix else f"{generated_dir}/{suffix}"
+        return f"{quote}{replacement_path}{quote}"
+
+    code_str = re.sub(
+        r'(?P<quote>["\"])(?:/opt/deepanalyze)?/workspace(?:/[^"\']+)*?/generated(?P<suffix>/[^"\']*)?(?P=quote)',
+        _replace_generated_path,
+        code_str,
+    )
+
     if not mapping:
         return code_str
-
-    converted_dir = Path(workspace_dir).name  # 仅目录名，用于构造相对路径
 
     for orig_name, actual_name in mapping.items():
         if orig_name == actual_name:
@@ -4034,13 +4199,10 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
         for func in ["read_csv", "read_table", "open", "load", "read_excel", "read_json", "read_xml", "read_clipboard"]:
             # 匹配 func("orig_name") 或 func('orig_name')
             for quote in ['"', "'"]:
-                # 构造贪婪模式以避免通配符冲突
-                escaped_orig = orig_name.replace("_", r"_").replace(".", r"\.")
-                # 简单方式：直接替换字符串字面值
-                target_literal = f"{quote}{escaped_orig}{quote}"
+                escaped_orig = re.escape(orig_name)
                 replacement = f"{quote}{converted_dir}/{actual_name}{quote}"
                 # 避免重复替换 converted/ 路径本身
-                pattern_unsafe = f'(?<!/{converted_dir}/){quote}{escaped_orig}{quote}'
+                pattern_unsafe = f'(?<!{converted_dir}/){quote}{escaped_orig}{quote}'
                 try:
                     code_str = re.sub(
                         pattern_unsafe,
@@ -5461,6 +5623,7 @@ def get_system_prompt_with_fonts() -> str:
 
 **文件名与路径管理原则**：
 - 所有由代码生成的文件，应在生成后立即打印其完整路径。
+- 所有 PDF、DOCX、PPTX、PNG、CSV 等分析产物必须写入当前 session 的 `GENERATED_DIR`，也就是 `WORKSPACE_DIR/generated`；禁止写入 `/opt/deepanalyze/workspace/generated` 或任何其他全局 generated 目录。
 - 后续代码引用这些文件时，**必须使用之前打印的完整路径**，禁止重新猜测文件名。
 - 使用 `os.listdir()` 或 `glob` 验证文件存在性。
 - **已生成的图表和数据不得重复生成**，直接引用已有文件路径。
@@ -5473,8 +5636,10 @@ def get_system_prompt_with_fonts() -> str:
 - **R 语言中文/PDF 增强**：在 R 环境中，已为你安装了 `showtext`, `extrafont`, `Cairo`, `grDevices`, `ggplot2`, `lattice`, `knitr`, `rmarkdown`, `tinytex` 等核心包。在生成包含中文的 PDF 或图形时，请务必调用 `showtext_auto()`，并优先使用 `CairoPDF()` 或 `xelatex` 引擎进行渲染，确保中文字符完美显示。
 - **UTF-8 编码优先**：系统已自动将上传的文本文件转换为 UTF-8 编码并保存到 `converted/` 子目录（文件名保持不变）。**无论用户输入的文件名是否带有编码转换标注，系统会自动将其映射到 `converted/` 目录下的正确文件进行分析**，请直接根据用户提到的文件名进行数据读取，系统会自动处理文件路径映射。
 - **中文字符与编码处理**：在处理任何数据文件前，应确认使用 UTF-8 编码。对于任何包含中文的内容，必须确保在所有输出文件（Png, Jpg, Pdf, Txt, Csv, Docx 等）中正确显示中文。
-- **可视化支持**：在 Python 绘图时，务必配置 `plt.rcParams['font.sans-serif']` 使用 `SimHei`, `PingFang SC` 或其他系统中文字体，防止出现乱码或方框。在 R 中使用 `showtext` 处理中文。
+- **可视化支持**：在 Python 绘图时，只能使用白名单中的字体，不得使用系统字体名、网络检索到的字体名或自行猜测的字体路径。白名单之外的字体一律视为不可用。在 R 中也同样只允许使用白名单字体文件配合 `showtext`。
 - **报告生成**：分析完成后，必须生成详细的最终报告。**最终报告必须同时包含 PDF、DOCX 和 PPTX 格式**，这是你的标准交付物。
+    - **PDF 导出唯一链路**：只允许使用平台内置导出链路，也就是 `agent_utils.generate_report_pdf` 或平台封装的 `_save_pdf`。禁止在运行时代码中调用 `pandoc`、`wkhtmltopdf`、`weasyprint`、`markdown2pdf`，也禁止为了导出临时安装新包。
+    - **禁止运行时依赖探测**：不要编写 `importlib.import_module()` / `__import__()` 脚本去逐个探测 `weasyprint`、`pdfkit`、`markdown2pdf` 等 PDF 依赖是否可用；直接假定这些外部链路不可用，统一走平台内置 PDF 导出。
   - **PDF 生成推荐方案（按优先级）**：
     1. **agent_utils 一键生成（首选）**：使用 `from agent_utils import generate_report_pdf, generate_report_docx`
     2. **reportlab + 中文字体**：使用 reportlab 库，注册 assets/fonts/ 下的纯 TTF 字体生成 PDF
@@ -5483,46 +5648,17 @@ def get_system_prompt_with_fonts() -> str:
   - **注意**：当前环境为 macOS，禁止使用 `comtypes` 或 `docx2pdf` 库。
 - **字体与路径支持（极重要）**：请务必清楚当前环境中有以下字体可用，**不要随意猜测或尝试不存在的字体路径**：
   - **中文字体（assets/fonts/ 目录，纯 TTF，reportlab/matplotlib 全支持，已验证可用）**：
-    - **动态解析字体路径（推荐）**：
-      ```python
-      import os
-      from pathlib import Path
-
-      # 方法1: 从项目根目录查找
-      project_root = Path.cwd()
-      while project_root != project_root.parent and not (project_root / "assets" / "fonts").exists():
-          project_root = project_root.parent
-      fonts_dir = str(project_root / "assets" / "fonts")
-
-      # 方法2: 相对路径（当工作区已知时）
-      fonts_dir = os.path.join(os.path.dirname(__file__), "..", "..", "assets", "fonts")
-
-      # 使用字体
-      font_path = os.path.join(fonts_dir, "simhei.ttf")
-      ```
-    - **可用字体文件**：
-      - `SimHei` → `simhei.ttf`（黑体，主标题/重点内容，✅已验证）
-      - `SimKai` → `simkai.ttf`（楷体，引用/强调/副标题，✅已验证）
-      - `STFangSong` → `STFangSong.ttf`（仿宋，正文/报告，✅已验证）
-      - `STHeiti` → `STHeiti.ttf`（黑体备选，✅已验证）
-      - `LiSongPro` → `LiSongPro.ttf`（隶书，可选）
-  - **macOS 系统 CJK 字体（TTC 格式，用于 R showtext / matplotlib）**：
-    - `STHeiti Light` → `/System/Library/Fonts/STHeiti Light.ttc`（黑体）
-    - `STHeiti Medium` → `/System/Library/Fonts/STHeiti Medium.ttc`（中黑）
-    - `PingFang SC` → `/System/Library/Fonts/PingFang SC.ttc`（苹方）
-    - `Songti SC` → `/System/Library/Fonts/Supplemental/Songti.ttc`（宋体）
-  - **macOS 系统拉丁字体（纯 TTF，用于 reportlab）**：
-    - `Arial Unicode` → `/System/Library/Fonts/Supplemental/Arial Unicode.ttf`
-    - `Georgia` → `/System/Library/Fonts/Supplemental/Georgia.ttf`
-    - `Times New Roman` → `/System/Library/Fonts/Supplemental/Times New Roman.ttf`
+        - **动态解析字体路径（推荐）**：统一通过本地白名单模块解析，不要手写绝对路径，不要枚举系统字体目录。
+        - **唯一允许使用的字体清单**：
+            {chr(10).join(get_allowed_font_prompt_lines())}
   - **字体选择原则**：
-    - **PDF 报告生成**：使用 reportlab + assets/fonts/ 下的纯 TTF 字体（SimHei/SimKai/STFangSong）
-    - Python matplotlib 绘图：使用 `SimHei`、`STHeiti`、`PingFang SC`、`Songti SC` 等中文字体
-    - R showtext 渲染：使用 `SimHei`（assets）或 `STHeiti`/`Kaiti SC`（系统）
+        - **PDF 报告生成**：只允许使用白名单模块返回的纯 TTF 字体。
+        - Python matplotlib 绘图：只允许使用白名单里的字体族，不得回退到系统字体名。
+        - R showtext 渲染：只允许使用白名单字体文件路径。
     - **正式报告场景**：使用 `SimHei` 作为标题，`STFangSong` 作为正文
     - **强调/引用场景**：使用 `SimKai`（楷体）
-    - **绝对禁止**：尝试使用 `Arial.ttf`、`Helvetica.ttf` 等不存在的字体文件路径。禁止在 PDF 或图表中使用 `Arial`、`Helvetica`、`Times New Roman` 等不支持中文的字体名称。
-    - **注意**：`simfang.ttf` 和 `fzbsk.ttf` 是损坏的字体文件（实际是 HTML 文件），请勿使用。`SimFang` 字体不可用，请使用 `STFangSong` 替代。
+        - **绝对禁止**：任何不在白名单中的字体名称、系统字体别名、推测出来的字体路径。
+        - **注意**：`simfang.ttf` 和 `fzbsk.ttf` 不在白名单内，禁止使用。
 - **深度洞察**：能够穿透表面数据，通过多角度关联分析挖掘深层逻辑，明确指出可疑行为并详述推理原因。
 - **自主思考**：能根据用户上传的数据，主动提出分析假设并验证。
 - **工具专家**：熟练切换并结合 Python (Pandas, Scikit-learn, Seaborn) 和 R (Tidyverse, ggplot2, stats) 的优势进行建模与可视化。你可以通过 Python 的 `rpy2` 库直接调用 R 语言工具开展分析，在进行复杂可视化时，应充分发挥 R 语言 `ggplot2` 包的灵活性优势。**注意：使用 rpy2 (版本 3.x+) 时，请使用 `rpy2.robjects.pandas2ri.activate()` 或 `with rpy2.robjects.conversion.localconverter(rpy2.robjects.default_converter + rpy2.robjects.pandas2ri.converter):` 进行数据转换，不要使用已废弃的 `conversion.register` 属性。**
@@ -5802,7 +5938,8 @@ def get_compact_system_prompt_with_fonts() -> str:
         "1) 首次代码必须先做数据探测：数据规模、字段名、字段类型、样例值。\n"
         "2) 仅可使用真实字段；字段缺失时要明确说明并给替代分析方案。\n"
         "3) 图表需有中文标题/坐标轴/图例，保存后给出文件路径。\n"
-        "4) 产出文件统一放在 generated 目录，并避免重复生成同类文件。\n\n"
+        "4) 复用 generated 目录中的图表、报告或中间文件前，必须先检查文件是否存在；不存在时应重新生成或明确跳过，禁止直接打开不存在文件。\n"
+        "5) 产出文件统一放在 generated 目录，并避免重复生成同类文件。\n\n"
         "【报告交付】\n"
         "1) 结果要体现 数据事实→推理→结论，默认生成非模板化专业报告。\n"
         "2) 最终报告按用户勾选格式交付（PDF/DOCX/PPTX）。\n"
@@ -5814,6 +5951,7 @@ def get_compact_system_prompt_with_fonts() -> str:
         "2) 若用户要求全库视角，先给摘要，再分层展开关键表字段。\n\n"
         "【工具提示】\n"
         "- 可优先使用 agent_utils.generate_report_pdf/docx/pptx。\n"
+        "- PDF 导出禁止使用 pandoc、wkhtmltopdf、weasyprint、markdown2pdf 或临时安装新导出库。\n"
         f"- 中文字体目录: {fonts_dir}\n"
         "- 字体已由平台预置；不要在分析代码中遍历 /System/Library/Fonts、/Library/Fonts 等系统字体目录，也不要临时安装字体或 Python 包。"
     )
@@ -6084,6 +6222,11 @@ def bot_stream(
                 "\n- Use these credentials exactly as provided by the user configuration; do not fabricate or hardcode credentials."
                 "\n- The first executable database access in this run must be a read-only SQL block that materializes a compact extract before Python/R analysis."
             )
+            if any(source["db_type"] == "postgresql" for source in active_sources):
+                database_source_prompt += (
+                    "\n- PostgreSQL is active in this run: each SQL code block must contain exactly one statement; "
+                    "when grouping by a derived expression, use a CTE/subquery or repeat the full expression in GROUP BY instead of relying on alias shortcuts."
+                )
             database_data_context = (
                 "Connected database sources for this run:\n"
                 f"{chr(10).join(source_lines)}\n"
@@ -6097,6 +6240,10 @@ def bot_stream(
                 "\n- 连接参数必须严格使用用户配置值，不得臆造或硬编码。"
                 "\n- 本轮第一次可执行数据库访问必须先写只读 SQL，物化小数据集后再使用 Python/R。"
             )
+            if any(source["db_type"] == "postgresql" for source in active_sources):
+                database_source_prompt += (
+                    "\n- 当前活跃库包含 PostgreSQL：每个 SQL 代码块必须只包含一条语句；遇到派生字段聚合时，先用 CTE/子查询生成字段，或在 GROUP BY 中重复完整表达式，不要依赖别名捷径。"
+                )
             database_data_context = (
                 "本轮已选择数据库数据源：\n"
                 f"{chr(10).join(source_lines)}\n"
@@ -6238,13 +6385,13 @@ def bot_stream(
         "\n\n**Executable runtime capabilities**:"
         "\n- Python: use `<Code>```python ...```</Code>` for local data processing, modeling, visualization, and report generation."
         "\n- Marketplace: use `<Code>```marketplace {\"kind\": \"tool\"|\"skill\", \"id\": \"...\", \"action\": \"...\", ...}```</Code>` when an installed marketplace tool/skill should be executed directly."
-        "\n- SQL: use `<Code>```sql ...```</Code>` for read-only database extraction. Only SELECT/WITH/EXPLAIN statements are allowed; results are materialized automatically under `workspace/generated/` for later Python/R analysis."
+        "\n- SQL: use `<Code>```sql ...```</Code>` for read-only database extraction. Only SELECT/WITH/EXPLAIN statements are allowed; results are materialized automatically under the current session's `generated/` directory for later Python/R analysis."
         "\n- R: use `<Code>```r ...```</Code>` for statistical tests, time series, and modeling when R packages are suitable."
         if analysis_language == "en"
         else "\n\n**可执行运行时能力**："
         "\n- Python：使用 `<Code>```python ...```</Code>` 做本地数据处理、建模、可视化和报告生成。"
         "\n- Marketplace：当需要直接调用已安装的工具市场/技能市场能力时，使用 `<Code>```marketplace {\"kind\": \"tool\"|\"skill\", \"id\": \"...\", \"action\": \"...\", ...}```</Code>`，用 JSON 指明能力类型、ID、动作和参数。"
-        "\n- SQL：使用 `<Code>```sql ...```</Code>` 做只读数据库取数；仅允许 SELECT/WITH/EXPLAIN，查询结果会自动物化到 `workspace/generated/` 供后续 Python/R 分析读取。"
+        "\n- SQL：使用 `<Code>```sql ...```</Code>` 做只读数据库取数；仅允许 SELECT/WITH/EXPLAIN，查询结果会自动物化到当前 session 的 `generated/` 目录，供后续 Python/R 分析读取。"
         "\n- R：使用 `<Code>```r ...```</Code>` 做统计检验、时间序列和适合 R 包的建模任务。"
     )
     sql_first_prompt = ""
@@ -6256,7 +6403,7 @@ def bot_stream(
             "\n- For non-trivial database analysis, do not start by scanning large tables from Python/R. Start with an extraction plan."
             "\n- First identify required entities, grains, metrics, filters, join paths, and expected output tables/files."
             "\n- If multiple database sources are selected, add a directive comment at the top of each SQL block: `-- source: <id|label|database>` so runtime routes the query to the intended source."
-            "\n- Then execute one or more read-only SQL blocks to build smaller materialized extracts, cubes, samples, object lists, or candidate-risk sets."
+            "\n- Then execute one or more read-only SQL blocks to build smaller materialized extracts, cubes, samples, object lists, or candidate-risk sets. Each SQL code block must contain exactly one SQL statement."
             "\n- Use Python/R only after SQL has reduced the data to a manageable analytical dataset."
             "\n- Prefer multiple targeted SQL blocks over one huge query; each block should state its purpose in `<Analyze>` before execution."
             if analysis_language == "en"
@@ -6266,7 +6413,7 @@ def bot_stream(
             "\n- 面对非平凡数据库分析任务时，不要一开始就用 Python/R 扫描大表；必须先制定取数计划。"
             "\n- 先识别分析所需主体、粒度、指标、过滤条件、Join 路径和预期输出数据集。"
             "\n- 当同时选择了多个数据库数据源时，每段 SQL 顶部都要添加 `-- source: <id|label|database>` 注释，显式指定本段 SQL 的目标数据源。"
-            "\n- 然后用一段或多段只读 SQL 构建更小的物化取数结果、汇总立方体、样本、对象清单或风险候选集。"
+            "\n- 然后用一段或多段只读 SQL 构建更小的物化取数结果、汇总立方体、样本、对象清单或风险候选集。每个 SQL 代码块只能包含一条 SQL 语句。"
             "\n- 只有在 SQL 已经把数据压缩为可承载的分析数据集之后，再使用 Python/R 做深度分析、统计建模和可视化。"
             "\n- 优先使用多段有明确目的的小 SQL，而不是一条巨大 SQL；每段 SQL 执行前应在 `<Analyze>` 中说明目的。"
         )
@@ -6279,7 +6426,7 @@ def bot_stream(
         "\n- MEDIUM datasets: push joins/filters/aggregations to SQL when connected to a database; otherwise use chunked reads, dtype selection, selected columns, sampling only for exploration, and persist intermediate CSV/Parquet outputs."
         "\n- SMALL files: direct Python/R analysis is acceptable after schema profiling, but still inspect shape, missing values, keys, and time ranges first."
         "\n- In `<Analyze>`, present a clear task queue: dataset needed -> fields/tables -> SQL or Python/R method -> output artifact -> validation check."
-        "\n- SQL scripts must be standardized: purpose comment, dialect assumption, explicit selected fields, named CTEs, single read-only statement, stable aliases, row-count/preview validation, and no SELECT *."
+        "\n- SQL scripts must be standardized: purpose comment, dialect assumption, explicit selected fields, named CTEs, single read-only statement, stable aliases, row-count/preview validation, and no SELECT *. For PostgreSQL, derived-expression grouping should use a CTE/subquery or repeat the full expression in GROUP BY."
         if analysis_language == "en"
         else "\n\n**数据规模处理技能（必须执行的路由规则）**："
         "\n- 分析开始前，必须按记录量、字段宽度、Join 复杂度和内存风险，将数据源判定为大型数据库、中等数据库/数据集，或小型数据文件。"
@@ -6289,7 +6436,7 @@ def bot_stream(
         "\n- 中等数据库/数据集：优先把 Join、过滤、聚合下推到数据库；若为文件数据，使用分块读取、dtype/列选择、必要抽样探查和中间 CSV/Parquet 落盘，避免无意义全量常驻内存。"
         "\n- 小型数据文件：完成结构探测后可直接用 Python/R 分析，但仍必须先检查行列规模、缺失值、主键/关联键、时间覆盖范围和异常值。"
         "\n- 在 `<Analyze>` 中给用户清晰任务排列：所需数据集 -> 字段/表 -> SQL 或 Python/R 处理方式 -> 输出文件 -> 校验点。"
-        "\n- SQL 脚本必须规范：写明目的注释、方言假设、显式选择字段、命名 CTE、单条只读语句、稳定别名、行数/预览校验，严禁 SELECT *。"
+        "\n- SQL 脚本必须规范：写明目的注释、方言假设、显式选择字段、命名 CTE、单条只读语句、稳定别名、行数/预览校验，严禁 SELECT *。若数据库是 PostgreSQL，派生表达式聚合必须使用 CTE/子查询，或在 GROUP BY 中重复完整表达式。"
     )
     data_dictionary_prompt = (
         "\n\n**Use knowledge-base data dictionary understanding before deep analysis**:"
@@ -6385,6 +6532,7 @@ def bot_stream(
     os.makedirs(GENERATED_DIR, exist_ok=True)
     # 记录本轮开始前已有的报告文件，便于判断当前轮是否真正产出新报告
     preexisting_report_files: Dict[str, set[str]] = {
+        "md": set(),
         "pdf": set(),
         "docx": set(),
         "pptx": set(),
@@ -7069,7 +7217,7 @@ def bot_stream(
         requested_report_types = [
             str(item).strip().lower()
             for item in (report_types or ["pdf"])
-            if str(item).strip().lower() in {"pdf", "docx", "pptx"}
+            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx"}
         ]
         if not requested_report_types:
             requested_report_types = ["pdf"]
@@ -7077,6 +7225,7 @@ def bot_stream(
         has_final_answer = re.search(r"</answer>", assistant_reply, re.IGNORECASE) is not None
         if has_final_answer:
             current_report_files: Dict[str, set[str]] = {
+                "md": set(),
                 "pdf": set(),
                 "docx": set(),
                 "pptx": set(),
@@ -7098,6 +7247,17 @@ def bot_stream(
                 report_history.append({"role": "assistant", "content": assistant_reply})
 
             md_text = _extract_sections_from_messages(report_history, analysis_language=analysis_language)
+            best_generated_report_md = _select_best_generated_report_markdown(
+                generated_dir_path,
+                preexisting_report_files.get("md", set()),
+            )
+            if best_generated_report_md is not None:
+                try:
+                    generated_report_text = best_generated_report_md.read_text(encoding="utf-8", errors="replace").strip()
+                    if generated_report_text:
+                        md_text = generated_report_text
+                except Exception:
+                    pass
             if not md_text:
                 md_text = (
                     "No structured report sections were extracted; fallback to final answer text."
@@ -7113,7 +7273,7 @@ def bot_stream(
                 md_text = _inject_images_into_report_text(md_text, generated_image_names)
 
             new_pdf_files = sorted(current_report_files.get("pdf", set()) - preexisting_report_files.get("pdf", set()))
-            if "pdf" in requested_report_types and new_pdf_files and generated_image_names and md_text:
+            if "pdf" in requested_report_types and new_pdf_files and md_text:
                 new_pdf_paths = [
                     generated_dir_path / name
                     for name in new_pdf_files
@@ -7126,9 +7286,10 @@ def bot_stream(
                             stage="report",
                             event="report_pdf_enhanced_in_place",
                             status="running",
-                            message="existing pdf report enhanced with in-body chart layout",
+                            message="existing pdf report regenerated from final markdown report",
                             details={
                                 "pdf_name": latest_pdf_path.name,
+                                "source_md": best_generated_report_md.name if best_generated_report_md else "message_extracted_report",
                                 "image_count": len(generated_image_names),
                             },
                         )
@@ -7222,6 +7383,41 @@ def bot_stream(
         if history_final_status == "completed":
             history_final_status = "warning"
             history_final_message = "analysis finished without a complete </Answer> block; fallback conclusion emitted"
+
+    # 若模型尾部连续空响应，但服务端已补齐结论且所需报告均已落盘，则视为成功交付。
+    if (
+        history_final_status == "warning"
+        and final_has_answer
+        and "empty llm rounds" in (history_final_message or "")
+    ):
+        delivered_report_types: set[str] = set()
+        generated_dir_path = Path(GENERATED_DIR)
+        if generated_dir_path.exists():
+            for current_file in generated_dir_path.iterdir():
+                if not current_file.is_file():
+                    continue
+                ext = current_file.suffix.lower().lstrip(".")
+                if ext in {"md", "pdf", "docx", "pptx"}:
+                    delivered_report_types.add(ext)
+        requested_set = {
+            str(item).strip().lower()
+            for item in (requested_report_types or [])
+            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx"}
+        }
+        if requested_set and requested_set.issubset(delivered_report_types):
+            history_final_status = "completed"
+            history_final_message = "analysis session finished after fallback completed requested artifacts"
+            history_recorder.log(
+                stage="session",
+                event="session_promoted_after_fallback_delivery",
+                status="running",
+                message=history_final_message,
+                details={
+                    "requested_report_types": sorted(requested_set),
+                    "delivered_report_types": sorted(delivered_report_types),
+                },
+            )
+
     history_recorder.finalize(
         status=history_final_status,
         message=history_final_message,
@@ -7641,6 +7837,37 @@ def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str, cover_note
                 temp_pdf.unlink()
         except Exception:
             pass
+
+
+def _select_best_generated_report_markdown(
+    generated_dir_path: Path,
+    preexisting_md_files: set[str],
+) -> Optional[Path]:
+    if not generated_dir_path.exists():
+        return None
+
+    md_candidates = [
+        path
+        for path in generated_dir_path.glob("*.md")
+        if path.is_file() and path.name not in preexisting_md_files
+    ]
+    if not md_candidates:
+        return None
+
+    def candidate_score(path: Path) -> tuple[int, float]:
+        name = path.name.lower()
+        priority = 0
+        if name.startswith("auto_report_"):
+            priority -= 20
+        if name.startswith("database_context_"):
+            priority -= 40
+        if "data_exploration_skill" in name:
+            priority -= 30
+        if "report" in name:
+            priority += 20
+        return (priority, path.stat().st_mtime)
+
+    return max(md_candidates, key=candidate_score)
 
 
 def _extract_sections_from_messages(messages: list[dict], analysis_language: str = "zh-CN") -> str:
@@ -8100,91 +8327,31 @@ def _save_md(md_text: str, base_name: str, workspace_dir: str) -> Path:
     return md_path
 
 
-import pypandoc
-
-
 def _get_available_fonts() -> dict:
     """
     返回所有可用字体信息的字典。
     返回结构：{
         "assets": [(font_path, font_name, font_description), ...],
-        "system": [(font_path, font_name, font_description), ...],
-        "reportlab_fallback": (font_path, font_name),  # 纯 TTF，无 TTC
+        "system": [],
+        "reportlab_fallback": (font_path, font_name),
     }
     """
-    import reportlab.pdfbase.ttfonts as ttfonts
-
     fonts = {"assets": [], "system": [], "reportlab_fallback": None}
-    fonts_dir = _FONT_DIR if '_FONT_DIR' in globals() else os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "../../assets/fonts"
-    )
+    for item in get_allowed_font_manifest():
+        fonts["assets"].append((item["path"], item["family"], item["description"]))
 
-    # === assets 字体（纯 TTF，reportlab/fpdf2/matplotlib 均支持）===
-    assets_fonts = [
-        ("simhei.ttf",  "SimHei",  "黑体 - 主标题/重点内容"),
-        ("simkai.ttf",  "SimKai",  "楷体 - 引用/强调"),
-        ("STFangSong.ttf", "STFangSong", "仿宋 - 正文/报告"),
-        ("STHeiti.ttf", "STHeiti", "黑体备选"),
-        ("LiSongPro.ttf", "LiSongPro", "隶书 - 可选"),
-        # 注意：simfang.ttf 和 fzbsk.ttf 是损坏的 HTML 文件，已排除
-    ]
-    for fname, name, desc in assets_fonts:
-        fp = os.path.join(fonts_dir, fname)
-        if os.path.exists(fp):
-            fonts["assets"].append((fp, name, desc))
-
-    # === reportlab 回退字体（纯 TTF，排除 TTC）===
-    # Helvetica.ttc 是 TTC，reportlab 的 TTFont 不支持 TTC，所以找一个替代
-    for fp in [
-        "/System/Library/Fonts/Helvetica.ttc",  # TTC，reportlab 不支持
-        "/System/Library/Fonts/Arial.ttf",       # 不存在，macOS Arial 是 .ttc
-    ]:
-        pass  # 都不适合 reportlab
-
-    # macOS 系统纯 TTF 拉丁字体（适合 reportlab/fpdf2）
-    system_ttf_candidates = [
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        "/System/Library/Fonts/Supplemental/Georgia.ttf",
-        "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
-        "/System/Library/Fonts/Supplemental/Verdana.ttf",
-        "/System/Library/Fonts/Supplemental/Courier New.ttf",
-    ]
-    for fp in system_ttf_candidates:
-        if os.path.exists(fp):
-            name = os.path.splitext(os.path.basename(fp))[0]
-            fonts["system"].append((fp, name, "系统内置拉丁字体"))
-
-    # === 系统 TTC 字体（用于 R showtext / matplotlib，不适合 reportlab/fpdf2）===
-    system_ttc = [
-        ("/System/Library/Fonts/STHeiti Light.ttc", "STHeiti",  "macOS 黑体 - CJK"),
-        ("/System/Library/Fonts/Hiragino Sans GB.ttc", "Hiragino Sans GB", "macOS 冬青黑体 - CJK"),
-        ("/System/Library/Fonts/PingFang SC.ttc", "PingFang SC", "macOS 苹方简体中文"),
-        ("/System/Library/Fonts/PingFang TC.ttc", "PingFang TC", "macOS 苹方繁体中文"),
-    ]
-    for fp, name, desc in system_ttc:
-        if os.path.exists(fp):
-            fonts["system"].append((fp, name, desc))
-
-    # === reportlab 回退：找一个可用的系统纯 TTF ===
-    for fp, name, desc in fonts["system"]:
-        if fp.endswith(".ttf"):
-            fonts["reportlab_fallback"] = (fp, name)
-            break
+    if fonts["assets"]:
+        first_font = fonts["assets"][0]
+        fonts["reportlab_fallback"] = (first_font[0], first_font[1])
 
     return fonts
 
 
 def _find_chinese_font() -> tuple[str | None, str]:
-    """返回 (font_path, font_name)，优先使用 assets/simhei.ttf > 系统 STHeiti.ttc"""
+    """返回 (font_path, font_name)，仅从允许字体清单中选择。"""
     fonts = _get_available_fonts()
-    # 优先 assets
     if fonts["assets"]:
         return fonts["assets"][0][0], fonts["assets"][0][1]
-    # 系统 TTC
-    for fp, name, desc in fonts["system"]:
-        if fp.endswith(".ttc"):
-            return fp, name
-    # 回退
     if fonts["reportlab_fallback"]:
         return fonts["reportlab_fallback"]
     return None, "Helvetica"
@@ -8196,8 +8363,8 @@ def _pdf_has_visible_content(pdf_path: Path) -> bool:
         if not pdf_path.exists() or pdf_path.stat().st_size <= 0:
             return False
 
-        # 体积过小通常意味着只有空白页/元数据
-        if pdf_path.stat().st_size < 1024:
+        # 用户已明确要求：小于 10KB 的 PDF 直接视为高风险无效产物
+        if pdf_path.stat().st_size < 10 * 1024:
             return False
 
         try:
@@ -8214,8 +8381,8 @@ def _pdf_has_visible_content(pdf_path: Path) -> bool:
         except Exception as extract_err:
             print(f"PDF 文本提取检测失败，回退到文件大小判断: {extract_err}")
 
-        # 如果无法提取文本，则用体积做保守兜底
-        return pdf_path.stat().st_size >= 4096
+        # 如果无法提取文本，则仍按体积阈值兜底
+        return pdf_path.stat().st_size >= 10 * 1024
     except Exception:
         return False
 
@@ -8241,7 +8408,17 @@ def _save_pdf(md_text: str, base_name: str, workspace_dir: str, cover_note: Opti
             pass
 
     # 降级到 reportlab
-    return _save_pdf_with_reportlab(md_text, base_name, workspace_dir, cover_note=cover_note)
+    reportlab_result = _save_pdf_with_reportlab(md_text, base_name, workspace_dir, cover_note=cover_note)
+    if reportlab_result and _pdf_has_visible_content(reportlab_result):
+        return reportlab_result
+
+    if reportlab_result:
+        print(f"ReportLab 生成的 PDF 低于有效阈值，判定为失败: {reportlab_result}")
+        try:
+            reportlab_result.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return None
 
 
 def _save_pptx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
@@ -8740,7 +8917,18 @@ async def export_report(body: dict = Body(...)):
         if not isinstance(messages, list):
             raise HTTPException(status_code=400, detail="messages must be a list")
 
+        export_dir = os.path.join(workspace_dir, "generated")
+        os.makedirs(export_dir, exist_ok=True)
+
         md_text = _extract_sections_from_messages(messages, analysis_language=analysis_language)
+        best_generated_report_md = _select_best_generated_report_markdown(Path(export_dir), set())
+        if best_generated_report_md is not None:
+            try:
+                generated_report_text = best_generated_report_md.read_text(encoding="utf-8", errors="replace").strip()
+                if generated_report_text:
+                    md_text = generated_report_text
+            except Exception:
+                pass
         if not md_text:
             if analysis_language == "en":
                 md_text = "(No <Analyze>/<Understand>/<Code>/<Execute>/<Answer> sections found.)"
@@ -8752,8 +8940,6 @@ async def export_report(body: dict = Body(...)):
         safe_title = re.sub(r"[^\w\-_.]+", "_", title) if title else default_title
         base_name = f"{safe_title}_{ts}"
 
-        export_dir = os.path.join(workspace_dir, "generated")
-        os.makedirs(export_dir, exist_ok=True)
         cover_note = _build_report_cover_note(messages, analysis_language=analysis_language)
 
         md_path = _save_md(md_text, base_name, export_dir)
@@ -8834,6 +9020,125 @@ def _format_file_size(size_bytes: int) -> str:
         return f"{size_bytes / (1024 * 1024):.1f}M"
     else:
         return f"{size_bytes / (1024 * 1024 * 1024):.1f}G"
+
+
+def _cleanup_temp_file(path: str) -> None:
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except Exception as exc:
+        print(f"Warning: failed to cleanup temp file {path}: {exc}")
+
+
+def _get_project_dir(project_id: int) -> str:
+    return os.path.join(PROJECTS_BASE_DIR, str(project_id))
+
+
+def _sanitize_project_export_name(name: str, fallback: str) -> str:
+    raw = str(name or fallback or "deepanalyze_project").strip()
+    if raw.lower().endswith(".da-project.zip"):
+        raw = raw[: -len(".da-project.zip")]
+    elif raw.lower().endswith(".zip"):
+        raw = raw[:-4]
+    safe = re.sub(r"[\\/:*?\"<>|]+", "_", raw)
+    safe = re.sub(r"\s+", "_", safe).strip("._")
+    return safe or "deepanalyze_project"
+
+
+def _load_project_record(project_id: int, username: Optional[str] = None) -> Dict[str, Any]:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    try:
+        if username is None:
+            cursor.execute(
+                "SELECT id, username, session_id, name, messages, files_data, side_tasks, created_at FROM projects WHERE id = ?",
+                (project_id,),
+            )
+        else:
+            cursor.execute(
+                "SELECT id, username, session_id, name, messages, files_data, side_tasks, created_at FROM projects WHERE id = ? AND username = ?",
+                (project_id, username),
+            )
+        row = cursor.fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return dict(row)
+
+
+def _write_project_export_archive(archive_path: str, project_row: Dict[str, Any]) -> None:
+    project_id = int(project_row.get("id") or 0)
+    project_dir = _get_project_dir(project_id)
+
+    try:
+        messages = json.loads(project_row.get("messages") or "[]")
+    except Exception:
+        messages = []
+    try:
+        side_tasks = json.loads(project_row.get("side_tasks") or "[]")
+    except Exception:
+        side_tasks = []
+    try:
+        files_snapshot = json.loads(project_row.get("files_data") or "[]")
+    except Exception:
+        files_snapshot = []
+
+    workspace_file_count = 0
+    storage_size_bytes = _get_dir_size(project_dir) if os.path.isdir(project_dir) else 0
+    manifest = {
+        "kind": "deepanalyze_project_export",
+        "format_version": 1,
+        "exported_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+        "project": {
+            "id": project_id,
+            "name": str(project_row.get("name", "") or ""),
+            "username": str(project_row.get("username", "") or ""),
+            "session_id": str(project_row.get("session_id", "") or ""),
+            "created_at": str(project_row.get("created_at", "") or ""),
+        },
+        "contents": {
+            "messages_count": len(messages) if isinstance(messages, list) else 0,
+            "side_tasks_count": len(side_tasks) if isinstance(side_tasks, list) else 0,
+            "files_snapshot_count": len(files_snapshot) if isinstance(files_snapshot, list) else 0,
+            "workspace_file_count": 0,
+            "storage_size_bytes": storage_size_bytes,
+        },
+        "import_notes": {
+            "workspace_root": "workspace/",
+            "messages_file": "messages.json",
+            "side_tasks_file": "side_tasks.json",
+            "project_payload_file": "project.json",
+        },
+    }
+
+    payload = {
+        "project": manifest["project"],
+        "messages": messages,
+        "side_tasks": side_tasks,
+        "files_snapshot": files_snapshot,
+    }
+
+    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        if os.path.isdir(project_dir):
+            for root, _, files in os.walk(project_dir):
+                for fname in files:
+                    if fname.startswith("."):
+                        continue
+                    source_path = os.path.join(root, fname)
+                    rel_path = os.path.relpath(source_path, project_dir)
+                    if rel_path.startswith(".."):
+                        continue
+                    archive.write(source_path, arcname=f"workspace/{rel_path}")
+                    workspace_file_count += 1
+
+        manifest["contents"]["workspace_file_count"] = workspace_file_count
+        archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        archive.writestr("project.json", json.dumps(payload, ensure_ascii=False, indent=2))
+        archive.writestr("messages.json", json.dumps(messages, ensure_ascii=False, indent=2))
+        archive.writestr("side_tasks.json", json.dumps(side_tasks, ensure_ascii=False, indent=2))
 
 
 @app.post("/api/projects/save")
@@ -9092,6 +9397,32 @@ async def load_project(project_id: int = Query(...)):
         raise
     except Exception as e:
         print(f"Load project error: {e}")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/projects/export")
+async def export_project(project_id: int = Query(...), username: str = Query(...), export_name: str = Query("")):
+    try:
+        project_row = _load_project_record(project_id, username=username)
+        safe_name = _sanitize_project_export_name(export_name, str(project_row.get("name", "") or f"project_{project_id}"))
+        fd, archive_path = tempfile.mkstemp(prefix=f"deepanalyze_project_{project_id}_", suffix=".da-project.zip")
+        os.close(fd)
+        try:
+            _write_project_export_archive(archive_path, project_row)
+        except Exception:
+            _cleanup_temp_file(archive_path)
+            raise
+        return FileResponse(
+            archive_path,
+            media_type="application/zip",
+            filename=f"{safe_name}.da-project.zip",
+            background=BackgroundTask(_cleanup_temp_file, archive_path),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Export project error: {e}")
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -9798,8 +10129,10 @@ def upsert_database_knowledge_source(
         "database": str(snapshot.get("database", "") or "").strip(),
         "table_count": int(snapshot.get("table_count", 0) or 0),
         "column_count": int(snapshot.get("column_count", 0) or 0),
+        "relationship_count": int(snapshot.get("relationship_count", 0) or 0),
         "loaded_at": datetime.now().isoformat(timespec="seconds"),
         "tables": snapshot.get("tables", []),
+        "relationships": snapshot.get("relationships", []),
         "summary": _shorten_text(snapshot.get("summary", ""), max_len=500),
     }
 
@@ -9938,9 +10271,10 @@ def build_database_knowledge_context(
         source_label = str(source.get("source_label", "") or "").strip()
         table_count = int(source.get("table_count", len(tables)) or len(tables))
         column_count = int(source.get("column_count", 0) or 0)
+        relationship_count = int(source.get("relationship_count", 0) or 0)
 
         lines.append(
-            f"- 数据源: {source_label} (表{table_count}张, 字段{column_count}个)"
+            f"- 数据源: {source_label} (表{table_count}张, 字段{column_count}个, 关系{relationship_count}条)"
         )
 
         selected_tables = ranked_tables[:max_tables]
@@ -9979,6 +10313,66 @@ def build_database_knowledge_context(
                     lines.append(f"    key columns: {', '.join(column_entries)}")
                 else:
                     lines.append(f"    关键字段: {', '.join(column_entries)}")
+
+        relationships = source.get("relationships", [])
+        if isinstance(relationships, list) and relationships:
+            selected_table_names = {
+                str(table.get("name", "") or "").strip()
+                for table in selected_tables
+                if isinstance(table, dict)
+            }
+
+            def relationship_score(item: Dict[str, Any]) -> int:
+                source_table = str(item.get("source_table", "") or "").lower()
+                target_table = str(item.get("target_table", "") or "").lower()
+                source_columns = " ".join(str(col or "") for col in item.get("source_columns", []) or []).lower()
+                target_columns = " ".join(str(col or "") for col in item.get("target_columns", []) or []).lower()
+                relationship_name = str(item.get("name", "") or "").lower()
+                blob = f"{source_table} {target_table} {source_columns} {target_columns} {relationship_name}"
+                score = 0
+                if source_table in {name.lower() for name in selected_table_names} or target_table in {name.lower() for name in selected_table_names}:
+                    score += 8
+                for token in query_tokens:
+                    if token in blob:
+                        score += 3
+                return score
+
+            ranked_relationships = sorted(
+                [item for item in relationships if isinstance(item, dict)],
+                key=relationship_score,
+                reverse=True,
+            )
+
+            rendered_relationships: List[str] = []
+            seen_relationships: set[str] = set()
+            selected_table_names_lower = {name.lower() for name in selected_table_names}
+            for relationship in ranked_relationships:
+                source_table = str(relationship.get("source_table", "") or "").strip()
+                target_table = str(relationship.get("target_table", "") or "").strip()
+                if not source_table or not target_table:
+                    continue
+                if selected_table_names_lower and source_table.lower() not in selected_table_names_lower and target_table.lower() not in selected_table_names_lower and query_tokens:
+                    continue
+                source_columns = ",".join(str(col or "") for col in relationship.get("source_columns", []) or []) or "?"
+                target_columns = ",".join(str(col or "") for col in relationship.get("target_columns", []) or []) or "?"
+                relationship_name = str(relationship.get("name", "") or "").strip()
+                rendered = f"{source_table}.{source_columns} -> {target_table}.{target_columns}"
+                if relationship_name:
+                    rendered += f" ({relationship_name})"
+                if rendered in seen_relationships:
+                    continue
+                seen_relationships.add(rendered)
+                rendered_relationships.append(rendered)
+                if len(rendered_relationships) >= 6:
+                    break
+
+            if rendered_relationships:
+                if analysis_language == "en":
+                    lines.append("    key relationships:")
+                else:
+                    lines.append("    关键关系:")
+                for rendered in rendered_relationships:
+                    lines.append(f"      - {rendered}")
 
         source_count += 1
 
@@ -10576,6 +10970,9 @@ def build_database_context_snapshot(db_type: str, config: dict) -> Dict[str, Any
     total_tables = 0
     total_columns = 0
     table_records: List[Dict[str, Any]] = []
+    relationship_records: List[Dict[str, Any]] = []
+    table_record_lookup: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    table_display_lookup: Dict[Tuple[str, str], str] = {}
 
     with engine.connect() as conn:
         for schema_name, table_name in table_targets:
@@ -10620,11 +11017,16 @@ def build_database_context_snapshot(db_type: str, config: dict) -> Dict[str, Any
             table_record: Dict[str, Any] = {
                 "schema": schema_name or "",
                 "name": display_table_name,
+                "table_name": table_name,
                 "row_count": row_count,
                 "column_count": len(columns),
                 "table_comment": table_comment,
                 "columns": [],
+                "relationships": [],
             }
+            table_key = (str(schema_name or "").strip(), table_name)
+            table_record_lookup[table_key] = table_record
+            table_display_lookup[table_key] = display_table_name
 
             if not columns:
                 lines.append("- 字段信息: 无法读取")
@@ -10657,20 +11059,78 @@ def build_database_context_snapshot(db_type: str, config: dict) -> Dict[str, Any
             lines.append("")
             table_records.append(table_record)
 
+        if table_targets:
+            lines.append("## 表关系")
+            relationship_line_count = 0
+            for schema_name, table_name in table_targets:
+                source_key = (str(schema_name or "").strip(), table_name)
+                try:
+                    foreign_keys = inspector.get_foreign_keys(table_name, schema=schema_name)
+                except Exception:
+                    foreign_keys = []
+
+                for index, foreign_key in enumerate(foreign_keys or []):
+                    referred_table = str(foreign_key.get("referred_table") or "").strip()
+                    if not referred_table:
+                        continue
+                    referred_schema = foreign_key.get("referred_schema")
+                    referred_schema_key = str(referred_schema if referred_schema is not None else (schema_name or "")).strip()
+                    target_key = (referred_schema_key, referred_table)
+                    source_display = table_display_lookup.get(source_key) or (f"{schema_name}.{table_name}" if schema_name else table_name)
+                    target_display = table_display_lookup.get(target_key) or (f"{referred_schema_key}.{referred_table}" if referred_schema_key else referred_table)
+                    constrained_columns = [str(item) for item in (foreign_key.get("constrained_columns") or [])]
+                    referred_columns = [str(item) for item in (foreign_key.get("referred_columns") or [])]
+                    relationship_name = str(foreign_key.get("name") or "").strip() or f"fk_{source_key[1]}_{target_key[1]}_{index}"
+                    relationship_record = {
+                        "name": relationship_name,
+                        "source_table": source_display,
+                        "source_columns": constrained_columns,
+                        "target_table": target_display,
+                        "target_columns": referred_columns,
+                    }
+                    relationship_records.append(relationship_record)
+                    source_record = table_record_lookup.get(source_key)
+                    if isinstance(source_record, dict):
+                        source_record.setdefault("relationships", []).append(relationship_record)
+
+                    source_column_text = ",".join(constrained_columns) or "?"
+                    target_column_text = ",".join(referred_columns) or "?"
+                    lines.append(
+                        f"- {source_display}.{source_column_text} -> {target_display}.{target_column_text} ({relationship_name})"
+                    )
+                    relationship_line_count += 1
+
+            if relationship_line_count == 0:
+                lines.append("- 未探查到显式外键关系")
+            lines.append("")
+
     engine.dispose()
 
     lines.insert(3, f"- 表数量: {total_tables}")
     lines.insert(4, f"- 字段总数: {total_columns}")
+    lines.insert(5, f"- 关系总数: {len(relationship_records)}")
 
     return {
         "source_label": source_label,
         "database": database_name,
         "table_count": total_tables,
         "column_count": total_columns,
+        "relationship_count": len(relationship_records),
         "tables": table_records,
-        "summary": f"{source_label} 共 {total_tables} 张表、{total_columns} 个字段",
+        "relationships": relationship_records,
+        "summary": f"{source_label} 共 {total_tables} 张表、{total_columns} 个字段、{len(relationship_records)} 条关系",
         "context_text": "\n".join(lines).strip(),
     }
+
+
+def _sync_database_knowledge_source(
+    username: str,
+    db_type: str,
+    config: dict,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    snapshot = build_database_context_snapshot(db_type, config)
+    kb_entry = upsert_database_knowledge_source(username, db_type, config, snapshot)
+    return snapshot, kb_entry
 
 
 def _schema_table_id(schema_name: Optional[str], table_name: str) -> str:
@@ -11051,9 +11511,8 @@ async def load_db_context_into_session(body: dict = Body(...)):
         session_id = str(body.get("session_id", "default") or "default")
         username = str(body.get("username", "default") or "default")
 
-        snapshot = build_database_context_snapshot(db_type, config)
+        snapshot, kb_entry = _sync_database_knowledge_source(username, db_type, config)
         context_text = snapshot.get("context_text", "")
-        kb_entry = upsert_database_knowledge_source(username, db_type, config, snapshot)
 
         workspace_dir = get_session_workspace(session_id, username)
         generated_dir = Path(workspace_dir) / "generated"
@@ -11074,6 +11533,7 @@ async def load_db_context_into_session(body: dict = Body(...)):
             "source_label": snapshot.get("source_label", ""),
             "table_count": snapshot.get("table_count", 0),
             "column_count": snapshot.get("column_count", 0),
+            "relationship_count": snapshot.get("relationship_count", 0),
             "loaded_at": loaded_at,
             "snapshot_file": Path(md_path).name if md_path else "",
             "snapshot_url": file_url or "",
@@ -11086,6 +11546,7 @@ async def load_db_context_into_session(body: dict = Body(...)):
             "source_label": snapshot.get("source_label", ""),
             "table_count": snapshot.get("table_count", 0),
             "column_count": snapshot.get("column_count", 0),
+            "relationship_count": snapshot.get("relationship_count", 0),
             "context_length": len(context_text),
             "snapshot_file": Path(md_path).name if md_path else None,
             "snapshot_url": file_url,
@@ -11112,13 +11573,14 @@ async def load_db_schema_graph(body: dict = Body(...)):
 
 @app.post("/api/data/profile-report")
 async def create_data_profile_report(body: dict = Body(...)):
-    """生成当前数据库与 workspace 文件的数据探查 SKILL 文档。"""
+    """生成当前数据库与 workspace 文件的数据探查 SKILL 文档，并刷新数据库知识库。"""
     try:
         session_id = str(body.get("session_id", "default") or "default")
         username = str(body.get("username", "default") or "default")
         selected_database_sources = body.get("selected_database_sources", [])
 
         db_graphs: List[Dict[str, Any]] = []
+        refreshed_knowledge_sources: List[str] = []
         source_candidates: List[Dict[str, Any]] = []
         if isinstance(selected_database_sources, list):
             source_candidates.extend([item for item in selected_database_sources if isinstance(item, dict)])
@@ -11129,6 +11591,8 @@ async def create_data_profile_report(body: dict = Body(...)):
             source_candidates.append({"dbType": db_type, "config": config})
 
         seen_sources = set()
+        primary_snapshot: Optional[Dict[str, Any]] = None
+        primary_summary = ""
         for source in source_candidates[:5]:
             source_db_type = source.get("dbType") or source.get("db_type")
             source_config = source.get("config", {}) if isinstance(source.get("config", {}), dict) else {}
@@ -11136,6 +11600,20 @@ async def create_data_profile_report(body: dict = Body(...)):
             if source_key in seen_sources:
                 continue
             seen_sources.add(source_key)
+
+            try:
+                snapshot, kb_entry = _sync_database_knowledge_source(username, source_db_type, source_config)
+                refreshed_knowledge_sources.append(
+                    str(kb_entry.get("summary") or snapshot.get("summary") or source.get("label") or source_db_type or "database").strip()
+                )
+                if primary_snapshot is None:
+                    primary_snapshot = snapshot
+                    primary_summary = str(kb_entry.get("summary") or snapshot.get("summary") or "").strip()
+            except Exception as snapshot_error:
+                refreshed_knowledge_sources.append(
+                    f"{source.get('label') or source_db_type or 'database'}: {format_db_error(snapshot_error, source_db_type)}"
+                )
+
             try:
                 db_graphs.append(build_database_schema_graph(source_db_type, source_config))
             except Exception as graph_error:
@@ -11149,6 +11627,19 @@ async def create_data_profile_report(body: dict = Body(...)):
                     }
                 )
 
+        if primary_snapshot is not None:
+            SESSION_DB_CONTEXT[session_id] = {
+                "context_text": primary_snapshot.get("context_text", ""),
+                "source_label": primary_snapshot.get("source_label", ""),
+                "table_count": primary_snapshot.get("table_count", 0),
+                "column_count": primary_snapshot.get("column_count", 0),
+                "relationship_count": primary_snapshot.get("relationship_count", 0),
+                "loaded_at": datetime.now().isoformat(timespec="seconds"),
+                "snapshot_file": "",
+                "snapshot_url": "",
+                "knowledge_summary": primary_summary,
+            }
+
         file_profiles = _collect_workspace_file_profiles(session_id, username)
         markdown = _build_data_profile_skill_markdown(username, session_id, db_graphs, file_profiles)
 
@@ -11156,17 +11647,20 @@ async def create_data_profile_report(body: dict = Body(...)):
         generated_dir = Path(workspace_dir) / "generated"
         generated_dir.mkdir(parents=True, exist_ok=True)
         existing_reports = sorted(generated_dir.glob("Data_Exploration_SKILL_*.md"), key=lambda path: path.stat().st_mtime, reverse=True)
+        refreshed_count = len([item for item in refreshed_knowledge_sources if item and ": " not in item])
+        knowledge_sync_summary = f"已刷新 {refreshed_count} 个数据库知识来源" if refreshed_count > 0 else "未刷新数据库知识来源"
         if existing_reports:
             latest_report = existing_reports[0]
             return {
                 "success": True,
                 "skipped": True,
-                "message": f"已生成数据探查报告：{latest_report.name}，无需重复生成。",
+                "message": f"{knowledge_sync_summary}，沿用已有数据探查报告：{latest_report.name}。",
                 "filename": latest_report.name,
                 "file_url": build_download_url(f"{username}/{session_id}/generated/{latest_report.name}"),
                 "database_source_count": len(db_graphs),
                 "file_count": len(file_profiles),
-                "summary": f"已存在数据探查报告：{latest_report.name}",
+                "knowledge_summaries": refreshed_knowledge_sources,
+                "summary": f"{knowledge_sync_summary}；已存在数据探查报告：{latest_report.name}",
             }
         base_name = f"Data_Exploration_SKILL_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         md_path = _save_md(markdown, base_name, str(generated_dir))
@@ -11174,12 +11668,13 @@ async def create_data_profile_report(body: dict = Body(...)):
 
         return {
             "success": True,
-            "message": "数据探查 SKILL 文档已生成",
+            "message": f"{knowledge_sync_summary}，数据探查 SKILL 文档已生成",
             "filename": Path(md_path).name,
             "file_url": file_url,
             "database_source_count": len(db_graphs),
             "file_count": len(file_profiles),
-            "summary": f"已整理 {len(db_graphs)} 个数据库来源、{len(file_profiles)} 个工作区文件",
+            "knowledge_summaries": refreshed_knowledge_sources,
+            "summary": f"{knowledge_sync_summary}；已整理 {len(db_graphs)} 个数据库来源、{len(file_profiles)} 个工作区文件",
         }
     except Exception as e:
         print(f"Data Profile Report Error: {e}")
@@ -11226,9 +11721,11 @@ async def generate_sql(body: dict = Body(...)):
             schema_info = "(无法自动获取表结构，请确保连接信息正确)"
 
         system_msg = f"""你是一个精通 SQL 的专家。请根据以下数据库 Schema 和用户需求，生成适用于 {db_type} 数据库的 SQL 查询语句。
-严格基于所提供的 Schema 生成查询，不要虚构不存在的表或列。
-只返回 SQL 代码块，不要有任何其他文字解释。
-代码块格式如下：
+    严格基于所提供的 Schema 生成查询，不要虚构不存在的表或列。
+    每个 SQL 代码块必须只包含一条只读 SQL 语句；如果需要两条查询，请返回两个独立的 SQL 代码块，而不是把它们放进同一块。
+    如果数据库是 PostgreSQL，涉及派生表达式聚合时，必须使用 CTE/子查询，或在 GROUP BY 中重复完整表达式；不要依赖 MySQL 风格的别名分组习惯。
+    只返回 SQL 代码块，不要有任何其他文字解释。
+    代码块格式如下：
 ```sql
 SELECT ...
 ```"""
@@ -11868,6 +12365,47 @@ async def get_analysis_history_run(run_id: str, username: str = Query("default")
         "run": run_summary,
         "events": events,
         "settings": _load_analysis_history_settings(username),
+    }
+
+
+@app.delete("/api/analysis/history")
+async def delete_analysis_history_entries(body: dict = Body(...)):
+    username = str(body.get("username", "default") or "default")
+    requested_run_ids = {
+        str(item or "").strip()
+        for item in body.get("run_ids", [])
+        if str(item or "").strip()
+    }
+    requested_session_ids = {
+        str(item or "").strip()
+        for item in body.get("session_ids", [])
+        if str(item or "").strip()
+    }
+
+    if not requested_run_ids and not requested_session_ids:
+        raise HTTPException(status_code=400, detail="请至少提供一个待删除的 session 或 run")
+
+    data = _normalize_analysis_history_index(username)
+    candidate_runs = [item for item in data.get("runs", []) if isinstance(item, dict)]
+    target_run_ids = set(requested_run_ids)
+    if requested_session_ids:
+        target_run_ids.update(
+            str(item.get("run_id", "") or "")
+            for item in candidate_runs
+            if str(item.get("session_id", "") or "") in requested_session_ids
+        )
+    target_run_ids = {item for item in target_run_ids if item}
+    if not target_run_ids:
+        raise HTTPException(status_code=404, detail="未找到要删除的分析历史")
+
+    result = _delete_analysis_history_runs(username, sorted(target_run_ids))
+    if result.get("removed_count", 0) <= 0:
+        raise HTTPException(status_code=404, detail="未找到要删除的分析历史")
+
+    return {
+        "success": True,
+        "message": f"已删除 {result['removed_count']} 条分析 run，覆盖 {len(result['removed_session_ids'])} 个 session",
+        **result,
     }
 
 

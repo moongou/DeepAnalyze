@@ -13,7 +13,7 @@ import { configureMonaco } from "@/lib/monaco-config";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { API_URLS, API_CONFIG, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, type ModelProviderConfig, type StartupMode } from "@/lib/config";
@@ -172,12 +172,34 @@ const REPORT_HEADING_ALIASES: Array<[RegExp, string]> = [
   [/^##\s+(?:Completed Work(?:\s*(?:and|&)\s*)Deliverables|Completed Work|Deliverables)\s*$/gim, "## 完成的工作与交付清单"],
 ];
 
+const REPORT_METADATA_LINE_PATTERN =
+  /^\s*(?:[-*]\s*)?\*\*(报告生成时间|数据来源|分析时间范围|分析对象)(?:[:：])?\*\*\s*(?:[:：])?\s*.*$/;
+
 function normalizeReportDisplayMarkdown(content: string): string {
   let normalized = content;
   for (const [pattern, replacement] of REPORT_HEADING_ALIASES) {
     normalized = normalized.replace(pattern, replacement);
   }
-  return normalized;
+
+  const lines = normalized.split("\n");
+  const formattedLines: string[] = [];
+
+  lines.forEach((line, index) => {
+    const trimmedLine = line.replace(/\s+$/, "");
+    if (!REPORT_METADATA_LINE_PATTERN.test(trimmedLine)) {
+      formattedLines.push(line);
+      return;
+    }
+
+    formattedLines.push(`${trimmedLine}  `);
+
+    const nextLine = lines[index + 1]?.replace(/\s+$/, "") || "";
+    if (nextLine && !REPORT_METADATA_LINE_PATTERN.test(nextLine)) {
+      formattedLines.push("");
+    }
+  });
+
+  return formattedLines.join("\n");
 }
 
 const RAIN_DROP_STYLES = [
@@ -251,7 +273,7 @@ function RainStatusPill() {
           }
         }
       `}</style>
-      <div className="relative h-[46px] w-[112px] shrink-0">
+      <div className="relative h-[46px] w-[124px] shrink-0">
         <div
           className="absolute left-1/2 top-[3px] h-4 w-[60px] -translate-x-1/2 rounded-full bg-gradient-to-b from-white/95 via-sky-100/85 to-sky-200/80 shadow-[0_8px_18px_rgba(125,211,252,0.28)] dark:from-sky-100/30 dark:via-sky-200/20 dark:to-sky-400/18"
           style={{ animation: "guanyu-cloud-float 4s ease-in-out infinite" }}
@@ -274,7 +296,7 @@ function RainStatusPill() {
         ))}
         <div className="absolute inset-0 flex items-center justify-center">
           <span
-            className="relative px-1 text-xs leading-none font-semibold tracking-normal text-center text-sky-800 dark:text-sky-100"
+            className="relative whitespace-nowrap px-1 text-xs leading-none font-semibold tracking-normal text-center text-sky-800 dark:text-sky-100"
             style={{ animation: "guanyu-text-blink 1.8s ease-in-out infinite" }}
           >
             嚓擦推演，滴滴入卷
@@ -308,6 +330,7 @@ interface WorkspaceFile {
 }
 
 const DATA_PROFILE_REPORT_PATTERN = /^Data_Exploration_SKILL_.*\.md$/i;
+const DATABASE_CONTEXT_REPORT_PATTERN = /^Database_Context_.*\.md$/i;
 const DATA_SOURCE_FILE_EXTENSIONS = new Set([
   "csv",
   "tsv",
@@ -354,7 +377,7 @@ type WorkspaceNode = {
   is_converted?: boolean; // 标识是否为 UTF-8 编码转换后的文件
 };
 
-type OutputCategoryId = "reports" | "charts" | "data" | "other";
+type OutputCategoryId = "reports" | "charts" | "data" | "context" | "other";
 
 type WorkspaceOutputFile = WorkspaceFile & {
   path: string;
@@ -366,10 +389,22 @@ const OUTPUT_CATEGORY_ORDER: OutputCategoryId[] = [
   "reports",
   "charts",
   "data",
+  "context",
   "other",
 ];
 
+const isWorkspaceContextOutput = (name?: string, path?: string) => {
+  const normalizedName = String(name || "").trim();
+  const normalizedPath = String(path || "").trim();
+  return [normalizedName, normalizedPath].some(
+    (value) =>
+      DATABASE_CONTEXT_REPORT_PATTERN.test(value) ||
+      DATA_PROFILE_REPORT_PATTERN.test(value)
+  );
+};
+
 const OUTPUT_REPORT_EXTENSIONS = new Set([
+  "md",
   "pdf",
   "doc",
   "docx",
@@ -403,7 +438,7 @@ const OUTPUT_DATA_EXTENSIONS = new Set([
 const OUTPUT_CATEGORY_META = {
   reports: {
     label: "报告",
-    hint: "PDF / Word / PPT",
+    hint: "MD / PDF / Word / PPT",
     empty: "当前还没有分析报告文件。",
     icon: FileText,
     tone: "border-amber-300/70 bg-amber-50/90 text-amber-700 shadow-[0_12px_24px_rgba(245,158,11,0.14)] dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100",
@@ -425,6 +460,14 @@ const OUTPUT_CATEGORY_META = {
     tone: "border-emerald-300/70 bg-emerald-50/90 text-emerald-700 shadow-[0_12px_24px_rgba(16,185,129,0.14)] dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100",
     accent: "text-emerald-600 dark:text-emerald-300",
   },
+  context: {
+    label: "上下文",
+    hint: "数据库上下文 / 数据知识",
+    empty: "当前还没有上下文知识文档。",
+    icon: FileText,
+    tone: "border-indigo-300/70 bg-indigo-50/90 text-indigo-700 shadow-[0_12px_24px_rgba(99,102,241,0.14)] dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-100",
+    accent: "text-indigo-600 dark:text-indigo-300",
+  },
   other: {
     label: "其他",
     hint: "MD / TXT / HTML",
@@ -434,6 +477,15 @@ const OUTPUT_CATEGORY_META = {
     accent: "text-slate-600 dark:text-slate-300",
   },
 } as const;
+
+const REPORT_TYPE_OPTIONS = [
+  { value: "md", label: "Markdown" },
+  { value: "pdf", label: "PDF" },
+  { value: "docx", label: "Word" },
+  { value: "pptx", label: "PPT" },
+] as const;
+
+const REPORT_TYPE_SET = new Set<string>(REPORT_TYPE_OPTIONS.map((item) => item.value));
 
 const normalizeWorkspaceExtension = (name?: string, extension?: string) => {
   const normalizedExtension = String(extension || "")
@@ -449,7 +501,14 @@ const normalizeWorkspaceExtension = (name?: string, extension?: string) => {
   return lastDot > -1 ? name.slice(lastDot + 1).toLowerCase() : "txt";
 };
 
-const getWorkspaceOutputCategory = (extension: string): OutputCategoryId => {
+const getWorkspaceOutputCategory = (
+  name: string,
+  path: string,
+  extension: string
+): OutputCategoryId => {
+  if (isWorkspaceContextOutput(name, path)) {
+    return "context";
+  }
   if (OUTPUT_REPORT_EXTENSIONS.has(extension)) {
     return "reports";
   }
@@ -495,11 +554,11 @@ const MODEL_PROVIDER_STORE_KEY = "modelProviderStore";
 const ANALYSIS_LANGUAGE_STORE_KEY = "analysisLanguage";
 const LEGACY_DB_SETTINGS_STORE_KEY = "systemDbSettings";
 const LEFT_PANEL_DOCKED_STORE_KEY = "leftPanelDocked";
-const LEFT_PANEL_DOCKED_DEFAULT_SIZE = 6;
-const LEFT_PANEL_DOCKED_MIN_SIZE = 4;
+const LEFT_PANEL_DOCKED_DEFAULT_SIZE = 7;
+const LEFT_PANEL_DOCKED_MIN_SIZE = 5;
 const RIGHT_PANEL_DOCKED_STORE_KEY = "rightPanelDocked";
-const RIGHT_PANEL_DOCKED_DEFAULT_SIZE = 6;
-const RIGHT_PANEL_DOCKED_MIN_SIZE = 4;
+const RIGHT_PANEL_DOCKED_DEFAULT_SIZE = 7;
+const RIGHT_PANEL_DOCKED_MIN_SIZE = 5;
 
 const getUserDbSettingsStorageKey = (username?: string | null) => {
   const normalized = String(username || "default").trim() || "default";
@@ -692,7 +751,7 @@ const buildModelProviderLibrary = (
   const library: Record<string, ModelProviderConfig> = {};
   providers.forEach((item) => {
     if (!item || typeof item !== "object") return;
-    const normalized = normalizeModelProviderEntry(item);
+    const normalized = sanitizeModelProviderForStartupMode(item);
     if (!normalized.id) return;
     library[normalized.id] = normalized;
   });
@@ -851,14 +910,12 @@ const ChatMessageItem = memo(
               </div>
             </div>
             <Avatar>
-              <AvatarImage src="/placeholder-user.jpg" alt="User" />
               <AvatarFallback className="text-[10px]">U</AvatarFallback>
             </Avatar>
           </div>
         ) : (
           <div className="flex items-start gap-2 min-w-0">
             <Avatar>
-              <AvatarImage src="/placeholder-logo.png" alt="AI Assistant" />
               <AvatarFallback className="text-[10px]">
                 <Sparkles className="h-3 w-3" />
               </AvatarFallback>
@@ -1375,6 +1432,7 @@ export function ThreePanelInterface() {
   const [isLoadingAnalysisHistory, setIsLoadingAnalysisHistory] = useState(false);
   const [isLoadingAnalysisHistoryDetail, setIsLoadingAnalysisHistoryDetail] = useState(false);
   const [isSavingAnalysisHistorySettings, setIsSavingAnalysisHistorySettings] = useState(false);
+  const [isDeletingAnalysisHistory, setIsDeletingAnalysisHistory] = useState(false);
   const [dataDictionaryEntries, setDataDictionaryEntries] = useState<DataDictionaryKnowledgeEntry[]>([]);
   const [dataDictionaryTotal, setDataDictionaryTotal] = useState(0);
   const [isLoadingDataDictionary, setIsLoadingDataDictionary] = useState(false);
@@ -1498,7 +1556,8 @@ export function ThreePanelInterface() {
     userProjects,
     saveConfirmOpen, setSaveConfirmOpen,
     pendingSaveData, setPendingSaveData,
-    saveProject, loadProject, deleteProject, listProjects,
+    exportingProjectId,
+    saveProject, loadProject, deleteProject, exportProject, listProjects,
   } = useProjects({
     isLoggedIn, currentUser, sessionId, messages, sideGuidanceHistory,
     setSessionId, setMessages, setSideGuidanceHistory,
@@ -1946,12 +2005,6 @@ export function ThreePanelInterface() {
       return;
     }
 
-    const existingDataProfileReport = workspaceFiles.find((file) => DATA_PROFILE_REPORT_PATTERN.test(file.name));
-    if (existingDataProfileReport) {
-      toast({ description: `已生成数据探查报告：${existingDataProfileReport.name}，无需重复生成。` });
-      return;
-    }
-
     const allowDatabaseSources = Boolean(isDbTested);
     const selectedIdSet = allowDatabaseSources ? new Set(effectiveSelectedDbSourceIds) : new Set<string>();
     const databaseSourcesForReport = allowDatabaseSources
@@ -2126,6 +2179,43 @@ export function ThreePanelInterface() {
       setIsSavingAnalysisHistorySettings(false);
     }
   }, [analysisHistorySettings, currentUser, loadAnalysisHistory, selectedAnalysisHistoryRun?.run_id, toast]);
+
+  const handleDeleteAnalysisHistorySessions = useCallback(async (sessionIds: string[]) => {
+    const normalizedSessionIds = Array.from(new Set(sessionIds.map((item) => String(item || "").trim()).filter(Boolean)));
+    if (normalizedSessionIds.length === 0) {
+      return;
+    }
+
+    setIsDeletingAnalysisHistory(true);
+    try {
+      const response = await fetch(API_URLS.ANALYSIS_HISTORY_DELETE, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: currentUser || "default",
+          session_ids: normalizedSessionIds,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.detail || payload?.message || "分析历史删除失败");
+      }
+
+      const deletedSessionIds = new Set(normalizedSessionIds);
+      const preferredRunId = analysisHistoryRuns.find((item) => !deletedSessionIds.has(item.session_id || item.run_id))?.run_id;
+      if (runtimeAnalysisRun?.session_id && deletedSessionIds.has(runtimeAnalysisRun.session_id)) {
+        setRuntimeAnalysisRun(null);
+        setRuntimeAnalysisEvents([]);
+      }
+      toast({ description: payload.message || `已删除 ${normalizedSessionIds.length} 个 session` });
+      await loadAnalysisHistory({ preferredRunId, silent: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "分析历史删除失败";
+      toast({ description: message, variant: "destructive" });
+    } finally {
+      setIsDeletingAnalysisHistory(false);
+    }
+  }, [analysisHistoryRuns, currentUser, loadAnalysisHistory, runtimeAnalysisRun?.session_id, toast]);
 
   useEffect(() => {
     if (showSystemSettings && systemSettingsTab === "history") {
@@ -3624,8 +3714,11 @@ ${analysisContent}
       try {
         const parsed = JSON.parse(savedReportTypes);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setReportTypes(parsed.filter((item) => typeof item === "string"));
-          setPendingReportTypes(parsed.filter((item) => typeof item === "string"));
+          const filtered = parsed.filter((item) => typeof item === "string" && REPORT_TYPE_SET.has(item));
+          if (filtered.length > 0) {
+            setReportTypes(filtered);
+            setPendingReportTypes(filtered);
+          }
         }
       } catch {
         // ignore invalid report types cache
@@ -3660,7 +3753,7 @@ ${analysisContent}
               : providers[0]?.id;
 
           const ordered = orderModelProviders(library, selectedId);
-          const selected = ordered[0] || normalizeModelProviderEntry();
+          const selected = ordered[0] || sanitizeModelProviderForStartupMode();
           setModelProviderLibrary(library);
           setModelProviderConfig(selected);
           setModelHeadersInput(stringifyModelHeaders(selected.headers));
@@ -3676,7 +3769,7 @@ ${analysisContent}
       if (savedModelProvider) {
         try {
           const parsed = JSON.parse(savedModelProvider);
-          const nextConfig = normalizeModelProviderEntry(parsed);
+          const nextConfig = sanitizeModelProviderForStartupMode(parsed);
           setModelProviderLibrary({ [nextConfig.id]: nextConfig });
           setModelProviderConfig(nextConfig);
           setModelHeadersInput(stringifyModelHeaders(nextConfig.headers));
@@ -3688,7 +3781,7 @@ ${analysisContent}
     }
 
     if (!hasLoadedModelProvider) {
-      const fallback = normalizeModelProviderEntry();
+      const fallback = sanitizeModelProviderForStartupMode();
       setModelProviderLibrary({ [fallback.id]: fallback });
       setModelProviderConfig(fallback);
       setModelHeadersInput(stringifyModelHeaders(fallback.headers));
@@ -3725,7 +3818,7 @@ ${analysisContent}
                 ? modelData.selected_id
                 : providers[0]?.id;
             const ordered = orderModelProviders(library, selectedId);
-            const nextConfig = ordered[0] || normalizeModelProviderEntry();
+            const nextConfig = ordered[0] || sanitizeModelProviderForStartupMode();
 
             setModelProviderLibrary(library);
             setModelProviderConfig(nextConfig);
@@ -4167,7 +4260,11 @@ ${analysisContent}
         download_url: node.download_url || "",
         preview_url: node.download_url || "",
         path: normalizedPath || name,
-        category: getWorkspaceOutputCategory(extension),
+        category: getWorkspaceOutputCategory(
+          name,
+          normalizedPath || name,
+          extension
+        ),
         isGenerated,
       });
     };
@@ -4197,6 +4294,7 @@ ${analysisContent}
       reports: [],
       charts: [],
       data: [],
+      context: [],
       other: [],
     };
 
@@ -5919,12 +6017,15 @@ ${analysisContent}
     // 检测用户消息中是否指定了报告类型
     const userInput = messageText.toLowerCase();
     const detectedTypes: string[] = [];
+    if (userInput.includes("markdown") || /\bmd\b/.test(userInput)) detectedTypes.push("md");
     if (userInput.includes("pdf")) detectedTypes.push("pdf");
     if (userInput.includes("docx") || userInput.includes("word")) detectedTypes.push("docx");
     if (userInput.includes("pptx") || userInput.includes("ppt")) detectedTypes.push("pptx");
-    const effectiveReportTypes = detectedTypes.length > 0 ? detectedTypes : reportTypes;
-    if (detectedTypes.length > 0) {
-      setReportTypes(detectedTypes);
+    const normalizedDetectedTypes = Array.from(new Set(detectedTypes));
+    const effectiveReportTypes = normalizedDetectedTypes.length > 0 ? normalizedDetectedTypes : reportTypes;
+    if (normalizedDetectedTypes.length > 0) {
+      setReportTypes(normalizedDetectedTypes);
+      setPendingReportTypes(normalizedDetectedTypes);
     }
 
     const newMessage: Message = {
@@ -6270,7 +6371,11 @@ ${analysisContent}
         ? 69
         : 50;
   const panelToggleButtonClass =
-    "h-8 w-8 rounded-full border border-sky-200 bg-sky-50 p-0 text-sky-700 shadow-sm shadow-sky-900/5 hover:border-sky-300 hover:bg-sky-100 hover:text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:border-sky-700 dark:hover:bg-sky-900/60";
+    "h-9 w-9 rounded-full border border-sky-200 bg-sky-50 p-0 text-sky-700 shadow-sm shadow-sky-900/5 hover:border-sky-300 hover:bg-sky-100 hover:text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:border-sky-700 dark:hover:bg-sky-900/60";
+  const dockedRailButtonClass =
+    "h-11 w-11 rounded-2xl border border-slate-200/80 bg-white/90 p-0 text-slate-600 shadow-[0_10px_22px_rgba(15,23,42,0.08)] transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-300 dark:hover:border-sky-700 dark:hover:bg-sky-950/40 dark:hover:text-sky-200";
+  const dockedRailToggleButtonClass =
+    "h-12 w-12 rounded-[20px] border border-sky-200 bg-[linear-gradient(180deg,rgba(240,249,255,0.98),rgba(224,242,254,0.94))] p-0 text-sky-700 shadow-[0_14px_30px_rgba(14,165,233,0.16)] transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:bg-sky-100 hover:text-sky-800 dark:border-sky-700/80 dark:bg-[linear-gradient(180deg,rgba(8,47,73,0.92),rgba(12,74,110,0.82))] dark:text-sky-200 dark:hover:border-sky-500 dark:hover:bg-sky-900/80";
   const composerToggleButtonClass =
     "h-9 w-9 rounded-md border border-emerald-200 bg-emerald-50 p-0 text-emerald-700 shadow-sm shadow-emerald-900/5 hover:border-emerald-300 hover:bg-emerald-100 hover:text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/60";
 
@@ -6292,8 +6397,17 @@ ${analysisContent}
             className="min-h-0 min-w-0"
           >
             {isLeftPanelDocked ? (
-              <div className="flex h-full flex-col items-center justify-between border-r border-gray-200 bg-white py-2 dark:border-gray-800 dark:bg-black">
-                <div className="flex flex-col items-center gap-2">
+              <div className="flex h-full flex-col items-center justify-between border-r border-gray-200 bg-white px-2.5 py-3 dark:border-gray-800 dark:bg-black">
+                <div className="flex flex-col items-center gap-3">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={dockedRailToggleButtonClass}
+                    title="展开左侧面板"
+                    onClick={() => setIsLeftPanelDocked(false)}
+                  >
+                    <PanelLeftOpen className="h-5 w-5" />
+                  </Button>
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -6307,61 +6421,52 @@ ${analysisContent}
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
-                    title="文件区（点击展开）"
-                    onClick={() => setIsLeftPanelDocked(false)}
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title="上传文件"
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    <Upload className="h-4 w-4" />
+                    <Upload className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title="风调雨顺"
                     onClick={() => setSideGuidanceOpen(true)}
                     disabled={messages.length <= 1}
                   >
-                    <BookOpen className="h-4 w-4" />
+                    <BookOpen className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title="系统设置"
                     onClick={() => {
                       setSystemSettingsTab("model");
                       setShowSystemSettings(true);
                     }}
                   >
-                    <Database className="h-4 w-4" />
+                    <Database className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title="了解观雨"
                     onClick={() => setShowAgentIntro(true)}
                   >
-                    <Sparkles className="h-4 w-4 text-blue-500" />
+                    <Sparkles className="h-5 w-5 text-blue-500" />
                   </Button>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-8 w-8 p-0 text-gray-500"
+                        className={`${dockedRailButtonClass} text-gray-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:hover:border-rose-800 dark:hover:bg-rose-950/40 dark:hover:text-rose-300`}
                         title="清空 workspace"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-5 w-5" />
                       </Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent>
@@ -6382,29 +6487,20 @@ ${analysisContent}
                       </AlertDialogFooter>
                     </AlertDialogContent>
                   </AlertDialog>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={panelToggleButtonClass}
-                    title="展开左侧面板"
-                    onClick={() => setIsLeftPanelDocked(false)}
-                  >
-                    <PanelLeftOpen className="h-4 w-4" />
-                  </Button>
                 </div>
 
-                <div className="flex flex-col items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-900/60">
+                <div className="flex flex-col items-center gap-2 rounded-[20px] border border-gray-200 bg-gray-50 px-2.5 py-3 shadow-[0_10px_24px_rgba(15,23,42,0.06)] dark:border-gray-700 dark:bg-gray-900/60">
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title={hasSelectedDataSource ? "已选择数据源，点击调整" : "数据源未选择，点击配置"}
                     onClick={() => openDataSourcePicker(null)}
                   >
-                    <Database className="h-4 w-4" />
+                    <Database className="h-5 w-5" />
                   </Button>
                   <span
-                    className={`h-2 w-2 rounded-full ${hasSelectedDataSource ? "bg-emerald-500" : "bg-amber-500"}`}
+                    className={`h-2.5 w-2.5 rounded-full ${hasSelectedDataSource ? "bg-emerald-500" : "bg-amber-500"}`}
                     title={hasSelectedDataSource ? "数据源已就绪" : "请先选择数据源"}
                   />
                 </div>
@@ -6528,7 +6624,7 @@ ${analysisContent}
                     title="收起为工具栏"
                     onClick={() => setIsLeftPanelDocked(true)}
                   >
-                    <PanelLeftClose className="h-4 w-4" />
+                    <PanelLeftClose className="h-[18px] w-[18px]" />
                   </Button>
                 </div>
               </div>
@@ -6681,7 +6777,7 @@ ${analysisContent}
                 </div>
 
                 <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-5 gap-1.5">
                     {OUTPUT_CATEGORY_ORDER.map((category) => {
                       const meta = OUTPUT_CATEGORY_META[category];
                       const count = workspaceOutputFilesByCategory[category].length;
@@ -6693,29 +6789,17 @@ ${analysisContent}
                           type="button"
                           onClick={() => setActiveWorkspaceOutputCategory(category)}
                           className={cn(
-                            "rounded-xl border px-3 py-2.5 text-left transition-all duration-200",
+                            "min-w-0 rounded-xl border px-2 py-2 text-center transition-all duration-200",
                             isActive
                               ? meta.tone
                               : "border-slate-200/80 bg-white/90 text-slate-600 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:border-slate-700"
                           )}
                         >
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="text-sm font-semibold tracking-[0.01em]">
-                                {meta.label}
-                              </div>
-                              <div className="mt-0.5 text-[11px] opacity-70">
-                                {count} 个文件
-                              </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-[12px] font-semibold tracking-[0.01em]">
+                              {meta.label}
                             </div>
-                            <span
-                              className={cn(
-                                "inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full border border-current/15 bg-white/60 px-2 text-sm font-semibold dark:bg-white/5",
-                                meta.accent
-                              )}
-                            >
-                              {count}
-                            </span>
+                            <div className="mt-0.5 text-[10px] opacity-70">{count} 个</div>
                           </div>
                         </button>
                       );
@@ -6946,7 +7030,7 @@ ${analysisContent}
                       onClick={() => isLoggedIn ? setShowSaveDialog(true) : setShowAuthModal(true)}
                     >
                       <Save className="h-3 w-3" />
-                      保存项目
+                      保存快照
                     </Button>
                     <Button
                       variant="outline"
@@ -6985,25 +7069,28 @@ ${analysisContent}
                         className="w-[240px] p-3 space-y-3"
                       >
                         <div className="text-[10px] text-gray-500 dark:text-gray-400 mb-2 font-medium">选择报告输出格式</div>
-                        {["pdf", "docx", "pptx"].map((type) => (
-                          <label key={type} className="flex items-center gap-2 py-1.5 px-1 hover:bg-gray-50 dark:hover:bg-gray-800 rounded cursor-pointer">
+                        {REPORT_TYPE_OPTIONS.map(({ value, label }) => (
+                          <label key={value} className="flex items-center gap-2 py-1.5 px-1 hover:bg-gray-50 dark:hover:bg-gray-800 rounded cursor-pointer">
                             <input
                               type="checkbox"
-                              checked={pendingReportTypes.includes(type)}
+                              checked={pendingReportTypes.includes(value)}
                               onChange={(e) => {
                                 if (e.target.checked) {
                                   setPendingReportTypes((prev) =>
-                                    prev.includes(type) ? prev : [...prev, type]
+                                    prev.includes(value) ? prev : [...prev, value]
                                   );
                                 } else {
                                   setPendingReportTypes((prev) =>
-                                    prev.filter((item) => item !== type)
+                                    prev.filter((item) => item !== value)
                                   );
                                 }
                               }}
                               className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                             />
-                            <span className="text-xs text-gray-700 dark:text-gray-300 uppercase font-mono">{type}</span>
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="text-xs text-gray-700 dark:text-gray-300 uppercase font-mono">{value}</span>
+                              <span className="text-[10px] text-gray-500 dark:text-gray-400">{label}</span>
+                            </div>
                           </label>
                         ))}
                         <div className="text-[9px] text-gray-400 pt-2 border-t border-gray-100 dark:border-gray-800">
@@ -7463,33 +7550,33 @@ ${analysisContent}
             className="min-h-0 min-w-0"
           >
             {isRightPanelDocked ? (
-              <div className="flex h-full flex-col items-center justify-between border-l border-gray-200 bg-white py-2 dark:border-gray-800 dark:bg-black">
-                <div className="flex flex-col items-center gap-2">
+              <div className="flex h-full flex-col items-center justify-between border-l border-gray-200 bg-white px-2.5 py-3 dark:border-gray-800 dark:bg-black">
+                <div className="flex flex-col items-center gap-3">
                   <Button
                     variant="ghost"
                     size="sm"
-                    className={panelToggleButtonClass}
+                    className={dockedRailToggleButtonClass}
                     title="展开右侧面板"
                     onClick={() => setIsRightPanelDocked(false)}
                   >
-                    <PanelRightOpen className="h-4 w-4" />
+                    <PanelRightOpen className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     onClick={() => {
                       setIsRightPanelDocked(false);
                       setShowSettingsDialog(true);
                     }}
                     title="策略与技能"
                   >
-                    <Bot className="h-4 w-4" />
+                    <Bot className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     onClick={() => {
                       setIsRightPanelDocked(false);
                       setShowYutuPanel(true);
@@ -7497,25 +7584,25 @@ ${analysisContent}
                     }}
                     title="雨途斩棘录"
                   >
-                    <BookOpen className="h-4 w-4" />
+                    <BookOpen className="h-5 w-5" />
                   </Button>
                   {showCodeEditor ? (
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-8 w-8 p-0"
+                      className={dockedRailButtonClass}
                       onClick={() => setIsRightPanelDocked(false)}
                       title="返回代码面板"
                     >
-                      <Code2 className="h-4 w-4" />
+                      <Code2 className="h-5 w-5" />
                     </Button>
                   ) : null}
                 </div>
 
-                <div className="flex flex-col items-center gap-1 rounded-xl border border-gray-200 bg-gray-50 px-2 py-2 dark:border-gray-700 dark:bg-gray-900/60">
+                <div className="flex flex-col items-center gap-2 rounded-[20px] border border-gray-200 bg-gray-50 px-3 py-3 shadow-[0_10px_24px_rgba(15,23,42,0.06)] dark:border-gray-700 dark:bg-gray-900/60">
                   <span
                     className={cn(
-                      "h-2 w-2 rounded-full",
+                      "h-2.5 w-2.5 rounded-full",
                       isAnalyzing
                         ? "bg-emerald-500 animate-pulse"
                         : runtimeAnalysisEvents.length > 0
@@ -7543,7 +7630,7 @@ ${analysisContent}
                       title="收起为工具栏"
                       onClick={() => setIsRightPanelDocked(true)}
                     >
-                      <PanelRightClose className="h-4 w-4" />
+                      <PanelRightClose className="h-[18px] w-[18px]" />
                     </Button>
                     <Button
                       variant="outline"
@@ -8091,7 +8178,7 @@ ${analysisContent}
         onConfirm={handleConfirmTaskSelection}
       />
 
-      {/* 保存项目弹窗 */}
+      {/* 保存快照弹窗 */}
       <ProjectSaveDialog
         showSaveDialog={showSaveDialog}
         setShowSaveDialog={setShowSaveDialog}
@@ -8112,6 +8199,8 @@ ${analysisContent}
         userProjects={userProjects}
         onLoad={loadProject}
         onDelete={deleteProject}
+        onExport={exportProject}
+        exportingProjectId={exportingProjectId}
       />
 
       {/* 退出登录确认弹窗 */}
@@ -8379,9 +8468,11 @@ ${analysisContent}
         isLoadingAnalysisHistory={isLoadingAnalysisHistory}
         isLoadingAnalysisHistoryDetail={isLoadingAnalysisHistoryDetail}
         isSavingAnalysisHistorySettings={isSavingAnalysisHistorySettings}
+        isDeletingAnalysisHistory={isDeletingAnalysisHistory}
         handleRefreshAnalysisHistory={() => void loadAnalysisHistory()}
         handleSelectAnalysisHistoryRun={handleSelectAnalysisHistoryRun}
         handleSaveAnalysisHistorySettings={handleSaveAnalysisHistorySettings}
+        handleDeleteAnalysisHistorySessions={handleDeleteAnalysisHistorySessions}
         dataDictionaryEntries={dataDictionaryEntries}
         dataDictionaryTotal={dataDictionaryTotal}
         isLoadingDataDictionary={isLoadingDataDictionary}

@@ -25,6 +25,12 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, 
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 
+from font_allowlist import (
+    get_allowed_font_manifest,
+    get_fonts_dir_path,
+    get_preferred_font_name,
+)
+
 # 配置日志
 logging.basicConfig(
     level=logging.INFO,
@@ -33,39 +39,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ==================== 字体配置 ====================
-# 使用中央配置模块
-try:
-    from config import get_fonts_dir
-    FONTS_DIR = get_fonts_dir()
-except ImportError:
-    # 回退到相对路径解析
-    _CURRENT_DIR = Path(__file__).parent.resolve()
-    _PROJECT_ROOT = _CURRENT_DIR.parent
-    FONTS_DIR = _PROJECT_ROOT / "assets" / "fonts"
-
-# 确保字体目录存在
-if not FONTS_DIR.exists():
-    logger.warning(f"字体目录不存在: {FONTS_DIR}")
-    # 尝试备用路径
-    _ALTERNATIVE_FONTS = [
-        Path(__file__).parent.parent / "assets" / "fonts",
-        Path.home() / "DeepAnalyze" / "assets" / "fonts",
-    ]
-    for alt_path in _ALTERNATIVE_FONTS:
-        if alt_path.exists():
-            FONTS_DIR = alt_path
-            logger.info(f"使用备用字体目录: {FONTS_DIR}")
-            break
-
-# 中文字体定义（按优先级排序）
-# 格式: (字体文件名, 字体名称, 字体类型, 描述)
-CHINESE_FONTS = [
-    ("simhei.ttf", "SimHei", "normal", "黑体 - 主标题/重点内容"),
-    ("simkai.ttf", "SimKai", "normal", "楷体 - 引用/强调"),
-    ("STFangSong.ttf", "STFangSong", "normal", "仿宋 - 正文/报告"),
-    ("STHeiti.ttf", "STHeiti", "normal", "黑体备选"),
-    ("LiSongPro.ttf", "LiSongPro", "normal", "宋体风格补充"),
-]
+FONTS_DIR = get_fonts_dir_path()
 
 AGENT_BRAND_NAME = "观雨"
 AGENT_BRAND_FULL = "观雨出口"
@@ -75,17 +49,8 @@ AGENT_COVER_MOTTO = "观雨安澜 察微御险"
 def _resolve_font_for_role(role: str) -> str:
     if not _REGISTERED_FONTS:
         register_chinese_fonts()
-
-    role_candidates = {
-        "title": ["SimHei", "STHeiti", "LiSongPro"],
-        "heading": ["SimHei", "STHeiti"],
-        "body": ["STFangSong", "LiSongPro", "SimHei"],
-        "quote": ["SimKai", "STFangSong", "SimHei"],
-    }
-    for candidate in role_candidates.get(role, []):
-        if candidate in _REGISTERED_FONTS:
-            return candidate
-    return get_chinese_font_name()
+    preferred = get_preferred_font_name(role=role, engine="reportlab", available_names=_REGISTERED_FONTS.keys())
+    return preferred or get_chinese_font_name(role=role)
 
 # 字体注册状态缓存
 _REGISTERED_FONTS: Dict[str, str] = {}  # font_name -> font_path
@@ -123,12 +88,9 @@ def register_chinese_fonts(force: bool = False) -> Dict[str, str]:
 
     logger.info(f"开始注册中文字体，字体目录: {FONTS_DIR}")
 
-    for font_filename, font_name, font_type, description in CHINESE_FONTS:
-        font_path = get_font_path(font_filename)
-
-        if not font_path:
-            logger.warning(f"字体文件不存在: {font_filename}")
-            continue
+    for item in get_allowed_font_manifest():
+        font_name = str(item["family"])
+        font_path = str(item["path"])
 
         try:
             # 使用绝对路径注册字体
@@ -138,15 +100,14 @@ def register_chinese_fonts(force: bool = False) -> Dict[str, str]:
 
             # 为粗体、斜体注册变体（如果需要）
             # reportlab 4.x 会自动处理粗体变体
-            if font_type == "normal":
-                bold_name = f"{font_name}-Bold"
-                if bold_name not in _REGISTERED_FONTS:
-                    try:
-                        pdfmetrics.registerFont(TTFont(bold_name, font_path))
-                        _REGISTERED_FONTS[bold_name] = font_path
-                        logger.info(f"注册粗体字体: {bold_name}")
-                    except Exception as e:
-                        logger.debug(f"粗体字体注册跳过: {bold_name} - {e}")
+            bold_name = f"{font_name}-Bold"
+            if bold_name not in _REGISTERED_FONTS:
+                try:
+                    pdfmetrics.registerFont(TTFont(bold_name, font_path))
+                    _REGISTERED_FONTS[bold_name] = font_path
+                    logger.info(f"注册粗体字体: {bold_name}")
+                except Exception as e:
+                    logger.debug(f"粗体字体注册跳过: {bold_name} - {e}")
 
         except Exception as e:
             error_msg = f"注册字体 {font_name} 失败: {e}"
@@ -168,13 +129,12 @@ def register_chinese_fonts(force: bool = False) -> Dict[str, str]:
     return _REGISTERED_FONTS
 
 
-def get_chinese_font_name() -> str:
-    """获取可用的中文字体名称（优先返回 SimHei）"""
+def get_chinese_font_name(role: str = "body") -> str:
+    """获取可用的中文字体名称，仅从允许清单中选择。"""
     if _REGISTERED_FONTS:
-        # 优先返回黑体
-        if "SimHei" in _REGISTERED_FONTS:
-            return "SimHei"
-        # 返回第一个注册的字体
+        preferred = get_preferred_font_name(role=role, engine="reportlab", available_names=_REGISTERED_FONTS.keys())
+        if preferred:
+            return preferred
         return list(_REGISTERED_FONTS.keys())[0]
     return "Helvetica"  # 回退字体
 

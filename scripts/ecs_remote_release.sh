@@ -26,6 +26,123 @@ trap on_exit EXIT
 
 mark_status "$RELEASE_STATE"
 
+LOCAL_MODEL_DIR_NAMES=(
+    "DeepAnalyze-8B"
+    "DeepAnalyze-8B-MLX-4bit"
+    "DeepAnalyze-8B-MLX-FP16"
+)
+
+purge_local_model_artifacts() {
+    local base_dir="$1"
+    local dir_name=""
+    [ -d "$base_dir" ] || return 0
+
+    for dir_name in "${LOCAL_MODEL_DIR_NAMES[@]}"; do
+        find "$base_dir" -mindepth 1 -maxdepth 2 -type d -name "$dir_name" -prune -exec rm -rf {} + 2>/dev/null || true
+    done
+}
+
+sanitize_shared_model_provider_configs() {
+    local config_root="$1"
+    [ -d "$config_root" ] || return 0
+
+    python3 - "$config_root" "${REMOTE_MODEL_API_BASE:-}" "${REMOTE_DEFAULT_MODEL_NAME:-gpt-5}" "${REMOTE_DEFAULT_PROVIDER_TYPE:-openai_compatible}" "${REMOTE_DEFAULT_PROVIDER_LABEL:-云端兼容模型}" "${REMOTE_DEFAULT_PROVIDER_DESCRIPTION:-ECS 仅接入云端模型网关}" "${REMOTE_DEFAULT_PROVIDER_SUPPORTS_OPENAI_COMPATIBLE:-true}" <<'PY'
+import json
+import pathlib
+import sys
+
+config_root = pathlib.Path(sys.argv[1])
+remote_model_api_base = sys.argv[2].strip()
+remote_default_model_name = sys.argv[3].strip() or "gpt-5"
+remote_default_provider_type = sys.argv[4].strip() or "openai_compatible"
+remote_default_provider_label = sys.argv[5].strip() or "云端兼容模型"
+remote_default_provider_description = sys.argv[6].strip() or "ECS 仅接入云端模型网关"
+remote_supports_openai_compatible = sys.argv[7].strip().lower() in {"1", "true", "yes", "on"}
+
+remote_provider = {
+    "id": "deepanalyze-default",
+    "providerType": remote_default_provider_type,
+    "label": remote_default_provider_label,
+    "description": remote_default_provider_description,
+    "baseUrl": remote_model_api_base,
+    "model": remote_default_model_name,
+    "apiKey": "",
+    "headers": {},
+    "isLocal": False,
+    "supportsOpenAICompatible": remote_supports_openai_compatible,
+}
+
+local_model_markers = (
+    "deepanalyze-8b",
+    "deepanalyze-8b-mlx-4bit",
+    "deepanalyze-8b-mlx-fp16",
+)
+loopback_prefixes = (
+    "http://localhost",
+    "https://localhost",
+    "http://127.0.0.1",
+    "https://127.0.0.1",
+    "http://0.0.0.0",
+    "https://0.0.0.0",
+    "http://[::1]",
+    "https://[::1]",
+)
+
+
+def is_local_provider(provider: dict) -> bool:
+    base_url = str(provider.get("baseUrl") or "").strip().lower()
+    model_name = str(provider.get("model") or "").strip().lower()
+    if provider.get("isLocal") is True:
+        return True
+    if any(base_url.startswith(prefix) for prefix in loopback_prefixes):
+        return True
+    return any(marker in model_name for marker in local_model_markers)
+
+
+def normalize_payload(payload: dict) -> dict:
+    raw_providers = payload.get("providers", [])
+    providers = raw_providers if isinstance(raw_providers, list) else []
+    sanitized = [dict(remote_provider)]
+
+    for item in providers:
+        if not isinstance(item, dict):
+            continue
+        if item.get("id") == remote_provider["id"] or is_local_provider(item):
+            continue
+        sanitized.append(item)
+
+    deduped = []
+    seen_ids = set()
+    for item in sanitized:
+        provider_id = str(item.get("id") or "").strip()
+        if not provider_id or provider_id in seen_ids:
+            continue
+        seen_ids.add(provider_id)
+        deduped.append(item)
+
+    return {
+        **payload,
+        "providers": deduped,
+        "selected_id": remote_provider["id"],
+    }
+
+
+for user_dir in sorted(path for path in config_root.iterdir() if path.is_dir()):
+    config_path = user_dir / "model_providers.json"
+    if config_path.exists():
+        try:
+            payload = json.loads(config_path.read_text(encoding="utf-8"))
+        except Exception:
+            payload = {}
+    else:
+        payload = {}
+
+    normalized = normalize_payload(payload if isinstance(payload, dict) else {})
+    config_path.write_text(json.dumps(normalized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"sanitized model providers: {config_path}")
+PY
+}
+
 mkdir -p "$REMOTE_BASE_DIR/releases" "$REMOTE_BASE_DIR/shared" "$REMOTE_BASE_DIR/logs" "$REMOTE_BASE_DIR/run"
 mkdir -p \
     "$REMOTE_BASE_DIR/shared/workspace" \
@@ -33,6 +150,12 @@ mkdir -p \
     "$REMOTE_BASE_DIR/shared/demo-chat-projects" \
     "$REMOTE_BASE_DIR/shared/demo-chat-configs" \
     "$REMOTE_BASE_DIR/shared/demo-chat-logs"
+
+if [ "${REMOTE_PURGE_LOCAL_MODEL_ARTIFACTS:-1}" = "1" ]; then
+    purge_local_model_artifacts "$REMOTE_BASE_DIR/releases"
+    purge_local_model_artifacts "$REMOTE_BASE_DIR/shared"
+fi
+
 ln -sfn "$REMOTE_RELEASE_DIR" "$REMOTE_BASE_DIR/current"
 
 port_is_busy() {
@@ -264,13 +387,15 @@ if seed_frontend_node_modules "$FRONTEND_DIR"; then
     FRONTEND_NODE_MODULES_SEEDED=1
 fi
 
+sanitize_shared_model_provider_configs "$REMOTE_BASE_DIR/shared/demo-chat-configs"
+
 if [ "$FRONTEND_NODE_MODULES_SEEDED" -eq 1 ]; then
     NEXT_PUBLIC_BACKEND_URL="$REMOTE_PUBLIC_BASE_URL" \
     NEXT_PUBLIC_FILE_SERVER_BASE="$REMOTE_PUBLIC_FILE_BASE_URL" \
     NEXT_PUBLIC_AI_API_URL="$REMOTE_MODEL_API_BASE" \
-    NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE="openai" \
-    NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="Remote API (CPU Only)" \
-    NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="ECS 默认 CPU 模式，需配置远程 API 模型" \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE="$REMOTE_DEFAULT_PROVIDER_TYPE" \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="$REMOTE_DEFAULT_PROVIDER_LABEL" \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="$REMOTE_DEFAULT_PROVIDER_DESCRIPTION" \
     NEXT_PUBLIC_DEFAULT_MODEL_NAME="${REMOTE_DEFAULT_MODEL_NAME:-gpt-5}" \
     NEXT_PUBLIC_STARTUP_MODE="cpu_only" \
     NEXT_PUBLIC_COMPUTE_BACKEND="cpu" \
@@ -280,9 +405,9 @@ else
     NEXT_PUBLIC_BACKEND_URL="$REMOTE_PUBLIC_BASE_URL" \
     NEXT_PUBLIC_FILE_SERVER_BASE="$REMOTE_PUBLIC_FILE_BASE_URL" \
     NEXT_PUBLIC_AI_API_URL="$REMOTE_MODEL_API_BASE" \
-    NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE="openai" \
-    NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="Remote API (CPU Only)" \
-    NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="ECS 默认 CPU 模式，需配置远程 API 模型" \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE="$REMOTE_DEFAULT_PROVIDER_TYPE" \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="$REMOTE_DEFAULT_PROVIDER_LABEL" \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="$REMOTE_DEFAULT_PROVIDER_DESCRIPTION" \
     NEXT_PUBLIC_DEFAULT_MODEL_NAME="${REMOTE_DEFAULT_MODEL_NAME:-gpt-5}" \
     NEXT_PUBLIC_STARTUP_MODE="cpu_only" \
     NEXT_PUBLIC_COMPUTE_BACKEND="cpu" \
@@ -293,9 +418,9 @@ fi
 NEXT_PUBLIC_BACKEND_URL="$REMOTE_PUBLIC_BASE_URL" \
 NEXT_PUBLIC_FILE_SERVER_BASE="$REMOTE_PUBLIC_FILE_BASE_URL" \
 NEXT_PUBLIC_AI_API_URL="$REMOTE_MODEL_API_BASE" \
-NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE="openai" \
-NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="Remote API (CPU Only)" \
-NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="ECS 默认 CPU 模式，需配置远程 API 模型" \
+NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE="$REMOTE_DEFAULT_PROVIDER_TYPE" \
+NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="$REMOTE_DEFAULT_PROVIDER_LABEL" \
+NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="$REMOTE_DEFAULT_PROVIDER_DESCRIPTION" \
 NEXT_PUBLIC_DEFAULT_MODEL_NAME="${REMOTE_DEFAULT_MODEL_NAME:-gpt-5}" \
 NEXT_PUBLIC_STARTUP_MODE="cpu_only" \
 NEXT_PUBLIC_COMPUTE_BACKEND="cpu" \
@@ -318,18 +443,19 @@ DEEPANALYZE_MODEL_API_BASE=$REMOTE_MODEL_API_BASE
 DEEPANALYZE_COMPUTE_BACKEND=cpu
 DEEPANALYZE_STARTUP_MODE=cpu_only
 DEEPANALYZE_MODEL_AUTOSTART=off
-DEEPANALYZE_DEFAULT_PROVIDER_TYPE=openai
-DEEPANALYZE_DEFAULT_PROVIDER_LABEL=Remote API (CPU Only)
-DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION=ECS 默认 CPU 模式，需配置远程 API 模型
+DEEPANALYZE_DEFAULT_PROVIDER_TYPE=$REMOTE_DEFAULT_PROVIDER_TYPE
+DEEPANALYZE_DEFAULT_PROVIDER_LABEL=$REMOTE_DEFAULT_PROVIDER_LABEL
+DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION=$REMOTE_DEFAULT_PROVIDER_DESCRIPTION
 DEEPANALYZE_DEFAULT_MODEL_BASE_URL=$REMOTE_MODEL_API_BASE
 DEEPANALYZE_DEFAULT_MODEL_NAME=${REMOTE_DEFAULT_MODEL_NAME:-gpt-5}
+DEEPANALYZE_DEFAULT_MODEL_API_KEY=$REMOTE_MODEL_API_KEY
 DEEPANALYZE_CORS_ALLOW_ORIGINS=$REMOTE_CORS_ALLOW_ORIGINS
 NEXT_PUBLIC_BACKEND_URL=$REMOTE_PUBLIC_BASE_URL
 NEXT_PUBLIC_FILE_SERVER_BASE=$REMOTE_PUBLIC_FILE_BASE_URL
 NEXT_PUBLIC_AI_API_URL=$REMOTE_MODEL_API_BASE
-NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE=openai
-NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL=Remote API (CPU Only)
-NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION=ECS 默认 CPU 模式，需配置远程 API 模型
+NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE=$REMOTE_DEFAULT_PROVIDER_TYPE
+NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL=$REMOTE_DEFAULT_PROVIDER_LABEL
+NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION=$REMOTE_DEFAULT_PROVIDER_DESCRIPTION
 NEXT_PUBLIC_DEFAULT_MODEL_NAME=${REMOTE_DEFAULT_MODEL_NAME:-gpt-5}
 NEXT_PUBLIC_STARTUP_MODE=cpu_only
 NEXT_PUBLIC_COMPUTE_BACKEND=cpu

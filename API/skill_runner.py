@@ -935,6 +935,71 @@ def _run_workflow_builtin(skill: Dict[str, Any], install_state: Dict[str, Any], 
             },
         }
 
+    if builtin_name == "risk_top3_selector":
+        install_config = install_state.get("config") if isinstance(install_state.get("config"), dict) else {}
+        ranking_dimensions = install_config.get("ranking_dimensions") if isinstance(install_config.get("ranking_dimensions"), list) else []
+        if not ranking_dimensions:
+            ranking_dimensions = ["异常频次", "金额偏离", "品类/归类异常", "时序波动", "关联企业画像"]
+        raw_top_k = install_config.get("top_k") or context.get("top_k") or 3
+        try:
+            top_k = max(1, min(int(raw_top_k), 10))
+        except Exception:
+            top_k = 3
+        return {
+            "runtime": "workflow",
+            "output": {
+                "top_k": top_k,
+                "ranking_dimensions": ranking_dimensions,
+                "risk_signals": [
+                    "单价/总价异常偏离",
+                    "同企业或关联企业短期集中波动",
+                    "HS 编码、监管证件或贸易方式切换异常",
+                    "报关时点与申报行为不匹配",
+                ],
+                "review_checklist": [
+                    "先按多维指标给候选对象打分并排序",
+                    "复核排名前列对象的样本明细与同群体对比",
+                    "输出优先核查名单、证据来源和下一步动作",
+                ],
+                "context_goal": str(context.get("goal") or context.get("task") or context.get("question") or "").strip(),
+            },
+            "meta": {
+                "builtin": builtin_name,
+            },
+        }
+
+    if builtin_name == "evidence_chain_builder":
+        install_config = install_state.get("config") if isinstance(install_state.get("config"), dict) else {}
+        sections = install_config.get("sections") if isinstance(install_config.get("sections"), list) else []
+        if not sections:
+            sections = ["风险现象", "验证动作", "证据载体", "业务解释", "结论边界", "下一步核查"]
+        include_boundary_check = bool(install_config.get("include_boundary_check", True))
+        chain_nodes = [
+            {"section": "风险现象", "prompt": "明确异常对象、异常口径和触发阈值。"},
+            {"section": "验证动作", "prompt": "列出执行过的 SQL、样本抽查、图表对比和规则比对动作。"},
+            {"section": "证据载体", "prompt": "对应到表格、图表、样本文件和规则依据。"},
+            {"section": "业务解释", "prompt": "解释异常与业务流程、政策制度或历史行为的关系。"},
+            {"section": "下一步核查", "prompt": "给出需要补充的数据、人工复核点和优先级。"},
+        ]
+        if include_boundary_check:
+            chain_nodes.insert(4, {"section": "结论边界", "prompt": "说明当前证据能支持什么，不能直接外推什么。"})
+        return {
+            "runtime": "workflow",
+            "output": {
+                "sections": sections,
+                "chain_nodes": chain_nodes,
+                "assembly_principles": [
+                    "每个结论都要能回溯到分析动作和证据载体",
+                    "先写事实，再写解释，最后写结论边界",
+                    "避免只有观点没有样本、图表或规则依据",
+                ],
+                "context_goal": str(context.get("goal") or context.get("task") or context.get("question") or "").strip(),
+            },
+            "meta": {
+                "builtin": builtin_name,
+            },
+        }
+
     if builtin_name == "external_skill_reference":
         return _run_external_skill_reference(skill=skill, install_state=install_state, context=context)
 

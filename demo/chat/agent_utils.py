@@ -17,6 +17,14 @@ except (ImportError, ValueError):
         gen_pdf_rl = None
         gen_docx_impl = None
 
+try:
+    from .font_allowlist import get_allowed_font_manifest
+except (ImportError, ValueError):
+    try:
+        from font_allowlist import get_allowed_font_manifest
+    except ImportError:
+        get_allowed_font_manifest = None
+
 def get_fonts_dir():
     """Find fonts directory dynamically."""
     # Try using config if available
@@ -59,14 +67,10 @@ def init_fpdf_chinese():
     pdf = FPDF()
     fonts_dir = get_fonts_dir()
 
-    # Fonts to register
-    # Format: (name, filename)
-    fonts = [
-        ('SimHei', 'simhei.ttf'),
-        ('SimKai', 'simkai.ttf'),
-        ('STFangSong', 'STFangSong.ttf'),
-        ('STHeiti', 'STHeiti.ttf')
-    ]
+    fonts = []
+    if get_allowed_font_manifest is not None:
+        for item in get_allowed_font_manifest():
+            fonts.append((str(item['family']), str(item['filename'])))
 
     count = 0
     for font_name, filename in fonts:
