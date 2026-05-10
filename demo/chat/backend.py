@@ -4097,8 +4097,15 @@ def build_analysis_language_prompt(analysis_language: str) -> str:
 
 API_SERVER_PORT = int(os.getenv("DEEPANALYZE_API_PORT", "8200"))
 HTTP_SERVER_PORT = int(os.getenv("DEEPANALYZE_HTTP_SERVER_PORT", "8100"))
+PUBLIC_FILE_SERVER_BASE = (
+    os.getenv("DEEPANALYZE_PUBLIC_FILE_BASE_URL")
+    or os.getenv("NEXT_PUBLIC_FILE_SERVER_BASE")
+    or ""
+).strip()
 HTTP_SERVER_BASE = (
-    f"http://localhost:{HTTP_SERVER_PORT}"  # you can replace localhost to your local ip
+    PUBLIC_FILE_SERVER_BASE.rstrip("/")
+    if PUBLIC_FILE_SERVER_BASE
+    else f"http://localhost:{HTTP_SERVER_PORT}"
 )
 
 
@@ -4140,6 +4147,7 @@ async def health_check():
         "status": "ok",
         "api_port": API_SERVER_PORT,
         "file_port": HTTP_SERVER_PORT,
+        "file_base_url": HTTP_SERVER_BASE,
         "timestamp": datetime.now().isoformat(timespec="seconds"),
     }
 

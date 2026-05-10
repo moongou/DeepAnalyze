@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.34 - 2026-05-10
+
+### Changed (v1.1.34)
+
+- Changed demo/chat workspace file URL generation to prefer the deployed public file base URL when present, so ECS file-port remapping no longer leaks localhost links into generated context/report artifacts.
+- Changed frontend workspace preview and download handling to normalize legacy localhost file URLs, public `/workspace-files` URLs, and missing `generated/` segments through one shared resolver before opening, proxying, or downloading files.
+
+### Fixed (v1.1.34)
+
+- Fixed ECS database-context Markdown preview/download failures where generated files could point to `http://localhost:<remapped-port>/...` and become unreachable from the browser after file-port remapping.
+- Fixed related workspace file entry points including right-click download, inline related-file previews, and Markdown embedded links/images so they follow the configured public file base instead of historical local file-service addresses.
+
 ## v1.1.33 - 2026-05-10
 
 ### Added (v1.1.33)

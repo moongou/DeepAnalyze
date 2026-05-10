@@ -4191,8 +4191,7 @@ ${analysisContent}
   const openNode = async (node: WorkspaceNode) => {
     if (node.is_dir) return;
     const ext = (node.extension || "").replace(/^\./, "").toLowerCase();
-    // 修正 URL，确保包含 generated 路径
-    const correctedUrl = ensureGeneratedInUrl(node.download_url || "");
+    const correctedUrl = normalizeWorkspaceFileUrl(node.download_url || "");
     const mapped: WorkspaceFile = {
       name: node.name,
       size: node.size || 0,
@@ -4432,21 +4431,52 @@ ${analysisContent}
     const base =
       (API_CONFIG as any).FILE_SERVER_BASE || "http://localhost:8100";
     const safeBase = base.replace(/\/$/, "");
+    const parsedBase = (() => {
+      try {
+        return new URL(
+          safeBase + "/",
+          typeof window !== "undefined" ? window.location.origin : "http://localhost"
+        );
+      } catch {
+        return null;
+      }
+    })();
+
+    const looksLikeWorkspaceAssetPath = (pathname: string): boolean => {
+      const normalized = String(pathname || "").replace(/^\/+/, "");
+      return (
+        normalized.startsWith("workspace/") ||
+        normalized.startsWith("workspace-files/") ||
+        normalized.startsWith("generated/") ||
+        normalized.startsWith("session_") ||
+        normalized.includes("/session_")
+      );
+    };
 
     if (!rawUrl) return safeBase;
     const trimmed = String(rawUrl).trim();
 
-    // 绝对 http/https 链接：若是 localhost/127.* 或端口为 8100，则重写到 FILE_SERVER_BASE
+    // 绝对链接只要仍指向本机/回环地址，或明显是工作区产物但不在当前公开文件基址下，统一重写到 FILE_SERVER_BASE。
     if (/^https?:\/\//i.test(trimmed)) {
       try {
         const u = new URL(trimmed);
         const needRewrite =
           u.hostname === "localhost" ||
           u.hostname.startsWith("127.") ||
-          u.port === "8100";
+          Boolean(
+            parsedBase &&
+              looksLikeWorkspaceAssetPath(u.pathname) &&
+              (u.origin !== parsedBase.origin ||
+                (parsedBase.pathname !== "/" &&
+                  !u.pathname.startsWith(
+                    parsedBase.pathname.replace(/\/$/, "")
+                  )))
+          );
         if (needRewrite) {
-          const b = new URL(safeBase + "/");
-          return `${b.origin}${b.pathname.replace(/\/$/, "")}${u.pathname}${u.search
+          if (!parsedBase) {
+            return trimmed;
+          }
+          return `${parsedBase.origin}${parsedBase.pathname.replace(/\/$/, "")}${u.pathname}${u.search
             }${u.hash}`;
         }
         return trimmed;
@@ -4473,23 +4503,39 @@ ${analysisContent}
     return `${safeBase}/${rel.replace(/^\//, "")}`;
   };
 
+  const ensureGeneratedPathname = (pathname: string): string => {
+    const parts = String(pathname || "").split("/").filter(Boolean);
+    const sessionIndex = parts.findIndex((part) => part.startsWith("session_"));
+    if (sessionIndex < 0 || parts.length <= sessionIndex + 1) {
+      return pathname;
+    }
+    if (parts[sessionIndex + 1] === "generated") {
+      return pathname;
+    }
+    parts.splice(sessionIndex + 1, 0, "generated");
+    return `${pathname.startsWith("/") ? "/" : ""}${parts.join("/")}`;
+  };
+
   // 若 URL 缺少 generated 目录，则在 session 段后注入 /generated
   const ensureGeneratedInUrl = (url: string): string => {
     try {
       const u = new URL(url);
-      // 仅处理指向文件服务器(8100)的链接
-      if (!(u.hostname === "localhost" || u.hostname.startsWith("127."))) {
+      const base = new URL(
+        ((API_CONFIG as any).FILE_SERVER_BASE || "http://localhost:8100").replace(/\/$/, "") + "/",
+        typeof window !== "undefined" ? window.location.origin : "http://localhost"
+      );
+      const basePath = base.pathname.replace(/\/$/, "");
+      const isManagedFileUrl =
+        u.hostname === "localhost" ||
+        u.hostname.startsWith("127.") ||
+        (u.origin === base.origin && (!basePath || u.pathname.startsWith(basePath)));
+      if (!isManagedFileUrl) {
         return url;
       }
-      // 路径形如 /session_xxx/xxx.png，则插入 /generated
-      const parts = u.pathname.split("/").filter(Boolean);
-      if (parts.length >= 2) {
-        const [maybeSession, second] = parts;
-        if (maybeSession.startsWith("session_") && second !== "generated") {
-          const rest = parts.slice(1).join("/");
-          u.pathname = `/${maybeSession}/generated/${rest}`;
-          return u.toString();
-        }
+      const nextPathname = ensureGeneratedPathname(u.pathname);
+      if (nextPathname !== u.pathname) {
+        u.pathname = nextPathname;
+        return u.toString();
       }
       return url;
     } catch {
@@ -4497,39 +4543,37 @@ ${analysisContent}
     }
   };
 
+  const normalizeWorkspaceFileUrl = (rawUrl: string): string =>
+    ensureGeneratedInUrl(normalizeToLocalFileUrl(rawUrl));
+
   const openPreview = async (file: WorkspaceFile) => {
+    const resolvedDownloadUrl = normalizeWorkspaceFileUrl(
+      file.download_url || ""
+    );
+    const resolvedPreviewUrl = normalizeWorkspaceFileUrl(
+      file.preview_url || file.download_url || ""
+    );
     setPreviewTitle(file.name);
-    setPreviewDownloadUrl(file.download_url);
+    setPreviewDownloadUrl(resolvedDownloadUrl);
     setIsPreviewOpen(true);
     setPreviewLoading(true);
 
     const ext = (file.extension || "").toLowerCase();
     if (["png", "jpg", "jpeg", "gif", "svg", "webp"].includes(ext)) {
       setPreviewType("image");
-      // 修正 URL
-      const correctedUrl = ensureGeneratedInUrl(
-        file.preview_url || file.download_url
-      );
-      setPreviewContent(correctedUrl);
+      setPreviewContent(resolvedPreviewUrl);
       setPreviewLoading(false);
       return;
     }
     if (ext === "pdf") {
       setPreviewType("pdf");
-      // 修正 URL
-      const correctedUrl = ensureGeneratedInUrl(
-        file.preview_url || file.download_url
-      );
-      setPreviewContent(correctedUrl);
+      setPreviewContent(resolvedPreviewUrl);
       setPreviewLoading(false);
       return;
     }
 
     try {
-      const normalized = normalizeToLocalFileUrl(
-        file.preview_url || file.download_url
-      );
-      const target = ensureGeneratedInUrl(normalized);
+      const target = resolvedPreviewUrl;
       // 通过后端代理以避免 CORS
       const res = await fetch(
         `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
@@ -4547,11 +4591,11 @@ ${analysisContent}
       } else {
         // 非文本直接提示下载/打开
         setPreviewType("binary");
-        setPreviewContent(file.download_url);
+        setPreviewContent(resolvedDownloadUrl);
       }
     } catch (e) {
       setPreviewType("binary");
-      setPreviewContent(file.download_url);
+      setPreviewContent(resolvedDownloadUrl);
     } finally {
       setPreviewLoading(false);
     }
@@ -4580,10 +4624,9 @@ ${analysisContent}
         return;
       }
 
-      const normalized = normalizeToLocalFileUrl(
-        previewDownloadUrl || previewContent
+      const target = normalizeWorkspaceFileUrl(
+        String(previewDownloadUrl || previewContent || "")
       );
-      const target = ensureGeneratedInUrl(normalized);
       const res = await fetch(
         `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
       );
@@ -4598,15 +4641,16 @@ ${analysisContent}
       a.remove();
       URL.revokeObjectURL(url);
     } catch (e) {
-      const url = ensureGeneratedInUrl(previewDownloadUrl || previewContent);
+      const url = normalizeWorkspaceFileUrl(
+        String(previewDownloadUrl || previewContent || "")
+      );
       window.open(url, "_blank");
     }
   };
 
   const downloadFileByUrl = async (fileName: string, rawUrl: string) => {
     try {
-      const normalized = normalizeToLocalFileUrl(rawUrl);
-      const target = ensureGeneratedInUrl(normalized);
+      const target = normalizeWorkspaceFileUrl(rawUrl);
       const res = await fetch(
         `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
       );
@@ -4621,7 +4665,7 @@ ${analysisContent}
       a.remove();
       URL.revokeObjectURL(url);
     } catch (e) {
-      const fallbackUrl = ensureGeneratedInUrl(rawUrl);
+      const fallbackUrl = normalizeWorkspaceFileUrl(rawUrl);
       window.open(fallbackUrl, "_blank");
     }
   };
@@ -4814,10 +4858,9 @@ ${analysisContent}
                     </h3>
                   ),
                   a: ({ href, children }) => {
-                    const normalized = normalizeToLocalFileUrl(
+                    const corrected = normalizeWorkspaceFileUrl(
                       String(href || "")
                     );
-                    const corrected = ensureGeneratedInUrl(normalized);
                     const proxied = `${API_CONFIG.BACKEND_BASE_URL
                       }/proxy?url=${encodeURIComponent(corrected)}`;
                     return (
@@ -4832,8 +4875,7 @@ ${analysisContent}
                     );
                   },
                   img: ({ src, alt }: any) => {
-                    const normalizedSrc = normalizeToLocalFileUrl(src || "");
-                    const correctedSrc = ensureGeneratedInUrl(normalizedSrc);
+                    const correctedSrc = normalizeWorkspaceFileUrl(src || "");
                     const proxiedSrc = `${API_CONFIG.BACKEND_BASE_URL
                       }/proxy?url=${encodeURIComponent(correctedSrc)}`;
                     return (
@@ -5485,8 +5527,7 @@ ${analysisContent}
               <div className="text-xs text-gray-500 mb-2">相关文件</div>
               <div className="grid grid-cols-2 gap-2">
                 {files.map((f, i) => {
-                  // 通过代理访问图片，并自动修正缺少 generated 的 URL
-                  const correctedUrl = ensureGeneratedInUrl(f.url);
+                  const correctedUrl = normalizeWorkspaceFileUrl(f.url);
                   const proxiedUrl = `${API_CONFIG.BACKEND_BASE_URL
                     }/proxy?url=${encodeURIComponent(correctedUrl)}`;
                   return (
@@ -6904,10 +6945,7 @@ ${analysisContent}
                                   size="sm"
                                   className="h-7 px-2 text-[11px] text-slate-600 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800"
                                   onClick={() =>
-                                    downloadFileByUrl(
-                                      file.name,
-                                      ensureGeneratedInUrl(file.download_url)
-                                    )
+                                    downloadFileByUrl(file.name, file.download_url)
                                   }
                                 >
                                   <Download className="mr-1 h-3.5 w-3.5" />
@@ -7872,7 +7910,7 @@ ${analysisContent}
           {!contextTarget.is_dir && contextTarget.download_url && (
             <a
               className="block px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
-              href={ensureGeneratedInUrl(contextTarget.download_url)}
+              href={normalizeWorkspaceFileUrl(contextTarget.download_url)}
               download={contextTarget.name}
               onClick={closeContext}
             >

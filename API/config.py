@@ -44,13 +44,17 @@ API_BASE = os.getenv("DEEPANALYZE_MODEL_API_BASE", "http://localhost:8000/v1")  
 MODEL_PATH = "DeepAnalyze-8B"
 WORKSPACE_BASE_DIR = "workspace"
 HTTP_SERVER_PORT = _get_int_env("DEEPANALYZE_HTTP_SERVER_PORT", 8100)
-HTTP_SERVER_BASE = f"http://localhost:{HTTP_SERVER_PORT}"
+HTTP_SERVER_BASE = (
+	os.getenv("DEEPANALYZE_PUBLIC_FILE_BASE_URL")
+	or os.getenv("NEXT_PUBLIC_FILE_SERVER_BASE")
+	or f"http://localhost:{HTTP_SERVER_PORT}"
+).rstrip("/")
 
 # API Server Configuration
 API_HOST = "0.0.0.0"
 API_PORT = _get_int_env("DEEPANALYZE_API_PORT", 8200)
 API_TITLE = "DeepAnalyze OpenAI-Compatible API"
-API_VERSION = "1.1.32"
+API_VERSION = "1.1.34"
 
 # Thread cleanup configuration
 CLEANUP_TIMEOUT_HOURS = _get_int_env("DEEPANALYZE_CLEANUP_TIMEOUT_HOURS", 12)
