@@ -8013,6 +8013,25 @@ def _collect_generated_image_names(generated_dir: str) -> List[str]:
     return [item.name for item in image_files]
 
 
+def _report_goal_skip_patterns() -> list[str]:
+    return [
+        r"用户已选择以下数据源",
+        r"用户选择了以下分析任务",
+        r"用户已确认以下数据字典条目",
+        r"风调雨顺\s*-\s*过程指导",
+        r"分析完成，最终报告已生成",
+        r"The user selected the following data sources",
+        r"The user selected the following analysis tasks",
+        r"The user confirmed the following data dictionary entries",
+        r"上一轮模型返回了空响应",
+        r"上一轮代码执行结果如下",
+        r"模型连续返回空响应",
+        r"避免继续空转",
+        r"do not stop at empty output",
+        r"empty response",
+    ]
+
+
 def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-CN") -> str:
     def _clean_cover_fragment(text: str, max_len: int = 220) -> str:
         fragment = str(text or "")
@@ -8049,16 +8068,7 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
     selected_tasks: list[str] = []
     side_guidance_items: list[str] = []
     source_items: list[str] = []
-    skip_patterns = [
-        r"用户已选择以下数据源",
-        r"用户选择了以下分析任务",
-        r"用户已确认以下数据字典条目",
-        r"风调雨顺\s*-\s*过程指导",
-        r"分析完成，最终报告已生成",
-        r"The user selected the following data sources",
-        r"The user selected the following analysis tasks",
-        r"The user confirmed the following data dictionary entries",
-    ]
+    skip_patterns = _report_goal_skip_patterns()
 
     for message in messages or []:
         if not isinstance(message, dict):
@@ -8138,8 +8148,8 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
         note += " The report follows."
         return note
 
-    goal = latest_user_goal or "分析目标和要求"
-    note_lines = [f"本报告根据用户提出的{goal}，基于{source_summary}开展分析。"]
+    goal = _summarize_report_goal_text(latest_user_goal) or "分析目标和要求"
+    note_lines = [f"本报告围绕用户提出的{goal}，基于{source_summary}开展分析。"]
     if task_summary:
         note_lines.append("分析开始后，用户选择了 TaskTree 的以下任务：")
         display_tasks = selected_tasks[:8]
@@ -8165,17 +8175,18 @@ def _extract_markdown_heading_title(md_text: str) -> str:
     return title.strip()
 
 
+def _summarize_report_goal_text(goal: str) -> str:
+    normalized = str(goal or "").strip()
+    normalized = re.sub(r"^(?:请|请你|请帮我|帮我|麻烦|请协助)\s*", "", normalized)
+    normalized = re.sub(r"^(?:分析|请分析|研究|评估|比较|对比)\s*", "", normalized)
+    normalized = re.sub(r"(?:并)?(?:请给我|给我|并给我|输出|生成|形成|整理|给出).{0,12}(?:报告|分析|研判)$", "", normalized)
+    normalized = re.sub(r"\s+", "", normalized).strip("，。；：、 ")
+    normalized = re.sub(r"并$", "", normalized).strip("，。；：、 ")
+    return normalized
+
+
 def _extract_latest_report_goal(messages: list[dict]) -> str:
-    skip_patterns = [
-        r"用户已选择以下数据源",
-        r"用户选择了以下分析任务",
-        r"用户已确认以下数据字典条目",
-        r"风调雨顺\s*-\s*过程指导",
-        r"分析完成，最终报告已生成",
-        r"The user selected the following data sources",
-        r"The user selected the following analysis tasks",
-        r"The user confirmed the following data dictionary entries",
-    ]
+    skip_patterns = _report_goal_skip_patterns()
     for message in reversed(messages or []):
         if not isinstance(message, dict):
             continue
@@ -8197,7 +8208,7 @@ def _extract_latest_report_goal(messages: list[dict]) -> str:
 
 def _derive_report_title(messages: list[dict], report_text: str = "", analysis_language: str = "zh-CN") -> str:
     markdown_title = _extract_markdown_heading_title(report_text)
-    if markdown_title and markdown_title.lower() not in {"analysis report", "auto report"}:
+    if markdown_title and not _looks_like_generated_report_slug(markdown_title) and markdown_title.lower() not in {"analysis report", "auto report"}:
         return markdown_title
 
     latest_goal = _extract_latest_report_goal(messages)
@@ -8213,10 +8224,7 @@ def _derive_report_title(messages: list[dict], report_text: str = "", analysis_l
         return "Analysis Report"
 
     primary = re.split(r"[。！？!?]", latest_goal, maxsplit=1)[0].strip() if latest_goal else ""
-    primary = re.sub(r"^(?:请|请你|请帮我|帮我|麻烦|请协助)\s*", "", primary)
-    primary = re.sub(r"^(?:分析|请分析|研究|评估|比较|对比)\s*", "", primary)
-    primary = re.sub(r"(?:请给我|给我|并给我|输出|生成).{0,12}(?:报告|分析|研判)$", "", primary)
-    primary = re.sub(r"\s+", "", primary).strip("，。；：、 ")
+    primary = _summarize_report_goal_text(primary)
     if primary:
         if len(primary) > 30:
             primary = primary[:30].rstrip("，。；：、 ")
@@ -8230,11 +8238,77 @@ def _derive_report_title(messages: list[dict], report_text: str = "", analysis_l
     return "分析报告"
 
 
+def _looks_like_generated_report_slug(title: str) -> bool:
+    candidate = re.sub(r"\s+", "", str(title or "")).strip("_-")
+    if not candidate:
+        return False
+    lowered = candidate.lower()
+    if lowered in {"report", "analysisreport", "analysis_report", "auto_report", "comparison_report"}:
+        return True
+    if lowered.startswith(("report_", "auto_report", "analysis_report", "comparison_report")):
+        return True
+    return bool(
+        re.fullmatch(r"[a-z0-9_-]+", candidate)
+        and any(token in lowered for token in ("report", "analysis", "import", "export", "compare", "risk"))
+    )
+
+
 def _build_report_base_name(messages: list[dict], report_text: str = "", analysis_language: str = "zh-CN") -> str:
     title = _derive_report_title(messages, report_text=report_text, analysis_language=analysis_language)
     safe_title = re.sub(r"[\\/:*?\"<>|]+", "_", str(title or "")).strip()
     safe_title = re.sub(r"\s+", "", safe_title)
     return safe_title or ("Analysis_Report" if normalize_analysis_language(analysis_language) == "en" else "分析报告")
+
+
+def _format_report_generation_date() -> str:
+    now = datetime.now()
+    return f"{now.year}年{now.month}月{now.day}日"
+
+
+def _normalize_final_report_markdown(report_text: str, messages: list[dict], analysis_language: str = "zh-CN") -> str:
+    lines = [line.rstrip() for line in str(report_text or "").splitlines()]
+    footer_patterns = [
+        r"^\*{0,2}\s*报告生成时间[:：].*$",
+        r"^\*{0,2}\s*分析工具[:：].*$",
+        r"^\*{0,2}\s*海关分析系统[:：].*$",
+    ]
+    cleaned_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if any(re.match(pattern, stripped, re.IGNORECASE) for pattern in footer_patterns):
+            continue
+        cleaned_lines.append(line)
+
+    while cleaned_lines and not cleaned_lines[-1].strip():
+        cleaned_lines.pop()
+    while cleaned_lines and re.fullmatch(r"[-*_]{3,}", cleaned_lines[-1].strip()):
+        cleaned_lines.pop()
+        while cleaned_lines and not cleaned_lines[-1].strip():
+            cleaned_lines.pop()
+
+    normalized_text = "\n".join(cleaned_lines).strip()
+    title = _derive_report_title(messages, report_text=normalized_text, analysis_language=analysis_language)
+    first_nonempty_index = next((idx for idx, line in enumerate(cleaned_lines) if line.strip()), None)
+
+    if first_nonempty_index is None:
+        cleaned_lines = [f"# {title}"]
+    else:
+        heading_match = re.match(r"^\s*#\s+(.+?)\s*$", cleaned_lines[first_nonempty_index])
+        if heading_match:
+            existing_title = heading_match.group(1).strip()
+            if _looks_like_generated_report_slug(existing_title):
+                cleaned_lines[first_nonempty_index] = f"# {title}"
+        else:
+            cleaned_lines[first_nonempty_index:first_nonempty_index] = [f"# {title}", ""]
+
+    while cleaned_lines and not cleaned_lines[-1].strip():
+        cleaned_lines.pop()
+    cleaned_lines.extend([
+        "",
+        "**海关分析系统：观雨听风知天下**",
+        f"报告生成时间：{_format_report_generation_date()}",
+    ])
+    return "\n".join(cleaned_lines).strip()
 
 
 def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str, cover_note: Optional[str] = None) -> bool:
@@ -8739,6 +8813,8 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
     image_names = _extract_image_filenames_from_file_sections(file_sections)
     if image_names:
         final_text = _inject_images_into_report_text(final_text, image_names)
+
+    final_text = _normalize_final_report_markdown(final_text, messages, analysis_language)
 
     return final_text.strip()
 

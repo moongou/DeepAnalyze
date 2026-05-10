@@ -39,13 +39,9 @@ REMOTE_CORS_ALLOW_ORIGINS="${REMOTE_CORS_ALLOW_ORIGINS:-https://rainforgrain.top
 REMOTE_RUN_USER="${REMOTE_RUN_USER:-$ECS_USER}"
 REMOTE_RUN_GROUP="${REMOTE_RUN_GROUP:-$ECS_USER}"
 
-SSH_IDENTITY_ARG=""
-if [ -n "${ECS_SSH_KEY_PATH:-}" ]; then
-    SSH_IDENTITY_ARG="-i $ECS_SSH_KEY_PATH"
-fi
-SSH_CONTROL_PATH="${ECS_SSH_CONTROL_PATH:-/tmp/da-ssh-%C}"
-
-SSH_OPTS="-p $ECS_SSH_PORT -o ConnectTimeout=$ECS_SSH_CONNECT_TIMEOUT -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o ControlMaster=auto -o ControlPersist=600 -o ControlPath=$SSH_CONTROL_PATH $SSH_IDENTITY_ARG"
+# shellcheck source=./ecs_ssh_common.sh
+source "$SCRIPT_DIR/ecs_ssh_common.sh"
+ecs_init_ssh_common
 
 require_cmd() {
     local cmd="$1"
@@ -95,7 +91,9 @@ echo "==> Frontend port: $REMOTE_FRONTEND_PORT"
 echo "==> Public app:    $REMOTE_PUBLIC_BASE_URL"
 echo "==> Model gateway: $REMOTE_MODEL_API_BASE"
 
-ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "mkdir -p '$REMOTE_RELEASE_DIR'"
+ecs_prime_ssh_connection
+
+ecs_ssh "$SSH_TARGET" "mkdir -p '$REMOTE_RELEASE_DIR'"
 
 RSYNC_EXCLUDES=(
     --exclude ".git/"
@@ -119,10 +117,10 @@ RSYNC_EXCLUDES=(
 )
 
 echo "==> Syncing repository files to ECS..."
-rsync -az --delete -e "ssh $SSH_OPTS" "${RSYNC_EXCLUDES[@]}" "$PROJECT_ROOT/" "$ECS_USER@$ECS_HOST:$REMOTE_RELEASE_DIR/"
+ecs_rsync -az --delete "${RSYNC_EXCLUDES[@]}" "$PROJECT_ROOT/" "$SSH_TARGET:$REMOTE_RELEASE_DIR/"
 
 echo "==> Starting remote release job..."
-REMOTE_JOB_PID="$({ ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" \
+REMOTE_JOB_PID="$({ ecs_ssh "$SSH_TARGET" \
     REMOTE_BASE_DIR="$REMOTE_BASE_DIR" \
     REMOTE_RELEASE_DIR="$REMOTE_RELEASE_DIR" \
     REMOTE_SERVICE_NAME="$REMOTE_SERVICE_NAME" \
@@ -191,7 +189,7 @@ echo "==> Remote release log: $REMOTE_RELEASE_LOG_FILE"
 echo "==> Polling remote release status..."
 
 read_remote_release_state() {
-    ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "test -f '$REMOTE_RELEASE_STATUS_FILE' && cat '$REMOTE_RELEASE_STATUS_FILE' || true" 2>/dev/null
+    ecs_ssh_quiet "$SSH_TARGET" "test -f '$REMOTE_RELEASE_STATUS_FILE' && cat '$REMOTE_RELEASE_STATUS_FILE' || true" 2>/dev/null
 }
 
 REMOTE_RELEASE_STATE=""
@@ -210,7 +208,7 @@ for attempt in $(seq 1 "$DEPLOY_REMOTE_POLL_ATTEMPTS"); do
     fi
     if printf '%s' "$REMOTE_RELEASE_STATE" | grep -q '^failed:'; then
         echo "Error: remote release failed with state $REMOTE_RELEASE_STATE"
-        ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "tail -n 120 '$REMOTE_RELEASE_LOG_FILE'" || true
+        ecs_ssh "$SSH_TARGET" "tail -n 120 '$REMOTE_RELEASE_LOG_FILE'" || true
         exit 1
     fi
     echo "==> Remote release pending (attempt $attempt/$DEPLOY_REMOTE_POLL_ATTEMPTS)"
@@ -227,9 +225,9 @@ if [ "$REMOTE_RELEASE_STATE" != "success" ]; then
 fi
 
 echo "==> Deployment finished"
-EFFECTIVE_API_PORT_REMOTE="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_API_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
-EFFECTIVE_FILE_PORT_REMOTE="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_HTTP_SERVER_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
-EFFECTIVE_FRONTEND_PORT_REMOTE="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_FRONTEND_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
+EFFECTIVE_API_PORT_REMOTE="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_API_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
+EFFECTIVE_FILE_PORT_REMOTE="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_HTTP_SERVER_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
+EFFECTIVE_FRONTEND_PORT_REMOTE="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_FRONTEND_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
 
 if [ -z "$EFFECTIVE_API_PORT_REMOTE" ]; then
     EFFECTIVE_API_PORT_REMOTE="$REMOTE_API_PORT"

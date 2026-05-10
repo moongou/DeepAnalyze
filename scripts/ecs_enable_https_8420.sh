@@ -17,16 +17,14 @@ REMOTE_PUBLIC_PORT="${REMOTE_PUBLIC_PORT:-8420}"
 REMOTE_NGINX_SITE_FILE="${REMOTE_NGINX_SITE_FILE:-/etc/nginx/sites-available/roundtable}"
 REMOTE_SSL_CERT_DIR="${REMOTE_SSL_CERT_DIR:-/etc/letsencrypt/live/${REMOTE_DOMAIN}}"
 
-SSH_IDENTITY_ARG=""
-if [ -n "${ECS_SSH_KEY_PATH:-}" ]; then
-    SSH_IDENTITY_ARG="-i $ECS_SSH_KEY_PATH"
-fi
-SSH_CONTROL_PATH="${ECS_SSH_CONTROL_PATH:-/tmp/da-ssh-%C}"
-SSH_OPTS="-p $ECS_SSH_PORT -o ConnectTimeout=$ECS_SSH_CONNECT_TIMEOUT -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o ControlMaster=auto -o ControlPersist=600 -o ControlPath=$SSH_CONTROL_PATH $SSH_IDENTITY_ARG"
+# shellcheck source=./ecs_ssh_common.sh
+source "$SCRIPT_DIR/ecs_ssh_common.sh"
+ecs_init_ssh_common
+ecs_prime_ssh_connection
 
-EFFECTIVE_API_PORT="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_API_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
-EFFECTIVE_FILE_PORT="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_HTTP_SERVER_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
-EFFECTIVE_FRONTEND_PORT="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_FRONTEND_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
+EFFECTIVE_API_PORT="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_API_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
+EFFECTIVE_FILE_PORT="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_HTTP_SERVER_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
+EFFECTIVE_FRONTEND_PORT="$(ecs_ssh_quiet "$SSH_TARGET" "grep '^DEEPANALYZE_FRONTEND_PORT=' /opt/deepanalyze/shared/deploy.env 2>/dev/null | head -n 1 | cut -d= -f2-" || true)"
 if [ -z "$EFFECTIVE_API_PORT" ]; then
     echo "Error: cannot read DEEPANALYZE_API_PORT from /opt/deepanalyze/shared/deploy.env"
     exit 1
@@ -40,7 +38,7 @@ if [ -z "$EFFECTIVE_FRONTEND_PORT" ]; then
     exit 1
 fi
 
-ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" \
+ecs_ssh "$SSH_TARGET" \
     REMOTE_DOMAIN="$REMOTE_DOMAIN" \
     REMOTE_PUBLIC_PORT="$REMOTE_PUBLIC_PORT" \
     REMOTE_NGINX_SITE_FILE="$REMOTE_NGINX_SITE_FILE" \

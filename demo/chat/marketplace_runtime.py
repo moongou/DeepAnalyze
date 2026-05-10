@@ -105,6 +105,30 @@ def _parse_marketplace_request(code_str: str) -> Dict[str, Any]:
     return normalized
 
 
+def _normalize_marketplace_request_args(request: Dict[str, Any]) -> Dict[str, Any]:
+    params = request.get("params")
+    if not isinstance(params, dict):
+        return request
+
+    normalized = dict(params)
+    normalized.update(request)
+    normalized["params"] = params
+
+    if not str(normalized.get("path") or "").strip():
+        for alias in ("input_path", "source_path", "file", "file_path"):
+            alias_value = normalized.get(alias)
+            if isinstance(alias_value, str) and alias_value.strip():
+                normalized["path"] = alias_value.strip()
+                break
+
+    if not str(normalized.get("output_path") or "").strip():
+        output_value = normalized.get("output")
+        if isinstance(output_value, str) and output_value.strip():
+            normalized["output_path"] = output_value.strip()
+
+    return normalized
+
+
 def _installed_tool_index(runtime_context: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     installed = runtime_context.get("installed_marketplace_items") or []
     index: Dict[str, Dict[str, Any]] = {}
@@ -599,6 +623,55 @@ def _pdf_output_path(workspace_dir: str, explicit_output: Optional[str], suggest
     return _uniquify_path(generated / f"{safe_name}.pdf")
 
 
+def _looks_like_markdown_path_ref(value: str) -> bool:
+    candidate = str(value or "").strip()
+    if not candidate or "\n" in candidate or "\r" in candidate:
+        return False
+    if re.match(r"^[a-z]+://", candidate, re.IGNORECASE):
+        return False
+    lowered = candidate.lower()
+    if lowered.endswith((".md", ".markdown", ".txt")):
+        return True
+    return candidate.startswith(("generated/", "./generated/", "generated\\"))
+
+
+def _looks_like_generated_report_slug(title: str) -> bool:
+    candidate = re.sub(r"\s+", "", str(title or "")).strip("_-")
+    if not candidate:
+        return False
+    lowered = candidate.lower()
+    if lowered in {"report", "analysisreport", "analysis_report", "auto_report", "comparison_report"}:
+        return True
+    if lowered.startswith(("report_", "auto_report", "analysis_report", "comparison_report")):
+        return True
+    return bool(
+        re.fullmatch(r"[a-z0-9_-]+", candidate)
+        and any(token in lowered for token in ("report", "analysis", "import", "export", "compare", "risk"))
+    )
+
+
+def _extract_markdown_heading_title(markdown_text: str) -> str:
+    match = re.search(r"^\s*#\s+(.+?)\s*$", str(markdown_text or ""), re.MULTILINE)
+    if not match:
+        return ""
+    return re.sub(r"\s+", " ", match.group(1)).strip().strip("#*`-")
+
+
+def _derive_markdown_pdf_title(request: Dict[str, Any], markdown_text: str, source_path: Optional[Path]) -> str:
+    explicit_title = str(request.get("title") or "").strip()
+    if explicit_title and not _looks_like_generated_report_slug(explicit_title):
+        return explicit_title
+
+    heading_title = _extract_markdown_heading_title(markdown_text)
+    if heading_title and not _looks_like_generated_report_slug(heading_title):
+        return heading_title
+
+    if source_path is not None and not _looks_like_generated_report_slug(source_path.stem):
+        return source_path.stem
+
+    return "分析报告"
+
+
 def _latest_generated_markdown(workspace_dir: str) -> Optional[Path]:
     generated = _generated_dir(workspace_dir)
     md_files = [path for path in generated.glob("*.md") if path.is_file()]
@@ -620,6 +693,7 @@ def _latest_generated_markdown(workspace_dir: str) -> Optional[Path]:
 def _extract_markdown_input(request: Dict[str, Any], workspace_dir: str) -> tuple[str, Optional[Path]]:
     markdown_text = ""
     source_path: Optional[Path] = None
+    deferred_input_path = ""
 
     for text_key in ("markdown", "content", "text", "body"):
         value = request.get(text_key)
@@ -629,7 +703,11 @@ def _extract_markdown_input(request: Dict[str, Any], workspace_dir: str) -> tupl
 
     input_payload = request.get("input")
     if not markdown_text and isinstance(input_payload, str) and input_payload.strip():
-        markdown_text = input_payload
+        normalized_input = input_payload.strip()
+        if _looks_like_markdown_path_ref(normalized_input):
+            deferred_input_path = normalized_input
+        else:
+            markdown_text = normalized_input
     if not markdown_text and isinstance(input_payload, dict):
         for text_key in ("markdown", "content", "text", "body"):
             value = input_payload.get(text_key)
@@ -647,6 +725,8 @@ def _extract_markdown_input(request: Dict[str, Any], workspace_dir: str) -> tupl
             value = input_payload.get(key)
             if isinstance(value, str) and value.strip():
                 path_candidates.append(value)
+    if deferred_input_path:
+        path_candidates.append(deferred_input_path)
 
     for path_ref in path_candidates:
         try:
@@ -657,6 +737,9 @@ def _extract_markdown_input(request: Dict[str, Any], workspace_dir: str) -> tupl
             source_path = candidate
             markdown_text = candidate.read_text(encoding="utf-8", errors="replace")
             break
+
+    if not markdown_text and deferred_input_path and source_path is None:
+        markdown_text = deferred_input_path
 
     if not str(markdown_text or "").strip():
         fallback = _latest_generated_markdown(workspace_dir)
@@ -678,11 +761,7 @@ def _run_markdown_pdf_tool(request: Dict[str, Any], workspace_dir: str) -> str:
             "markdown2pdf requires markdown/content/path (or a usable generated markdown in workspace/generated)"
         )
 
-    title = str(request.get("title") or "").strip()
-    if not title and source_path is not None:
-        title = source_path.stem
-    if not title:
-        title = "分析报告"
+    title = _derive_markdown_pdf_title(request, markdown_text, source_path)
 
     output_path = _pdf_output_path(
         workspace_dir,
@@ -847,6 +926,7 @@ def execute_marketplace_code_safe(
     """Execute one marketplace tool or API skill request encoded as JSON."""
     try:
         request = _parse_marketplace_request(code_str)
+        request = _normalize_marketplace_request_args(request)
         context = dict(runtime_context or {})
         if request["kind"] == "tool":
             _require_enabled_tool(request["id"], context)

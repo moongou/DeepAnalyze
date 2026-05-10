@@ -46,6 +46,49 @@ AGENT_BRAND_NAME = "观雨"
 AGENT_BRAND_FULL = "观雨出口"
 AGENT_COVER_MOTTO = "观雨安澜 察微御险"
 REPORT_COVER_LOGO_PATH = Path(__file__).resolve().parents[2] / "assets" / "report_cover_logo.jpg"
+REPORT_FOOTER_BRAND = "海关分析系统：观雨听风知天下"
+
+
+def _format_report_generation_date() -> str:
+    now = datetime.now()
+    return f"{now.year}年{now.month}月{now.day}日"
+
+
+def _looks_like_generated_report_slug(title: str) -> bool:
+    candidate = re.sub(r"\s+", "", str(title or "")).strip("_-")
+    if not candidate:
+        return False
+    lowered = candidate.lower()
+    if lowered in {"report", "analysisreport", "analysis_report", "auto_report", "comparison_report"}:
+        return True
+    if lowered.startswith(("report_", "auto_report", "analysis_report", "comparison_report")):
+        return True
+    return bool(
+        re.fullmatch(r"[a-z0-9_-]+", candidate)
+        and any(token in lowered for token in ("report", "analysis", "import", "export", "compare", "risk"))
+    )
+
+
+def _strip_existing_report_footer_lines(md_text: str) -> str:
+    footer_patterns = [
+        r"^\*{0,2}\s*报告生成时间[:：].*$",
+        r"^\*{0,2}\s*分析工具[:：].*$",
+        r"^\*{0,2}\s*海关分析系统[:：].*$",
+    ]
+    cleaned_lines: List[str] = []
+    for raw_line in str(md_text or "").splitlines():
+        stripped = raw_line.strip()
+        if any(re.match(pattern, stripped, re.IGNORECASE) for pattern in footer_patterns):
+            continue
+        cleaned_lines.append(raw_line.rstrip())
+
+    while cleaned_lines and not cleaned_lines[-1].strip():
+        cleaned_lines.pop()
+    while cleaned_lines and re.fullmatch(r"[-*_]{3,}", cleaned_lines[-1].strip()):
+        cleaned_lines.pop()
+        while cleaned_lines and not cleaned_lines[-1].strip():
+            cleaned_lines.pop()
+    return "\n".join(cleaned_lines).strip()
 
 
 def _resolve_font_for_role(role: str) -> str:
@@ -605,15 +648,19 @@ def generate_pdf(
             doc.keywords = keywords
 
         # 清理 Markdown 文本
-        clean_text = clean_md_text(md_text)
+        clean_text = _strip_existing_report_footer_lines(clean_md_text(md_text))
 
         # 提取并处理各个块
         blocks = extract_markdown_sections(clean_text)
         report_title = (title or "").strip()
+        if _looks_like_generated_report_slug(report_title):
+            report_title = ""
         if not report_title:
             for block in blocks:
                 if block.get("type") == "heading1":
-                    report_title = str(block.get("content") or "").strip()
+                    candidate_title = str(block.get("content") or "").strip()
+                    if not _looks_like_generated_report_slug(candidate_title):
+                        report_title = candidate_title
                     if report_title:
                         break
         if not report_title:
@@ -621,7 +668,7 @@ def generate_pdf(
 
         if blocks and blocks[0].get("type") == "heading1":
             first_heading = str(blocks[0].get("content") or "").strip()
-            if first_heading == report_title:
+            if first_heading == report_title or _looks_like_generated_report_slug(first_heading):
                 blocks = blocks[1:]
 
         cover_title_style = ParagraphStyle(
@@ -665,6 +712,26 @@ def generate_pdf(
             spaceBefore=2,
             spaceAfter=0,
         )
+        footer_brand_style = ParagraphStyle(
+            name="ChineseFooterBrand",
+            parent=get_chinese_style("normal"),
+            fontName=heading_font,
+            fontSize=11,
+            leading=16,
+            leftIndent=200,
+            textColor=colors.HexColor("#1F2937"),
+            spaceBefore=14,
+            spaceAfter=4,
+        )
+        footer_time_style = ParagraphStyle(
+            name="ChineseFooterTime",
+            parent=get_chinese_style("normal"),
+            fontName=body_font,
+            fontSize=10,
+            leading=14,
+            textColor=colors.HexColor("#4A5C73"),
+            spaceAfter=0,
+        )
 
         story.append(Spacer(1, A4[1] * 0.16))
         cover_card = Table(
@@ -673,7 +740,7 @@ def generate_pdf(
             ], [
                 Paragraph(AGENT_COVER_MOTTO, cover_subtitle_style),
             ], [
-                Paragraph(f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}", cover_meta_style),
+                Paragraph(f"报告生成时间：{_format_report_generation_date()}", cover_meta_style),
             ]],
             colWidths=[doc.width],
         )
@@ -887,6 +954,10 @@ def generate_pdf(
                     story.append(Paragraph(para_text, style))
                     story.append(Spacer(1, 4))
                 story.append(Spacer(1, 8))
+
+        story.append(Spacer(1, 12))
+        story.append(Paragraph(_paragraph_safe_text(REPORT_FOOTER_BRAND), footer_brand_style))
+        story.append(Paragraph(_paragraph_safe_text(f"报告生成时间：{_format_report_generation_date()}"), footer_time_style))
 
         # 构建 PDF
         doc.build(story, onFirstPage=_draw_cover_page, onLaterPages=_draw_page)

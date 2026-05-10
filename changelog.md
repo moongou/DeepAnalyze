@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.1.35 - 2026-05-10
+
+### Changed (v1.1.35)
+
+- Changed marketplace tool runtime request normalization to accept the InfiniSynapse online-style nested `params` payload and common aliases like `output`, `input_path`, and `source_path`, so local tool execution matches the online tool contract instead of relying on flattened ad hoc fields.
+- Changed report markdown finalization to rewrite slug-style English report headings into Chinese business titles, remove inherited `报告生成时间` / `分析工具` tail lines, and append the new branded closing lines in a consistent order before export.
+- Changed PDF rendering to normalize cover generation dates to Chinese date format, drop stale footer text from source Markdown before layout, and append the branded two-line closing block while preserving the report-cover logo draw path.
+- Changed ECS deployment scripts to prewarm and reuse a shared SSH control connection with retry/keepalive wrappers, reducing repeated banner-exchange handshakes that can trigger ECS `sshd MaxStartups` failures during VS Code-driven deploys.
+
+### Fixed (v1.1.35)
+
+- Fixed marketplace `markdown2pdf` failures such as `[Marketplace Error]: markdown2pdf requires markdown/content or path` when the caller supplied online-style nested `params` or passed Markdown file paths through `input` / `path` instead of already-flattened local arguments.
+- Fixed report cover-note summaries that could leak runtime recovery prompts like empty-response continuation instructions instead of restating the user's actual analytical objective.
+- Fixed PDF/report titles that could fall back to English slug names like `report_gd_gx_import_analysis` when the source file stem was used as the export title.
+- Fixed generated report endings that still carried the old `分析工具：DeepAnalyze 海关风险分析系统` line instead of the requested `海关分析系统：观雨听风知天下` plus Chinese generation date footer.
+- Fixed direct built-in PDF exports and marketplace markdown-to-PDF conversions so the uploaded report cover logo is consistently rendered through the normal export path.
+
 ## v1.1.34 - 2026-05-10
 
 ### Changed (v1.1.34)
