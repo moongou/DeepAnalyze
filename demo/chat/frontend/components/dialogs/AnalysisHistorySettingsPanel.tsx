@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Activity, AlertTriangle, Clock3, Database, History, Loader2, RefreshCw, ShieldCheck, Workflow } from "lucide-react";
+import { Activity, AlertTriangle, Clock3, Database, History, Loader2, RefreshCw, ShieldCheck, Trash2, Workflow } from "lucide-react";
 
 export interface AnalysisHistorySettings {
   enabled: boolean;
@@ -69,9 +69,11 @@ interface AnalysisHistorySettingsPanelProps {
   isLoading: boolean;
   isLoadingDetail: boolean;
   isSaving: boolean;
+  isDeleting?: boolean;
   onRefresh: () => void;
   onSave: () => void;
   onSelectRun: (runId: string) => void;
+  onDeleteSessions: (sessionIds: string[]) => void;
 }
 
 interface AnalysisEventGroup {
@@ -327,7 +329,6 @@ function buildRecentSessions(runs: AnalysisHistoryRunSummary[]): RecentSessionSu
       summary: truncateText(sessionRuns[0].last_problem || sessionRuns[0].last_message || "无额外说明", 90) || "无额外说明",
     }))
     .sort((left, right) => right.startedAtMs - left.startedAtMs)
-    .slice(0, 5);
 }
 
 function pushDetailRow(rows: DetailRow[], label: string, value: string) {
@@ -404,12 +405,15 @@ export function AnalysisHistorySettingsPanel({
   isLoading,
   isLoadingDetail,
   isSaving,
+  isDeleting,
   onRefresh,
   onSave,
   onSelectRun,
+  onDeleteSessions,
 }: AnalysisHistorySettingsPanelProps) {
   const [selectedGroup, setSelectedGroup] = useState<AnalysisEventGroup | null>(null);
   const [detailKeyword, setDetailKeyword] = useState("");
+  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
 
   const recentSessions = useMemo(() => buildRecentSessions(runs), [runs]);
   const groupedEvents = useMemo(() => buildEventGroups(events), [events]);
@@ -421,12 +425,19 @@ export function AnalysisHistorySettingsPanel({
     return recentSessions.find((item) => item.sessionId === (selectedRun.session_id || selectedRun.run_id)) || recentSessions[0] || null;
   }, [recentSessions, selectedRun]);
   const selectedRunMeta = useMemo(() => (selectedRun ? buildRunMeta(selectedRun) : []), [selectedRun]);
+  const allSessionIds = useMemo(() => recentSessions.map((item) => item.sessionId), [recentSessions]);
+  const allSessionsSelected = allSessionIds.length > 0 && selectedSessionIds.length === allSessionIds.length;
 
   useEffect(() => {
     if (!selectedRun && recentSessions[0]) {
       onSelectRun(recentSessions[0].latestRun.run_id);
     }
   }, [recentSessions, selectedRun, onSelectRun]);
+
+  useEffect(() => {
+    const availableSessionIds = new Set(allSessionIds);
+    setSelectedSessionIds((previous) => previous.filter((sessionId) => availableSessionIds.has(sessionId)));
+  }, [allSessionIds]);
 
   useEffect(() => {
     if (!selectedRun || groupedEvents.length === 0) {
@@ -457,6 +468,27 @@ export function AnalysisHistorySettingsPanel({
     });
   }, [currentGroup, detailKeyword]);
 
+  const toggleSessionSelection = (sessionId: string) => {
+    setSelectedSessionIds((previous) => (
+      previous.includes(sessionId)
+        ? previous.filter((item) => item !== sessionId)
+        : [...previous, sessionId]
+    ));
+  };
+
+  const toggleAllSessions = () => {
+    setSelectedSessionIds(allSessionsSelected ? [] : allSessionIds);
+  };
+
+  const handleDeleteSelectedSessions = () => {
+    if (selectedSessionIds.length === 0) return;
+    if (typeof window !== "undefined") {
+      const confirmed = window.confirm(`确认删除已选中的 ${selectedSessionIds.length} 个 session 吗？对应 run 记录与明细文件会一并移除。`);
+      if (!confirmed) return;
+    }
+    onDeleteSessions(selectedSessionIds);
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
       <section className="shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
@@ -467,7 +499,7 @@ export function AnalysisHistorySettingsPanel({
               分析历史与过程追踪
             </div>
             <div className="mt-1 text-xs leading-5 text-cyan-100/90">
-              最近 5 个 session、关键阶段摘要和重要 details 集中显示；非关键噪声默认收起。
+              session 可直接多选删除；右侧保留关键阶段摘要和重要 details，非关键噪声默认收起。
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -538,10 +570,27 @@ export function AnalysisHistorySettingsPanel({
         <div className="flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
             <div>
-              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">最近 5 个 session</div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">点击 session 后，在右侧合并查看当前 run 与关键过程。</div>
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">Session 列表</div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">点击 session 后，在右侧查看当前 run；勾选后可批量删除。</div>
             </div>
-            {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : null}
+            <div className="flex items-center gap-2">
+              {recentSessions.length > 0 ? (
+                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={toggleAllSessions}>
+                  {allSessionsSelected ? "清空" : "全选"}
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 px-2 text-xs border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
+                onClick={handleDeleteSelectedSessions}
+                disabled={selectedSessionIds.length === 0 || Boolean(isDeleting)}
+              >
+                {isDeleting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1.5 h-3.5 w-3.5" />}
+                删除所选
+              </Button>
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : null}
+            </div>
           </div>
 
           <div className="flex-1 min-h-0 space-y-2 overflow-y-auto p-3">
@@ -550,28 +599,38 @@ export function AnalysisHistorySettingsPanel({
             ) : (
               recentSessions.map((session) => {
                 const active = selectedSession?.sessionId === session.sessionId;
+                const checked = selectedSessionIds.includes(session.sessionId);
                 const run = session.latestRun;
                 return (
-                  <button
+                  <div
                     key={session.sessionId}
-                    type="button"
-                    onClick={() => onSelectRun(run.run_id)}
                     className={`w-full rounded-lg border p-3 text-left transition-colors ${active ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/20" : "border-slate-200 hover:border-cyan-300 dark:border-slate-800 dark:hover:border-cyan-900"}`}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="truncate text-[12px] font-semibold text-slate-900 dark:text-slate-100" title={session.sessionId}>{truncateText(session.sessionId, 44) || session.sessionId}</div>
-                        <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{formatDateTime(run.started_at)} · 最近 {session.runs.length} 次 run</div>
-                      </div>
-                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[run.status] || statusTone.info}`}>{run.status}</span>
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSessionSelection(session.sessionId)}
+                        className="mt-1 h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
+                        aria-label={`选择 ${session.sessionId}`}
+                      />
+                      <button type="button" onClick={() => onSelectRun(run.run_id)} className="min-w-0 flex-1 text-left">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="truncate text-[12px] font-semibold text-slate-900 dark:text-slate-100" title={session.sessionId}>{truncateText(session.sessionId, 44) || session.sessionId}</div>
+                            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{formatDateTime(run.started_at)} · 最近 {session.runs.length} 次 run</div>
+                          </div>
+                          <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[run.status] || statusTone.info}`}>{run.status}</span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                          <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">耗时 {formatDuration(run.duration_ms)}</span>
+                          <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">事件 {run.event_count || 0}</span>
+                          <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">{run.request_summary?.model_provider?.model || run.request_summary?.model_provider?.label || "未标注模型"}</span>
+                        </div>
+                        <div className="mt-2 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{session.summary}</div>
+                      </button>
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-                      <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">耗时 {formatDuration(run.duration_ms)}</span>
-                      <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">事件 {run.event_count || 0}</span>
-                      <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">{run.request_summary?.model_provider?.model || run.request_summary?.model_provider?.label || "未标注模型"}</span>
-                    </div>
-                    <div className="mt-2 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{session.summary}</div>
-                  </button>
+                  </div>
                 );
               })
             )}

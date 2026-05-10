@@ -21,6 +21,7 @@ from xml.sax.saxutils import escape as xml_escape
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Image, Table, TableStyle
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
@@ -44,6 +45,7 @@ FONTS_DIR = get_fonts_dir_path()
 AGENT_BRAND_NAME = "观雨"
 AGENT_BRAND_FULL = "观雨出口"
 AGENT_COVER_MOTTO = "观雨安澜 察微御险"
+REPORT_COVER_LOGO_PATH = Path(__file__).resolve().parents[2] / "assets" / "report_cover_logo.jpg"
 
 
 def _resolve_font_for_role(role: str) -> str:
@@ -651,6 +653,18 @@ def generate_pdf(
             alignment=1,
             textColor=colors.HexColor("#EEF3F8"),
         )
+        cover_note_style = ParagraphStyle(
+            name="ChineseCoverNote",
+            parent=get_chinese_style("normal"),
+            fontName=body_font,
+            fontSize=11,
+            leading=19,
+            firstLineIndent=0,
+            alignment=0,
+            textColor=colors.HexColor("#1F2937"),
+            spaceBefore=2,
+            spaceAfter=0,
+        )
 
         story.append(Spacer(1, A4[1] * 0.16))
         cover_card = Table(
@@ -673,11 +687,10 @@ def generate_pdf(
         ]))
         story.append(cover_card)
         story.append(Spacer(1, 18))
-        intro_style = get_chinese_style("normal")
         intro_text = str(cover_note or "").strip() or (
             f"本报告根据用户提出的分析目标和要求，对所选数据源开展分析生成，并整合{AGENT_BRAND_NAME}智能体在聊天区域最终输出的结论内容。"
         )
-        story.append(Paragraph(clean_inline_markdown(intro_text), intro_style))
+        story.append(Paragraph(_paragraph_safe_text(intro_text), cover_note_style))
         story.append(PageBreak())
 
         def _draw_page(canvas, pdf_doc):
@@ -690,6 +703,29 @@ def generate_pdf(
             canvas.setFillColor(colors.HexColor('#4A5C73'))
             canvas.drawRightString(A4[0] - pdf_doc.rightMargin, 14, f"第 {canvas.getPageNumber()} 页")
             canvas.restoreState()
+
+        def _draw_cover_page(canvas, pdf_doc):
+            _draw_page(canvas, pdf_doc)
+            if not REPORT_COVER_LOGO_PATH.exists():
+                return
+            try:
+                logo = ImageReader(str(REPORT_COVER_LOGO_PATH))
+                logo_width_px, logo_height_px = logo.getSize()
+                logo_width = pdf_doc.width / 6
+                logo_height = logo_width * (float(logo_height_px) / float(logo_width_px)) if logo_width_px else logo_width
+                logo_x = A4[0] - pdf_doc.rightMargin - logo_width
+                logo_y = A4[1] - pdf_doc.topMargin - logo_height
+                canvas.drawImage(
+                    logo,
+                    logo_x,
+                    logo_y,
+                    width=logo_width,
+                    height=logo_height,
+                    preserveAspectRatio=True,
+                    mask='auto',
+                )
+            except Exception as logo_error:
+                logger.warning("封面 logo 渲染失败: %s", logo_error)
 
         for block in blocks:
             block_type = block["type"]
@@ -853,7 +889,7 @@ def generate_pdf(
                 story.append(Spacer(1, 8))
 
         # 构建 PDF
-        doc.build(story, onFirstPage=_draw_page, onLaterPages=_draw_page)
+        doc.build(story, onFirstPage=_draw_cover_page, onLaterPages=_draw_page)
 
         logger.info(f"PDF 生成成功: {output_path}")
         return True

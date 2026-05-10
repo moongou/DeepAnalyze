@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.1.33 - 2026-05-10
+
+### Added (v1.1.33)
+
+- Added SQL dialect normalization layer in `execute_sql_for_analysis()` that expands SELECT aliases to raw expressions in GROUP BY clauses, enabling cross-database compatibility between PostgreSQL and MySQL without rewriting user queries.
+- Added markdown2pdf runtime shim integrated into code execution environment so markdown-to-PDF conversions via subprocess calls fallback gracefully to the built-in ReportLab renderer instead of failing on external tool unavailability.
+- Added report cover logo positioning with automatic aspect-ratio preservation; logo now renders in the upper-right corner at 1/6 of document width for branded封面 without breaking layout constraints.
+
+### Changed (v1.1.33)
+
+- Changed default report titles from English "Analysis Report" to Chinese "分析报告" across all export functions (PDF, DOCX, PPTX) to match system localization strategy.
+- Changed report filename inference logic to derive title from Markdown H1 headers and user-provided goals, falling back to Chinese defaults instead of generic "Auto_Report_*" or English patterns.
+- Changed system prompts to include explicit hard constraints requiring graph/chart generation in analysis outputs, preventing text-only reports and ensuring visual evidence support in findings.
+- Changed report cover metadata formatting to preserve explicit line breaks in objective descriptions and task lists instead of collapsing into single paragraphs, improving cover page readability.
+- Changed marketplace runtime dispatch to prioritize workspace-local Python utilities before external CLI tools, reducing deployment-environment dependencies and improving cross-platform reliability.
+
+### Fixed (v1.1.33)
+
+- Fixed PostgreSQL "column must appear in the GROUP BY clause or be used in an aggregate function" errors by normalizing GROUP BY aliases to their underlying SELECT expressions before database execution.
+- Fixed markdown2pdf command-not-found failures that previously crashed PDF export pipelines by wiring subprocess calls to workspace-integrated fallback renderer.
+- Fixed Chinese text collapsing and report filename encoding issues by normalizing title extraction and Unicode path handling in export functions.
+
 ## v1.1.32 - 2026-05-10
 
 ### Added (v1.1.32)

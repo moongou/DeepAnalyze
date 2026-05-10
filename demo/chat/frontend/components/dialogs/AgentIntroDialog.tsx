@@ -93,7 +93,7 @@ const introSections: IntroSection[] = [
     page: "06",
     eyebrow: "使用方法",
     title: "推荐上手路径与常见操作",
-    summary: "先配模型，再接数据，然后发起分析、复核轨迹、保存项目并导出结论，是效率最高的使用路径。",
+    summary: "先配模型，再接数据，然后发起分析、复核轨迹、保存快照并导出结论，是效率最高的使用路径。",
     icon: Rocket,
   },
   {
@@ -194,7 +194,7 @@ const capabilityGroups = [
     items: [
       "Python / R / SQL 执行与结果回传",
       "图表、表格、Markdown 报告、PDF / DOCX 导出",
-      "项目保存、恢复、复盘与会话持久化",
+      "项目快照、恢复、复盘与会话持久化",
     ],
   },
   {
@@ -247,7 +247,7 @@ const advantages = [
   },
   {
     title: "更像真正的数据分析台",
-    text: "数据库脉络、数据字典、项目保存、知识沉淀和导出链路已经被做成产品能力。",
+    text: "数据库脉络、数据字典、项目快照、知识沉淀和导出链路已经被做成产品能力。",
   },
   {
     title: "中式正式报告友好",
@@ -273,7 +273,7 @@ const usageSteps = [
     detail: "复杂问题不要只看最终回答，建议同步查看运行态、历史事件和工作区文件，便于确认推理依据。",
   },
   {
-    title: "重要结果及时保存项目并导出",
+    title: "重要结果及时保存快照并导出",
     detail: "项目快照适合长链路分析留档，导出报告适合对外流转，二者搭配能避免重跑。",
   },
 ];
@@ -292,7 +292,7 @@ const operationsCards = [
   {
     title: "结束后如何复核",
     text: "把结论、证据和可复用上下文一起收住，下一次会明显更快。",
-    code: "1. 回看分析历史中的关键阶段\n2. 保存项目快照或导出正式结果\n3. 将稳定口径沉淀到知识库或数据字典",
+    code: "1. 回看分析历史中的关键阶段\n2. 保存快照或导出正式结果\n3. 将稳定口径沉淀到知识库或数据字典",
   },
 ];
 
@@ -600,7 +600,7 @@ export function AgentIntroDialog({ open, onOpenChange }: AgentIntroDialogProps) 
                       </div>
                     </div>
                     <p className="mt-6 max-w-2xl text-[15px] leading-8 text-slate-200">
-                      它不是一个只会回复文本的聊天机器人，而是一套面向真实数据场景的分析系统：能接模型、吃数据、跑 SQL / Python / R、组织报告、保存项目、沉淀经验，并把一次次分析真正串成可复用的方法链。
+                      它不是一个只会回复文本的聊天机器人，而是一套面向真实数据场景的分析系统：能接模型、吃数据、跑 SQL / Python / R、组织报告、保存快照、沉淀经验，并把一次次分析真正串成可复用的方法链。
                     </p>
                     <div className="mt-6 flex flex-wrap gap-2 text-xs">
                       {[
@@ -764,7 +764,7 @@ export function AgentIntroDialog({ open, onOpenChange }: AgentIntroDialogProps) 
                         典型组合路径
                       </div>
                       <p className="mt-3 text-sm leading-7 text-slate-300">
-                        模型设置 → 数据库设置 → 数据脉络 → 智能分析 → 分析历史 / 项目保存，是最能体现这个产品完整度的一条主线。
+                        模型设置 → 数据库设置 → 数据脉络 → 智能分析 → 分析历史 / 项目快照，是最能体现这个产品完整度的一条主线。
                       </p>
                     </div>
                   </div>
@@ -831,7 +831,7 @@ export function AgentIntroDialog({ open, onOpenChange }: AgentIntroDialogProps) 
                           "上传文件 / 打开数据库 / 恢复项目快照",
                           "用明确问题启动分析，观察运行轨迹",
                           "复核工作区文件、数据脉络与中间表格",
-                          "保存项目并导出正式结果",
+                          "保存快照并导出正式结果",
                         ].map((item) => (
                           <div key={item} className="flex items-start gap-3 rounded-[18px] border border-white/10 bg-white/6 px-4 py-3">
                             <span className="mt-1 h-1.5 w-1.5 rounded-full bg-cyan-300" />

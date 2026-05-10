@@ -237,7 +237,7 @@ export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPan
               以案找案
             </div>
             <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              外部案件源、假设生成、任务队列、项目保存与报告输出配置集中管理。
+              外部案件源、假设生成、任务队列、项目快照与报告输出配置集中管理。
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -314,7 +314,7 @@ export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPan
             </div>
 
             <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-              <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><Database className="h-4 w-4 text-cyan-600" />输出与项目保存</div>
+              <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><Database className="h-4 w-4 text-cyan-600" />输出与项目快照</div>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label className="text-xs">项目名前缀</Label>

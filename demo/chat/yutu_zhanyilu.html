@@ -54,9 +54,9 @@
             <h1>📖 雨途斩棘录</h1>
             <p>记录已真实跑通、已验证有效的错误修复方法</p>
             <div class="stats">
-                <div class="stat-item"><span class="stat-number">56</span><span class="stat-label">错误记录</span></div>
-                <div class="stat-item"><span class="stat-number">81</span><span class="stat-label">验证成功次数</span></div>
-                <div class="stat-item"><span class="stat-number">42</span><span class="stat-label">失败观测次数</span></div>
+                <div class="stat-item"><span class="stat-number">107</span><span class="stat-label">错误记录</span></div>
+                <div class="stat-item"><span class="stat-number">161</span><span class="stat-label">验证成功次数</span></div>
+                <div class="stat-item"><span class="stat-number">122</span><span class="stat-label">失败观测次数</span></div>
                 <div class="stat-item"><span class="stat-number">0</span><span class="stat-label">环境待办未确认</span></div>
             </div>
         </div>
@@ -67,6 +67,2142 @@
                 <div class="entry-header">
                     <div class="entry-left">
                         <span class="serial">1</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">c487248fbd9120aa</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'markdown2pdf'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778398195839_81vy8zbpo
+代码长度: 4467 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 07:38:02</span>
+                    <span>🕒 更新时间: 2026-05-10 07:38:02</span>
+                    <span>✅ 最近验证: 2026-05-10 15:38:02</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">2</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">6a54c4f3c69ca403</span>
+                </div>
+                <div class="error-message">]: skill is not installed for current user: markdown2pdf</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778398195839_81vy8zbpo
+代码长度: 160 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 07:38:02</span>
+                    <span>🕒 更新时间: 2026-05-10 07:38:02</span>
+                    <span>✅ 最近验证: 2026-05-10 15:38:02</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">3</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">84ff05282f658522</span>
+                </div>
+                <div class="error-message">transport_mode</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778398195839_81vy8zbpo
+代码长度: 2310 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查字典键是否存在，使用 .get() 方法或先检查键是否存在。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 07:38:01</span>
+                    <span>🕒 更新时间: 2026-05-10 07:38:01</span>
+                    <span>✅ 最近验证: 2026-05-10 15:38:01</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">4</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">7b4767c00186af99</span>
+                </div>
+                <div class="error-message">: name 'df_agg' is not defined</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778398195839_81vy8zbpo
+代码长度: 1262 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 07:38:01</span>
+                    <span>🕒 更新时间: 2026-05-10 07:38:01</span>
+                    <span>✅ 最近验证: 2026-05-10 15:38:01</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">5</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">713742e7e1c5514b</span>
+                </div>
+                <div class="error-message">unterminated string literal (detected at line 58)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 2350 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 02:32:43</span>
+                    <span>🕒 更新时间: 2026-05-10 02:32:43</span>
+                    <span>✅ 最近验证: 2026-05-10 10:32:43</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">6</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">ab3f47fa77ac3801</span>
+                </div>
+                <div class="error-message">unterminated string literal (detected at line 43)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 1295 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 02:30:54</span>
+                    <span>🕒 更新时间: 2026-05-10 02:30:54</span>
+                    <span>✅ 最近验证: 2026-05-10 10:30:54</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">7</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">ab592510061289ca</span>
+                </div>
+                <div class="error-message">unterminated string literal (detected at line 42)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 1289 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 02:30:32</span>
+                    <span>🕒 更新时间: 2026-05-10 02:30:32</span>
+                    <span>✅ 最近验证: 2026-05-10 10:30:32</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">8</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">2e6ecd58fbba1e92</span>
+                </div>
+                <div class="error-message">unterminated string literal (detected at line 50)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 1377 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 02:29:47</span>
+                    <span>🕒 更新时间: 2026-05-10 02:29:47</span>
+                    <span>✅ 最近验证: 2026-05-10 10:29:47</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">9</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">9782eaaeaa0d0a48</span>
+                </div>
+                <div class="error-message">unterminated string literal (detected at line 51)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 1474 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 02:28:50</span>
+                    <span>🕒 更新时间: 2026-05-10 02:28:50</span>
+                    <span>✅ 最近验证: 2026-05-10 10:28:50</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">10</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">b00a2d04786ccf7c</span>
+                </div>
+                <div class="error-message">invalid syntax. Perhaps you forgot a comma?</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778375161436_round5verified
+代码长度: 6567 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 01:13:28</span>
+                    <span>🕒 更新时间: 2026-05-10 01:13:28</span>
+                    <span>✅ 最近验证: 2026-05-10 09:13:28</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">11</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">d762240478ffe57f</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_084955.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778374080839_round5stable
+代码长度: 1003 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:50:07</span>
+                    <span>🕒 更新时间: 2026-05-10 00:50:07</span>
+                    <span>✅ 最近验证: 2026-05-10 08:50:07</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">12</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">164f0b361be69b3b</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_084231.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778373725627_round4stable
+代码长度: 875 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:42:37</span>
+                    <span>🕒 更新时间: 2026-05-10 00:42:37</span>
+                    <span>✅ 最近验证: 2026-05-10 08:42:37</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">13</span>
+                        <span class="error-type default">FPDFDeprecationWarning</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">87683d2858dd59bf</span>
+                </div>
+                <div class="error-message">DeprecationWarning: &quot;uni&quot; parameter is deprecated since v2.5.1 and will be removed in a future release
+  pdf.add_font('STHeiti', '', font_path, uni=True)
+/Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778373223640_round4clean/tmpvv5_17bc.py:30: DeprecationWarning: The parameter &quot;ln&quot; is deprecated since v2.5.2. Instead of ln=1 use new_x=XPos.LMARGIN, new_y=YPos.NEXT.
+  self.cell(0, 10, '广东与山东进口贸易方式对比分析报告', 0, 1, 'C')
+/Users/m3max/IdeaProjects/DeepAnalyze/demo/chat</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778373223640_round4clean
+代码长度: 2197 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>使用 fpdf2 替代 fpdf，或更新 FPDF 库到最新版本。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:37:45</span>
+                    <span>🕒 更新时间: 2026-05-10 00:37:45</span>
+                    <span>✅ 最近验证: 2026-05-10 08:37:45</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">14</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">0379be899b6d1a14</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_083546.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778373223640_round4clean
+代码长度: 923 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:35:57</span>
+                    <span>🕒 更新时间: 2026-05-10 00:35:57</span>
+                    <span>✅ 最近验证: 2026-05-10 08:35:57</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">15</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">24ea1ca812e5ed35</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_083432.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778373223640_round4clean
+代码长度: 905 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:34:37</span>
+                    <span>🕒 更新时间: 2026-05-10 00:34:37</span>
+                    <span>✅ 最近验证: 2026-05-10 08:34:37</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">16</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">9e438d7419f33225</span>
+                </div>
+                <div class="error-message">: name 'md_path' is not defined. Did you mean: 'pdf_path'?</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778372902124_round3clean
+代码长度: 1589 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:33:05</span>
+                    <span>🕒 更新时间: 2026-05-10 00:33:05</span>
+                    <span>✅ 最近验证: 2026-05-10 08:33:05</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">17</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">e70ae80b3b82461b</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_082930.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778372902124_round3clean
+代码长度: 878 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:29:34</span>
+                    <span>🕒 更新时间: 2026-05-10 00:29:34</span>
+                    <span>✅ 最近验证: 2026-05-10 08:29:34</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">18</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">f342248059309044</span>
+                </div>
+                <div class="error-message">s', 'image', 'opc', 'oxml', 'package', 'parts', 'section', 'settings', 'shape', 'shared', 'styles', 'table', 'text']</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778372505532_round2clean
+代码长度: 820 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:25:21</span>
+                    <span>🕒 更新时间: 2026-05-10 00:25:21</span>
+                    <span>✅ 最近验证: 2026-05-10 08:25:21</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">19</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">c8507d73d480b4dc</span>
+                </div>
+                <div class="error-message">: name 'report_data' is not defined</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778372505532_round2clean
+代码长度: 4519 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:25:13</span>
+                    <span>🕒 更新时间: 2026-05-10 00:25:13</span>
+                    <span>✅ 最近验证: 2026-05-10 08:25:13</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">20</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">b9ec615dc1677550</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_082209.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778372505532_round2clean
+代码长度: 1037 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:22:20</span>
+                    <span>🕒 更新时间: 2026-05-10 00:22:20</span>
+                    <span>✅ 最近验证: 2026-05-10 08:22:20</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">21</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">c5e8d6fb553d0c5f</span>
+                </div>
+                <div class="error-message">hs4</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778371994172_round2main
+代码长度: 3129 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查字典键是否存在，使用 .get() 方法或先检查键是否存在。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:20:52</span>
+                    <span>🕒 更新时间: 2026-05-10 00:20:52</span>
+                    <span>✅ 最近验证: 2026-05-10 08:20:52</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">22</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">8e7b32722e53e847</span>
+                </div>
+                <div class="error-message">hs_category</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778372152589_round2main
+代码长度: 6000 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查字典键是否存在，使用 .get() 方法或先检查键是否存在。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:20:47</span>
+                    <span>🕒 更新时间: 2026-05-10 00:20:47</span>
+                    <span>✅ 最近验证: 2026-05-10 08:20:47</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">23</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">4f1e41cd2401a442</span>
+                </div>
+                <div class="error-message">: name 'df_gd' is not defined</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778371994172_round2main
+代码长度: 2587 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:20:30</span>
+                    <span>🕒 更新时间: 2026-05-10 00:20:30</span>
+                    <span>✅ 最近验证: 2026-05-10 08:20:30</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">24</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">10f0d2bfbbf5d644</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_081630.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778372152589_round2main
+代码长度: 1039 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:16:34</span>
+                    <span>🕒 更新时间: 2026-05-10 00:16:34</span>
+                    <span>✅ 最近验证: 2026-05-10 08:16:34</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">25</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">c42457761405a1aa</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_081419.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778371994172_round2main
+代码长度: 952 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:14:50</span>
+                    <span>🕒 更新时间: 2026-05-10 00:14:50</span>
+                    <span>✅ 最近验证: 2026-05-10 08:14:50</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">26</span>
+                        <span class="error-type ValueError">ValueError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">899ea1e2c718eee6</span>
+                </div>
+                <div class="error-message">Length mismatch: Expected axis has 1 elements, new values have 2 elements</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778370111009_round1
+代码长度: 11102 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查输入数据的类型和格式，确保参数值在有效范围内。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 00:02:36</span>
+                    <span>🕒 更新时间: 2026-05-10 00:02:36</span>
+                    <span>✅ 最近验证: 2026-05-10 08:02:36</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">27</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">e13628ab4e97993d</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: 'workspace/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260510_075217.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778370111009_round1
+代码长度: 2883 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 23:52:45</span>
+                    <span>🕒 更新时间: 2026-05-09 23:52:45</span>
+                    <span>✅ 最近验证: 2026-05-10 07:52:45</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">28</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">aec6afe15e6c3c80</span>
+                </div>
+                <div class="error-message">invalid character '✅' (U+2705)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778370111009_round1
+代码长度: 1081 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 23:51:28</span>
+                    <span>🕒 更新时间: 2026-05-09 23:51:28</span>
+                    <span>✅ 最近验证: 2026-05-10 07:51:28</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">29</span>
+                        <span class="error-type default">AttributeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">531b47551916ea21</span>
+                </div>
+                <div class="error-message">module 'builtins' has no attribute 'get'. Did you mean: 'set'?</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778370111009_round1
+代码长度: 1666 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查对象是否有该属性，确保使用正确的属性名。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 23:51:26</span>
+                    <span>🕒 更新时间: 2026-05-09 23:51:26</span>
+                    <span>✅ 最近验证: 2026-05-10 07:51:26</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">30</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">f00650fc58d8fe06</span>
+                </div>
+                <div class="error-message">: name 'np' is not defined</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778370111009_round1
+代码长度: 4460 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 23:51:24</span>
+                    <span>🕒 更新时间: 2026-05-09 23:51:24</span>
+                    <span>✅ 最近验证: 2026-05-10 07:51:24</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">31</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">f4a9d14d232d8bef</span>
+                </div>
+                <div class="error-message">: name 'pd' is not defined. Did you mean: 'id'?</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778398195839_81vy8zbpo
+代码长度: 2989 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 01:05:07</span>
+                    <span>🕒 更新时间: 2026-05-10 07:38:01</span>
+                    <span>✅ 最近验证: 2026-05-10 07:38:01</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 2</span>
+                    <span>🧪 失败观测: 2</span>
+                    <span>📊 使用次数: 2</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">32</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">9731b87c2b8a1cf6</span>
+                </div>
+                <div class="error-message">]: (psycopg2.errors.GroupingError) column &quot;enterprises.registered_address&quot; must appear in the GROUP BY clause or be used in an aggregate function</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778398195839_81vy8zbpo
+代码长度: 352 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 01:07:08</span>
+                    <span>🕒 更新时间: 2026-05-10 07:31:43</span>
+                    <span>✅ 最近验证: 2026-05-10 07:31:43</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 2</span>
+                    <span>🧪 失败观测: 2</span>
+                    <span>📊 使用次数: 2</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">33</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">f8bc16235a4dc055</span>
+                </div>
+                <div class="error-message">]: markdown2pdf requires markdown/content or path</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778396271479_3gnufg2vv
+代码长度: 232 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 07:07:42</span>
+                    <span>🕒 更新时间: 2026-05-10 07:28:21</span>
+                    <span>✅ 最近验证: 2026-05-10 07:28:21</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 6</span>
+                    <span>🧪 失败观测: 6</span>
+                    <span>📊 使用次数: 6</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">34</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">25c92d52c6c4b96d</span>
+                </div>
+                <div class="error-message">]: unsupported marketplace tool runtime: markdown2word</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778396271479_3gnufg2vv
+代码长度: 234 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 07:27:08</span>
+                    <span>🕒 更新时间: 2026-05-10 07:27:08</span>
+                    <span>✅ 最近验证: 2026-05-10 07:27:08</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 2</span>
+                    <span>🧪 失败观测: 2</span>
+                    <span>📊 使用次数: 2</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">35</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">a19d291208c80d24</span>
+                </div>
+                <div class="error-message">unterminated string literal (detected at line 52)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 2090 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 02:33:06</span>
+                    <span>🕒 更新时间: 2026-05-10 02:33:23</span>
+                    <span>✅ 最近验证: 2026-05-10 02:33:23</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 2</span>
+                    <span>🧪 失败观测: 2</span>
+                    <span>📊 使用次数: 2</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">36</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">da804cad3c6032b0</span>
+                </div>
+                <div class="error-message">unterminated string literal (detected at line 40)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 1283 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-10 02:31:14</span>
+                    <span>🕒 更新时间: 2026-05-10 02:31:50</span>
+                    <span>✅ 最近验证: 2026-05-10 02:31:50</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 2</span>
+                    <span>🧪 失败观测: 2</span>
+                    <span>📊 使用次数: 2</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">37</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">c403b92b8f0fa3a0</span>
+                </div>
+                <div class="error-message">(msg)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 947 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 12:49:13</span>
+                    <span>🕒 更新时间: 2026-05-10 02:27:40</span>
+                    <span>✅ 最近验证: 2026-05-10 02:27:40</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 3</span>
+                    <span>🧪 失败观测: 3</span>
+                    <span>📊 使用次数: 3</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">38</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">3d6ff3e1e097a83a</span>
+                </div>
+                <div class="error-message">]: unsupported marketplace tool runtime: markdown2pdf</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778379098147_po72p094q
+代码长度: 289 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 00:56:46</span>
+                    <span>🕒 更新时间: 2026-05-10 02:27:22</span>
+                    <span>✅ 最近验证: 2026-05-10 02:27:22</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 4</span>
+                    <span>🧪 失败观测: 4</span>
+                    <span>📊 使用次数: 4</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">39</span>
+                        <span class="error-type default">AttributeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">7cb00ca7fba7d54f</span>
+                </div>
+                <div class="error-message">Can only use .str accessor with string values!. Did you mean: 'std'?</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778374679531_round5final
+代码长度: 3872 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查对象是否有该属性，确保使用正确的属性名。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 00:55:02</span>
+                    <span>🕒 更新时间: 2026-05-10 01:02:51</span>
+                    <span>✅ 最近验证: 2026-05-10 01:02:51</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 2</span>
+                    <span>🧪 失败观测: 2</span>
+                    <span>📊 使用次数: 2</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">40</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">2ecbc62b3ec161b3</span>
+                </div>
+                <div class="error-message">: name 'generate_report_pdf' is not defined</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778373725627_round4stable
+代码长度: 1463 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>失败代码哈希: 4af4e213bab14bad998091dcf0dc91ed90e0920a304864fffdda7971b821b815
+成功代码哈希: a4708430369713df892bb82e453095492cc4774083959d466f17519f3cb1f984
+
+最近一次失败输出：
+[Runtime] Python-hosted R mode: python_rpy2
+[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
+=== 完整数据结构 ===
+列名列表： ['车辆', '区域', '时间']
+
+数据类型：
+车辆            object
+区域            object
+时间    datetime64[ns]
+dtype: object
+
+前5行样例：
+        车辆       区域                  时间
+0  桂FB1360  富民商贸615 2021-06-14 23:01:00
+1  冀A293E1  富民商贸615 2021-06-14 21:44:00
+2  鲁QH6630  富民商贸615 2021-06-14 20:50:00
+3  赣D18340  富民商贸615 2021-06-14 19:01:00
+4  吉C4G488  富民商贸615 2021-06-14 18:30:00
+
+未找到明确表示小时的列
+
+可能表示区域的列： ['区域']
+
+已保存探查结果到 data_exploration_results.csv
+Traceback (most recent call last):
+  File &quot;/Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1775225926533_n6wrpnemb/tmp60yfx8oq.py&quot;, line 94, in &lt;module&gt;
+    generate_report_pdf(report_md, &quot;data_exploration_report.pdf&quot;, title=&quot;数据结构探查&quot;)
+    ^^^^^^^^^^^^^^^^^^^
+NameError: name 'generate_report_pdf' is not defined
+
+
+成功输出：
+[Runtime] Python-hosted R mode: python_rpy2
+[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
+报告生成成功: vehicle_dist_report.pdf
+已保存分布数据: time_region_dist.csv
+2026-04-03 22:25:54,165 - pdf_utils - INFO - 开始注册中文字体，字体目录: /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts
+2026-04-03 22:25:54,203 - pdf_utils - INFO - 成功注册字体: SimHei -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simhei.ttf
+2026-04-03 22:25:54,218 - pdf_utils - INFO - 注册粗体字体: SimHei-Bold
+2026-04-03 22:25:54,225 - pdf_utils - INFO - 成功注册字体: SimKai -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simkai.ttf
+2026-04-03 22:25:54,232 - pdf_utils - INFO - 注册粗体字体: SimKai-Bold
+2026-04-03 22:25:54,275 - pdf_utils - INFO - 成功注册字体: STFangSong -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STFangSong.ttf
+2026-04-03 22:25:54,300 - pdf_utils - INFO - 注册粗体字体: STFangSong-Bold
+2026-04-03 22:25:54,344 - pdf_utils - INFO - 成功注册字体: STHeiti -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STHeiti.ttf
+2026-04-03 22:25:54,369 - pdf_utils - INFO - 注册粗体字体: STHeiti-Bold
+2026-04-03 22:25:54,412 - pdf_utils - INFO - 成功注册字体: LiSongPro -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/LiSongPro.ttf
+2026-04-03 22:25:54,432 - pdf_utils - INFO - 注册粗体字体: LiSongPro-Bold
+2026-04-03 22:25:54,432 - pdf_utils - INFO - 字体注册完成: 成功 10 个，失败 0 个
+2026-04-03 22:25:54,466 - pdf_utils - INFO - PDF 生成成功: vehicle_dist_report.pdf</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-04-03 14:25:54</span>
+                    <span>🕒 更新时间: 2026-05-10 00:46:54</span>
+                    <span>✅ 最近验证: 2026-05-10 00:46:54</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 3</span>
+                    <span>🧪 失败观测: 3</span>
+                    <span>📊 使用次数: 3</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">41</span>
+                        <span class="error-type default">SyntaxError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">f75a6b207720b851</span>
+                </div>
+                <div class="error-message">invalid syntax</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778370111009_round1
+代码长度: 752 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查代码语法，确保Python语法正确。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-04-02 14:26:49</span>
+                    <span>🕒 更新时间: 2026-05-09 23:51:28</span>
+                    <span>✅ 最近验证: 2026-05-09 23:51:28</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 8</span>
+                    <span>🧪 失败观测: 5</span>
+                    <span>📊 使用次数: 8</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">42</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">104120d229059b89</span>
+                </div>
+                <div class="error-message">: name 'df' is not defined</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778370111009_round1
+代码长度: 3051 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-05 16:42:14</span>
+                    <span>🕒 更新时间: 2026-05-09 23:51:26</span>
+                    <span>✅ 最近验证: 2026-05-09 23:51:26</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 6</span>
+                    <span>🧪 失败观测: 6</span>
+                    <span>📊 使用次数: 6</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">43</span>
+                        <span class="error-type default">FPDFDeprecationWarning</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">06a4957bcaa5fa2a</span>
+                </div>
+                <div class="error-message">DeprecationWarning: &quot;uni&quot; parameter is deprecated since v2.5.1 and will be removed in a future release
+  pdf.add_font('CJK', '', available_font, uni=True)  # fpdf</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778330123536_3bzi037yf
+代码长度: 6053 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>使用 fpdf2 替代 fpdf，或更新 FPDF 库到最新版本。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 13:02:30</span>
+                    <span>🕒 更新时间: 2026-05-09 13:02:30</span>
+                    <span>✅ 最近验证: 2026-05-09 21:02:30</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">44</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">8802e8329c68189b</span>
+                </div>
+                <div class="error-message">has occurred. See above messages. Exiting.</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778330123536_3bzi037yf
+代码长度: 2327 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 12:56:35</span>
+                    <span>🕒 更新时间: 2026-05-09 12:56:35</span>
+                    <span>✅ 最近验证: 2026-05-09 20:56:35</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">45</span>
+                        <span class="error-type default">FontNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">fbd6da4854e96bff</span>
+                </div>
+                <div class="error-message">Font8/a304e3396d019087ab67af77f5e398977529007d.asset/AssetData/Libian.ttc: Libian TC,隸變\-繁,隶变\-繁:style=Regular,標準體,常规体
+/System/Library/AssetsV2/com_apple_MobileAsset_Font8/88d6cc32a907955efa1d014207889413890573be.asset/AssetData/Kaiti.ttc: STKaiti:style=Regular,標準體,Ordinær,Normal,Normaali,Regolare,レギュラー,일반체,Regulier,Обычный,常规体
+/System/Library/AssetsV2/com_apple_MobileAsset_Font8/a304e3396d019087ab67af77f5e398977529007d.asset/AssetData/Libian.ttc: Libian SC,隸變\-簡,隶变\-简:style=Regular,標準體,常规体
+/Sys</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778330123536_3bzi037yf
+代码长度: 3050 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查字体文件路径是否正确，确保字体文件存在。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 12:54:55</span>
+                    <span>🕒 更新时间: 2026-05-09 12:54:55</span>
+                    <span>✅ 最近验证: 2026-05-09 20:54:55</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">46</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">fd28080fa5a6c4f1</span>
+                </div>
+                <div class="error-message">: No formulae or casks found for wkhtmltopdf.</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778330123536_3bzi037yf
+代码长度: 1801 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 12:53:24</span>
+                    <span>🕒 更新时间: 2026-05-09 12:53:24</span>
+                    <span>✅ 最近验证: 2026-05-09 20:53:24</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">47</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">12c6ad27b0d5ae7f</span>
+                </div>
+                <div class="error-message">: name 'df_amount' is not defined</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778309280222_bfze1cdj9
+代码长度: 5293 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 07:19:51</span>
+                    <span>🕒 更新时间: 2026-05-09 07:19:51</span>
+                    <span>✅ 最近验证: 2026-05-09 15:19:51</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">48</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">dec34a36b03a8bb8</span>
+                </div>
+                <div class="error-message">: name 'psycopg2' is not defined</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778309280222_bfze1cdj9
+代码长度: 3182 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 07:19:50</span>
+                    <span>🕒 更新时间: 2026-05-09 07:19:50</span>
+                    <span>✅ 最近验证: 2026-05-09 15:19:50</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">49</span>
+                        <span class="error-type default">IndexError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">52ac9c215d3715f6</span>
+                </div>
+                <div class="error-message">Reindexing only valid with uniquely valued Index objects</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778309280222_bfze1cdj9
+代码长度: 6425 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查列表/数组索引是否越界，确保索引值在有效范围内。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 07:14:52</span>
+                    <span>🕒 更新时间: 2026-05-09 07:14:52</span>
+                    <span>✅ 最近验证: 2026-05-09 15:14:52</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">50</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">49d1da0c1add6fbb</span>
+                </div>
+                <div class="error-message">declarant_enterprise_id</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778309280222_bfze1cdj9
+代码长度: 5076 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查字典键是否存在，使用 .get() 方法或先检查键是否存在。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 07:14:25</span>
+                    <span>🕒 更新时间: 2026-05-09 07:14:25</span>
+                    <span>✅ 最近验证: 2026-05-09 15:14:25</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">51</span>
+                        <span class="error-type ImportError">ImportError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">3c76cb3d63708b4e</span>
+                </div>
+                <div class="error-message">ModuleNotFoundError</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778330123536_3bzi037yf
+代码长度: 3206 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查是否已安装所需的Python包，可能需要使用 pip install 安装缺失的模块。</p>
+
+                    <pre><code># 解决方案：确保所有依赖已安装
+import subprocess
+import sys
+
+def install_package(package_name):
+    subprocess.check_call([sys.executable, &quot;-m&quot;, &quot;pip&quot;, &quot;install&quot;, package_name])
+
+# 示例：安装缺失的包
+# install_package(&quot;package_name&quot;)
+</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>失败代码哈希: 818a9311adbfe39fd44dabe70680942512493774493ae06cf56a2bdf070a2599
+成功代码哈希: 621e91ed0f20b2fd6110978fee7039d6aff12a6c4edcb1c7b648fb6b4368b4db
+
+最近一次失败输出：
+[Runtime] Python-hosted R mode: python_rpy2
+[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
+=== 区域间差异成对比较 ===
+
+=== 异常值时间分布特征分析 ===
+Traceback (most recent call last):
+  File &quot;/Users/m3max/IdeaProjects/DeepAnalyze/demo/jupyter/.venv/lib/python3.12/site-packages/pandas/compat/_optional.py&quot;, line 135, in import_optional_dependency
+    module = importlib.import_module(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File &quot;/Users/m3max/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/importlib/__init__.py&quot;, line 90, in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File &quot;&lt;frozen importlib._bootstrap&gt;&quot;, line 1387, in _gcd_import
+  File &quot;&lt;frozen importlib._bootstrap&gt;&quot;, line 1360, in _find_and_load
+  File &quot;&lt;frozen importlib._bootstrap&gt;&quot;, line 1324, in _find_and_load_unlocked
+ModuleNotFoundError: No module named 'tabulate'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File &quot;/Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1775216342501_b50b26as1/tmpfumlaswh.py&quot;, line 99, in &lt;module&gt;
+    {comparisons_df.sort_values('p值').head(10).to_markdown(index=False)}
+     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File &quot;/Users/m3max/IdeaProjects/DeepAnalyze/demo/jupyter/.venv/lib/python3.12/site-packages/pandas/util/_decorators.py&quot;, line 333, in wrapper
+    
+
+成功输出：
+[Runtime] Python-hosted R mode: python_rpy2
+[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
+=== 区域间差异成对比较 ===
+
+=== 异常值时间分布特征分析 ===
+
+已生成最终分析报告到 final_analysis_report.pdf
+2026-04-03 20:17:24,257 - pdf_utils - INFO - 开始注册中文字体，字体目录: /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts
+2026-04-03 20:17:24,288 - pdf_utils - INFO - 成功注册字体: SimHei -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simhei.ttf
+2026-04-03 20:17:24,304 - pdf_utils - INFO - 注册粗体字体: SimHei-Bold
+2026-04-03 20:17:24,329 - pdf_utils - INFO - 成功注册字体: SimKai -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simkai.ttf
+2026-04-03 20:17:24,337 - pdf_utils - INFO - 注册粗体字体: SimKai-Bold
+2026-04-03 20:17:24,361 - pdf_utils - INFO - 成功注册字体: STFangSong -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STFangSong.ttf
+2026-04-03 20:17:24,408 - pdf_utils - INFO - 注册粗体字体: STFangSong-Bold
+2026-04-03 20:17:24,432 - pdf_utils - INFO - 成功注册字体: STHeiti -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STHeiti.ttf
+2026-04-03 20:17:24,481 - pdf_utils - INFO - 注册粗体字体: STHeiti-Bold
+2026-04-03 20:17:24,501 - pdf_utils - INFO - 成功注册字体: LiSongPro -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/LiSongPro.ttf
+2026-04-03 20:17:24,522 - pdf_utils - INFO - 注册粗体字体: LiSongPro-Bold
+2026-04-03 20:17:24,522 - pdf_utils - INFO - 字体注册完成: 成功 10 个，失败 0 个
+2026-04-03 20:17:24,528 - pdf_utils - INFO - PDF 生成成功: final_analysis_report.pdf</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-03-24 05:57:46</span>
+                    <span>🕒 更新时间: 2026-05-09 12:48:11</span>
+                    <span>✅ 最近验证: 2026-05-09 12:48:11</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 6</span>
+                    <span>🧪 失败观测: 5</span>
+                    <span>📊 使用次数: 6</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">52</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">e1cf93ab134cd4f8</span>
+                </div>
+                <div class="error-message">ghc-internal:GHC.Internal.IO.Exception.IOException:</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778330123536_3bzi037yf
+代码长度: 3735 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-08 00:46:43</span>
+                    <span>🕒 更新时间: 2026-05-09 12:47:08</span>
+                    <span>✅ 最近验证: 2026-05-09 12:47:08</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 4</span>
+                    <span>🧪 失败观测: 4</span>
+                    <span>📊 使用次数: 4</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">53</span>
+                        <span class="error-type default">AttributeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">c7cf98e3e13f0b06</span>
+                </div>
+                <div class="error-message">Rectangle.set() got an unexpected keyword argument 'title'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778299605552_f29hqkxfk
+代码长度: 5207 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查对象是否有该属性，确保使用正确的属性名。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-09 04:13:52</span>
+                    <span>🕒 更新时间: 2026-05-09 04:13:52</span>
+                    <span>✅ 最近验证: 2026-05-09 12:13:52</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">54</span>
+                        <span class="error-type ImportError">ImportError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">40a57370a1d55517</span>
+                </div>
+                <div class="error-message">cannot import name 'get_database_connection' from 'agent_utils' (/Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/agent_utils.py)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778202162446_topib9yke
+代码长度: 11361 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查是否已安装所需的Python包，可能需要使用 pip install 安装缺失的模块。</p>
+
+                    <pre><code># 解决方案：确保所有依赖已安装
+import subprocess
+import sys
+
+def install_package(package_name):
+    subprocess.check_call([sys.executable, &quot;-m&quot;, &quot;pip&quot;, &quot;install&quot;, package_name])
+
+# 示例：安装缺失的包
+# install_package(&quot;package_name&quot;)
+</code></pre>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-08 01:09:42</span>
+                    <span>🕒 更新时间: 2026-05-08 01:09:42</span>
+                    <span>✅ 最近验证: 2026-05-08 09:09:42</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">55</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">b989b08b239779ae</span>
+                </div>
+                <div class="error-message">Column(s) [</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1778201037014_6cu77dv2h
+代码长度: 8354 字符</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查字典键是否存在，使用 .get() 方法或先检查键是否存在。</p>
+</div>
+                <div class="meta">
+                    <span>📅 创建时间: 2026-05-08 00:46:42</span>
+                    <span>🕒 更新时间: 2026-05-08 00:46:42</span>
+                    <span>✅ 最近验证: 2026-05-08 08:46:42</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 70%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">56</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -100,7 +2236,7 @@
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">2</span>
+                        <span class="serial">57</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -147,7 +2283,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">3</span>
+                        <span class="serial">58</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -194,7 +2330,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">4</span>
+                        <span class="serial">59</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -228,7 +2364,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">5</span>
+                        <span class="serial">60</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -262,7 +2398,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">6</span>
+                        <span class="serial">61</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -296,7 +2432,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">7</span>
+                        <span class="serial">62</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -342,7 +2478,7 @@ summary = build_summary(df, metrics, top_n=5)
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">8</span>
+                        <span class="serial">63</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -389,7 +2525,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">9</span>
+                        <span class="serial">64</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -423,75 +2559,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">10</span>
-                        <span class="error-type RuntimeError">RuntimeError</span>
-                        <span class="status">已验证</span>
-                    </div>
-                    <span class="error-hash">104120d229059b89</span>
-                </div>
-                <div class="error-message">: name 'df' is not defined</div>
-
-                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_real_validation_1777999084980
-代码长度: 3834 字符</div>
-
-                <div class="solution">
-                    <h4>✅ 已验证解决方案</h4>
-                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
-</div>
-                <div class="meta">
-                    <span>📅 创建时间: 2026-05-05 16:42:14</span>
-                    <span>🕒 更新时间: 2026-05-05 16:42:14</span>
-                    <span>✅ 最近验证: 2026-05-06 00:42:14</span>
-                    <span>👤 创建者: system_auto</span>
-                    <span>🗂️ 分类: runtime_code_generation</span>
-                    <span>🔁 验证成功: 1</span>
-                    <span>🧪 失败观测: 1</span>
-                    <span>📊 使用次数: 1</span>
-                    <span>🎯 置信度: 70%</span>
-                </div>
-                <div class="confidence-bar">
-                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
-                </div>
-            </div>
-
-            <div class="entry">
-                <div class="entry-header">
-                    <div class="entry-left">
-                        <span class="serial">11</span>
-                        <span class="error-type default">SyntaxError</span>
-                        <span class="status">已验证</span>
-                    </div>
-                    <span class="error-hash">f75a6b207720b851</span>
-                </div>
-                <div class="error-message">invalid syntax</div>
-
-                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_real_validation_1777996073355
-代码长度: 2525 字符</div>
-
-                <div class="solution">
-                    <h4>✅ 已验证解决方案</h4>
-                    <p>检查代码语法，确保Python语法正确。</p>
-</div>
-                <div class="meta">
-                    <span>📅 创建时间: 2026-04-02 14:26:49</span>
-                    <span>🕒 更新时间: 2026-05-05 15:48:58</span>
-                    <span>✅ 最近验证: 2026-05-05 15:48:58</span>
-                    <span>👤 创建者: system_auto</span>
-                    <span>🗂️ 分类: runtime_code_generation</span>
-                    <span>🔁 验证成功: 5</span>
-                    <span>🧪 失败观测: 2</span>
-                    <span>📊 使用次数: 5</span>
-                    <span>🎯 置信度: 70%</span>
-                </div>
-                <div class="confidence-bar">
-                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
-                </div>
-            </div>
-
-            <div class="entry">
-                <div class="entry-header">
-                    <div class="entry-left">
-                        <span class="serial">12</span>
+                        <span class="serial">65</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -525,7 +2593,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">13</span>
+                        <span class="serial">66</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -559,7 +2627,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">14</span>
+                        <span class="serial">67</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -593,7 +2661,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">15</span>
+                        <span class="serial">68</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -681,7 +2749,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">16</span>
+                        <span class="serial">69</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -715,7 +2783,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">17</span>
+                        <span class="serial">70</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -749,7 +2817,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">18</span>
+                        <span class="serial">71</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -783,7 +2851,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">19</span>
+                        <span class="serial">72</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -817,7 +2885,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">20</span>
+                        <span class="serial">73</span>
                         <span class="error-type default">IndexError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -851,7 +2919,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">21</span>
+                        <span class="serial">74</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -885,7 +2953,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">22</span>
+                        <span class="serial">75</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -919,7 +2987,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">23</span>
+                        <span class="serial">76</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -953,7 +3021,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">24</span>
+                        <span class="serial">77</span>
                         <span class="error-type ImportError">ImportError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -998,7 +3066,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">25</span>
+                        <span class="serial">78</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1032,7 +3100,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">26</span>
+                        <span class="serial">79</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1066,7 +3134,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">27</span>
+                        <span class="serial">80</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1100,7 +3168,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">28</span>
+                        <span class="serial">81</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1134,95 +3202,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">29</span>
-                        <span class="error-type RuntimeError">RuntimeError</span>
-                        <span class="status">已验证</span>
-                    </div>
-                    <span class="error-hash">2ecbc62b3ec161b3</span>
-                </div>
-                <div class="error-message">: name 'generate_report_pdf' is not defined</div>
-
-                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1776228299243_zxmv6c6am
-代码长度: 3188 字符</div>
-
-                <div class="solution">
-                    <h4>✅ 已验证解决方案</h4>
-                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
-</div>
-                <div class="evidence"><strong>验证证据：</strong>失败代码哈希: 4af4e213bab14bad998091dcf0dc91ed90e0920a304864fffdda7971b821b815
-成功代码哈希: a4708430369713df892bb82e453095492cc4774083959d466f17519f3cb1f984
-
-最近一次失败输出：
-[Runtime] Python-hosted R mode: python_rpy2
-[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
-=== 完整数据结构 ===
-列名列表： ['车辆', '区域', '时间']
-
-数据类型：
-车辆            object
-区域            object
-时间    datetime64[ns]
-dtype: object
-
-前5行样例：
-        车辆       区域                  时间
-0  桂FB1360  富民商贸615 2021-06-14 23:01:00
-1  冀A293E1  富民商贸615 2021-06-14 21:44:00
-2  鲁QH6630  富民商贸615 2021-06-14 20:50:00
-3  赣D18340  富民商贸615 2021-06-14 19:01:00
-4  吉C4G488  富民商贸615 2021-06-14 18:30:00
-
-未找到明确表示小时的列
-
-可能表示区域的列： ['区域']
-
-已保存探查结果到 data_exploration_results.csv
-Traceback (most recent call last):
-  File &quot;/Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1775225926533_n6wrpnemb/tmp60yfx8oq.py&quot;, line 94, in &lt;module&gt;
-    generate_report_pdf(report_md, &quot;data_exploration_report.pdf&quot;, title=&quot;数据结构探查&quot;)
-    ^^^^^^^^^^^^^^^^^^^
-NameError: name 'generate_report_pdf' is not defined
-
-
-成功输出：
-[Runtime] Python-hosted R mode: python_rpy2
-[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
-报告生成成功: vehicle_dist_report.pdf
-已保存分布数据: time_region_dist.csv
-2026-04-03 22:25:54,165 - pdf_utils - INFO - 开始注册中文字体，字体目录: /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts
-2026-04-03 22:25:54,203 - pdf_utils - INFO - 成功注册字体: SimHei -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simhei.ttf
-2026-04-03 22:25:54,218 - pdf_utils - INFO - 注册粗体字体: SimHei-Bold
-2026-04-03 22:25:54,225 - pdf_utils - INFO - 成功注册字体: SimKai -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simkai.ttf
-2026-04-03 22:25:54,232 - pdf_utils - INFO - 注册粗体字体: SimKai-Bold
-2026-04-03 22:25:54,275 - pdf_utils - INFO - 成功注册字体: STFangSong -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STFangSong.ttf
-2026-04-03 22:25:54,300 - pdf_utils - INFO - 注册粗体字体: STFangSong-Bold
-2026-04-03 22:25:54,344 - pdf_utils - INFO - 成功注册字体: STHeiti -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STHeiti.ttf
-2026-04-03 22:25:54,369 - pdf_utils - INFO - 注册粗体字体: STHeiti-Bold
-2026-04-03 22:25:54,412 - pdf_utils - INFO - 成功注册字体: LiSongPro -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/LiSongPro.ttf
-2026-04-03 22:25:54,432 - pdf_utils - INFO - 注册粗体字体: LiSongPro-Bold
-2026-04-03 22:25:54,432 - pdf_utils - INFO - 字体注册完成: 成功 10 个，失败 0 个
-2026-04-03 22:25:54,466 - pdf_utils - INFO - PDF 生成成功: vehicle_dist_report.pdf</div>
-
-                <div class="meta">
-                    <span>📅 创建时间: 2026-04-03 14:25:54</span>
-                    <span>🕒 更新时间: 2026-04-15 05:41:01</span>
-                    <span>✅ 最近验证: 2026-04-15 05:41:01</span>
-                    <span>👤 创建者: system_auto</span>
-                    <span>🗂️ 分类: runtime_code_generation</span>
-                    <span>🔁 验证成功: 2</span>
-                    <span>🧪 失败观测: 2</span>
-                    <span>📊 使用次数: 2</span>
-                    <span>🎯 置信度: 70%</span>
-                </div>
-                <div class="confidence-bar">
-                    <div class="confidence-fill confidence-high" style="width: 70.0%"></div>
-                </div>
-            </div>
-
-            <div class="entry">
-                <div class="entry-header">
-                    <div class="entry-left">
-                        <span class="serial">30</span>
+                        <span class="serial">82</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1256,7 +3236,7 @@ NameError: name 'generate_report_pdf' is not defined
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">31</span>
+                        <span class="serial">83</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1481,7 +3461,7 @@ analysis_end_confirmation.txt: 可正常访问
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">32</span>
+                        <span class="serial">84</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1720,268 +3700,7 @@ Execution did not start. Fix the Python code before retrying.
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">33</span>
-                        <span class="error-type ImportError">ImportError</span>
-                        <span class="status">已验证</span>
-                    </div>
-                    <span class="error-hash">3c76cb3d63708b4e</span>
-                </div>
-                <div class="error-message">ModuleNotFoundError</div>
-
-                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1775216342501_b50b26as1
-代码长度: 4637 字符</div>
-
-                <div class="solution">
-                    <h4>✅ 已验证解决方案</h4>
-                    <p>同一会话中再次执行后已真实跑通。后续成功代码已验证可以解决该问题。
-
-成功输出摘要：
-[Runtime] Python-hosted R mode: python_rpy2
-[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
-=== 区域间差异成对比较 ===
-
-=== 异常值时间分布特征分析 ===
-
-已生成最终分析报告到 final_analysis_report.pdf
-2026-04-03 20:17:24,257 - pdf_utils - INFO - 开始注册中文字体，字体目录: /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts
-2026-04-03 20:17:24,288 - pdf_utils - INFO - 成功注册字体: SimHei -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simhei.ttf
-2026-04-03 20:17:24,304 - pdf_utils - INFO - 注册粗体字体: SimHei-Bold
-2026-04-03 20:17:24,329 - pdf_utils - INFO - 成功注册字体: SimKai -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simkai.ttf
-2026-04-03 20:17:24,337 - pdf_utils - INFO - 注册粗体字体: SimKai-Bold
-2026-04-03 20:17:24,361 - pdf_utils - INFO - 成功注册字体: STFangSong -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STFangSong.ttf
-2026-04-03 20:17:24,408 - pdf_utils - INFO - 注册粗体字体: STFangSong-Bold
-2026-04-03 20:17:24,432 - pdf_utils - INFO - 成功注册字体: STHeiti -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STHeiti.ttf
-2026-04-03 20:17:24,481 - pdf_utils - INFO - 注册粗体字体: STHeiti-Bold
-2026-04-03 20:17:24,501 - pdf_utils - INFO - 成功注册字体: LiSongPro -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/LiSongPro.ttf
-2026-04-03 20:17:24,522 - pdf_utils - INFO - 注册粗体字体: LiSongPro-Bold
-2026-04-03 20:17:24,522 - pdf_utils - INFO - 字体注册完成: 成功 10 个，失败 0 个
-2026-04-03 20:17:24,528 - pdf_utils - INFO - PDF 生成成功: final_analysis_report.pdf</p>
-
-                    <pre><code>
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-import matplotlib.font_manager as fm
-import os
-
-# 使用动态解析的字体目录
-_ASSETS_FONTS = &quot;/Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts&quot;
-_FONT_DIRS = [
-    _ASSETS_FONTS,
-    &quot;/System/Library/Fonts&quot;,
-    &quot;/Library/Fonts&quot;,
-    &quot;/System/Library/Fonts/Supplemental&quot;,
-]
-for _d in _FONT_DIRS:
-    if os.path.exists(_d):
-        for _ff in os.listdir(_d):
-            if _ff.lower().endswith(('.ttf', '.ttc', '.otf')):
-                try:
-                    fm.fontManager.addfont(os.path.join(_d, _ff))
-                except Exception:
-                    pass
-
-# 优先使用支持中文的字体系列（按优先级排序）
-plt.rcParams['font.sans-serif'] = [
-    # assets/fonts 中的中文字体（优先，纯 TTF）
-    'SimHei',           # assets/simhei.ttf（黑体，主标题）
-    'SimKai',           # assets/simkai.ttf（楷体，引用/强调）
-    'STFangSong',       # assets/STFangSong.ttf（仿宋，正文）
-    'STHeiti',          # assets/STHeiti.ttf（黑体，备选）
-    # macOS 系统 CJK 字体
-    'Heiti TC',         # macOS 繁体黑体
-    'PingFang SC',      # macOS 苹方简体中文
-    'PingFang TC',      # macOS 苹方繁体中文
-    'Kaiti SC',         # macOS 楷体
-    'Songti SC',        # macOS 宋体
-    'Arial Unicode MS', # macOS 内置
-    'DejaVu Sans',
-    'sans-serif',
-]
-plt.rcParams['axes.unicode_minus'] = False
-# 额外：确保数据标签、图例、标题全部使用 sans-serif 字体族
-plt.rcParams['font.family'] = 'sans-serif'
-
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-from scipy import stats
-from pathlib import Path
-
-# 加载数据
-dist_df = pd.read_csv(&quot;generated/vehicle_distribution.csv&quot;)
-
-# 区域间差异成对比较
-print(&quot;=== 区域间差异成对比较 ===&quot;)
-areas = dist_df['区域'].unique()
-comparisons = []
-for i in range(len(areas)):
-    for j in range(i+1, len(areas)):
-        group1 = dist_df[dist_df['区域'] == areas[i]]['车辆数']
-        group2 = dist_df[dist_df['区域'] == areas[j]]['车辆数']
-        t_stat, p_val = stats.ttest_ind(group1, group2, equal_var=False)
-        comparisons.append({
-            '区域1': areas[i],
-            '区域2': areas[j],
-            't统计量': t_stat,
-            'p值': p_val
-        })
-
-comparisons_df = pd.DataFrame(comparisons)
-
-# 区域平均车辆数表格
-area_means = dist_df.groupby('区域')['车辆数'].mean().sort_values(ascending=False)
-area_means_table = &quot;| 区域 | 平均车辆数 |\n&quot;
-area_means_table += &quot;|------|------------|\n&quot;
-for area, mean in area_means.items():
-    area_means_table += f&quot;| {area} | {mean:.2f} |\n&quot;
-
-# 区域间比较表格
-comparisons_table = &quot;| 区域1 | 区域2 | t统计量 | p值 |\n&quot;
-comparisons_table += &quot;|------|------|---------|-----|\n&quot;
-comparisons_sorted = comparisons_df.sort_values('p值')
-for _, row in comparisons_sorted.head(10).iterrows():
-    comparisons_table += f&quot;| {row['区域1']} | {row['区域2']} | {row['t统计量']:.3f} | {row['p值']:.5f} |\n&quot;
-
-# 异常值时间分布特征分析
-print(&quot;\n=== 异常值时间分布特征分析 ===&quot;)
-outliers = dist_df[(dist_df['车辆数'] &gt; 70)]
-if len(outliers) &gt; 0:
-    time_features = outliers.groupby('hour')['车辆数'].agg(['mean', 'count'])
-    time_features_table = &quot;| 小时 | 平均值 | 计数 |\n&quot;
-    time_features_table += &quot;|------|--------|------|\n&quot;
-    for hour, row in time_features.iterrows():
-        time_features_table += f&quot;| {hour} | {row['mean']:.0f} | {row['count']} |\n&quot;
-
-# 生成最终分析报告
-final_report = f&quot;&quot;&quot;
-# 车辆时空分布最终分析报告
-
-## 区域间差异分析
-- 区域间车辆数存在显著差异 (p &lt; 0.0001)
-{area_means_table}
-
-## 区域间两两比较
-{comparisons_table}
-
-## 异常值时间分布特征
-{f&quot;异常值主要集中在{outliers['hour'].mode()[0]}点&quot; if len(outliers) &gt; 0 else &quot;无异常值&quot;}
-{f&quot;异常值时间分布特征:\n{time_features_table}&quot; if len(outliers) &gt; 0 else &quot;&quot;}
-{f&quot;异常值时间分布图: `generated/outlier_time_features.png`&quot; if len(outliers) &gt; 0 else &quot;&quot;}
-
-## 关键发现
-1. 区域间车辆数存在显著差异 (p &lt; 0.0001)
-2. 区域平均车辆数差异最大的是 {comparisons_sorted.loc[comparisons_sorted['p值'].idxmin(), '区域1']} vs {comparisons_sorted.loc[comparisons_sorted['p值'].idxmin(), '区域2']}
-3. {f&quot;异常值主要集中在{outliers['hour'].mode()[0]}点&quot; if len(outliers) &gt; 0 else &quot;无异常值&quot;}
-
-## 图表参考
-1. 区域平均车辆数比较: `generated/area_means_comparison.png`
-2. 区域-时间热力图: `generated/heatmap.png`
-3. 区域分布柱状图: `generated/bar_chart.png`
-4. 时间分布折线图: `generated/time_trend.png`
-5. 区域分布箱线图: `generated/boxplot.png`
-6. 异常值时间分布: `generated/outlier_time_distribution.png`
-7. 异常值区域分布: `generated/outlier_area_distribution.png`
-8. 异常值时间分布特征: `generated/outlier_time_features.png`
-&quot;&quot;&quot;
-
-# 生成最终PDF报告
-from agent_utils import generate_report_pdf
-generate_report_pdf(final_report, &quot;final_analysis_report.pdf&quot;, title=&quot;车辆时空分布最终分析报告&quot;)
-print(&quot;\n已生成最终分析报告到 final_analysis_report.pdf&quot;)
-
-# # Analysis Workflow
-# - 先把大任务拆成较小子任务，再逐个完成。
-# - 每个子任务成功后，都应把可复用结果保存为命名明确的文件。
-# - 继续分析前，先检查已有中间文件和 generated/ 目录，优先复用，避免重复生成相同图表和整段报告。
-# - 最后一轮只做汇总组装，使用前面已经生成的结果，不要从头重跑全部分析。
-# - 当前执行宿主是 Python；如果用户指定 R，请通过 rpy2 或 Rscript 从 Python 调用 R，不要输出无法直接在 Python 中运行的裸 R 脚本。
-# [Generated Files]
-# - area_means_comparison.png
-# - area_stats.csv
-# - bar_chart.png
-# - boxplot.png
-# - boxplot_modified.png
-# - enhanced_final_vehicle_distribution_report.pdf
-# - enhanced_vehicle_distribution_report.pdf
-# - final_analysis_summary_report.pdf
-# - final_vehicle_distribution_report.pdf
-# - heatmap.png
-# - libR.dylib
-# - outlier_area_distribution.png</code></pre>
-</div>
-                <div class="evidence"><strong>验证证据：</strong>失败代码哈希: 818a9311adbfe39fd44dabe70680942512493774493ae06cf56a2bdf070a2599
-成功代码哈希: 621e91ed0f20b2fd6110978fee7039d6aff12a6c4edcb1c7b648fb6b4368b4db
-
-最近一次失败输出：
-[Runtime] Python-hosted R mode: python_rpy2
-[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
-=== 区域间差异成对比较 ===
-
-=== 异常值时间分布特征分析 ===
-Traceback (most recent call last):
-  File &quot;/Users/m3max/IdeaProjects/DeepAnalyze/demo/jupyter/.venv/lib/python3.12/site-packages/pandas/compat/_optional.py&quot;, line 135, in import_optional_dependency
-    module = importlib.import_module(name)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File &quot;/Users/m3max/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/importlib/__init__.py&quot;, line 90, in import_module
-    return _bootstrap._gcd_import(name[level:], package, level)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File &quot;&lt;frozen importlib._bootstrap&gt;&quot;, line 1387, in _gcd_import
-  File &quot;&lt;frozen importlib._bootstrap&gt;&quot;, line 1360, in _find_and_load
-  File &quot;&lt;frozen importlib._bootstrap&gt;&quot;, line 1324, in _find_and_load_unlocked
-ModuleNotFoundError: No module named 'tabulate'
-
-During handling of the above exception, another exception occurred:
-
-Traceback (most recent call last):
-  File &quot;/Users/m3max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rainforgrain/session_1775216342501_b50b26as1/tmpfumlaswh.py&quot;, line 99, in &lt;module&gt;
-    {comparisons_df.sort_values('p值').head(10).to_markdown(index=False)}
-     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File &quot;/Users/m3max/IdeaProjects/DeepAnalyze/demo/jupyter/.venv/lib/python3.12/site-packages/pandas/util/_decorators.py&quot;, line 333, in wrapper
-    
-
-成功输出：
-[Runtime] Python-hosted R mode: python_rpy2
-[Runtime] R_HOME=/opt/homebrew/Cellar/r/4.5.3/lib/R
-=== 区域间差异成对比较 ===
-
-=== 异常值时间分布特征分析 ===
-
-已生成最终分析报告到 final_analysis_report.pdf
-2026-04-03 20:17:24,257 - pdf_utils - INFO - 开始注册中文字体，字体目录: /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts
-2026-04-03 20:17:24,288 - pdf_utils - INFO - 成功注册字体: SimHei -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simhei.ttf
-2026-04-03 20:17:24,304 - pdf_utils - INFO - 注册粗体字体: SimHei-Bold
-2026-04-03 20:17:24,329 - pdf_utils - INFO - 成功注册字体: SimKai -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/simkai.ttf
-2026-04-03 20:17:24,337 - pdf_utils - INFO - 注册粗体字体: SimKai-Bold
-2026-04-03 20:17:24,361 - pdf_utils - INFO - 成功注册字体: STFangSong -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STFangSong.ttf
-2026-04-03 20:17:24,408 - pdf_utils - INFO - 注册粗体字体: STFangSong-Bold
-2026-04-03 20:17:24,432 - pdf_utils - INFO - 成功注册字体: STHeiti -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/STHeiti.ttf
-2026-04-03 20:17:24,481 - pdf_utils - INFO - 注册粗体字体: STHeiti-Bold
-2026-04-03 20:17:24,501 - pdf_utils - INFO - 成功注册字体: LiSongPro -&gt; /Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts/LiSongPro.ttf
-2026-04-03 20:17:24,522 - pdf_utils - INFO - 注册粗体字体: LiSongPro-Bold
-2026-04-03 20:17:24,522 - pdf_utils - INFO - 字体注册完成: 成功 10 个，失败 0 个
-2026-04-03 20:17:24,528 - pdf_utils - INFO - PDF 生成成功: final_analysis_report.pdf</div>
-
-                <div class="meta">
-                    <span>📅 创建时间: 2026-03-24 05:57:46</span>
-                    <span>🕒 更新时间: 2026-04-03 12:17:24</span>
-                    <span>✅ 最近验证: 2026-04-03 12:17:24</span>
-                    <span>👤 创建者: system_verified</span>
-                    <span>🗂️ 分类: runtime_code_generation</span>
-                    <span>🔁 验证成功: 5</span>
-                    <span>🧪 失败观测: 4</span>
-                    <span>📊 使用次数: 5</span>
-                    <span>🎯 置信度: 90%</span>
-                </div>
-                <div class="confidence-bar">
-                    <div class="confidence-fill confidence-high" style="width: 90.0%"></div>
-                </div>
-            </div>
-
-            <div class="entry">
-                <div class="entry-header">
-                    <div class="entry-left">
-                        <span class="serial">34</span>
+                        <span class="serial">85</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2015,7 +3734,7 @@ Traceback (most recent call last):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">35</span>
+                        <span class="serial">86</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2049,7 +3768,7 @@ Traceback (most recent call last):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">36</span>
+                        <span class="serial">87</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2096,7 +3815,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">37</span>
+                        <span class="serial">88</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2143,7 +3862,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">38</span>
+                        <span class="serial">89</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2177,7 +3896,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">39</span>
+                        <span class="serial">90</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2211,7 +3930,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">40</span>
+                        <span class="serial">91</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2245,7 +3964,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">41</span>
+                        <span class="serial">92</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2279,7 +3998,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">42</span>
+                        <span class="serial">93</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2313,7 +4032,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">43</span>
+                        <span class="serial">94</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2347,7 +4066,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">44</span>
+                        <span class="serial">95</span>
                         <span class="error-type default">MemoryError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2381,7 +4100,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">45</span>
+                        <span class="serial">96</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2415,7 +4134,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">46</span>
+                        <span class="serial">97</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2449,7 +4168,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">47</span>
+                        <span class="serial">98</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2483,7 +4202,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">48</span>
+                        <span class="serial">99</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2517,7 +4236,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">49</span>
+                        <span class="serial">100</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2551,7 +4270,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">50</span>
+                        <span class="serial">101</span>
                         <span class="error-type default">FPDFException</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2590,7 +4309,7 @@ pdf.cell(0, 10, '标题', ln=True)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">51</span>
+                        <span class="serial">102</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2630,7 +4349,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">52</span>
+                        <span class="serial">103</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2664,7 +4383,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">53</span>
+                        <span class="serial">104</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2698,7 +4417,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">54</span>
+                        <span class="serial">105</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2732,7 +4451,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">55</span>
+                        <span class="serial">106</span>
                         <span class="error-type ImportError">ImportError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2767,7 +4486,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">56</span>
+                        <span class="serial">107</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>

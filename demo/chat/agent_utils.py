@@ -1,4 +1,5 @@
 import os
+import re
 import pandas as pd
 from datetime import timedelta
 from pathlib import Path
@@ -111,6 +112,24 @@ def _normalize_report_items(value):
 
     text = str(value or "").strip()
     return [text] if text else []
+
+
+GENERIC_REPORT_TITLES = {"analysis report", "auto report", "analysis_report", "分析报告"}
+
+
+def _extract_markdown_title(md_text):
+    match = re.search(r"^\s*#\s+(.+?)\s*$", str(md_text or ""), re.MULTILINE)
+    if not match:
+        return ""
+    title = re.sub(r"\s+", " ", match.group(1)).strip()
+    title = re.sub(r"^[#*`\-\s]+|[#*`\-\s]+$", "", title)
+    return title.strip()
+
+
+def _sanitize_report_filename(title, fallback_stem="analysis_report"):
+    safe_title = re.sub(r"[\\/:*?\"<>|]+", "_", str(title or "")).strip()
+    safe_title = re.sub(r"\s+", "", safe_title)
+    return safe_title or fallback_stem
 
 
 def _append_report_section(sections, title, *values, charts=None):
@@ -244,13 +263,13 @@ def _build_default_report_sections(report_content):
 
 def _report_content_to_markdown(report_content):
     if isinstance(report_content, str):
-        return report_content, "Analysis Report"
+        return report_content, _extract_markdown_title(report_content) or "分析报告"
 
     if not isinstance(report_content, dict):
         text = str(report_content or "")
-        return text, "Analysis Report"
+        return text, _extract_markdown_title(text) or "分析报告"
 
-    title = str(report_content.get("title") or "Analysis Report").strip() or "Analysis Report"
+    title = str(report_content.get("title") or "分析报告").strip() or "分析报告"
     subtitle = str(report_content.get("subtitle") or "").strip()
     report_date = str(report_content.get("date") or "").strip()
     sections = report_content.get("sections") or []
@@ -307,7 +326,7 @@ def _report_content_to_markdown(report_content):
     return md_text, title
 
 
-def _prepare_report_args(md_text=None, output_path=None, title="Analysis Report", default_filename="analysis_report.pdf", **kwargs):
+def _prepare_report_args(md_text=None, output_path=None, title="分析报告", default_filename="analysis_report.pdf", **kwargs):
     report_content = kwargs.pop("report_content", None)
     output_filename = kwargs.pop("output_filename", None)
     output_dir = kwargs.pop("output_dir", None)
@@ -318,10 +337,16 @@ def _prepare_report_args(md_text=None, output_path=None, title="Analysis Report"
 
     if report_content is not None:
         md_text, derived_title = _report_content_to_markdown(report_content)
-        if not title or title == "Analysis Report":
+        if not title or str(title).strip().lower() in GENERIC_REPORT_TITLES:
             title = derived_title
 
-    resolved_output_path = output_path or output_filename or default_filename
+    if md_text and (not title or str(title).strip().lower() in GENERIC_REPORT_TITLES):
+        title = _extract_markdown_title(md_text) or "分析报告"
+
+    resolved_output_path = output_path or output_filename
+    if not resolved_output_path:
+        default_ext = Path(default_filename).suffix or ".pdf"
+        resolved_output_path = f"{_sanitize_report_filename(title, Path(default_filename).stem)}{default_ext}"
     if output_dir and not os.path.isabs(resolved_output_path):
         resolved_output_path = os.path.join(output_dir, resolved_output_path)
 
@@ -332,7 +357,7 @@ def _prepare_report_args(md_text=None, output_path=None, title="Analysis Report"
     return str(md_text or ""), resolved_output_path, title
 
 
-def generate_report_pdf(md_text=None, output_path=None, title="Analysis Report", **kwargs):
+def generate_report_pdf(md_text=None, output_path=None, title="分析报告", **kwargs):
     """
     Generate a PDF report from Markdown text using the best available method.
     Priority: 1. reportlab (via pdf_utils), 2. fpdf2
@@ -379,7 +404,7 @@ def generate_report_pdf(md_text=None, output_path=None, title="Analysis Report",
     return True
 
 
-def generate_report_docx(md_text=None, output_path=None, title="Analysis Report", **kwargs):
+def generate_report_docx(md_text=None, output_path=None, title="分析报告", **kwargs):
     """Generate a DOCX report from Markdown text."""
     md_text, output_path, title = _prepare_report_args(
         md_text,
@@ -393,7 +418,7 @@ def generate_report_docx(md_text=None, output_path=None, title="Analysis Report"
     return False
 
 
-def generate_report_pptx(md_text=None, output_path=None, title="Analysis Report", **kwargs):
+def generate_report_pptx(md_text=None, output_path=None, title="分析报告", **kwargs):
     """
     Generate a PPTX report from Markdown text.
     Uses python-pptx with Chinese font support, multi-paragraph formatting, and image embedding.

@@ -443,6 +443,10 @@ def execute_code_safe(
         else:
             child_env["PYTHONPATH"] = backend_dir
 
+        runtime_bin_dir = _ensure_runtime_cli_shims(exec_cwd, backend_dir)
+        if runtime_bin_dir:
+            child_env["PATH"] = f"{runtime_bin_dir}:{child_env.get('PATH', '')}".rstrip(":")
+
         child_env.pop("DISPLAY", None)
 
         completed = subprocess.run(
@@ -467,6 +471,63 @@ def execute_code_safe(
                 os.remove(tmp_path)
         except Exception:
             pass
+
+
+def _ensure_runtime_cli_shims(workspace_dir: str, backend_dir: str) -> str:
+    shim_dir = Path(workspace_dir).resolve() / ".runtime_bin"
+    shim_dir.mkdir(parents=True, exist_ok=True)
+
+    markdown2pdf_shim = shim_dir / "markdown2pdf"
+    shim_code = f'''#!{sys.executable}
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, {backend_dir!r})
+
+from pdf_utils import generate_pdf
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="markdown2pdf")
+    parser.add_argument("input", nargs="?")
+    parser.add_argument("-o", "--output")
+    parser.add_argument("--title")
+    parser.add_argument("--author")
+    args, _extras = parser.parse_known_args()
+
+    if not args.input:
+        print("markdown2pdf shim requires an input markdown file", file=sys.stderr)
+        return 2
+
+    input_path = Path(args.input)
+    if not input_path.is_absolute():
+        input_path = (Path.cwd() / input_path).resolve()
+    if not input_path.exists() or not input_path.is_file():
+        print(f"markdown2pdf shim input not found: {{input_path}}", file=sys.stderr)
+        return 2
+
+    output_path = Path(args.output) if args.output else input_path.with_suffix(".pdf")
+    if not output_path.is_absolute():
+        output_path = (Path.cwd() / output_path).resolve()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    markdown_text = input_path.read_text(encoding="utf-8", errors="replace")
+    ok = generate_pdf(markdown_text, str(output_path), title=args.title or None, author=args.author or None)
+    if not ok:
+        print(f"markdown2pdf shim failed to generate PDF: {{output_path}}", file=sys.stderr)
+        return 1
+
+    print(str(output_path))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+    markdown2pdf_shim.write_text(shim_code, encoding="utf-8")
+    markdown2pdf_shim.chmod(0o755)
+    return str(shim_dir)
 
 
 def _attempt_join_split_newline_literals(code_str: str) -> str:
@@ -725,6 +786,243 @@ def _validate_readonly_sql(sql: str) -> str:
     return _parse_readonly_sql_statements(sql, allow_multiple=False)[0]
 
 
+def _split_top_level_csv_items(segment: str) -> List[str]:
+    items: List[str] = []
+    current: List[str] = []
+    depth = 0
+    in_single_quote = False
+    in_double_quote = False
+    escaped = False
+
+    for char in str(segment or ""):
+        if in_single_quote:
+            current.append(char)
+            if char == "\\" and not escaped:
+                escaped = True
+            elif char == "'" and not escaped:
+                in_single_quote = False
+            else:
+                escaped = False
+            continue
+
+        if in_double_quote:
+            current.append(char)
+            if char == '"' and not escaped:
+                in_double_quote = False
+            escaped = (char == "\\" and not escaped)
+            continue
+
+        if char == "'":
+            in_single_quote = True
+            escaped = False
+            current.append(char)
+            continue
+        if char == '"':
+            in_double_quote = True
+            escaped = False
+            current.append(char)
+            continue
+        if char == "(":
+            depth += 1
+            current.append(char)
+            continue
+        if char == ")":
+            depth = max(0, depth - 1)
+            current.append(char)
+            continue
+        if char == "," and depth == 0:
+            items.append("".join(current))
+            current = []
+            continue
+
+        current.append(char)
+
+    tail = "".join(current)
+    if tail:
+        items.append(tail)
+    return items
+
+
+def _find_top_level_sql_keyword(sql: str, keyword: str, start: int = 0) -> int:
+    text = str(sql or "")
+    lower_text = text.lower()
+    needle = str(keyword or "").lower()
+    if not needle:
+        return -1
+
+    depth = 0
+    in_single_quote = False
+    in_double_quote = False
+    escaped = False
+    i = 0
+
+    while i < len(text):
+        char = text[i]
+
+        if in_single_quote:
+            if char == "\\" and not escaped:
+                escaped = True
+            elif char == "'" and not escaped:
+                in_single_quote = False
+            else:
+                escaped = False
+            i += 1
+            continue
+
+        if in_double_quote:
+            if char == '"' and not escaped:
+                in_double_quote = False
+            escaped = (char == "\\" and not escaped)
+            i += 1
+            continue
+
+        if char == "'":
+            in_single_quote = True
+            escaped = False
+            i += 1
+            continue
+        if char == '"':
+            in_double_quote = True
+            escaped = False
+            i += 1
+            continue
+        if char == "(":
+            depth += 1
+            i += 1
+            continue
+        if char == ")":
+            depth = max(0, depth - 1)
+            i += 1
+            continue
+
+        if depth == 0 and i >= start and lower_text.startswith(needle, i):
+            before = lower_text[i - 1] if i > 0 else " "
+            after_index = i + len(needle)
+            after = lower_text[after_index] if after_index < len(lower_text) else " "
+            if not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_"):
+                return i
+
+        i += 1
+
+    return -1
+
+
+def _extract_select_alias_map(sql: str) -> Dict[str, str]:
+    text = str(sql or "")
+    select_pos = _find_top_level_sql_keyword(text, "select")
+    from_pos = _find_top_level_sql_keyword(text, "from", (select_pos + 6) if select_pos >= 0 else 0)
+    if select_pos < 0 or from_pos < 0 or from_pos <= select_pos:
+        return {}
+
+    alias_map: Dict[str, str] = {}
+    select_segment = text[select_pos + len("select"):from_pos]
+    sql_keywords = {
+        "from", "where", "group", "order", "having", "limit", "offset", "fetch",
+        "union", "intersect", "except", "asc", "desc", "and", "or", "when", "then", "else", "end",
+    }
+
+    for raw_item in _split_top_level_csv_items(select_segment):
+        item = raw_item.strip()
+        if not item:
+            continue
+
+        alias = ""
+        expression = ""
+        as_match = re.match(r"(?is)(.+?)\s+as\s+([A-Za-z_][A-Za-z0-9_$]*)$", item)
+        if as_match:
+            expression = as_match.group(1).strip()
+            alias = as_match.group(2).strip()
+        else:
+            bare_match = re.match(r"(?is)(.+?)\s+([A-Za-z_][A-Za-z0-9_$]*)$", item)
+            if bare_match:
+                expression_candidate = bare_match.group(1).strip()
+                alias_candidate = bare_match.group(2).strip()
+                if (
+                    alias_candidate.lower() not in sql_keywords
+                    and re.search(r"[\s()'\"+\-*/]", expression_candidate)
+                ):
+                    expression = expression_candidate
+                    alias = alias_candidate
+
+        if alias and expression:
+            alias_map[alias.lower()] = expression
+
+    return alias_map
+
+
+def _replace_group_by_aliases(sql: str, alias_map: Dict[str, str]) -> Tuple[str, bool]:
+    text = str(sql or "")
+    if not text or not alias_map:
+        return text, False
+
+    group_by_pos = _find_top_level_sql_keyword(text, "group by")
+    if group_by_pos < 0:
+        return text, False
+
+    clause_start = group_by_pos + len("group by")
+    end_positions = [
+        pos
+        for pos in (
+            _find_top_level_sql_keyword(text, "having", clause_start),
+            _find_top_level_sql_keyword(text, "order by", clause_start),
+            _find_top_level_sql_keyword(text, "limit", clause_start),
+            _find_top_level_sql_keyword(text, "offset", clause_start),
+            _find_top_level_sql_keyword(text, "fetch", clause_start),
+            _find_top_level_sql_keyword(text, "union", clause_start),
+            _find_top_level_sql_keyword(text, "intersect", clause_start),
+            _find_top_level_sql_keyword(text, "except", clause_start),
+        )
+        if pos >= 0
+    ]
+    clause_end = min(end_positions) if end_positions else len(text)
+    clause_body = text[clause_start:clause_end]
+    rebuilt_items: List[str] = []
+    changed = False
+
+    for raw_item in _split_top_level_csv_items(clause_body):
+        item = raw_item.strip()
+        replacement = alias_map.get(item.lower()) if item else None
+        if replacement:
+            rebuilt_items.append(replacement)
+            changed = True
+        else:
+            rebuilt_items.append(raw_item)
+
+    if not changed:
+        return text, False
+
+    rewritten_body = ", ".join(part.strip() for part in rebuilt_items if str(part).strip())
+    suffix = text[clause_end:]
+    if suffix and not suffix[:1].isspace():
+        suffix = " " + suffix
+    return f"{text[:clause_start]} {rewritten_body}{suffix}", True
+
+
+def _normalize_sql_for_dialect(sql: str, db_type: str) -> Tuple[str, List[str]]:
+    normalized_sql = str(sql or "")
+    notes: List[str] = []
+
+    alias_map = _extract_select_alias_map(normalized_sql)
+    normalized_sql, group_by_rewritten = _replace_group_by_aliases(normalized_sql, alias_map)
+    if group_by_rewritten:
+        notes.append("group_by_alias_expanded")
+
+    if db_type != "postgresql" and re.search(r"\bilike\b", normalized_sql, re.IGNORECASE):
+        normalized_sql = re.sub(r"\bilike\b", "LIKE", normalized_sql, flags=re.IGNORECASE)
+        notes.append("ilike_downgraded_to_like")
+
+    return normalized_sql, notes
+
+
+def _should_retry_sql_with_grouping_fix(exc: Exception) -> bool:
+    message = str(exc or "")
+    return (
+        "must appear in the GROUP BY clause" in message
+        or "GroupingError" in message
+        or "not a GROUP BY expression" in message
+    )
+
+
 def execute_sql_safe(
     sql: str,
     workspace_dir: str,
@@ -758,8 +1056,25 @@ def execute_sql_safe(
                 rows = []
                 columns: List[str] = []
                 truncated = False
+                sql_notes: List[str] = []
 
-                result = conn.execute(text(safe_sql))
+                effective_sql, sql_notes = _normalize_sql_for_dialect(safe_sql, db_type)
+                try:
+                    result = conn.execute(text(effective_sql))
+                except Exception as sql_exc:
+                    if _should_retry_sql_with_grouping_fix(sql_exc):
+                        retried_sql, retried_changed = _replace_group_by_aliases(
+                            safe_sql,
+                            _extract_select_alias_map(safe_sql),
+                        )
+                        if retried_changed and retried_sql.strip() != effective_sql.strip():
+                            result = conn.execute(text(retried_sql))
+                            effective_sql = retried_sql
+                            sql_notes = list(dict.fromkeys(sql_notes + ["group_by_alias_retry"]))
+                        else:
+                            raise
+                    else:
+                        raise
                 if result.returns_rows:
                     columns = list(result.keys())
                     fetched = result.fetchmany(max_rows + 1)
@@ -789,7 +1104,8 @@ def execute_sql_safe(
                 )
                 outputs.append(
                     f"[SQL OK] source={source_label}, dialect={db_type}{statement_suffix}, rows={len(rows)}, "
-                    f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}\n"
+                    f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}, "
+                    f"sql_notes={','.join(sql_notes) if sql_notes else 'none'}\n"
                     f"[SQL Output] {output_path.name}\n"
                     f"[SQL Preview]\n{preview_text}"
                 )
@@ -5937,13 +6253,14 @@ def get_compact_system_prompt_with_fonts() -> str:
         "【数据分析硬约束】\n"
         "1) 首次代码必须先做数据探测：数据规模、字段名、字段类型、样例值。\n"
         "2) 仅可使用真实字段；字段缺失时要明确说明并给替代分析方案。\n"
-        "3) 图表需有中文标题/坐标轴/图例，保存后给出文件路径。\n"
+        "3) 图表需有中文标题/坐标轴/图例，保存后给出文件路径；一般情况下，只要任务涉及对比、排名、趋势、分布、关系结构或地区/主体差异，就必须生成图表。\n"
         "4) 复用 generated 目录中的图表、报告或中间文件前，必须先检查文件是否存在；不存在时应重新生成或明确跳过，禁止直接打开不存在文件。\n"
         "5) 产出文件统一放在 generated 目录，并避免重复生成同类文件。\n\n"
+        "6) 编写 SQL 时优先使用跨数据库兼容写法：PostgreSQL 等数据库的 GROUP BY 不要依赖 SELECT 别名，必须直接使用原始表达式；除非已确认数据源支持，否则不要使用方言专属语法。\n\n"
         "【报告交付】\n"
         "1) 结果要体现 数据事实→推理→结论，默认生成非模板化专业报告。\n"
         "2) 最终报告按用户勾选格式交付（PDF/DOCX/PPTX）。\n"
-        "3) 报告章节应随本次发现动态生成，禁止固定标题模板和空壳报告。\n"
+        "3) 报告章节应随本次发现动态生成，禁止固定标题模板和空壳报告；在可以概括用户目标时，优先使用中文标题，不要使用 Auto Report 或 Analysis Report 作为最终标题。\n"
         "4) 每个分析点包含现状描述、推理推导、阶段性结论和对应图表；重要结论必须有可追溯数据证据。\n"
         "5) 即使本轮分析无法完整交付，也必须在最终 <Answer> 中明确写出失败或不可实现的理由。\n\n"
         "【数据库知识使用】\n"
@@ -6122,6 +6439,7 @@ def bot_stream(
                 "\nReports must include concrete findings from earlier steps (numbers, rankings, trend evidence, chart references), not placeholders."
                 "\nYou may borrow a six-phase enhancement: exploration -> key metrics -> behavior/patterns -> thematic analysis -> visualization -> full report."
                 "\nFor charts, define the question first, prepare and validate the dataset, then render; if SQL/field/date issues occur, explain and fix before retrying."
+                "\nIn normal cases, if the task involves category comparison, ranking, trend, distribution, relationship structure, or regional/entity differences, charts are mandatory rather than optional."
                 "\nA short delivery checklist may be appended after the formal report, but it must not replace the report body."
             ),
         }
@@ -6140,6 +6458,7 @@ def bot_stream(
             f"\n- Selected formats: {', '.join(requested_report_types).upper()}."
             "\n- In report generation stage, output all selected formats (not a subset)."
             "\n- Unless the user explicitly asks for a minimal answer, write a non-template professional report with dynamic section titles, evidence-backed conclusions, reasoning, assumptions, and chart references."
+            "\n- In normal cases, when the analysis includes comparison, ranking, trend, distribution, or relationship structure, provide corresponding charts instead of text-only argumentation."
             "\n- Keep this requirement throughout the run and produce all required artifacts."
         )
     else:
@@ -6148,6 +6467,7 @@ def bot_stream(
             f"\n- 用户选定的最终报告类型为：{', '.join(requested_report_types).upper()}。"
             "\n- 如果进入报告生成阶段，必须输出以上全部选定格式，不得只生成其中一部分。"
             "\n- 除非用户明确要求极简输出或仅回答问题，最终报告默认采用非模板化专业写法：动态组织标题，每个分析点包含现状描述、推理推导、阶段性结论和可视化图表，重要结论必须有可追溯数据证据。"
+            "\n- 一般情况下，只要任务涉及类别对比、排名、趋势、分布、关系结构或地区/主体差异，就必须生成相应图表，不得只给文字结论。"
             "\n- 生成报告前请记住该要求，并在完成分析后产出对应成果文件。"
         )
 
@@ -7312,7 +7632,7 @@ def bot_stream(
                 )
 
                 ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                base_name = f"Auto_Report_{ts}"
+                base_name = f"{_build_report_base_name(report_history, md_text, analysis_language=analysis_language)}_{ts}"
                 auto_generated_paths: List[Path] = []
 
                 md_path = _save_md(md_text, base_name, GENERATED_DIR)
@@ -7694,6 +8014,9 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
         fragment = re.sub(r"<[^>]+>", " ", fragment)
         fragment = re.sub(r"[`*_#>\[\]()]", " ", fragment)
         fragment = re.sub(r"\s+", " ", fragment).strip(" ：:，,。\n\t")
+        fragment = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", fragment)
+        fragment = re.sub(r"\s+([，。！？；：）】》])", r"\1", fragment)
+        fragment = re.sub(r"([（【《])\s+", r"\1", fragment)
         if len(fragment) > max_len:
             fragment = fragment[: max_len - 1].rstrip() + "…"
         return fragment
@@ -7710,7 +8033,7 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
             db_type = type_match.group(1) if type_match else "database"
             host = host_match.group(1) if host_match else "localhost"
             port = f":{port_match.group(1)}" if port_match else ""
-            user = f"，用户 {user_match.group(1)}" if user_match else ""
+            user = f"，用户{user_match.group(1)}" if user_match else ""
             return f"{db_match.group(1)}（{db_type}@{host}{port}{user}）"
         return cleaned
 
@@ -7740,7 +8063,11 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
         task_match = re.search(r"用户选择了以下分析任务\s*[:：]\s*(.+)", content, re.IGNORECASE | re.DOTALL)
         if task_match:
             task_blob = task_match.group(1)
-            task_blob = re.split(r"\n\s*(?:#\s*Data|请|Please)\b", task_blob, maxsplit=1)[0]
+            task_blob = re.split(
+                r"\n\s*(?:本轮已选择数据库数据源|用户已选择以下数据源|#\s*Data|请|Please)\b",
+                task_blob,
+                maxsplit=1,
+            )[0]
             chunks = re.split(r"(?=\[\d+(?:\.\d+)*\])", task_blob)
             for chunk in chunks:
                 item = _clean_cover_fragment(chunk, max_len=140)
@@ -7804,15 +8131,102 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
         return note
 
     goal = latest_user_goal or "分析目标和要求"
-    note = f"本报告根据用户提出的{goal}，基于{source_summary}开展分析。"
+    note_lines = [f"本报告根据用户提出的{goal}，基于{source_summary}开展分析。"]
     if task_summary:
-        note += f"分析开始后，用户选择了 TaskTree 的以下任务：{task_summary}。"
+        note_lines.append("分析开始后，用户选择了 TaskTree 的以下任务：")
+        display_tasks = selected_tasks[:8]
+        for idx, item in enumerate(display_tasks, start=1):
+            cleaned_item = _clean_cover_fragment(item, max_len=140)
+            if cleaned_item:
+                suffix = "。" if idx == len(display_tasks) else "；"
+                note_lines.append(f"{idx}. {cleaned_item}{suffix}")
     else:
-        note += "分析开始后，用户未在 TaskTree 中单独限定任务范围，报告按本轮主要分析目标组织。"
+        note_lines.append("分析开始后，用户未在 TaskTree 中单独限定任务范围，报告按本轮主要分析目标组织。")
     if guidance_summary:
-        note += f"观雨分析过程中，用户增加了{guidance_summary}等分析需求。"
-    note += "分析报告如下："
-    return note
+        note_lines.append(f"观雨分析过程中，用户增加了{guidance_summary}等分析需求。")
+    note_lines.append("分析报告如下：")
+    return "\n".join(note_lines)
+
+
+def _extract_markdown_heading_title(md_text: str) -> str:
+    match = re.search(r"^\s*#\s+(.+?)\s*$", str(md_text or ""), re.MULTILINE)
+    if not match:
+        return ""
+    title = re.sub(r"\s+", " ", match.group(1)).strip()
+    title = re.sub(r"^[#*`\-\s]+|[#*`\-\s]+$", "", title)
+    return title.strip()
+
+
+def _extract_latest_report_goal(messages: list[dict]) -> str:
+    skip_patterns = [
+        r"用户已选择以下数据源",
+        r"用户选择了以下分析任务",
+        r"用户已确认以下数据字典条目",
+        r"风调雨顺\s*-\s*过程指导",
+        r"分析完成，最终报告已生成",
+        r"The user selected the following data sources",
+        r"The user selected the following analysis tasks",
+        r"The user confirmed the following data dictionary entries",
+    ]
+    for message in reversed(messages or []):
+        if not isinstance(message, dict):
+            continue
+        if str(message.get("role", "") or "").strip().lower() != "user":
+            continue
+        content = str(message.get("content") or "").strip()
+        if not content:
+            continue
+        if any(re.search(pattern, content, re.IGNORECASE) for pattern in skip_patterns):
+            continue
+        content = re.sub(r"<[^>]+>", " ", content)
+        content = re.sub(r"[`*_#>\[\]()]", " ", content)
+        content = re.sub(r"\s+", " ", content).strip(" ：:，,。\n\t")
+        content = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", content)
+        if content and content not in {"继续", "请继续", "好的", "确认", "开始", "执行", "继续分析", "按此执行"}:
+            return content
+    return ""
+
+
+def _derive_report_title(messages: list[dict], report_text: str = "", analysis_language: str = "zh-CN") -> str:
+    markdown_title = _extract_markdown_heading_title(report_text)
+    if markdown_title and markdown_title.lower() not in {"analysis report", "auto report"}:
+        return markdown_title
+
+    latest_goal = _extract_latest_report_goal(messages)
+    if normalize_analysis_language(analysis_language) == "en":
+        if latest_goal:
+            primary = re.split(r"[.!?]", latest_goal, maxsplit=1)[0].strip()
+            primary = re.sub(r"^(?:please\s+)?(?:help\s+me\s+)?(?:analyze|review|assess|compare)\s+", "", primary, flags=re.IGNORECASE)
+            primary = primary.strip(" ,;:-")
+            if primary:
+                if len(primary) > 60:
+                    primary = primary[:60].rstrip(" ,;:-")
+                return primary if re.search(r"report$", primary, re.IGNORECASE) else f"{primary} Report"
+        return "Analysis Report"
+
+    primary = re.split(r"[。！？!?]", latest_goal, maxsplit=1)[0].strip() if latest_goal else ""
+    primary = re.sub(r"^(?:请|请你|请帮我|帮我|麻烦|请协助)\s*", "", primary)
+    primary = re.sub(r"^(?:分析|请分析|研究|评估|比较|对比)\s*", "", primary)
+    primary = re.sub(r"(?:请给我|给我|并给我|输出|生成).{0,12}(?:报告|分析|研判)$", "", primary)
+    primary = re.sub(r"\s+", "", primary).strip("，。；：、 ")
+    if primary:
+        if len(primary) > 30:
+            primary = primary[:30].rstrip("，。；：、 ")
+        if primary.endswith(("报告", "分析报告", "研判报告", "对比报告")):
+            return primary
+        if primary.endswith("分析"):
+            return f"{primary}报告"
+        if re.search(r"分析|对比|比较|差异|特征|风险|走私|规律|画像|研判", primary):
+            return f"{primary}报告"
+        return f"{primary}分析报告"
+    return "分析报告"
+
+
+def _build_report_base_name(messages: list[dict], report_text: str = "", analysis_language: str = "zh-CN") -> str:
+    title = _derive_report_title(messages, report_text=report_text, analysis_language=analysis_language)
+    safe_title = re.sub(r"[\\/:*?\"<>|]+", "_", str(title or "")).strip()
+    safe_title = re.sub(r"\s+", "", safe_title)
+    return safe_title or ("Analysis_Report" if normalize_analysis_language(analysis_language) == "en" else "分析报告")
 
 
 def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str, cover_note: Optional[str] = None) -> bool:
@@ -7824,7 +8238,7 @@ def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str, cover_note
 
     temp_pdf = target_pdf_path.with_name(f"{target_pdf_path.stem}.__enhance__.pdf")
     try:
-        success = generate_pdf_module(md_text, str(temp_pdf), title=target_pdf_path.stem, cover_note=cover_note)
+        success = generate_pdf_module(md_text, str(temp_pdf), title=None, cover_note=cover_note)
         if not success or not temp_pdf.exists() or temp_pdf.stat().st_size <= 0:
             return False
         temp_pdf.replace(target_pdf_path)
@@ -8171,8 +8585,10 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
                 theme = cleaned_item[:18].rstrip("，。；;：:") or f"发现{index}"
             return f"### {theme}"
 
+        title_text = _derive_report_title(messages, cleaned_report or "\n\n".join(analysis_notes), analysis_language=analysis_language)
+
         if analysis_language == "en":
-            title_text = "Analysis Report"
+            title_text = title_text or "Analysis Report"
             objective_heading = "## Analytical Context"
             problem_heading = "## Risk Signals and Scope"
             probe_heading = "## Evidence Boundary"
@@ -8188,7 +8604,7 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
             advice_fallback = "Prioritize targeted re-checks on the highest-signal objects and supplement the missing evidence needed for formal closure."
             summary_fallback = "Overall, the analysis has formed a preliminary evidence-based judgment and should be closed through targeted verification of the highest-risk objects."
         else:
-            title_text = "海关风险研判报告"
+            title_text = title_text or "分析报告"
             objective_heading = "## 研判背景与关键问题"
             problem_heading = "## 风险线索与分析口径"
             probe_heading = "## 可用证据与数据边界"
@@ -8886,7 +9302,7 @@ def _save_pdf_with_reportlab(md_text: str, base_name: str, workspace_dir: str, c
     pdf_path = uniquify_path(Path(workspace_dir) / f"{base_name}.pdf")
 
     try:
-        success = generate_pdf_module(md_text, str(pdf_path), title=base_name, cover_note=cover_note)
+        success = generate_pdf_module(md_text, str(pdf_path), title=None, cover_note=cover_note)
         if success and pdf_path.exists() and pdf_path.stat().st_size > 0:
             file_size = pdf_path.stat().st_size / 1024
             print(f"PDF 生成成功: {pdf_path.name} ({file_size:.1f} KB)")

@@ -599,20 +599,84 @@ def _pdf_output_path(workspace_dir: str, explicit_output: Optional[str], suggest
     return _uniquify_path(generated / f"{safe_name}.pdf")
 
 
+def _latest_generated_markdown(workspace_dir: str) -> Optional[Path]:
+    generated = _generated_dir(workspace_dir)
+    md_files = [path for path in generated.glob("*.md") if path.is_file()]
+    if not md_files:
+        return None
+
+    def _score(path: Path) -> tuple[int, float]:
+        name = path.name.lower()
+        if name.startswith("report_"):
+            return (2, path.stat().st_mtime)
+        if name.startswith("auto_report"):
+            return (1, path.stat().st_mtime)
+        return (0, path.stat().st_mtime)
+
+    md_files.sort(key=_score, reverse=True)
+    return md_files[0]
+
+
+def _extract_markdown_input(request: Dict[str, Any], workspace_dir: str) -> tuple[str, Optional[Path]]:
+    markdown_text = ""
+    source_path: Optional[Path] = None
+
+    for text_key in ("markdown", "content", "text", "body"):
+        value = request.get(text_key)
+        if isinstance(value, str) and value.strip():
+            markdown_text = value
+            break
+
+    input_payload = request.get("input")
+    if not markdown_text and isinstance(input_payload, str) and input_payload.strip():
+        markdown_text = input_payload
+    if not markdown_text and isinstance(input_payload, dict):
+        for text_key in ("markdown", "content", "text", "body"):
+            value = input_payload.get(text_key)
+            if isinstance(value, str) and value.strip():
+                markdown_text = value
+                break
+
+    path_candidates: List[str] = []
+    for key in ("path", "markdown_path", "input_path", "source_path", "file", "file_path"):
+        value = request.get(key)
+        if isinstance(value, str) and value.strip():
+            path_candidates.append(value)
+    if isinstance(input_payload, dict):
+        for key in ("path", "markdown_path", "input_path", "source_path", "file", "file_path"):
+            value = input_payload.get(key)
+            if isinstance(value, str) and value.strip():
+                path_candidates.append(value)
+
+    for path_ref in path_candidates:
+        try:
+            candidate = _resolve_workspace_path(workspace_dir, path_ref, must_exist=True)
+        except Exception:
+            continue
+        if candidate.is_file() and candidate.suffix.lower() in {".md", ".markdown", ".txt"}:
+            source_path = candidate
+            markdown_text = candidate.read_text(encoding="utf-8", errors="replace")
+            break
+
+    if not str(markdown_text or "").strip():
+        fallback = _latest_generated_markdown(workspace_dir)
+        if fallback is not None:
+            source_path = fallback
+            markdown_text = fallback.read_text(encoding="utf-8", errors="replace")
+
+    return str(markdown_text or "").strip(), source_path
+
+
 def _run_markdown_pdf_tool(request: Dict[str, Any], workspace_dir: str) -> str:
     action = request.get("action") or "convert"
     if action not in {"convert", "render", "export"}:
         raise MarketplaceRuntimeError(f"unsupported markdown2pdf action: {action}")
 
-    markdown_text = str(request.get("markdown") or request.get("content") or "")
-    source_path: Optional[Path] = None
-    if request.get("path"):
-        source_path = _resolve_workspace_path(workspace_dir, str(request.get("path")), must_exist=True)
-        markdown_text = source_path.read_text(encoding="utf-8", errors="replace")
-
-    markdown_text = markdown_text.strip()
+    markdown_text, source_path = _extract_markdown_input(request, workspace_dir)
     if not markdown_text:
-        raise MarketplaceRuntimeError("markdown2pdf requires markdown/content or path")
+        raise MarketplaceRuntimeError(
+            "markdown2pdf requires markdown/content/path (or a usable generated markdown in workspace/generated)"
+        )
 
     title = str(request.get("title") or "").strip()
     if not title and source_path is not None:
