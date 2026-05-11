@@ -83,6 +83,7 @@ rpy2
 # --- Visualization ---
 graphviz
 xlsxwriter
+tabulate
 
 # --- Office & Font Support ---
 pillow

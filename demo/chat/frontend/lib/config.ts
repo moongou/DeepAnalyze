@@ -67,12 +67,22 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
   {
     id: "ollama-qwen",
     providerType: "ollama",
-    label: "Ollama / Qwen",
-    description: "本地 Ollama OpenAI 兼容接口",
+    label: "Ollama（本地）",
+    description: "本地 Ollama OpenAI 兼容接口，可直接连接 localhost:11434",
     baseUrl: "http://localhost:11434/v1",
     model: "qwen2.5:14b",
     apiKey: "ollama",
     isLocal: true,
+    supportsOpenAICompatible: true,
+  },
+  {
+    id: "ollama-cloud-deepseek",
+    providerType: "openai_compatible",
+    label: "Ollama（云端）",
+    description: "Ollama 云端兼容接口，默认接入 deepseek-v4-flash",
+    baseUrl: "https://ollama.com/v1",
+    model: "deepseek-v4-flash",
+    apiKey: "",
     supportsOpenAICompatible: true,
   },
   {
@@ -255,11 +265,13 @@ export const API_CONFIG = {
     // 认证
     AUTH_REGISTER: "/v1/auth/register",
     AUTH_LOGIN: "/v1/auth/login",
+    AUTH_CHANGE_PASSWORD: "/v1/auth/change-password",
 
     // 项目管理
     PROJECTS_SAVE: "/v1/projects/save",
     PROJECTS_LIST: "/v1/projects/list",
     PROJECTS_LOAD: "/v1/projects/load",
+    PROJECTS_EXPORT: "/v1/projects/export",
     PROJECTS_DELETE: "/v1/projects",
     PROJECTS_CHECK_NAME: "/v1/projects/check-name",
 
@@ -317,6 +329,12 @@ export const API_CONFIG = {
     CONFIG_ANALYSIS_HISTORY_GET: "/v1/config/analysis-history",
     CONFIG_ANALYSIS_HISTORY_SAVE: "/v1/config/analysis-history",
     ANALYSIS_HISTORY_LIST: "/v1/analysis/history",
+    ANALYSIS_HISTORY_DELETE: "/v1/analysis/history",
+    CASE_FINDING_CONFIG: "/v1/case-finding/config",
+    CASE_FINDING_OVERVIEW: "/v1/case-finding/overview",
+    CASE_FINDING_ITEMS: "/v1/case-finding/items",
+    CASE_FINDING_TASKS: "/v1/case-finding/tasks",
+    CASE_FINDING_INGEST: "/v1/case-finding/ingest",
 
     // 知识库设置
     KB_SETTINGS_GET: "/v1/knowledge/settings",
@@ -364,11 +382,13 @@ export const API_URLS = {
   // 认证
   AUTH_REGISTER: buildApiUrl(API_CONFIG.ENDPOINTS.AUTH_REGISTER),
   AUTH_LOGIN: buildApiUrl(API_CONFIG.ENDPOINTS.AUTH_LOGIN),
+  AUTH_CHANGE_PASSWORD: buildApiUrl(API_CONFIG.ENDPOINTS.AUTH_CHANGE_PASSWORD),
 
   // 项目管理
   PROJECTS_SAVE: buildApiUrl(API_CONFIG.ENDPOINTS.PROJECTS_SAVE),
   PROJECTS_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.PROJECTS_LIST),
   PROJECTS_LOAD: buildApiUrl(API_CONFIG.ENDPOINTS.PROJECTS_LOAD),
+  PROJECTS_EXPORT: buildApiUrl(API_CONFIG.ENDPOINTS.PROJECTS_EXPORT),
   PROJECTS_DELETE: buildApiUrl(API_CONFIG.ENDPOINTS.PROJECTS_DELETE),
   PROJECTS_CHECK_NAME: buildApiUrl(API_CONFIG.ENDPOINTS.PROJECTS_CHECK_NAME),
 
@@ -447,6 +467,12 @@ export const API_URLS = {
   CONFIG_ANALYSIS_HISTORY_GET: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_ANALYSIS_HISTORY_GET),
   CONFIG_ANALYSIS_HISTORY_SAVE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_ANALYSIS_HISTORY_SAVE),
   ANALYSIS_HISTORY_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.ANALYSIS_HISTORY_LIST),
+  ANALYSIS_HISTORY_DELETE: buildApiUrl(API_CONFIG.ENDPOINTS.ANALYSIS_HISTORY_DELETE),
+  CASE_FINDING_CONFIG: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_CONFIG),
+  CASE_FINDING_OVERVIEW: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_OVERVIEW),
+  CASE_FINDING_ITEMS: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_ITEMS),
+  CASE_FINDING_TASKS: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_TASKS),
+  CASE_FINDING_INGEST: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_INGEST),
 
   // 知识库设置
   KB_SETTINGS_GET: buildApiUrl(API_CONFIG.ENDPOINTS.KB_SETTINGS_GET),

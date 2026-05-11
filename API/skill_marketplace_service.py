@@ -57,7 +57,10 @@ class SkillMarketplaceService:
             {"installed": []},
             root_key="installed",
         )
+        self._seed_builtin_skills()
         self._seed_curated_skills()
+        self._seed_default_installs()
+        self._backfill_external_executor_defaults()
 
     def _load_or_init(self, file_path: str, default_payload: Dict[str, Any], root_key: str) -> Dict[str, Any]:
         if not os.path.exists(file_path):
@@ -150,7 +153,142 @@ class SkillMarketplaceService:
                 "created_at": now,
                 "updated_at": now,
             },
+            {
+                "id": "customs-risk-analysis-skill",
+                "name": "Customs-risk-analysis-skill",
+                "version": "1.0.0",
+                "publisher": "deepanalyze",
+                "description": "Consolidated customs risk analysis playbook covering pricing, HS classification, regulatory certificates, and penetrative relationship analysis.",
+                "runtime": "workflow",
+                "entrypoint": "builtin:customs_risk_analysis_skill",
+                "permissions": ["data.read"],
+                "tags": ["customs", "risk", "compliance", "classification", "pricing"],
+                "directory": "core",
+                "compatibility": "通用",
+                "install_commands": {
+                    "agent_auto": "系统默认预装，可直接调用 Customs-risk-analysis-skill",
+                },
+                "requires": [],
+                "benchmark": True,
+                "security_scan": "",
+                "homepage": "",
+                "source": "builtin",
+                "config_schema": {
+                    "domain": "customs-risk-analysis",
+                    "knowledge_sources": [
+                        "docs/观雨_海关风险分析智能体_介绍.md",
+                    ],
+                },
+                "enabled": True,
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "id": "risk-top3-selector",
+                "name": "Risk Top3 Selector",
+                "version": "1.0.0",
+                "publisher": "deepanalyze",
+                "description": "Rank the top-K high-risk objects with weighted anomaly signals and a follow-up checklist.",
+                "runtime": "workflow",
+                "entrypoint": "builtin:risk_top3_selector",
+                "permissions": [],
+                "tags": ["risk", "ranking", "topk", "anomaly"],
+                "directory": "core",
+                "compatibility": "通用",
+                "install_commands": {
+                    "agent_auto": "系统支持一键安装，可直接用于高风险对象优先级筛选。",
+                },
+                "requires": [],
+                "benchmark": False,
+                "security_scan": "",
+                "homepage": "",
+                "source": "builtin",
+                "config_schema": {
+                    "default_config": {
+                        "top_k": 3,
+                        "ranking_dimensions": [
+                            "异常频次",
+                            "金额偏离",
+                            "品类/归类异常",
+                            "时序波动",
+                            "关联企业画像",
+                        ],
+                    },
+                },
+                "enabled": True,
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "id": "evidence-chain-builder",
+                "name": "Evidence Chain Builder",
+                "version": "1.0.0",
+                "publisher": "deepanalyze",
+                "description": "Assemble findings, verification actions, and conclusion boundaries into a structured evidence chain.",
+                "runtime": "workflow",
+                "entrypoint": "builtin:evidence_chain_builder",
+                "permissions": [],
+                "tags": ["evidence", "reasoning", "workflow", "report"],
+                "directory": "core",
+                "compatibility": "通用",
+                "install_commands": {
+                    "agent_auto": "系统支持一键安装，可直接用于证据链编排与结论收束。",
+                },
+                "requires": [],
+                "benchmark": False,
+                "security_scan": "",
+                "homepage": "",
+                "source": "builtin",
+                "config_schema": {
+                    "default_config": {
+                        "include_boundary_check": True,
+                        "sections": [
+                            "风险现象",
+                            "验证动作",
+                            "证据载体",
+                            "业务解释",
+                            "结论边界",
+                            "下一步核查",
+                        ],
+                    },
+                },
+                "enabled": True,
+                "created_at": now,
+                "updated_at": now,
+            },
         ]
+
+    def _with_default_external_executor(self, skill: Dict[str, Any], config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        normalized_config = dict(config or {})
+        if str(skill.get("entrypoint") or "").strip() != "builtin:external_skill_reference":
+            return normalized_config
+
+        external_executor = normalized_config.get("external_executor")
+        if isinstance(external_executor, dict) and str(external_executor.get("endpoint") or external_executor.get("url") or "").strip():
+            return normalized_config
+
+        endpoint = self._default_external_executor_endpoint()
+        if not endpoint:
+            return normalized_config
+
+        config_schema = skill.get("config_schema") if isinstance(skill.get("config_schema"), dict) else {}
+        external_skill_id = str(
+            normalized_config.get("external_skill_id")
+            or config_schema.get("external_skill_id")
+            or skill.get("id")
+            or ""
+        ).strip()
+        if external_skill_id:
+            normalized_config["external_skill_id"] = external_skill_id
+
+        normalized_config["external_executor"] = {
+            "type": "http",
+            "endpoint": endpoint,
+            "timeout_sec": 30,
+            "max_retries": 1,
+            "retry_backoff_sec": 0.6,
+        }
+        return normalized_config
 
     def _curated_skills(self) -> List[Dict[str, Any]]:
         now = int(time.time())
@@ -369,6 +507,22 @@ class SkillMarketplaceService:
 
         return [{**base, **item} for item in curated]
 
+    def _seed_builtin_skills(self) -> None:
+        """Backfill missing built-in skills into existing marketplace registries."""
+        with self._lock:
+            existing_ids = {str(s.get("id")) for s in self._skills.get("skills", [])}
+            changed = False
+            for skill in self._default_skills():
+                normalized = self._validate_manifest(skill)
+                if normalized["id"] in existing_ids:
+                    continue
+                self._skills["skills"].append(normalized)
+                existing_ids.add(normalized["id"])
+                changed = True
+
+            if changed:
+                self._save(SKILL_MARKETPLACE_PATH, self._skills)
+
     def _seed_curated_skills(self) -> None:
         with self._lock:
             existing_ids = {str(s.get("id")) for s in self._skills.get("skills", [])}
@@ -383,6 +537,119 @@ class SkillMarketplaceService:
 
             if changed:
                 self._save(SKILL_MARKETPLACE_PATH, self._skills)
+
+    def _seed_default_installs(self) -> None:
+        """Ensure required built-in skills are pre-installed for local runtime use."""
+        default_skill_ids = {"customs-risk-analysis-skill"}
+        now = int(time.time())
+
+        with self._lock:
+            skills_index = {
+                str(skill.get("id") or ""): dict(skill)
+                for skill in self._skills.get("skills", [])
+                if isinstance(skill, dict)
+            }
+            installed_index = {
+                str(item.get("skill_id") or ""): idx
+                for idx, item in enumerate(self._installs.get("installed", []))
+                if isinstance(item, dict)
+            }
+
+            changed = False
+            for skill_id in sorted(default_skill_ids):
+                skill = skills_index.get(skill_id)
+                if not skill or not bool(skill.get("enabled", True)):
+                    continue
+                if skill_id in installed_index:
+                    continue
+
+                permissions = [str(p) for p in skill.get("permissions", [])]
+                permission_scopes: Dict[str, Any] = {}
+                install_record = {
+                    "skill_id": skill_id,
+                    "version": str(skill.get("version") or "1.0.0"),
+                    "status": "installed",
+                    "config": {},
+                    "permissions_granted": permissions,
+                    "permission_scopes": permission_scopes,
+                    "permission_rules": self._build_permission_rules(
+                        permissions=permissions,
+                        normalized_scopes=permission_scopes,
+                        issued_at=now,
+                    ),
+                    "policy_decision_id": None,
+                    "policy_effect": "allow",
+                    "trace_id": f"trc-seed-{skill_id}",
+                    "installed_at": now,
+                    "updated_at": now,
+                }
+                self._installs.setdefault("installed", []).append(install_record)
+                changed = True
+
+            if changed:
+                self._save(SKILL_INSTALLS_PATH, self._installs)
+
+    @staticmethod
+    def _default_external_executor_endpoint() -> str:
+        endpoint = str(os.getenv("DEEPANALYZE_DEFAULT_EXTERNAL_EXECUTOR_ENDPOINT") or "").strip()
+        if endpoint:
+            return endpoint
+        api_port = str(os.getenv("DEEPANALYZE_API_PORT") or "8200").strip() or "8200"
+        return f"http://127.0.0.1:{api_port}/v1/marketplace/external-executor/dispatch"
+
+    def _backfill_external_executor_defaults(self) -> None:
+        """Backfill http external_executor for installed external-reference skills."""
+        endpoint = self._default_external_executor_endpoint()
+        if not endpoint:
+            return
+
+        with self._lock:
+            skills_index = {
+                str(skill.get("id") or ""): dict(skill)
+                for skill in self._skills.get("skills", [])
+                if isinstance(skill, dict)
+            }
+            changed = False
+            now = int(time.time())
+
+            for item in self._installs.get("installed", []):
+                if not isinstance(item, dict):
+                    continue
+                skill_id = str(item.get("skill_id") or "").strip()
+                if not skill_id:
+                    continue
+                skill = skills_index.get(skill_id)
+                if not skill:
+                    continue
+                if str(skill.get("entrypoint") or "") != "builtin:external_skill_reference":
+                    continue
+
+                config = item.get("config") if isinstance(item.get("config"), dict) else {}
+                external_executor = config.get("external_executor") if isinstance(config.get("external_executor"), dict) else {}
+                if str(external_executor.get("endpoint") or "").strip():
+                    continue
+
+                normalized_config = dict(config)
+                normalized_config.setdefault("external_skill_id", skill_id)
+                normalized_config["external_executor"] = {
+                    "type": "http",
+                    "endpoint": endpoint,
+                    "timeout_sec": 30,
+                    "max_retries": 1,
+                    "retry_backoff_sec": 0.6,
+                }
+
+                try:
+                    validated_config = self._validate_external_executor_config(normalized_config)
+                except ExternalExecutorSchemaError:
+                    continue
+
+                item["config"] = validated_config
+                item["updated_at"] = now
+                changed = True
+
+            if changed:
+                self._save(SKILL_INSTALLS_PATH, self._installs)
 
     def _validate_manifest(self, manifest: Dict[str, Any]) -> Dict[str, Any]:
         required_fields = ["id", "name", "version", "entrypoint"]
@@ -1337,14 +1604,16 @@ class SkillMarketplaceService:
         trace_id: Optional[str] = None,
         approve_high_risk_permissions: bool = False,
     ) -> Dict[str, Any]:
-        config = self._validate_external_executor_config(config or {})
-        permission_scopes = permission_scopes or {}
-        effective_trace_id = self._normalize_trace_id(trace_id)
         skill = self.get_skill(skill_id)
         if not skill:
             raise ValueError(f"Skill not found: {skill_id}")
         if not skill.get("enabled", True):
             raise ValueError(f"Skill is disabled: {skill_id}")
+
+        config = self._with_default_external_executor(skill, config)
+        config = self._validate_external_executor_config(config or {})
+        permission_scopes = permission_scopes or {}
+        effective_trace_id = self._normalize_trace_id(trace_id)
 
         policy_decision = self.preflight_install_policy(
             skill_id=skill_id,

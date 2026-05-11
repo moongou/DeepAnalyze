@@ -1,4 +1,5 @@
 import os
+import re
 import pandas as pd
 from datetime import timedelta
 from pathlib import Path
@@ -16,6 +17,14 @@ except (ImportError, ValueError):
         register_chinese_fonts = None
         gen_pdf_rl = None
         gen_docx_impl = None
+
+try:
+    from .font_allowlist import get_allowed_font_manifest
+except (ImportError, ValueError):
+    try:
+        from font_allowlist import get_allowed_font_manifest
+    except ImportError:
+        get_allowed_font_manifest = None
 
 def get_fonts_dir():
     """Find fonts directory dynamically."""
@@ -59,14 +68,10 @@ def init_fpdf_chinese():
     pdf = FPDF()
     fonts_dir = get_fonts_dir()
 
-    # Fonts to register
-    # Format: (name, filename)
-    fonts = [
-        ('SimHei', 'simhei.ttf'),
-        ('SimKai', 'simkai.ttf'),
-        ('STFangSong', 'STFangSong.ttf'),
-        ('STHeiti', 'STHeiti.ttf')
-    ]
+    fonts = []
+    if get_allowed_font_manifest is not None:
+        for item in get_allowed_font_manifest():
+            fonts.append((str(item['family']), str(item['filename'])))
 
     count = 0
     for font_name, filename in fonts:
@@ -109,6 +114,24 @@ def _normalize_report_items(value):
     return [text] if text else []
 
 
+GENERIC_REPORT_TITLES = {"analysis report", "auto report", "analysis_report", "分析报告"}
+
+
+def _extract_markdown_title(md_text):
+    match = re.search(r"^\s*#\s+(.+?)\s*$", str(md_text or ""), re.MULTILINE)
+    if not match:
+        return ""
+    title = re.sub(r"\s+", " ", match.group(1)).strip()
+    title = re.sub(r"^[#*`\-\s]+|[#*`\-\s]+$", "", title)
+    return title.strip()
+
+
+def _sanitize_report_filename(title, fallback_stem="analysis_report"):
+    safe_title = re.sub(r"[\\/:*?\"<>|]+", "_", str(title or "")).strip()
+    safe_title = re.sub(r"\s+", "", safe_title)
+    return safe_title or fallback_stem
+
+
 def _append_report_section(sections, title, *values, charts=None):
     content_items = []
     for value in values:
@@ -140,7 +163,7 @@ def _build_default_report_sections(report_content):
     )
     _append_report_section(
         synthesized_sections,
-        "任务目标与问题定义",
+        "研判背景与关键问题",
         report_content.get("objective"),
         report_content.get("problem_definition"),
         report_content.get("analysis_goal"),
@@ -154,14 +177,14 @@ def _build_default_report_sections(report_content):
     )
     _append_report_section(
         synthesized_sections,
-        "分析方法与流程",
+        "分析路径与验证口径",
         report_content.get("methodology"),
         report_content.get("workflow_summary"),
         report_content.get("stage_summary"),
     )
     _append_report_section(
         synthesized_sections,
-        "关键指标与核心发现",
+        "关键指标与主要发现",
         report_content.get("key_metrics"),
         report_content.get("key_findings"),
         report_content.get("findings"),
@@ -169,7 +192,7 @@ def _build_default_report_sections(report_content):
     )
     _append_report_section(
         synthesized_sections,
-        "专题分析与证据链",
+        "专题研判与证据追溯",
         report_content.get("detailed_analysis"),
         report_content.get("behavior_analysis"),
         report_content.get("topic_analysis"),
@@ -179,21 +202,21 @@ def _build_default_report_sections(report_content):
     )
     _append_report_section(
         synthesized_sections,
-        "图表解读",
+        "图表揭示的变化",
         report_content.get("chart_insights"),
         report_content.get("visual_insights"),
         charts=report_content.get("charts"),
     )
     _append_report_section(
         synthesized_sections,
-        "建议与行动方向",
+        "核查建议与行动方向",
         report_content.get("recommendations"),
         report_content.get("suggestions"),
         report_content.get("actions"),
     )
     _append_report_section(
         synthesized_sections,
-        "结论与下一步",
+        "结论边界与下一步",
         report_content.get("conclusion"),
         report_content.get("next_steps"),
         report_content.get("future_work"),
@@ -240,13 +263,13 @@ def _build_default_report_sections(report_content):
 
 def _report_content_to_markdown(report_content):
     if isinstance(report_content, str):
-        return report_content, "Analysis Report"
+        return report_content, _extract_markdown_title(report_content) or "分析报告"
 
     if not isinstance(report_content, dict):
         text = str(report_content or "")
-        return text, "Analysis Report"
+        return text, _extract_markdown_title(text) or "分析报告"
 
-    title = str(report_content.get("title") or "Analysis Report").strip() or "Analysis Report"
+    title = str(report_content.get("title") or "分析报告").strip() or "分析报告"
     subtitle = str(report_content.get("subtitle") or "").strip()
     report_date = str(report_content.get("date") or "").strip()
     sections = report_content.get("sections") or []
@@ -303,7 +326,7 @@ def _report_content_to_markdown(report_content):
     return md_text, title
 
 
-def _prepare_report_args(md_text=None, output_path=None, title="Analysis Report", default_filename="analysis_report.pdf", **kwargs):
+def _prepare_report_args(md_text=None, output_path=None, title="分析报告", default_filename="analysis_report.pdf", **kwargs):
     report_content = kwargs.pop("report_content", None)
     output_filename = kwargs.pop("output_filename", None)
     output_dir = kwargs.pop("output_dir", None)
@@ -314,10 +337,16 @@ def _prepare_report_args(md_text=None, output_path=None, title="Analysis Report"
 
     if report_content is not None:
         md_text, derived_title = _report_content_to_markdown(report_content)
-        if not title or title == "Analysis Report":
+        if not title or str(title).strip().lower() in GENERIC_REPORT_TITLES:
             title = derived_title
 
-    resolved_output_path = output_path or output_filename or default_filename
+    if md_text and (not title or str(title).strip().lower() in GENERIC_REPORT_TITLES):
+        title = _extract_markdown_title(md_text) or "分析报告"
+
+    resolved_output_path = output_path or output_filename
+    if not resolved_output_path:
+        default_ext = Path(default_filename).suffix or ".pdf"
+        resolved_output_path = f"{_sanitize_report_filename(title, Path(default_filename).stem)}{default_ext}"
     if output_dir and not os.path.isabs(resolved_output_path):
         resolved_output_path = os.path.join(output_dir, resolved_output_path)
 
@@ -328,7 +357,7 @@ def _prepare_report_args(md_text=None, output_path=None, title="Analysis Report"
     return str(md_text or ""), resolved_output_path, title
 
 
-def generate_report_pdf(md_text=None, output_path=None, title="Analysis Report", **kwargs):
+def generate_report_pdf(md_text=None, output_path=None, title="分析报告", **kwargs):
     """
     Generate a PDF report from Markdown text using the best available method.
     Priority: 1. reportlab (via pdf_utils), 2. fpdf2
@@ -375,7 +404,7 @@ def generate_report_pdf(md_text=None, output_path=None, title="Analysis Report",
     return True
 
 
-def generate_report_docx(md_text=None, output_path=None, title="Analysis Report", **kwargs):
+def generate_report_docx(md_text=None, output_path=None, title="分析报告", **kwargs):
     """Generate a DOCX report from Markdown text."""
     md_text, output_path, title = _prepare_report_args(
         md_text,
@@ -389,7 +418,7 @@ def generate_report_docx(md_text=None, output_path=None, title="Analysis Report"
     return False
 
 
-def generate_report_pptx(md_text=None, output_path=None, title="Analysis Report", **kwargs):
+def generate_report_pptx(md_text=None, output_path=None, title="分析报告", **kwargs):
     """
     Generate a PPTX report from Markdown text.
     Uses python-pptx with Chinese font support, multi-paragraph formatting, and image embedding.

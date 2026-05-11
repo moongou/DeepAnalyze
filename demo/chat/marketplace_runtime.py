@@ -11,12 +11,21 @@ from html import unescape
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from pdf_utils import generate_pdf as generate_pdf_module
+
 
 class MarketplaceRuntimeError(Exception):
     """Raised when a marketplace tool or skill request is invalid or fails."""
 
 
-TOOL_RUNTIME_IDS = {"agent_excel", "agent_word", "agent_ppt", "agent_browser"}
+TOOL_RUNTIME_IDS = {
+    "agent_excel",
+    "agent_word",
+    "agent_ppt",
+    "agent_browser",
+    "markdown2pdf",
+    "gov-style-pdf-exporter",
+}
 
 
 def _workspace_root(workspace_dir: str) -> Path:
@@ -96,6 +105,30 @@ def _parse_marketplace_request(code_str: str) -> Dict[str, Any]:
     return normalized
 
 
+def _normalize_marketplace_request_args(request: Dict[str, Any]) -> Dict[str, Any]:
+    params = request.get("params")
+    if not isinstance(params, dict):
+        return request
+
+    normalized = dict(params)
+    normalized.update(request)
+    normalized["params"] = params
+
+    if not str(normalized.get("path") or "").strip():
+        for alias in ("input_path", "source_path", "file", "file_path"):
+            alias_value = normalized.get(alias)
+            if isinstance(alias_value, str) and alias_value.strip():
+                normalized["path"] = alias_value.strip()
+                break
+
+    if not str(normalized.get("output_path") or "").strip():
+        output_value = normalized.get("output")
+        if isinstance(output_value, str) and output_value.strip():
+            normalized["output_path"] = output_value.strip()
+
+    return normalized
+
+
 def _installed_tool_index(runtime_context: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     installed = runtime_context.get("installed_marketplace_items") or []
     index: Dict[str, Dict[str, Any]] = {}
@@ -112,6 +145,22 @@ def _installed_tool_index(runtime_context: Dict[str, Any]) -> Dict[str, Dict[str
     return index
 
 
+def _installed_skill_index(runtime_context: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    installed = runtime_context.get("installed_marketplace_items") or []
+    index: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(installed, list):
+        return index
+    for item in installed:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("item_type") or "") != "skill":
+            continue
+        item_id = str(item.get("id") or "").strip()
+        if item_id:
+            index[item_id] = dict(item)
+    return index
+
+
 def _require_enabled_tool(tool_id: str, runtime_context: Dict[str, Any]) -> Dict[str, Any]:
     tool = _installed_tool_index(runtime_context).get(tool_id)
     if not tool:
@@ -119,6 +168,32 @@ def _require_enabled_tool(tool_id: str, runtime_context: Dict[str, Any]) -> Dict
     if not bool(tool.get("enabled")):
         raise MarketplaceRuntimeError(f"tool is installed but disabled: {tool_id}")
     return tool
+
+
+def _require_enabled_skill(skill_id: str, runtime_context: Dict[str, Any]) -> Dict[str, Any]:
+    skill = _installed_skill_index(runtime_context).get(skill_id)
+    if not skill:
+        raise MarketplaceRuntimeError(f"skill is not installed for current user: {skill_id}")
+    if not bool(skill.get("enabled")):
+        raise MarketplaceRuntimeError(f"skill is installed but disabled: {skill_id}")
+
+    integration_status = str(skill.get("integration_status") or "").strip().lower()
+    integration_route = str(skill.get("integration_route") or "").strip().lower()
+    integration_summary = str(skill.get("integration_summary") or "").strip()
+
+    if integration_status != "ready":
+        details = f" ({integration_summary})" if integration_summary else ""
+        raise MarketplaceRuntimeError(
+            f"skill is installed but not runtime-ready: {skill_id}{details}"
+        )
+
+    executable_routes = {"api_marketplace_runtime", "external_skill_reference_executor"}
+    if integration_route not in executable_routes:
+        raise MarketplaceRuntimeError(
+            f"skill is integrated via non-executable route for direct marketplace runtime: {skill_id} ({integration_route or 'unknown'})"
+        )
+
+    return skill
 
 
 def _write_json(path: Path, payload: Any) -> None:
@@ -540,6 +615,175 @@ def _run_browser_tool(request: Dict[str, Any], workspace_dir: str) -> str:
     )
 
 
+def _pdf_output_path(workspace_dir: str, explicit_output: Optional[str], suggested_name: str) -> Path:
+    if explicit_output:
+        return _resolve_workspace_path(workspace_dir, explicit_output)
+    generated = _generated_dir(workspace_dir)
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", suggested_name).strip("_") or "report"
+    return _uniquify_path(generated / f"{safe_name}.pdf")
+
+
+def _looks_like_markdown_path_ref(value: str) -> bool:
+    candidate = str(value or "").strip()
+    if not candidate or "\n" in candidate or "\r" in candidate:
+        return False
+    if re.match(r"^[a-z]+://", candidate, re.IGNORECASE):
+        return False
+    lowered = candidate.lower()
+    if lowered.endswith((".md", ".markdown", ".txt")):
+        return True
+    return candidate.startswith(("generated/", "./generated/", "generated\\"))
+
+
+def _looks_like_generated_report_slug(title: str) -> bool:
+    candidate = re.sub(r"\s+", "", str(title or "")).strip("_-")
+    if not candidate:
+        return False
+    lowered = candidate.lower()
+    if lowered in {"report", "analysisreport", "analysis_report", "auto_report", "comparison_report"}:
+        return True
+    if lowered.startswith(("report_", "auto_report", "analysis_report", "comparison_report")):
+        return True
+    return bool(
+        re.fullmatch(r"[a-z0-9_-]+", candidate)
+        and any(token in lowered for token in ("report", "analysis", "import", "export", "compare", "risk"))
+    )
+
+
+def _extract_markdown_heading_title(markdown_text: str) -> str:
+    match = re.search(r"^\s*#\s+(.+?)\s*$", str(markdown_text or ""), re.MULTILINE)
+    if not match:
+        return ""
+    return re.sub(r"\s+", " ", match.group(1)).strip().strip("#*`-")
+
+
+def _derive_markdown_pdf_title(request: Dict[str, Any], markdown_text: str, source_path: Optional[Path]) -> str:
+    explicit_title = str(request.get("title") or "").strip()
+    if explicit_title and not _looks_like_generated_report_slug(explicit_title):
+        return explicit_title
+
+    heading_title = _extract_markdown_heading_title(markdown_text)
+    if heading_title and not _looks_like_generated_report_slug(heading_title):
+        return heading_title
+
+    if source_path is not None and not _looks_like_generated_report_slug(source_path.stem):
+        return source_path.stem
+
+    return "分析报告"
+
+
+def _latest_generated_markdown(workspace_dir: str) -> Optional[Path]:
+    generated = _generated_dir(workspace_dir)
+    md_files = [path for path in generated.glob("*.md") if path.is_file()]
+    if not md_files:
+        return None
+
+    def _score(path: Path) -> tuple[int, float]:
+        name = path.name.lower()
+        if name.startswith("report_"):
+            return (2, path.stat().st_mtime)
+        if name.startswith("auto_report"):
+            return (1, path.stat().st_mtime)
+        return (0, path.stat().st_mtime)
+
+    md_files.sort(key=_score, reverse=True)
+    return md_files[0]
+
+
+def _extract_markdown_input(request: Dict[str, Any], workspace_dir: str) -> tuple[str, Optional[Path]]:
+    markdown_text = ""
+    source_path: Optional[Path] = None
+    deferred_input_path = ""
+
+    for text_key in ("markdown", "content", "text", "body"):
+        value = request.get(text_key)
+        if isinstance(value, str) and value.strip():
+            markdown_text = value
+            break
+
+    input_payload = request.get("input")
+    if not markdown_text and isinstance(input_payload, str) and input_payload.strip():
+        normalized_input = input_payload.strip()
+        if _looks_like_markdown_path_ref(normalized_input):
+            deferred_input_path = normalized_input
+        else:
+            markdown_text = normalized_input
+    if not markdown_text and isinstance(input_payload, dict):
+        for text_key in ("markdown", "content", "text", "body"):
+            value = input_payload.get(text_key)
+            if isinstance(value, str) and value.strip():
+                markdown_text = value
+                break
+
+    path_candidates: List[str] = []
+    for key in ("path", "markdown_path", "input_path", "source_path", "file", "file_path"):
+        value = request.get(key)
+        if isinstance(value, str) and value.strip():
+            path_candidates.append(value)
+    if isinstance(input_payload, dict):
+        for key in ("path", "markdown_path", "input_path", "source_path", "file", "file_path"):
+            value = input_payload.get(key)
+            if isinstance(value, str) and value.strip():
+                path_candidates.append(value)
+    if deferred_input_path:
+        path_candidates.append(deferred_input_path)
+
+    for path_ref in path_candidates:
+        try:
+            candidate = _resolve_workspace_path(workspace_dir, path_ref, must_exist=True)
+        except Exception:
+            continue
+        if candidate.is_file() and candidate.suffix.lower() in {".md", ".markdown", ".txt"}:
+            source_path = candidate
+            markdown_text = candidate.read_text(encoding="utf-8", errors="replace")
+            break
+
+    if not markdown_text and deferred_input_path and source_path is None:
+        markdown_text = deferred_input_path
+
+    if not str(markdown_text or "").strip():
+        fallback = _latest_generated_markdown(workspace_dir)
+        if fallback is not None:
+            source_path = fallback
+            markdown_text = fallback.read_text(encoding="utf-8", errors="replace")
+
+    return str(markdown_text or "").strip(), source_path
+
+
+def _run_markdown_pdf_tool(request: Dict[str, Any], workspace_dir: str) -> str:
+    action = request.get("action") or "convert"
+    if action not in {"convert", "render", "export"}:
+        raise MarketplaceRuntimeError(f"unsupported markdown2pdf action: {action}")
+
+    markdown_text, source_path = _extract_markdown_input(request, workspace_dir)
+    if not markdown_text:
+        raise MarketplaceRuntimeError(
+            "markdown2pdf requires markdown/content/path (or a usable generated markdown in workspace/generated)"
+        )
+
+    title = _derive_markdown_pdf_title(request, markdown_text, source_path)
+
+    output_path = _pdf_output_path(
+        workspace_dir,
+        str(request.get("output_path") or "").strip() or None,
+        source_path.stem if source_path is not None else title,
+    )
+    _ensure_parent(output_path)
+
+    success = generate_pdf_module(
+        markdown_text,
+        str(output_path),
+        title=title,
+        author=str(request.get("author") or "").strip() or None,
+        keywords=request.get("keywords") if isinstance(request.get("keywords"), list) else None,
+        cover_note=str(request.get("cover_note") or "").strip() or None,
+    )
+    if not success or not output_path.exists() or output_path.stat().st_size <= 0:
+        raise MarketplaceRuntimeError("markdown2pdf failed to produce a valid PDF file")
+
+    return f"[Marketplace OK] tool={request['id']} action={action}\n[Marketplace Output] {output_path.name}"
+
+
 def _tool_dispatch(request: Dict[str, Any], workspace_dir: str) -> str:
     tool_id = request["id"]
     if tool_id == "agent_excel":
@@ -550,6 +794,8 @@ def _tool_dispatch(request: Dict[str, Any], workspace_dir: str) -> str:
         return _run_ppt_tool(request, workspace_dir)
     if tool_id == "agent_browser":
         return _run_browser_tool(request, workspace_dir)
+    if tool_id in {"markdown2pdf", "gov-style-pdf-exporter"}:
+        return _run_markdown_pdf_tool(request, workspace_dir)
     raise MarketplaceRuntimeError(f"unsupported marketplace tool runtime: {tool_id}")
 
 
@@ -680,10 +926,12 @@ def execute_marketplace_code_safe(
     """Execute one marketplace tool or API skill request encoded as JSON."""
     try:
         request = _parse_marketplace_request(code_str)
+        request = _normalize_marketplace_request_args(request)
         context = dict(runtime_context or {})
         if request["kind"] == "tool":
             _require_enabled_tool(request["id"], context)
             return _tool_dispatch(request, workspace_dir)
+        _require_enabled_skill(request["id"], context)
         return _run_skill_bridge(request, workspace_dir, context)
     except Exception as exc:
         return f"[Marketplace Error]: {str(exc)}"

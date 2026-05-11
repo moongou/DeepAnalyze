@@ -3,7 +3,8 @@ Skill marketplace API for DeepAnalyze API Server.
 Supports skill discovery, registration, installation, and permission governance.
 """
 
-from typing import Optional
+import time
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -39,6 +40,53 @@ def _config_validation_http_exception(exc: ExternalExecutorSchemaError) -> HTTPE
 
 
 router = APIRouter(prefix="/v1/marketplace", tags=["marketplace"])
+
+
+@router.post("/external-executor/dispatch")
+async def dispatch_external_executor(payload: Dict[str, Any]):
+    """Local external executor bridge for marketplace skills.
+
+    This endpoint provides a stable default executor target so installed
+    external-reference skills can run through a deterministic local bridge.
+    """
+    skill = payload.get("skill") if isinstance(payload.get("skill"), dict) else {}
+    context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
+    config = payload.get("config") if isinstance(payload.get("config"), dict) else {}
+
+    skill_id = str(skill.get("id") or skill.get("external_skill_id") or "").strip()
+    skill_name = str(skill.get("name") or skill_id or "external-skill").strip()
+    task_hint = str(
+        context.get("task")
+        or context.get("prompt")
+        or context.get("analysis_goal")
+        or ""
+    ).strip()
+
+    recommendations = [
+        "已通过本地 external executor bridge 接管调用。",
+        "如需真实第三方调用，请在该技能安装配置中替换 external_executor.endpoint。",
+        "建议在上线环境配合 allowlist（DEEPANALYZE_EXTERNAL_EXECUTOR_ALLOWED_HOSTS）限制目标主机。",
+    ]
+
+    return {
+        "ok": True,
+        "mode": "local_external_executor_bridge",
+        "executed_at": int(time.time()),
+        "skill": {
+            "id": skill_id,
+            "name": skill_name,
+            "runtime": str(skill.get("runtime") or "workflow"),
+        },
+        "task_hint": task_hint,
+        "config_echo": {
+            "external_skill_id": config.get("external_skill_id"),
+        },
+        "result": {
+            "status": "accepted",
+            "summary": f"{skill_name} 已通过本地桥接执行通道返回结果。",
+            "recommendations": recommendations,
+        },
+    }
 
 
 @router.get("/skills", response_model=SkillsListResponse)

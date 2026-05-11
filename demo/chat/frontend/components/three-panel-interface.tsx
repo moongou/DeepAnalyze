@@ -13,7 +13,7 @@ import { configureMonaco } from "@/lib/monaco-config";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { API_URLS, API_CONFIG, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, type ModelProviderConfig, type StartupMode } from "@/lib/config";
@@ -34,7 +34,9 @@ import {
   Send,
   Sparkles,
   User,
-  CloudRain,
+  KeyRound,
+  History,
+  LogOut,
   Paperclip,
   X,
   Check,
@@ -88,7 +90,7 @@ import { DatabaseDialog } from "@/components/dialogs/DatabaseDialog";
 import { YutuPanel } from "@/components/dialogs/YutuPanel";
 import { SimpleSettingsDialog } from "@/components/dialogs/SimpleSettingsDialog";
 import { KnowledgeSettingsDialog } from "@/components/dialogs/KnowledgeSettingsDialog";
-import { SystemSettingsDialog } from "@/components/dialogs/SystemSettingsDialog";
+import { SystemSettingsDialog, type SystemSettingsTab } from "@/components/dialogs/SystemSettingsDialog";
 import { type DataDictionaryKnowledgeEntry } from "@/components/dialogs/DataDictionarySettingsPanel";
 import {
   type MarketplaceCatalog,
@@ -128,6 +130,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
 
 interface Message {
@@ -152,52 +162,151 @@ function createWelcomeMessage(id = `welcome-${Date.now()}`): Message {
 }
 
 const REPORT_HEADING_ALIASES: Array<[RegExp, string]> = [
-  [/^#\s+(?:DeepAnalyze Analytics Report|Analytics Report|Analysis Report)\s*$/gim, "# DeepAnalyze 分析报告"],
+  [/^#\s+(?:DeepAnalyze Analytics Report|Analytics Report|Analysis Report)\s*$/gim, "# 观雨分析报告"],
   [/^#\s+Analysis Workflow\s*$/gim, "# 分析工作流与执行约束"],
   [/^##\s+(?:Executive Summary|Summary)\s*$/gim, "## 执行摘要"],
-  [/^##\s+(?:Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition|Task Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition)\s*$/gim, "## 任务目标与问题定义"],
-  [/^##\s+(?:Methodology|Analysis Method(?:s)?|Process Highlights|Method(?:s)? and Process Highlights)\s*$/gim, "## 分析方法与过程要点"],
-  [/^##\s+(?:Formal Report|Main Report Body|Report Body|Formal Analysis Body)\s*$/gim, "## 正式报告正文"],
-  [/^##\s+(?:Evidence(?:\s*(?:and|&)\s*)Artifacts|Evidence|Artifacts)\s*$/gim, "## 证据与产物"],
+  [/^##\s+(?:Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition|Task Objective(?:s)?(?:\s*(?:and|&)\s*)?(?:Problem|Question) Definition)\s*$/gim, "## 研判背景与关键问题"],
+  [/^##\s+(?:Methodology|Analysis Method(?:s)?|Process Highlights|Method(?:s)? and Process Highlights)\s*$/gim, "## 分析路径与验证口径"],
+  [/^##\s+(?:Formal Report|Main Report Body|Report Body|Formal Analysis Body)\s*$/gim, "## 主体研判正文"],
+  [/^##\s+(?:Evidence(?:\s*(?:and|&)\s*)Artifacts|Evidence|Artifacts)\s*$/gim, "## 证据追溯与图表"],
   [/^##\s+(?:Completed Work(?:\s*(?:and|&)\s*)Deliverables|Completed Work|Deliverables)\s*$/gim, "## 完成的工作与交付清单"],
 ];
+
+const REPORT_METADATA_LINE_PATTERN =
+  /^\s*(?:[-*]\s*)?\*\*(报告生成时间|数据来源|分析时间范围|分析对象)(?:[:：])?\*\*\s*(?:[:：])?\s*.*$/;
 
 function normalizeReportDisplayMarkdown(content: string): string {
   let normalized = content;
   for (const [pattern, replacement] of REPORT_HEADING_ALIASES) {
     normalized = normalized.replace(pattern, replacement);
   }
-  return normalized;
+
+  const lines = normalized.split("\n");
+  const formattedLines: string[] = [];
+
+  lines.forEach((line, index) => {
+    const trimmedLine = line.replace(/\s+$/, "");
+    if (!REPORT_METADATA_LINE_PATTERN.test(trimmedLine)) {
+      formattedLines.push(line);
+      return;
+    }
+
+    formattedLines.push(`${trimmedLine}  `);
+
+    const nextLine = lines[index + 1]?.replace(/\s+$/, "") || "";
+    if (nextLine && !REPORT_METADATA_LINE_PATTERN.test(nextLine)) {
+      formattedLines.push("");
+    }
+  });
+
+  return formattedLines.join("\n");
 }
 
 const RAIN_DROP_STYLES = [
-  { left: "8px", delay: "0s", duration: "1.2s", height: "14px", opacity: 0.95 },
-  { left: "18px", delay: "0.18s", duration: "1s", height: "12px", opacity: 0.8 },
-  { left: "28px", delay: "0.3s", duration: "1.15s", height: "15px", opacity: 0.9 },
-  { left: "38px", delay: "0.12s", duration: "0.95s", height: "11px", opacity: 0.75 },
-  { left: "48px", delay: "0.26s", duration: "1.1s", height: "13px", opacity: 0.88 },
+  { left: "10%", delay: "0s", duration: "1.08s", height: "18px", opacity: 0.95, blur: "0px" },
+  { left: "22%", delay: "0.16s", duration: "0.92s", height: "14px", opacity: 0.7, blur: "0px" },
+  { left: "34%", delay: "0.31s", duration: "1.14s", height: "20px", opacity: 0.88, blur: "0px" },
+  { left: "48%", delay: "0.09s", duration: "0.86s", height: "12px", opacity: 0.68, blur: "0.2px" },
+  { left: "61%", delay: "0.24s", duration: "1.2s", height: "16px", opacity: 0.92, blur: "0px" },
+  { left: "73%", delay: "0.12s", duration: "0.97s", height: "15px", opacity: 0.8, blur: "0px" },
+  { left: "84%", delay: "0.28s", duration: "1.03s", height: "17px", opacity: 0.86, blur: "0px" },
 ];
 
 function RainStatusPill() {
   return (
-    <div className="relative flex shrink-0 items-center gap-2 overflow-hidden rounded-full border border-sky-300/80 bg-[linear-gradient(135deg,rgba(224,242,254,0.98),rgba(219,234,254,0.94))] px-3 py-1.5 text-sky-700 shadow-[0_12px_28px_rgba(14,165,233,0.2)] dark:border-sky-500/50 dark:bg-[linear-gradient(135deg,rgba(8,47,73,0.88),rgba(12,74,110,0.78))] dark:text-sky-100">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.28),transparent_52%)]" />
-      <div className="relative flex h-8 w-14 shrink-0 items-start justify-center">
-        <div className="absolute inset-x-1 top-0 h-3.5 rounded-full bg-gradient-to-r from-sky-200/85 via-cyan-100 to-sky-300/85 dark:from-sky-300/40 dark:via-cyan-200/25 dark:to-sky-400/45" />
+    <div className="relative flex shrink-0 overflow-hidden rounded-[24px] border border-sky-300/80 bg-[linear-gradient(145deg,rgba(239,249,255,0.98),rgba(219,234,254,0.94))] px-3 py-2 text-sky-700 shadow-[0_14px_34px_rgba(14,165,233,0.22)] dark:border-sky-500/45 dark:bg-[linear-gradient(145deg,rgba(8,47,73,0.88),rgba(12,74,110,0.78))] dark:text-sky-100">
+      <style jsx>{`
+        @keyframes guanyu-rain-fall {
+          0% {
+            transform: translate3d(5px, -18px, 0) scaleY(0.65);
+            opacity: 0;
+          }
+          18% {
+            opacity: 1;
+          }
+          100% {
+            transform: translate3d(-7px, 42px, 0) scaleY(1.22);
+            opacity: 0;
+          }
+        }
+
+        @keyframes guanyu-rain-ripple {
+          0% {
+            transform: scaleX(0.42);
+            opacity: 0;
+          }
+          32% {
+            opacity: 0.52;
+          }
+          100% {
+            transform: scaleX(1.14);
+            opacity: 0;
+          }
+        }
+
+        @keyframes guanyu-cloud-float {
+          0%,
+          100% {
+            transform: translateX(-50%) translateY(0px);
+          }
+          50% {
+            transform: translateX(-50%) translateY(1.5px);
+          }
+        }
+
+        @keyframes guanyu-text-blink {
+          0%,
+          100% {
+            opacity: 0.82;
+            filter: saturate(1) brightness(1);
+            text-shadow: 0 0 0 rgba(125, 211, 252, 0);
+          }
+          33% {
+            opacity: 1;
+            filter: hue-rotate(-10deg) saturate(1.45) brightness(1.08);
+            text-shadow: 0 0 12px rgba(56, 189, 248, 0.28);
+          }
+          66% {
+            opacity: 0.94;
+            filter: hue-rotate(12deg) saturate(1.7) brightness(1.14);
+            text-shadow: 0 0 18px rgba(34, 211, 238, 0.34);
+          }
+        }
+      `}</style>
+      <div className="relative h-[46px] w-[124px] shrink-0">
+        <div
+          className="absolute left-1/2 top-[3px] h-4 w-[60px] -translate-x-1/2 rounded-full bg-gradient-to-b from-white/95 via-sky-100/85 to-sky-200/80 shadow-[0_8px_18px_rgba(125,211,252,0.28)] dark:from-sky-100/30 dark:via-sky-200/20 dark:to-sky-400/18"
+          style={{ animation: "guanyu-cloud-float 4s ease-in-out infinite" }}
+        />
+        <div className="absolute left-[28px] top-[7px] h-5 w-5 rounded-full bg-white/90 blur-[1px] dark:bg-sky-100/35" />
+        <div className="absolute right-[30px] top-[8px] h-4 w-4 rounded-full bg-sky-50/85 blur-[1px] dark:bg-sky-100/30" />
         {RAIN_DROP_STYLES.map((drop, index) => (
           <span
             key={`${drop.left}-${index}`}
-            className="absolute top-1 w-[2px] rounded-full bg-sky-500/90 animate-bounce dark:bg-sky-300"
-            style={{ left: drop.left, animationDelay: drop.delay, animationDuration: drop.duration, height: drop.height, opacity: drop.opacity }}
+            className="absolute top-[10px] w-[3px] rounded-full bg-gradient-to-b from-cyan-100 via-sky-400 to-blue-500 shadow-[0_0_12px_rgba(56,189,248,0.45)] dark:from-cyan-100 dark:via-sky-300 dark:to-blue-300"
+            style={{
+              left: drop.left,
+              height: drop.height,
+              opacity: drop.opacity,
+              filter: `blur(${drop.blur})`,
+              animation: `guanyu-rain-fall ${drop.duration} linear infinite`,
+              animationDelay: drop.delay,
+            }}
           />
         ))}
-      </div>
-      <div className="relative min-w-0 leading-none">
-        <div className="flex items-center gap-1 text-[11px] font-semibold tracking-[0.08em] text-sky-800 dark:text-sky-100">
-          <CloudRain className="h-3.5 w-3.5" />
-          青雨入卷
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span
+            className="relative whitespace-nowrap px-1 text-xs leading-none font-semibold tracking-normal text-center text-sky-800 dark:text-sky-100"
+            style={{ animation: "guanyu-text-blink 1.8s ease-in-out infinite" }}
+          >
+            嚓擦推演，滴滴入卷
+          </span>
         </div>
-        <div className="mt-1 text-[10px] text-sky-700/90 dark:text-sky-200/80">观雨正循迹推演</div>
+        <span
+          className="absolute inset-x-5 bottom-1.5 h-2 rounded-[999px] bg-[radial-gradient(circle,rgba(56,189,248,0.34),rgba(56,189,248,0.04)_68%,transparent_82%)] dark:bg-[radial-gradient(circle,rgba(125,211,252,0.4),rgba(125,211,252,0.06)_68%,transparent_82%)]"
+          style={{ animation: "guanyu-rain-ripple 1.9s ease-out infinite" }}
+        />
+        <span className="absolute inset-x-6 bottom-1 h-[1px] rounded-full bg-sky-400/25 dark:bg-sky-200/25" />
       </div>
     </div>
   );
@@ -221,6 +330,7 @@ interface WorkspaceFile {
 }
 
 const DATA_PROFILE_REPORT_PATTERN = /^Data_Exploration_SKILL_.*\.md$/i;
+const DATABASE_CONTEXT_REPORT_PATTERN = /^Database_Context_.*\.md$/i;
 const DATA_SOURCE_FILE_EXTENSIONS = new Set([
   "csv",
   "tsv",
@@ -267,7 +377,7 @@ type WorkspaceNode = {
   is_converted?: boolean; // 标识是否为 UTF-8 编码转换后的文件
 };
 
-type OutputCategoryId = "reports" | "charts" | "data" | "other";
+type OutputCategoryId = "reports" | "charts" | "data" | "context" | "other";
 
 type WorkspaceOutputFile = WorkspaceFile & {
   path: string;
@@ -279,10 +389,22 @@ const OUTPUT_CATEGORY_ORDER: OutputCategoryId[] = [
   "reports",
   "charts",
   "data",
+  "context",
   "other",
 ];
 
+const isWorkspaceContextOutput = (name?: string, path?: string) => {
+  const normalizedName = String(name || "").trim();
+  const normalizedPath = String(path || "").trim();
+  return [normalizedName, normalizedPath].some(
+    (value) =>
+      DATABASE_CONTEXT_REPORT_PATTERN.test(value) ||
+      DATA_PROFILE_REPORT_PATTERN.test(value)
+  );
+};
+
 const OUTPUT_REPORT_EXTENSIONS = new Set([
+  "md",
   "pdf",
   "doc",
   "docx",
@@ -316,7 +438,7 @@ const OUTPUT_DATA_EXTENSIONS = new Set([
 const OUTPUT_CATEGORY_META = {
   reports: {
     label: "报告",
-    hint: "PDF / Word / PPT",
+    hint: "MD / PDF / Word / PPT",
     empty: "当前还没有分析报告文件。",
     icon: FileText,
     tone: "border-amber-300/70 bg-amber-50/90 text-amber-700 shadow-[0_12px_24px_rgba(245,158,11,0.14)] dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100",
@@ -338,6 +460,14 @@ const OUTPUT_CATEGORY_META = {
     tone: "border-emerald-300/70 bg-emerald-50/90 text-emerald-700 shadow-[0_12px_24px_rgba(16,185,129,0.14)] dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100",
     accent: "text-emerald-600 dark:text-emerald-300",
   },
+  context: {
+    label: "上下文",
+    hint: "数据库上下文 / 数据知识",
+    empty: "当前还没有上下文知识文档。",
+    icon: FileText,
+    tone: "border-indigo-300/70 bg-indigo-50/90 text-indigo-700 shadow-[0_12px_24px_rgba(99,102,241,0.14)] dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-100",
+    accent: "text-indigo-600 dark:text-indigo-300",
+  },
   other: {
     label: "其他",
     hint: "MD / TXT / HTML",
@@ -347,6 +477,15 @@ const OUTPUT_CATEGORY_META = {
     accent: "text-slate-600 dark:text-slate-300",
   },
 } as const;
+
+const REPORT_TYPE_OPTIONS = [
+  { value: "md", label: "Markdown" },
+  { value: "pdf", label: "PDF" },
+  { value: "docx", label: "Word" },
+  { value: "pptx", label: "PPT" },
+] as const;
+
+const REPORT_TYPE_SET = new Set<string>(REPORT_TYPE_OPTIONS.map((item) => item.value));
 
 const normalizeWorkspaceExtension = (name?: string, extension?: string) => {
   const normalizedExtension = String(extension || "")
@@ -362,7 +501,14 @@ const normalizeWorkspaceExtension = (name?: string, extension?: string) => {
   return lastDot > -1 ? name.slice(lastDot + 1).toLowerCase() : "txt";
 };
 
-const getWorkspaceOutputCategory = (extension: string): OutputCategoryId => {
+const getWorkspaceOutputCategory = (
+  name: string,
+  path: string,
+  extension: string
+): OutputCategoryId => {
+  if (isWorkspaceContextOutput(name, path)) {
+    return "context";
+  }
   if (OUTPUT_REPORT_EXTENSIONS.has(extension)) {
     return "reports";
   }
@@ -408,11 +554,11 @@ const MODEL_PROVIDER_STORE_KEY = "modelProviderStore";
 const ANALYSIS_LANGUAGE_STORE_KEY = "analysisLanguage";
 const LEGACY_DB_SETTINGS_STORE_KEY = "systemDbSettings";
 const LEFT_PANEL_DOCKED_STORE_KEY = "leftPanelDocked";
-const LEFT_PANEL_DOCKED_DEFAULT_SIZE = 6;
-const LEFT_PANEL_DOCKED_MIN_SIZE = 4;
+const LEFT_PANEL_DOCKED_DEFAULT_SIZE = 7;
+const LEFT_PANEL_DOCKED_MIN_SIZE = 5;
 const RIGHT_PANEL_DOCKED_STORE_KEY = "rightPanelDocked";
-const RIGHT_PANEL_DOCKED_DEFAULT_SIZE = 6;
-const RIGHT_PANEL_DOCKED_MIN_SIZE = 4;
+const RIGHT_PANEL_DOCKED_DEFAULT_SIZE = 7;
+const RIGHT_PANEL_DOCKED_MIN_SIZE = 5;
 
 const getUserDbSettingsStorageKey = (username?: string | null) => {
   const normalized = String(username || "default").trim() || "default";
@@ -605,7 +751,7 @@ const buildModelProviderLibrary = (
   const library: Record<string, ModelProviderConfig> = {};
   providers.forEach((item) => {
     if (!item || typeof item !== "object") return;
-    const normalized = normalizeModelProviderEntry(item);
+    const normalized = sanitizeModelProviderForStartupMode(item);
     if (!normalized.id) return;
     library[normalized.id] = normalized;
   });
@@ -764,14 +910,12 @@ const ChatMessageItem = memo(
               </div>
             </div>
             <Avatar>
-              <AvatarImage src="/placeholder-user.jpg" alt="User" />
               <AvatarFallback className="text-[10px]">U</AvatarFallback>
             </Avatar>
           </div>
         ) : (
           <div className="flex items-start gap-2 min-w-0">
             <Avatar>
-              <AvatarImage src="/placeholder-logo.png" alt="AI Assistant" />
               <AvatarFallback className="text-[10px]">
                 <Sparkles className="h-3 w-3" />
               </AvatarFallback>
@@ -1111,6 +1255,12 @@ export function ThreePanelInterface() {
   >({});
   const [autoCollapseEnabled, setAutoCollapseEnabled] = useState(true);
   const [manualLocks, setManualLocks] = useState<Record<string, boolean>>({});
+  const [showAccountDetailsDialog, setShowAccountDetailsDialog] = useState(false);
+  const [showChangePasswordDialog, setShowChangePasswordDialog] = useState(false);
+  const [currentPasswordInput, setCurrentPasswordInput] = useState("");
+  const [newPasswordInput, setNewPasswordInput] = useState("");
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState("");
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   // Session ID：用于区分不同浏览器用户（无需登录）
   const [sessionId, setSessionId] = useState<string>("");
@@ -1193,7 +1343,7 @@ export function ThreePanelInterface() {
   // 数据库连接相关状态
   const [showSystemSettings, setShowSystemSettings] = useState(false);
   const [showDatabaseRelationshipDialog, setShowDatabaseRelationshipDialog] = useState(false);
-  const [systemSettingsTab, setSystemSettingsTab] = useState<"model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace">("model");
+  const [systemSettingsTab, setSystemSettingsTab] = useState<SystemSettingsTab>("model");
   const [modelProviderConfig, setModelProviderConfig] = useState<ModelProviderConfig>(
     cloneModelProviderConfig()
   );
@@ -1282,6 +1432,7 @@ export function ThreePanelInterface() {
   const [isLoadingAnalysisHistory, setIsLoadingAnalysisHistory] = useState(false);
   const [isLoadingAnalysisHistoryDetail, setIsLoadingAnalysisHistoryDetail] = useState(false);
   const [isSavingAnalysisHistorySettings, setIsSavingAnalysisHistorySettings] = useState(false);
+  const [isDeletingAnalysisHistory, setIsDeletingAnalysisHistory] = useState(false);
   const [dataDictionaryEntries, setDataDictionaryEntries] = useState<DataDictionaryKnowledgeEntry[]>([]);
   const [dataDictionaryTotal, setDataDictionaryTotal] = useState(0);
   const [isLoadingDataDictionary, setIsLoadingDataDictionary] = useState(false);
@@ -1405,7 +1556,8 @@ export function ThreePanelInterface() {
     userProjects,
     saveConfirmOpen, setSaveConfirmOpen,
     pendingSaveData, setPendingSaveData,
-    saveProject, loadProject, deleteProject, listProjects,
+    exportingProjectId,
+    saveProject, loadProject, deleteProject, exportProject, listProjects,
   } = useProjects({
     isLoggedIn, currentUser, sessionId, messages, sideGuidanceHistory,
     setSessionId, setMessages, setSideGuidanceHistory,
@@ -1853,12 +2005,6 @@ export function ThreePanelInterface() {
       return;
     }
 
-    const existingDataProfileReport = workspaceFiles.find((file) => DATA_PROFILE_REPORT_PATTERN.test(file.name));
-    if (existingDataProfileReport) {
-      toast({ description: `已生成数据探查报告：${existingDataProfileReport.name}，无需重复生成。` });
-      return;
-    }
-
     const allowDatabaseSources = Boolean(isDbTested);
     const selectedIdSet = allowDatabaseSources ? new Set(effectiveSelectedDbSourceIds) : new Set<string>();
     const databaseSourcesForReport = allowDatabaseSources
@@ -2033,6 +2179,43 @@ export function ThreePanelInterface() {
       setIsSavingAnalysisHistorySettings(false);
     }
   }, [analysisHistorySettings, currentUser, loadAnalysisHistory, selectedAnalysisHistoryRun?.run_id, toast]);
+
+  const handleDeleteAnalysisHistorySessions = useCallback(async (sessionIds: string[]) => {
+    const normalizedSessionIds = Array.from(new Set(sessionIds.map((item) => String(item || "").trim()).filter(Boolean)));
+    if (normalizedSessionIds.length === 0) {
+      return;
+    }
+
+    setIsDeletingAnalysisHistory(true);
+    try {
+      const response = await fetch(API_URLS.ANALYSIS_HISTORY_DELETE, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: currentUser || "default",
+          session_ids: normalizedSessionIds,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.detail || payload?.message || "分析历史删除失败");
+      }
+
+      const deletedSessionIds = new Set(normalizedSessionIds);
+      const preferredRunId = analysisHistoryRuns.find((item) => !deletedSessionIds.has(item.session_id || item.run_id))?.run_id;
+      if (runtimeAnalysisRun?.session_id && deletedSessionIds.has(runtimeAnalysisRun.session_id)) {
+        setRuntimeAnalysisRun(null);
+        setRuntimeAnalysisEvents([]);
+      }
+      toast({ description: payload.message || `已删除 ${normalizedSessionIds.length} 个 session` });
+      await loadAnalysisHistory({ preferredRunId, silent: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "分析历史删除失败";
+      toast({ description: message, variant: "destructive" });
+    } finally {
+      setIsDeletingAnalysisHistory(false);
+    }
+  }, [analysisHistoryRuns, currentUser, loadAnalysisHistory, runtimeAnalysisRun?.session_id, toast]);
 
   useEffect(() => {
     if (showSystemSettings && systemSettingsTab === "history") {
@@ -2438,6 +2621,59 @@ export function ThreePanelInterface() {
       setIsLoadingRuntimeAnalysisTrace(false);
     }
   }, [currentUser, runtimeAnalysisEvents.length, runtimeAnalysisRun?.event_count, runtimeAnalysisRun?.run_id, runtimeAnalysisRun?.updated_at, sessionId, toast]);
+
+  const submitPasswordChange = useCallback(async () => {
+    if (!currentUser) {
+      toast({ description: "请先登录后再修改密码", variant: "destructive" });
+      return;
+    }
+    if (!newPasswordInput || newPasswordInput.length < 8) {
+      toast({ description: "新密码至少需要 8 位", variant: "destructive" });
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      toast({ description: "两次输入的新密码不一致", variant: "destructive" });
+      return;
+    }
+    if (isChangingPassword) return;
+
+    setIsChangingPassword(true);
+    try {
+      const response = await fetch(API_URLS.AUTH_CHANGE_PASSWORD, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: currentUser,
+          old_password: currentPasswordInput,
+          new_password: newPasswordInput,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.detail || payload?.message || "修改密码失败");
+      }
+
+      setAuthPassword(newPasswordInput);
+      setCurrentPasswordInput("");
+      setNewPasswordInput("");
+      setConfirmPasswordInput("");
+      setShowChangePasswordDialog(false);
+      toast({ description: "密码已更新" });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "修改密码失败";
+      toast({ description: message, variant: "destructive" });
+    } finally {
+      setIsChangingPassword(false);
+    }
+  }, [
+    confirmPasswordInput,
+    currentPasswordInput,
+    currentUser,
+    isChangingPassword,
+    newPasswordInput,
+    setAuthPassword,
+    toast,
+  ]);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false); // 是否正在分析中
 
@@ -3478,8 +3714,11 @@ ${analysisContent}
       try {
         const parsed = JSON.parse(savedReportTypes);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setReportTypes(parsed.filter((item) => typeof item === "string"));
-          setPendingReportTypes(parsed.filter((item) => typeof item === "string"));
+          const filtered = parsed.filter((item) => typeof item === "string" && REPORT_TYPE_SET.has(item));
+          if (filtered.length > 0) {
+            setReportTypes(filtered);
+            setPendingReportTypes(filtered);
+          }
         }
       } catch {
         // ignore invalid report types cache
@@ -3514,7 +3753,7 @@ ${analysisContent}
               : providers[0]?.id;
 
           const ordered = orderModelProviders(library, selectedId);
-          const selected = ordered[0] || normalizeModelProviderEntry();
+          const selected = ordered[0] || sanitizeModelProviderForStartupMode();
           setModelProviderLibrary(library);
           setModelProviderConfig(selected);
           setModelHeadersInput(stringifyModelHeaders(selected.headers));
@@ -3530,7 +3769,7 @@ ${analysisContent}
       if (savedModelProvider) {
         try {
           const parsed = JSON.parse(savedModelProvider);
-          const nextConfig = normalizeModelProviderEntry(parsed);
+          const nextConfig = sanitizeModelProviderForStartupMode(parsed);
           setModelProviderLibrary({ [nextConfig.id]: nextConfig });
           setModelProviderConfig(nextConfig);
           setModelHeadersInput(stringifyModelHeaders(nextConfig.headers));
@@ -3542,7 +3781,7 @@ ${analysisContent}
     }
 
     if (!hasLoadedModelProvider) {
-      const fallback = normalizeModelProviderEntry();
+      const fallback = sanitizeModelProviderForStartupMode();
       setModelProviderLibrary({ [fallback.id]: fallback });
       setModelProviderConfig(fallback);
       setModelHeadersInput(stringifyModelHeaders(fallback.headers));
@@ -3579,7 +3818,7 @@ ${analysisContent}
                 ? modelData.selected_id
                 : providers[0]?.id;
             const ordered = orderModelProviders(library, selectedId);
-            const nextConfig = ordered[0] || normalizeModelProviderEntry();
+            const nextConfig = ordered[0] || sanitizeModelProviderForStartupMode();
 
             setModelProviderLibrary(library);
             setModelProviderConfig(nextConfig);
@@ -3952,8 +4191,7 @@ ${analysisContent}
   const openNode = async (node: WorkspaceNode) => {
     if (node.is_dir) return;
     const ext = (node.extension || "").replace(/^\./, "").toLowerCase();
-    // 修正 URL，确保包含 generated 路径
-    const correctedUrl = ensureGeneratedInUrl(node.download_url || "");
+    const correctedUrl = normalizeWorkspaceFileUrl(node.download_url || "");
     const mapped: WorkspaceFile = {
       name: node.name,
       size: node.size || 0,
@@ -4021,7 +4259,11 @@ ${analysisContent}
         download_url: node.download_url || "",
         preview_url: node.download_url || "",
         path: normalizedPath || name,
-        category: getWorkspaceOutputCategory(extension),
+        category: getWorkspaceOutputCategory(
+          name,
+          normalizedPath || name,
+          extension
+        ),
         isGenerated,
       });
     };
@@ -4051,6 +4293,7 @@ ${analysisContent}
       reports: [],
       charts: [],
       data: [],
+      context: [],
       other: [],
     };
 
@@ -4188,21 +4431,52 @@ ${analysisContent}
     const base =
       (API_CONFIG as any).FILE_SERVER_BASE || "http://localhost:8100";
     const safeBase = base.replace(/\/$/, "");
+    const parsedBase = (() => {
+      try {
+        return new URL(
+          safeBase + "/",
+          typeof window !== "undefined" ? window.location.origin : "http://localhost"
+        );
+      } catch {
+        return null;
+      }
+    })();
+
+    const looksLikeWorkspaceAssetPath = (pathname: string): boolean => {
+      const normalized = String(pathname || "").replace(/^\/+/, "");
+      return (
+        normalized.startsWith("workspace/") ||
+        normalized.startsWith("workspace-files/") ||
+        normalized.startsWith("generated/") ||
+        normalized.startsWith("session_") ||
+        normalized.includes("/session_")
+      );
+    };
 
     if (!rawUrl) return safeBase;
     const trimmed = String(rawUrl).trim();
 
-    // 绝对 http/https 链接：若是 localhost/127.* 或端口为 8100，则重写到 FILE_SERVER_BASE
+    // 绝对链接只要仍指向本机/回环地址，或明显是工作区产物但不在当前公开文件基址下，统一重写到 FILE_SERVER_BASE。
     if (/^https?:\/\//i.test(trimmed)) {
       try {
         const u = new URL(trimmed);
         const needRewrite =
           u.hostname === "localhost" ||
           u.hostname.startsWith("127.") ||
-          u.port === "8100";
+          Boolean(
+            parsedBase &&
+              looksLikeWorkspaceAssetPath(u.pathname) &&
+              (u.origin !== parsedBase.origin ||
+                (parsedBase.pathname !== "/" &&
+                  !u.pathname.startsWith(
+                    parsedBase.pathname.replace(/\/$/, "")
+                  )))
+          );
         if (needRewrite) {
-          const b = new URL(safeBase + "/");
-          return `${b.origin}${b.pathname.replace(/\/$/, "")}${u.pathname}${u.search
+          if (!parsedBase) {
+            return trimmed;
+          }
+          return `${parsedBase.origin}${parsedBase.pathname.replace(/\/$/, "")}${u.pathname}${u.search
             }${u.hash}`;
         }
         return trimmed;
@@ -4229,23 +4503,39 @@ ${analysisContent}
     return `${safeBase}/${rel.replace(/^\//, "")}`;
   };
 
+  const ensureGeneratedPathname = (pathname: string): string => {
+    const parts = String(pathname || "").split("/").filter(Boolean);
+    const sessionIndex = parts.findIndex((part) => part.startsWith("session_"));
+    if (sessionIndex < 0 || parts.length <= sessionIndex + 1) {
+      return pathname;
+    }
+    if (parts[sessionIndex + 1] === "generated") {
+      return pathname;
+    }
+    parts.splice(sessionIndex + 1, 0, "generated");
+    return `${pathname.startsWith("/") ? "/" : ""}${parts.join("/")}`;
+  };
+
   // 若 URL 缺少 generated 目录，则在 session 段后注入 /generated
   const ensureGeneratedInUrl = (url: string): string => {
     try {
       const u = new URL(url);
-      // 仅处理指向文件服务器(8100)的链接
-      if (!(u.hostname === "localhost" || u.hostname.startsWith("127."))) {
+      const base = new URL(
+        ((API_CONFIG as any).FILE_SERVER_BASE || "http://localhost:8100").replace(/\/$/, "") + "/",
+        typeof window !== "undefined" ? window.location.origin : "http://localhost"
+      );
+      const basePath = base.pathname.replace(/\/$/, "");
+      const isManagedFileUrl =
+        u.hostname === "localhost" ||
+        u.hostname.startsWith("127.") ||
+        (u.origin === base.origin && (!basePath || u.pathname.startsWith(basePath)));
+      if (!isManagedFileUrl) {
         return url;
       }
-      // 路径形如 /session_xxx/xxx.png，则插入 /generated
-      const parts = u.pathname.split("/").filter(Boolean);
-      if (parts.length >= 2) {
-        const [maybeSession, second] = parts;
-        if (maybeSession.startsWith("session_") && second !== "generated") {
-          const rest = parts.slice(1).join("/");
-          u.pathname = `/${maybeSession}/generated/${rest}`;
-          return u.toString();
-        }
+      const nextPathname = ensureGeneratedPathname(u.pathname);
+      if (nextPathname !== u.pathname) {
+        u.pathname = nextPathname;
+        return u.toString();
       }
       return url;
     } catch {
@@ -4253,39 +4543,37 @@ ${analysisContent}
     }
   };
 
+  const normalizeWorkspaceFileUrl = (rawUrl: string): string =>
+    ensureGeneratedInUrl(normalizeToLocalFileUrl(rawUrl));
+
   const openPreview = async (file: WorkspaceFile) => {
+    const resolvedDownloadUrl = normalizeWorkspaceFileUrl(
+      file.download_url || ""
+    );
+    const resolvedPreviewUrl = normalizeWorkspaceFileUrl(
+      file.preview_url || file.download_url || ""
+    );
     setPreviewTitle(file.name);
-    setPreviewDownloadUrl(file.download_url);
+    setPreviewDownloadUrl(resolvedDownloadUrl);
     setIsPreviewOpen(true);
     setPreviewLoading(true);
 
     const ext = (file.extension || "").toLowerCase();
     if (["png", "jpg", "jpeg", "gif", "svg", "webp"].includes(ext)) {
       setPreviewType("image");
-      // 修正 URL
-      const correctedUrl = ensureGeneratedInUrl(
-        file.preview_url || file.download_url
-      );
-      setPreviewContent(correctedUrl);
+      setPreviewContent(resolvedPreviewUrl);
       setPreviewLoading(false);
       return;
     }
     if (ext === "pdf") {
       setPreviewType("pdf");
-      // 修正 URL
-      const correctedUrl = ensureGeneratedInUrl(
-        file.preview_url || file.download_url
-      );
-      setPreviewContent(correctedUrl);
+      setPreviewContent(resolvedPreviewUrl);
       setPreviewLoading(false);
       return;
     }
 
     try {
-      const normalized = normalizeToLocalFileUrl(
-        file.preview_url || file.download_url
-      );
-      const target = ensureGeneratedInUrl(normalized);
+      const target = resolvedPreviewUrl;
       // 通过后端代理以避免 CORS
       const res = await fetch(
         `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
@@ -4303,11 +4591,11 @@ ${analysisContent}
       } else {
         // 非文本直接提示下载/打开
         setPreviewType("binary");
-        setPreviewContent(file.download_url);
+        setPreviewContent(resolvedDownloadUrl);
       }
     } catch (e) {
       setPreviewType("binary");
-      setPreviewContent(file.download_url);
+      setPreviewContent(resolvedDownloadUrl);
     } finally {
       setPreviewLoading(false);
     }
@@ -4336,10 +4624,9 @@ ${analysisContent}
         return;
       }
 
-      const normalized = normalizeToLocalFileUrl(
-        previewDownloadUrl || previewContent
+      const target = normalizeWorkspaceFileUrl(
+        String(previewDownloadUrl || previewContent || "")
       );
-      const target = ensureGeneratedInUrl(normalized);
       const res = await fetch(
         `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
       );
@@ -4354,15 +4641,16 @@ ${analysisContent}
       a.remove();
       URL.revokeObjectURL(url);
     } catch (e) {
-      const url = ensureGeneratedInUrl(previewDownloadUrl || previewContent);
+      const url = normalizeWorkspaceFileUrl(
+        String(previewDownloadUrl || previewContent || "")
+      );
       window.open(url, "_blank");
     }
   };
 
   const downloadFileByUrl = async (fileName: string, rawUrl: string) => {
     try {
-      const normalized = normalizeToLocalFileUrl(rawUrl);
-      const target = ensureGeneratedInUrl(normalized);
+      const target = normalizeWorkspaceFileUrl(rawUrl);
       const res = await fetch(
         `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
       );
@@ -4377,7 +4665,7 @@ ${analysisContent}
       a.remove();
       URL.revokeObjectURL(url);
     } catch (e) {
-      const fallbackUrl = ensureGeneratedInUrl(rawUrl);
+      const fallbackUrl = normalizeWorkspaceFileUrl(rawUrl);
       window.open(fallbackUrl, "_blank");
     }
   };
@@ -4570,10 +4858,9 @@ ${analysisContent}
                     </h3>
                   ),
                   a: ({ href, children }) => {
-                    const normalized = normalizeToLocalFileUrl(
+                    const corrected = normalizeWorkspaceFileUrl(
                       String(href || "")
                     );
-                    const corrected = ensureGeneratedInUrl(normalized);
                     const proxied = `${API_CONFIG.BACKEND_BASE_URL
                       }/proxy?url=${encodeURIComponent(corrected)}`;
                     return (
@@ -4588,8 +4875,7 @@ ${analysisContent}
                     );
                   },
                   img: ({ src, alt }: any) => {
-                    const normalizedSrc = normalizeToLocalFileUrl(src || "");
-                    const correctedSrc = ensureGeneratedInUrl(normalizedSrc);
+                    const correctedSrc = normalizeWorkspaceFileUrl(src || "");
                     const proxiedSrc = `${API_CONFIG.BACKEND_BASE_URL
                       }/proxy?url=${encodeURIComponent(correctedSrc)}`;
                     return (
@@ -4701,22 +4987,26 @@ ${analysisContent}
     const allMatches: Array<{
       type: keyof typeof sectionConfigs;
       position: number;
+      isComplete: boolean;
     }> = [];
 
-    Object.keys(sectionConfigs).forEach((type) => {
-      const regex = new RegExp(`<${type}>([\\s\\S]*?)</${type}>`, "gi");
-      let match;
-
-      while ((match = regex.exec(content)) !== null) {
-        allMatches.push({
-          type: type as keyof typeof sectionConfigs,
-          position: match.index,
-        });
-      }
-    });
-
-    // 按位置排序，然后生成 sectionKey（与 renderMessageWithSections 逻辑一致）
-    allMatches.sort((a, b) => a.position - b.position);
+    const openRe = /<(Analyze|Understand|Code|Execute|Answer|File|TaskTree|DataDictionary)>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = openRe.exec(content)) !== null) {
+      const rawType = (match[1] || "") as keyof typeof sectionConfigs;
+      const closeRe = new RegExp(`</${rawType}>`, "i");
+      const afterOpen = match.index + match[0].length;
+      const closeMatch = closeRe.exec(content.slice(afterOpen));
+      const closeEnd = closeMatch
+        ? afterOpen + closeMatch.index + closeMatch[0].length
+        : content.length;
+      allMatches.push({
+        type: rawType,
+        position: match.index,
+        isComplete: Boolean(closeMatch),
+      });
+      openRe.lastIndex = closeEnd;
+    }
 
     return allMatches.map((m, index) => ({
       type: m.type,
@@ -4725,8 +5015,37 @@ ${analysisContent}
           ? `msg${messageIndex}-${m.type}-${index}` // 包含消息索引
           : `${m.type}-${index}`, // 兼容旧逻辑
       config: sectionConfigs[m.type],
+      isComplete: m.isComplete,
     }));
   };
+
+  const analysisStepSections = useMemo(() => {
+    let lastAiMsgIndex = -1;
+    let lastAiMsg: Message | null = null;
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].sender === "ai" && !messages[i].localOnly) {
+        lastAiMsg = messages[i];
+        lastAiMsgIndex = i;
+        break;
+      }
+    }
+
+    if (!lastAiMsg || lastAiMsgIndex === -1) return [];
+    return extractSections(lastAiMsg.content, lastAiMsgIndex);
+  }, [messages]);
+
+  useEffect(() => {
+    if (!analysisStepSections.length) return;
+    const currentSection = analysisStepSections.find((section) => !section.isComplete) || analysisStepSections[analysisStepSections.length - 1];
+    if (!currentSection) return;
+    setActiveSection((prev) => {
+      const stillVisible = analysisStepSections.some((section) => section.sectionKey === prev);
+      if (!stillVisible) return currentSection.sectionKey;
+      if (isTyping) return currentSection.sectionKey;
+      return prev || currentSection.sectionKey;
+    });
+  }, [analysisStepSections, isTyping]);
 
   // 滚动到指定步骤
   const scrollToSection = (sectionKey: string) => {
@@ -5208,8 +5527,7 @@ ${analysisContent}
               <div className="text-xs text-gray-500 mb-2">相关文件</div>
               <div className="grid grid-cols-2 gap-2">
                 {files.map((f, i) => {
-                  // 通过代理访问图片，并自动修正缺少 generated 的 URL
-                  const correctedUrl = ensureGeneratedInUrl(f.url);
+                  const correctedUrl = normalizeWorkspaceFileUrl(f.url);
                   const proxiedUrl = `${API_CONFIG.BACKEND_BASE_URL
                     }/proxy?url=${encodeURIComponent(correctedUrl)}`;
                   return (
@@ -5740,12 +6058,15 @@ ${analysisContent}
     // 检测用户消息中是否指定了报告类型
     const userInput = messageText.toLowerCase();
     const detectedTypes: string[] = [];
+    if (userInput.includes("markdown") || /\bmd\b/.test(userInput)) detectedTypes.push("md");
     if (userInput.includes("pdf")) detectedTypes.push("pdf");
     if (userInput.includes("docx") || userInput.includes("word")) detectedTypes.push("docx");
     if (userInput.includes("pptx") || userInput.includes("ppt")) detectedTypes.push("pptx");
-    const effectiveReportTypes = detectedTypes.length > 0 ? detectedTypes : reportTypes;
-    if (detectedTypes.length > 0) {
-      setReportTypes(detectedTypes);
+    const normalizedDetectedTypes = Array.from(new Set(detectedTypes));
+    const effectiveReportTypes = normalizedDetectedTypes.length > 0 ? normalizedDetectedTypes : reportTypes;
+    if (normalizedDetectedTypes.length > 0) {
+      setReportTypes(normalizedDetectedTypes);
+      setPendingReportTypes(normalizedDetectedTypes);
     }
 
     const newMessage: Message = {
@@ -6091,7 +6412,11 @@ ${analysisContent}
         ? 69
         : 50;
   const panelToggleButtonClass =
-    "h-8 w-8 rounded-full border border-sky-200 bg-sky-50 p-0 text-sky-700 shadow-sm shadow-sky-900/5 hover:border-sky-300 hover:bg-sky-100 hover:text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:border-sky-700 dark:hover:bg-sky-900/60";
+    "h-9 w-9 rounded-full border border-sky-200 bg-sky-50 p-0 text-sky-700 shadow-sm shadow-sky-900/5 hover:border-sky-300 hover:bg-sky-100 hover:text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:border-sky-700 dark:hover:bg-sky-900/60";
+  const dockedRailButtonClass =
+    "h-11 w-11 rounded-2xl border border-slate-200/80 bg-white/90 p-0 text-slate-600 shadow-[0_10px_22px_rgba(15,23,42,0.08)] transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-300 dark:hover:border-sky-700 dark:hover:bg-sky-950/40 dark:hover:text-sky-200";
+  const dockedRailToggleButtonClass =
+    "h-12 w-12 rounded-[20px] border border-sky-200 bg-[linear-gradient(180deg,rgba(240,249,255,0.98),rgba(224,242,254,0.94))] p-0 text-sky-700 shadow-[0_14px_30px_rgba(14,165,233,0.16)] transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:bg-sky-100 hover:text-sky-800 dark:border-sky-700/80 dark:bg-[linear-gradient(180deg,rgba(8,47,73,0.92),rgba(12,74,110,0.82))] dark:text-sky-200 dark:hover:border-sky-500 dark:hover:bg-sky-900/80";
   const composerToggleButtonClass =
     "h-9 w-9 rounded-md border border-emerald-200 bg-emerald-50 p-0 text-emerald-700 shadow-sm shadow-emerald-900/5 hover:border-emerald-300 hover:bg-emerald-100 hover:text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/60";
 
@@ -6113,8 +6438,17 @@ ${analysisContent}
             className="min-h-0 min-w-0"
           >
             {isLeftPanelDocked ? (
-              <div className="flex h-full flex-col items-center justify-between border-r border-gray-200 bg-white py-2 dark:border-gray-800 dark:bg-black">
-                <div className="flex flex-col items-center gap-2">
+              <div className="flex h-full flex-col items-center justify-between border-r border-gray-200 bg-white px-2.5 py-3 dark:border-gray-800 dark:bg-black">
+                <div className="flex flex-col items-center gap-3">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={dockedRailToggleButtonClass}
+                    title="展开左侧面板"
+                    onClick={() => setIsLeftPanelDocked(false)}
+                  >
+                    <PanelLeftOpen className="h-5 w-5" />
+                  </Button>
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -6128,70 +6462,52 @@ ${analysisContent}
                   <Button
                     variant="ghost"
                     size="sm"
-                    className={panelToggleButtonClass}
-                    title="展开左侧面板"
-                    onClick={() => setIsLeftPanelDocked(false)}
-                  >
-                    <PanelLeftOpen className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 w-8 p-0"
-                    title="文件区（点击展开）"
-                    onClick={() => setIsLeftPanelDocked(false)}
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title="上传文件"
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    <Upload className="h-4 w-4" />
+                    <Upload className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title="风调雨顺"
                     onClick={() => setSideGuidanceOpen(true)}
                     disabled={messages.length <= 1}
                   >
-                    <BookOpen className="h-4 w-4" />
+                    <BookOpen className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title="系统设置"
                     onClick={() => {
                       setSystemSettingsTab("model");
                       setShowSystemSettings(true);
                     }}
                   >
-                    <Database className="h-4 w-4" />
+                    <Database className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title="了解观雨"
                     onClick={() => setShowAgentIntro(true)}
                   >
-                    <Sparkles className="h-4 w-4 text-blue-500" />
+                    <Sparkles className="h-5 w-5 text-blue-500" />
                   </Button>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-8 w-8 p-0 text-gray-500"
+                        className={`${dockedRailButtonClass} text-gray-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:hover:border-rose-800 dark:hover:bg-rose-950/40 dark:hover:text-rose-300`}
                         title="清空 workspace"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-5 w-5" />
                       </Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent>
@@ -6214,18 +6530,18 @@ ${analysisContent}
                   </AlertDialog>
                 </div>
 
-                <div className="flex flex-col items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-900/60">
+                <div className="flex flex-col items-center gap-2 rounded-[20px] border border-gray-200 bg-gray-50 px-2.5 py-3 shadow-[0_10px_24px_rgba(15,23,42,0.06)] dark:border-gray-700 dark:bg-gray-900/60">
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     title={hasSelectedDataSource ? "已选择数据源，点击调整" : "数据源未选择，点击配置"}
                     onClick={() => openDataSourcePicker(null)}
                   >
-                    <Database className="h-4 w-4" />
+                    <Database className="h-5 w-5" />
                   </Button>
                   <span
-                    className={`h-2 w-2 rounded-full ${hasSelectedDataSource ? "bg-emerald-500" : "bg-amber-500"}`}
+                    className={`h-2.5 w-2.5 rounded-full ${hasSelectedDataSource ? "bg-emerald-500" : "bg-amber-500"}`}
                     title={hasSelectedDataSource ? "数据源已就绪" : "请先选择数据源"}
                   />
                 </div>
@@ -6237,15 +6553,6 @@ ${analysisContent}
                   <h2 className="text-sm font-medium text-gray-600 dark:text-gray-400">
                     Files
                   </h2>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={panelToggleButtonClass}
-                    title="收起为工具栏"
-                    onClick={() => setIsLeftPanelDocked(true)}
-                  >
-                    <PanelLeftClose className="h-4 w-4" />
-                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -6351,6 +6658,15 @@ ${analysisContent}
                       </AlertDialogFooter>
                     </AlertDialogContent>
                   </AlertDialog>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={panelToggleButtonClass}
+                    title="收起为工具栏"
+                    onClick={() => setIsLeftPanelDocked(true)}
+                  >
+                    <PanelLeftClose className="h-[18px] w-[18px]" />
+                  </Button>
                 </div>
               </div>
 
@@ -6502,7 +6818,7 @@ ${analysisContent}
                 </div>
 
                 <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-5 gap-1.5">
                     {OUTPUT_CATEGORY_ORDER.map((category) => {
                       const meta = OUTPUT_CATEGORY_META[category];
                       const count = workspaceOutputFilesByCategory[category].length;
@@ -6514,29 +6830,17 @@ ${analysisContent}
                           type="button"
                           onClick={() => setActiveWorkspaceOutputCategory(category)}
                           className={cn(
-                            "rounded-xl border px-3 py-2.5 text-left transition-all duration-200",
+                            "min-w-0 rounded-xl border px-2 py-2 text-center transition-all duration-200",
                             isActive
                               ? meta.tone
                               : "border-slate-200/80 bg-white/90 text-slate-600 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:border-slate-700"
                           )}
                         >
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="text-sm font-semibold tracking-[0.01em]">
-                                {meta.label}
-                              </div>
-                              <div className="mt-0.5 text-[11px] opacity-70">
-                                {count} 个文件
-                              </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-[12px] font-semibold tracking-[0.01em]">
+                              {meta.label}
                             </div>
-                            <span
-                              className={cn(
-                                "inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full border border-current/15 bg-white/60 px-2 text-sm font-semibold dark:bg-white/5",
-                                meta.accent
-                              )}
-                            >
-                              {count}
-                            </span>
+                            <div className="mt-0.5 text-[10px] opacity-70">{count} 个</div>
                           </div>
                         </button>
                       );
@@ -6641,10 +6945,7 @@ ${analysisContent}
                                   size="sm"
                                   className="h-7 px-2 text-[11px] text-slate-600 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-800"
                                   onClick={() =>
-                                    downloadFileByUrl(
-                                      file.name,
-                                      ensureGeneratedInUrl(file.download_url)
-                                    )
+                                    downloadFileByUrl(file.name, file.download_url)
                                   }
                                 >
                                   <Download className="mr-1 h-3.5 w-3.5" />
@@ -6737,13 +7038,6 @@ ${analysisContent}
                     {(isAnalyzing || runtimeAnalysisRun?.status === "running") && (
                       <RainStatusPill />
                     )}
-                    {isLoggedIn && (
-                      <div className="flex shrink-0 items-center gap-2 px-2 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-full text-[10px] font-medium">
-                        <User className="h-2.5 w-2.5" />
-                        <span>{currentUser}</span>
-                        <button onClick={handleLogout} className="hover:text-red-500 ml-1">退出</button>
-                      </div>
-                    )}
                   </div>
                   <div className="hidden xl:flex shrink-0 items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
                     <span>自动折叠</span>
@@ -6774,7 +7068,7 @@ ${analysisContent}
                       onClick={() => isLoggedIn ? setShowSaveDialog(true) : setShowAuthModal(true)}
                     >
                       <Save className="h-3 w-3" />
-                      保存项目
+                      保存快照
                     </Button>
                     <Button
                       variant="outline"
@@ -6813,25 +7107,28 @@ ${analysisContent}
                         className="w-[240px] p-3 space-y-3"
                       >
                         <div className="text-[10px] text-gray-500 dark:text-gray-400 mb-2 font-medium">选择报告输出格式</div>
-                        {["pdf", "docx", "pptx"].map((type) => (
-                          <label key={type} className="flex items-center gap-2 py-1.5 px-1 hover:bg-gray-50 dark:hover:bg-gray-800 rounded cursor-pointer">
+                        {REPORT_TYPE_OPTIONS.map(({ value, label }) => (
+                          <label key={value} className="flex items-center gap-2 py-1.5 px-1 hover:bg-gray-50 dark:hover:bg-gray-800 rounded cursor-pointer">
                             <input
                               type="checkbox"
-                              checked={pendingReportTypes.includes(type)}
+                              checked={pendingReportTypes.includes(value)}
                               onChange={(e) => {
                                 if (e.target.checked) {
                                   setPendingReportTypes((prev) =>
-                                    prev.includes(type) ? prev : [...prev, type]
+                                    prev.includes(value) ? prev : [...prev, value]
                                   );
                                 } else {
                                   setPendingReportTypes((prev) =>
-                                    prev.filter((item) => item !== type)
+                                    prev.filter((item) => item !== value)
                                   );
                                 }
                               }}
                               className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                             />
-                            <span className="text-xs text-gray-700 dark:text-gray-300 uppercase font-mono">{type}</span>
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="text-xs text-gray-700 dark:text-gray-300 uppercase font-mono">{value}</span>
+                              <span className="text-[10px] text-gray-500 dark:text-gray-400">{label}</span>
+                            </div>
                           </label>
                         ))}
                         <div className="text-[9px] text-gray-400 pt-2 border-t border-gray-100 dark:border-gray-800">
@@ -6960,26 +7257,14 @@ ${analysisContent}
 
               {/* Step Navigator - Top Horizontal */}
               {(() => {
-                // 只显示最后一条 AI 消息的步骤
-                let lastAiMsgIndex = -1;
-                let lastAiMsg = null;
-
-                for (let i = messages.length - 1; i >= 0; i--) {
-                  if (messages[i].sender === "ai") {
-                    lastAiMsg = messages[i];
-                    lastAiMsgIndex = i;
-                    break;
-                  }
-                }
-
-                if (!lastAiMsg || lastAiMsgIndex === -1) return null;
-
-                const allSections = extractSections(
-                  lastAiMsg.content,
-                  lastAiMsgIndex
-                );
+                const allSections = analysisStepSections;
 
                 if (allSections.length === 0) return null;
+                const hasRunningStep = isTyping || allSections.some((section) => !section.isComplete);
+                const fallbackActiveSection = allSections.find((section) => !section.isComplete)?.sectionKey || allSections[allSections.length - 1]?.sectionKey || "";
+                const effectiveActiveSection = allSections.some((section) => section.sectionKey === activeSection)
+                  ? activeSection
+                  : fallbackActiveSection;
 
                 return (
                   <div className="relative border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-950 px-6 py-4 overflow-hidden">
@@ -6991,63 +7276,12 @@ ${analysisContent}
                       className="relative flex items-center gap-1 overflow-x-auto pb-1 scrollbar-thin"
                     >
                       {allSections.map((section, idx) => {
-                        const isActive = activeSection === section.sectionKey;
+                        const isActive = hasRunningStep && effectiveActiveSection === section.sectionKey;
                         const activeIdx = allSections.findIndex(
-                          (s) => s.sectionKey === activeSection
+                          (s) => s.sectionKey === effectiveActiveSection
                         );
-                        const isCompleted = activeIdx > idx;
-                        const isPending = activeIdx < idx;
-
-                        // 颜色映射
-                        const colorMap: Record<
-                          string,
-                          {
-                            bg: string;
-                            border: string;
-                            glow: string;
-                            text: string;
-                          }
-                        > = {
-                          "bg-blue-500": {
-                            bg: "bg-blue-500",
-                            border: "border-blue-400",
-                            glow: "shadow-blue-500/50",
-                            text: "text-blue-600",
-                          },
-                          "bg-cyan-500": {
-                            bg: "bg-cyan-500",
-                            border: "border-cyan-400",
-                            glow: "shadow-cyan-500/50",
-                            text: "text-cyan-600",
-                          },
-                          "bg-gray-500": {
-                            bg: "bg-gray-500",
-                            border: "border-gray-400",
-                            glow: "shadow-gray-500/50",
-                            text: "text-gray-600",
-                          },
-                          "bg-orange-500": {
-                            bg: "bg-orange-500",
-                            border: "border-orange-400",
-                            glow: "shadow-orange-500/50",
-                            text: "text-orange-600",
-                          },
-                          "bg-green-500": {
-                            bg: "bg-green-500",
-                            border: "border-green-400",
-                            glow: "shadow-green-500/50",
-                            text: "text-green-600",
-                          },
-                          "bg-purple-500": {
-                            bg: "bg-purple-500",
-                            border: "border-purple-400",
-                            glow: "shadow-purple-500/50",
-                            text: "text-purple-600",
-                          },
-                        };
-                        const colors =
-                          colorMap[section.config.color] ||
-                          colorMap["bg-gray-500"];
+                        const isCompleted = !isActive && (section.isComplete || (!section.isComplete && activeIdx > idx));
+                        const isPending = hasRunningStep && activeIdx < idx;
 
                         return (
                           <div
@@ -7077,18 +7311,14 @@ ${analysisContent}
                                 {/* 脉动动画背景 */}
                                 {isActive && (
                                   <div
-                                    className={`absolute inset-0 ${colors.bg} rounded-full animate-ping opacity-20`}
+                                    className="absolute inset-0 rounded-full bg-red-500 animate-ping opacity-20"
                                   />
                                 )}
 
                                 {/* 主圆圈 */}
                                 <div
                                   className={`relative w-9 h-9 rounded-full flex items-center justify-center font-semibold text-base transition-all duration-500 ${isActive
-                                    ? `${colors.bg} text-white shadow-lg ${colors.glow
-                                    } ring-2 ring-offset-1 ${colors.border.replace(
-                                      "border-",
-                                      "ring-"
-                                    )} ring-opacity-30 dark:ring-offset-gray-950`
+                                    ? "bg-red-500 text-white shadow-lg shadow-red-500/45 ring-2 ring-offset-1 ring-red-400 ring-opacity-40 dark:ring-offset-gray-950"
                                     : isCompleted
                                       ? "bg-gradient-to-br from-green-400 to-green-600 text-white shadow-md shadow-green-500/30"
                                       : "bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-800 dark:to-gray-700 border-2 border-gray-300 dark:border-gray-600 text-gray-400 dark:text-gray-500"
@@ -7114,7 +7344,7 @@ ${analysisContent}
                                   {/* 进度指示小点 */}
                                   {isActive && (
                                     <div className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-white dark:bg-gray-950 rounded-full flex items-center justify-center">
-                                      <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
+                                      <div className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" />
                                     </div>
                                   )}
                                 </div>
@@ -7123,7 +7353,7 @@ ${analysisContent}
                               {/* 标签 */}
                               <div
                                 className={`text-[11px] font-semibold whitespace-nowrap transition-all duration-300 ${isActive
-                                  ? `${colors.text} dark:text-white scale-105`
+                                  ? "text-red-600 dark:text-red-300 scale-105"
                                   : isCompleted
                                     ? "text-green-600 dark:text-green-400"
                                     : "text-gray-500 dark:text-gray-400 group-hover:text-gray-700 dark:group-hover:text-gray-300"
@@ -7135,7 +7365,7 @@ ${analysisContent}
                               {/* 序号 */}
                               <div
                                 className={`absolute top-0 left-0 w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold transition-all duration-300 ${isActive
-                                  ? `${colors.bg} text-white shadow-sm`
+                                  ? "bg-red-500 text-white shadow-sm"
                                   : isCompleted
                                     ? "bg-green-500 text-white"
                                     : "bg-gray-300 dark:bg-gray-600 text-gray-600 dark:text-gray-300"
@@ -7358,33 +7588,33 @@ ${analysisContent}
             className="min-h-0 min-w-0"
           >
             {isRightPanelDocked ? (
-              <div className="flex h-full flex-col items-center justify-between border-l border-gray-200 bg-white py-2 dark:border-gray-800 dark:bg-black">
-                <div className="flex flex-col items-center gap-2">
+              <div className="flex h-full flex-col items-center justify-between border-l border-gray-200 bg-white px-2.5 py-3 dark:border-gray-800 dark:bg-black">
+                <div className="flex flex-col items-center gap-3">
                   <Button
                     variant="ghost"
                     size="sm"
-                    className={panelToggleButtonClass}
+                    className={dockedRailToggleButtonClass}
                     title="展开右侧面板"
                     onClick={() => setIsRightPanelDocked(false)}
                   >
-                    <PanelRightOpen className="h-4 w-4" />
+                    <PanelRightOpen className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     onClick={() => {
                       setIsRightPanelDocked(false);
                       setShowSettingsDialog(true);
                     }}
                     title="策略与技能"
                   >
-                    <Bot className="h-4 w-4" />
+                    <Bot className="h-5 w-5" />
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 w-8 p-0"
+                    className={dockedRailButtonClass}
                     onClick={() => {
                       setIsRightPanelDocked(false);
                       setShowYutuPanel(true);
@@ -7392,25 +7622,25 @@ ${analysisContent}
                     }}
                     title="雨途斩棘录"
                   >
-                    <BookOpen className="h-4 w-4" />
+                    <BookOpen className="h-5 w-5" />
                   </Button>
                   {showCodeEditor ? (
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-8 w-8 p-0"
+                      className={dockedRailButtonClass}
                       onClick={() => setIsRightPanelDocked(false)}
                       title="返回代码面板"
                     >
-                      <Code2 className="h-4 w-4" />
+                      <Code2 className="h-5 w-5" />
                     </Button>
                   ) : null}
                 </div>
 
-                <div className="flex flex-col items-center gap-1 rounded-xl border border-gray-200 bg-gray-50 px-2 py-2 dark:border-gray-700 dark:bg-gray-900/60">
+                <div className="flex flex-col items-center gap-2 rounded-[20px] border border-gray-200 bg-gray-50 px-3 py-3 shadow-[0_10px_24px_rgba(15,23,42,0.06)] dark:border-gray-700 dark:bg-gray-900/60">
                   <span
                     className={cn(
-                      "h-2 w-2 rounded-full",
+                      "h-2.5 w-2.5 rounded-full",
                       isAnalyzing
                         ? "bg-emerald-500 animate-pulse"
                         : runtimeAnalysisEvents.length > 0
@@ -7432,6 +7662,15 @@ ${analysisContent}
                 <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-800">
                   <div className="flex items-center gap-2">
                     <Button
+                      variant="ghost"
+                      size="sm"
+                      className={panelToggleButtonClass}
+                      title="收起为工具栏"
+                      onClick={() => setIsRightPanelDocked(true)}
+                    >
+                      <PanelRightClose className="h-[18px] w-[18px]" />
+                    </Button>
+                    <Button
                       variant="outline"
                       size="sm"
                       onClick={() => setShowSettingsDialog(true)}
@@ -7440,15 +7679,6 @@ ${analysisContent}
                     >
                       <Bot className="mr-1 h-3.5 w-3.5" />
                       策略与技能
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className={panelToggleButtonClass}
-                      title="收起为工具栏"
-                      onClick={() => setIsRightPanelDocked(true)}
-                    >
-                      <PanelRightClose className="h-4 w-4" />
                     </Button>
                   </div>
 
@@ -7466,6 +7696,54 @@ ${analysisContent}
                       <BookOpen className="mr-1 h-3.5 w-3.5" />
                       <span>雨途斩棘录</span>
                     </Button>
+                    {isLoggedIn ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-xs text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+                            title="账号中心"
+                          >
+                            <User className="mr-1 h-3.5 w-3.5" />
+                            <span className="max-w-[120px] truncate">{currentUser}</span>
+                            <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-56">
+                          <DropdownMenuLabel className="flex flex-col gap-1">
+                            <span className="text-[11px] text-gray-500 dark:text-gray-400">已登录账号</span>
+                            <span className="text-sm font-medium text-gray-900 dark:text-gray-100">{currentUser}</span>
+                          </DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onClick={() => setShowAccountDetailsDialog(true)}>
+                            <User className="mr-2 h-4 w-4" />
+                            账号详情
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => {
+                            setCurrentPasswordInput("");
+                            setNewPasswordInput("");
+                            setConfirmPasswordInput("");
+                            setShowChangePasswordDialog(true);
+                          }}>
+                            <KeyRound className="mr-2 h-4 w-4" />
+                            修改密码
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => {
+                            setSystemSettingsTab("history");
+                            setShowSystemSettings(true);
+                          }}>
+                            <History className="mr-2 h-4 w-4" />
+                            帐号使用记录
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" onClick={handleLogout}>
+                            <LogOut className="mr-2 h-4 w-4" />
+                            退出登录
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : null}
                     {showCodeEditor ? (
                       <div className="flex gap-2">
                         <Button
@@ -7632,7 +7910,7 @@ ${analysisContent}
           {!contextTarget.is_dir && contextTarget.download_url && (
             <a
               className="block px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
-              href={ensureGeneratedInUrl(contextTarget.download_url)}
+              href={normalizeWorkspaceFileUrl(contextTarget.download_url)}
               download={contextTarget.name}
               onClick={closeContext}
             >
@@ -7938,7 +8216,7 @@ ${analysisContent}
         onConfirm={handleConfirmTaskSelection}
       />
 
-      {/* 保存项目弹窗 */}
+      {/* 保存快照弹窗 */}
       <ProjectSaveDialog
         showSaveDialog={showSaveDialog}
         setShowSaveDialog={setShowSaveDialog}
@@ -7959,6 +8237,8 @@ ${analysisContent}
         userProjects={userProjects}
         onLoad={loadProject}
         onDelete={deleteProject}
+        onExport={exportProject}
+        exportingProjectId={exportingProjectId}
       />
 
       {/* 退出登录确认弹窗 */}
@@ -7967,6 +8247,83 @@ ${analysisContent}
         onOpenChange={setShowLogoutConfirm}
         onConfirm={performLogout}
       />
+
+      <Dialog open={showAccountDetailsDialog} onOpenChange={setShowAccountDetailsDialog}>
+        <DialogContent className="sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>账号详情</DialogTitle>
+            <DialogDescription>
+              查看当前登录账号的基础信息与工作台状态。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 py-2 text-sm text-gray-700 dark:text-gray-200">
+            <div className="grid grid-cols-[92px_1fr] gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
+              <span className="text-gray-500 dark:text-gray-400">用户名</span>
+              <span className="font-medium">{currentUser}</span>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
+              <span className="text-gray-500 dark:text-gray-400">登录状态</span>
+              <span className="font-medium text-emerald-600 dark:text-emerald-400">已登录</span>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
+              <span className="text-gray-500 dark:text-gray-400">会话编号</span>
+              <span className="font-medium break-all">{sessionId}</span>
+            </div>
+            <div className="grid grid-cols-[92px_1fr] gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
+              <span className="text-gray-500 dark:text-gray-400">消息数量</span>
+              <span className="font-medium">{messages.length} 条</span>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showChangePasswordDialog} onOpenChange={setShowChangePasswordDialog}>
+        <DialogContent className="sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>修改密码</DialogTitle>
+            <DialogDescription>
+              输入当前密码和新密码，提交后立即生效。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-200">当前密码</label>
+              <Input
+                type="password"
+                value={currentPasswordInput}
+                onChange={(event) => setCurrentPasswordInput(event.target.value)}
+                placeholder="请输入当前密码"
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-200">新密码</label>
+              <Input
+                type="password"
+                value={newPasswordInput}
+                onChange={(event) => setNewPasswordInput(event.target.value)}
+                placeholder="至少 8 位"
+              />
+            </div>
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-200">确认新密码</label>
+              <Input
+                type="password"
+                value={confirmPasswordInput}
+                onChange={(event) => setConfirmPasswordInput(event.target.value)}
+                placeholder="再次输入新密码"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => setShowChangePasswordDialog(false)} disabled={isChangingPassword}>
+                取消
+              </Button>
+              <Button onClick={() => void submitPasswordChange()} disabled={isChangingPassword}>
+                {isChangingPassword ? "提交中..." : "确认修改"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* 雨途斩棘录面板 */}
       <YutuPanel
@@ -8149,9 +8506,11 @@ ${analysisContent}
         isLoadingAnalysisHistory={isLoadingAnalysisHistory}
         isLoadingAnalysisHistoryDetail={isLoadingAnalysisHistoryDetail}
         isSavingAnalysisHistorySettings={isSavingAnalysisHistorySettings}
+        isDeletingAnalysisHistory={isDeletingAnalysisHistory}
         handleRefreshAnalysisHistory={() => void loadAnalysisHistory()}
         handleSelectAnalysisHistoryRun={handleSelectAnalysisHistoryRun}
         handleSaveAnalysisHistorySettings={handleSaveAnalysisHistorySettings}
+        handleDeleteAnalysisHistorySessions={handleDeleteAnalysisHistorySessions}
         dataDictionaryEntries={dataDictionaryEntries}
         dataDictionaryTotal={dataDictionaryTotal}
         isLoadingDataDictionary={isLoadingDataDictionary}

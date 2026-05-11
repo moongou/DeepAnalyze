@@ -14,10 +14,13 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from urllib.parse import unquote, urlparse
 from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+from font_allowlist import get_allowed_font_manifest, get_preferred_font_name
 
 # 配置日志
 logging.basicConfig(
@@ -25,6 +28,64 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+def _normalize_asset_reference(asset_ref: str) -> str:
+    raw = str(asset_ref or "").strip().strip("'\"")
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme in {"http", "https", "file"}:
+        raw = parsed.path or raw
+    else:
+        raw = raw.split("#", 1)[0].split("?", 1)[0]
+    return unquote(raw).strip()
+
+
+def _resolve_report_asset_path(asset_ref: str, output_path: str) -> Optional[str]:
+    normalized_ref = _normalize_asset_reference(asset_ref)
+    if not normalized_ref:
+        return None
+    output_dir = Path(output_path).resolve().parent
+    session_dir = output_dir.parent if output_dir.name == "generated" else output_dir
+    ref_path = Path(normalized_ref)
+    candidates: List[Path] = []
+
+    def add_candidate(path: Path) -> None:
+        if path not in candidates:
+            candidates.append(path)
+
+    if ref_path.is_absolute():
+        add_candidate(ref_path)
+    else:
+        add_candidate(output_dir / ref_path)
+        if output_dir.name == "generated" and ref_path.parts[:1] == ("generated",):
+            add_candidate(session_dir / ref_path)
+            add_candidate(output_dir / ref_path.name)
+        else:
+            add_candidate(session_dir / ref_path)
+            add_candidate(output_dir / "generated" / ref_path.name)
+        add_candidate(output_dir / ref_path.name)
+        add_candidate(session_dir / "generated" / ref_path.name)
+
+    for candidate in candidates:
+        try:
+            if candidate.exists() and candidate.is_file():
+                return str(candidate.resolve())
+        except Exception:
+            continue
+    file_name = ref_path.name
+    if file_name:
+        for root in [output_dir, session_dir / "generated", session_dir]:
+            try:
+                if root.exists() and root.is_dir():
+                    found = next(root.rglob(file_name), None)
+                    if found and found.is_file():
+                        return str(found.resolve())
+            except Exception:
+                continue
+    logger.warning("DOCX 图像解析失败: %s", asset_ref)
+    return None
 
 # ==================== 字体配置 ====================
 # 使用中央配置模块
@@ -66,19 +127,10 @@ def get_chinese_font_path() -> Optional[str]:
     返回:
         str: 字体文件路径，如果找不到则返回 None
     """
-    # 优先使用 assets/fonts 目录下的纯 TTF 字体
-    font_files = [
-        ("STFangSong.ttf", "仿宋 - 正文/报告"),
-        ("SimHei.ttf", "黑体 - 主标题"),
-        ("SimKai.ttf", "楷体 - 强调"),
-        ("STHeiti.ttf", "黑体备选"),
-        ("LiSongPro.ttf", "隶书"),
-    ]
-
-    for font_name, description in font_files:
-        font_path = FONTS_DIR / font_name
+    for item in get_allowed_font_manifest():
+        font_path = Path(str(item["path"]))
         if font_path.exists():
-            logger.info(f"找到中文字体: {font_path} ({description})")
+            logger.info(f"找到中文字体: {font_path} ({item['description']})")
             return str(font_path.resolve())
 
     logger.warning(f"未找到中文字体，字体目录: {FONTS_DIR}")
@@ -96,13 +148,13 @@ def create_docx_document() -> tuple[Document, Optional[str]]:
 
     # 获取中文字体路径
     font_path = get_chinese_font_path()
+    body_font_name = get_preferred_font_name(role="body", engine="docx")
+    heading_font_name = get_preferred_font_name(role="heading", engine="docx") or body_font_name
 
     # 设置默认样式
     style = doc.styles["Normal"]
-    if font_path:
-        # 使用 STFangsong（注意：实际字体名称是小写 g）
-        # DOCX 格式区分大小写，必须使用正确的字体名称
-        font_name = "STFangsong"  # 仿宋 - 正确的注册名称
+    if font_path and body_font_name:
+        font_name = body_font_name
         style.font.name = font_name
         rFonts = style._element.get_or_add_rPr().get_or_add_rFonts()
         rFonts.set(qn("w:eastAsia"), font_name)
@@ -114,10 +166,10 @@ def create_docx_document() -> tuple[Document, Optional[str]]:
     # 设置标题样式
     for i in range(1, 4):
         heading_style = doc.styles[f"Heading {i}"]
-        if font_name:
-            heading_style.font.name = font_name
+        if heading_font_name:
+            heading_style.font.name = heading_font_name
             rFonts = heading_style._element.get_or_add_rPr().get_or_add_rFonts()
-            rFonts.set(qn("w:eastAsia"), font_name)
+            rFonts.set(qn("w:eastAsia"), heading_font_name)
             heading_style.font.bold = True
 
             # 设置字号
@@ -464,11 +516,8 @@ def generate_docx(
         for block in blocks:
             if block["type"] == "image":
                 img_path = block["content"]
-                if not os.path.isabs(img_path):
-                    full_img_path = os.path.join(output_dir, img_path)
-                    if not os.path.exists(full_img_path):
-                        # 如果还没找到，尝试当前目录
-                        full_img_path = os.path.abspath(img_path)
+                full_img_path = _resolve_report_asset_path(img_path, output_path)
+                if full_img_path:
                     block["content"] = full_img_path
             add_block_to_docx(doc, block, font_name)
 

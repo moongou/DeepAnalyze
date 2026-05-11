@@ -44,13 +44,24 @@ cp scripts/deploy.ecs.env.example scripts/deploy.ecs.env
 - `REMOTE_SERVICE_NAME`：systemd 服务名，默认是 `deepanalyze-api`
 - `REMOTE_API_PORT`：远程 API 端口，默认是 `8420`
 - `REMOTE_FILE_PORT`：远程文件服务端口，默认是 `8421`
-- `REMOTE_MODEL_API_BASE`：API 后端实际要调用的模型网关地址
+- `REMOTE_MODEL_API_BASE`：API 后端实际要调用的云端模型网关地址，不能再写成 ECS 本机 `localhost`
+- `REMOTE_MODEL_API_KEY`：可选，云端模型网关鉴权密钥
+- `REMOTE_DEFAULT_PROVIDER_TYPE`：ECS 默认 provider 类型，建议与云网关协议一致，例如 `openai_compatible`
+- `REMOTE_DEFAULT_PROVIDER_LABEL`：ECS 默认 provider 显示名，例如 `Ollama（云端）`
+- `REMOTE_PURGE_LOCAL_MODEL_ARTIFACTS`：是否在部署时清理 ECS 历史 release 中的本地权重目录
 - `REMOTE_CORS_ALLOW_ORIGINS`：浏览器访问 API 时允许的来源
 - `REMOTE_DOMAIN`：HTTPS 入口域名，默认是 `rainforgrain.top`
 - `REMOTE_NGINX_SITE_FILE`：要注入 8420 TLS 站点块的 nginx 配置文件
 - `REMOTE_SSL_CERT_DIR`：证书目录，默认是 `/etc/letsencrypt/live/<域名>`
 
-如果你的云上不跑本地 vLLM，而是纯远程模型网关，请把 `REMOTE_MODEL_API_BASE` 改成真实远程模型地址。
+当前 ECS 部署默认按“纯云模型”处理：
+
+- 不上传 `DeepAnalyze-8B`、`DeepAnalyze-8B-MLX-*` 等本地权重目录
+- 不允许把 `REMOTE_MODEL_API_BASE` 配成 `localhost` / `127.0.0.1`
+- 会在远端部署时清理历史 release 里残留的本地权重目录
+- 会把 ECS 的默认 provider 改成云端模型入口，避免继续指向本地 MLX / vLLM
+
+如果你的云上不跑本地 vLLM，而是纯远程模型网关，请把 `REMOTE_MODEL_API_BASE` 改成真实远程模型地址，并按需填写 `REMOTE_MODEL_API_KEY`。
 
 ## 3. 一键部署
 

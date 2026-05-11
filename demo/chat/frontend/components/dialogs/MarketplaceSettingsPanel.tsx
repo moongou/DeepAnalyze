@@ -615,7 +615,7 @@ export function MarketplaceSettingsPanel({
     toast({ description: "已执行智能纠错：URL/Callable 和超时参数已自动规范化" });
   };
 
-  const installSkillWithConfig = (item: MarketplaceItem, forceMetadataOnly = false) => {
+  const installSkillWithConfig = (item: MarketplaceItem) => {
     const current = ensureInstallDraft(item);
     const next = { ...current };
     const errors: string[] = [];
@@ -627,7 +627,7 @@ export function MarketplaceSettingsPanel({
       config.external_skill_id = next.externalSkillId.trim();
     }
 
-    const executorType: ExternalExecutorType = forceMetadataOnly ? "none" : next.externalExecutorType;
+    const executorType: ExternalExecutorType = next.externalExecutorType;
 
     if (executorType === "http") {
       const endpointNormalized = normalizeEndpointInput(next.httpEndpoint);
@@ -739,8 +739,8 @@ export function MarketplaceSettingsPanel({
       <div className="mt-3 space-y-3 rounded-md border border-slate-200/80 bg-slate-50/70 p-3" data-testid={`skill-install-form-${item.id}`}>
         <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-semibold text-slate-700">External Executor 配置（可选）</p>
-            <p className="text-[11px] text-slate-500">不配置时按元数据安装；配置后可执行 HTTP / SDK 运行时。</p>
+            <p className="text-xs font-semibold text-slate-700">External Executor 高级配置（可选）</p>
+            <p className="text-[11px] text-slate-500">留空会直接使用系统默认执行器；只有需要自定义 HTTP / SDK 运行时才需要展开填写。</p>
           </div>
           <Badge variant="outline" className="text-[11px]">{item.integration_status === "ready" ? "已就绪" : "待配置"}</Badge>
         </div>
@@ -776,7 +776,7 @@ export function MarketplaceSettingsPanel({
               <SelectValue placeholder="选择执行模式" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="none">仅安装元数据（metadata-only）</SelectItem>
+              <SelectItem value="none">使用系统默认执行器</SelectItem>
               <SelectItem value="http">HTTP 执行器</SelectItem>
               <SelectItem value="sdk">SDK callable/script</SelectItem>
             </SelectContent>
@@ -990,11 +990,8 @@ export function MarketplaceSettingsPanel({
           <Button type="button" size="sm" variant="outline" onClick={() => applyInstallDraftSmartFix(item)} disabled={isActing} data-testid={`external-install-smart-fix-${item.id}`}>
             智能纠错
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => installSkillWithConfig(item, true)} disabled={isActing} data-testid={`external-install-metadata-${item.id}`}>
-            跳过执行器安装
-          </Button>
-          <Button type="button" size="sm" onClick={() => installSkillWithConfig(item, false)} disabled={isActing} data-testid={`external-install-save-${item.id}`}>
-            保存配置并安装
+          <Button type="button" size="sm" onClick={() => installSkillWithConfig(item)} disabled={isActing} data-testid={`external-install-save-${item.id}`}>
+            保存高级配置并安装
           </Button>
         </div>
       </div>
@@ -1032,7 +1029,7 @@ export function MarketplaceSettingsPanel({
               }}
               disabled={isActing}
             >
-              配置安装
+              高级配置
             </Button>
           ) : null}
           <Button type="button" size="sm" onClick={() => onInstall(item.item_type, item.id)} disabled={isActing} data-testid={`marketplace-quick-install-${item.id}`}>

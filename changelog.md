@@ -1,5 +1,142 @@
 # Changelog
 
+## v1.1.36 - 2026-05-10
+
+### Changed (v1.1.36)
+
+- Changed ECS deployment pacing to insert an initial quiet period before the first release-status probe, reduce steady-state SSH polling frequency, and back off for longer after connectivity loss so fragile hosts are not hammered during restart or recovery windows.
+- Changed deployment wrappers to collapse repeated remote `deploy.env` reads into a single SSH query and removed redundant SSH prewarm work from the HTTPS wrapper, further reducing connection churn during one deploy run.
+
+### Fixed (v1.1.36)
+
+- Fixed SSH and rsync retry wrappers that could log a misleading `exit 0` on failed attempts because they captured the shell `if` compound status instead of the underlying command exit code.
+
+## v1.1.35 - 2026-05-10
+
+### Changed (v1.1.35)
+
+- Changed marketplace tool runtime request normalization to accept the InfiniSynapse online-style nested `params` payload and common aliases like `output`, `input_path`, and `source_path`, so local tool execution matches the online tool contract instead of relying on flattened ad hoc fields.
+- Changed report markdown finalization to rewrite slug-style English report headings into Chinese business titles, remove inherited `报告生成时间` / `分析工具` tail lines, and append the new branded closing lines in a consistent order before export.
+- Changed PDF rendering to normalize cover generation dates to Chinese date format, drop stale footer text from source Markdown before layout, and append the branded two-line closing block while preserving the report-cover logo draw path.
+- Changed ECS deployment scripts to prewarm and reuse a shared SSH control connection with retry/keepalive wrappers, reducing repeated banner-exchange handshakes that can trigger ECS `sshd MaxStartups` failures during VS Code-driven deploys.
+
+### Fixed (v1.1.35)
+
+- Fixed marketplace `markdown2pdf` failures such as `[Marketplace Error]: markdown2pdf requires markdown/content or path` when the caller supplied online-style nested `params` or passed Markdown file paths through `input` / `path` instead of already-flattened local arguments.
+- Fixed report cover-note summaries that could leak runtime recovery prompts like empty-response continuation instructions instead of restating the user's actual analytical objective.
+- Fixed PDF/report titles that could fall back to English slug names like `report_gd_gx_import_analysis` when the source file stem was used as the export title.
+- Fixed generated report endings that still carried the old `分析工具：DeepAnalyze 海关风险分析系统` line instead of the requested `海关分析系统：观雨听风知天下` plus Chinese generation date footer.
+- Fixed direct built-in PDF exports and marketplace markdown-to-PDF conversions so the uploaded report cover logo is consistently rendered through the normal export path.
+
+## v1.1.34 - 2026-05-10
+
+### Changed (v1.1.34)
+
+- Changed demo/chat workspace file URL generation to prefer the deployed public file base URL when present, so ECS file-port remapping no longer leaks localhost links into generated context/report artifacts.
+- Changed frontend workspace preview and download handling to normalize legacy localhost file URLs, public `/workspace-files` URLs, and missing `generated/` segments through one shared resolver before opening, proxying, or downloading files.
+
+### Fixed (v1.1.34)
+
+- Fixed ECS database-context Markdown preview/download failures where generated files could point to `http://localhost:<remapped-port>/...` and become unreachable from the browser after file-port remapping.
+- Fixed related workspace file entry points including right-click download, inline related-file previews, and Markdown embedded links/images so they follow the configured public file base instead of historical local file-service addresses.
+
+## v1.1.33 - 2026-05-10
+
+### Added (v1.1.33)
+
+- Added SQL dialect normalization layer in `execute_sql_for_analysis()` that expands SELECT aliases to raw expressions in GROUP BY clauses, enabling cross-database compatibility between PostgreSQL and MySQL without rewriting user queries.
+- Added markdown2pdf runtime shim integrated into code execution environment so markdown-to-PDF conversions via subprocess calls fallback gracefully to the built-in ReportLab renderer instead of failing on external tool unavailability.
+- Added report cover logo positioning with automatic aspect-ratio preservation; logo now renders in the upper-right corner at 1/6 of document width for branded封面 without breaking layout constraints.
+
+### Changed (v1.1.33)
+
+- Changed default report titles from English "Analysis Report" to Chinese "分析报告" across all export functions (PDF, DOCX, PPTX) to match system localization strategy.
+- Changed report filename inference logic to derive title from Markdown H1 headers and user-provided goals, falling back to Chinese defaults instead of generic "Auto_Report_*" or English patterns.
+- Changed system prompts to include explicit hard constraints requiring graph/chart generation in analysis outputs, preventing text-only reports and ensuring visual evidence support in findings.
+- Changed report cover metadata formatting to preserve explicit line breaks in objective descriptions and task lists instead of collapsing into single paragraphs, improving cover page readability.
+- Changed marketplace runtime dispatch to prioritize workspace-local Python utilities before external CLI tools, reducing deployment-environment dependencies and improving cross-platform reliability.
+
+### Fixed (v1.1.33)
+
+- Fixed PostgreSQL "column must appear in the GROUP BY clause or be used in an aggregate function" errors by normalizing GROUP BY aliases to their underlying SELECT expressions before database execution.
+- Fixed markdown2pdf command-not-found failures that previously crashed PDF export pipelines by wiring subprocess calls to workspace-integrated fallback renderer.
+- Fixed Chinese text collapsing and report filename encoding issues by normalizing title extraction and Unicode path handling in export functions.
+
+## v1.1.32 - 2026-05-10
+
+### Added (v1.1.32)
+
+- Added explicit Ollama local and Ollama cloud provider presets in demo/chat system settings so operators can distinguish workstation and ECS/cloud model routes directly from the provider list.
+- Added a dedicated "上下文" output category in the left workspace panel for generated database context snapshots and data-knowledge exploration documents.
+
+### Changed (v1.1.32)
+
+- Changed database knowledge refresh so connected-database context generation now persists full table, field, comment, and relationship knowledge as reusable session/context documents instead of stopping at a shallow schema summary.
+- Changed the report export pipeline to prefer the validated formal Markdown report when regenerating downstream PDF output, keeping the exported report aligned with the best generated analysis body.
+- Changed marketplace-backed Markdown/PDF export handling to route supported format-conversion tools through the built-in report export path instead of depending on ad hoc runtime PDF stacks.
+- Changed ECS release defaults to enforce a cloud model gateway, avoid shipping local weight artifacts, and purge stale local model directories on the server during release.
+- Changed demo/chat report Markdown normalization so the metadata header lines for report generation time, data source, analysis time range, and analysis object now preserve explicit line breaks instead of collapsing into one paragraph in the UI preview.
+- Changed the left workspace output category controls from the previous 2x2 card layout into a compact single-row tab strip and added a dedicated "上下文" category for context-oriented artifacts.
+- Changed workspace generated-file categorization so database context snapshots and Data Exploration SKILL documents are routed into the new context category instead of mixing with generic reports.
+
+### Fixed (v1.1.32)
+
+- Fixed temporary generated Python execution scripts that could fail with split-string literal syntax errors by adding pre-execution syntax checking and targeted repair before runtime execution.
+- Fixed report export/runtime failures for marketplace markdown-to-PDF style tools by wiring them to the platform's stable internal report renderer.
+- Fixed the report first-section display readability regression where single-line Markdown metadata blocks were rendered as one fused paragraph.
+
+## v1.1.31 - 2026-05-09
+
+### Added (v1.1.31)
+
+- Added a runtime SQL-first guard for connected database sessions so the first executable database access must be a read-only SQL block that materializes compact results before Python/R analysis.
+- Added `tabulate` to project dependency manifests so DataFrame Markdown/table output can be treated as a pre-provisioned reporting dependency instead of an ad hoc install during analysis.
+
+### Changed (v1.1.31)
+
+- Changed PDF and DOCX report image resolution to search relative to both the report output directory and the session root, preventing `generated/generated/...` path duplication and improving chart insertion robustness.
+- Changed PDF Markdown table rendering to wrap cell text with ReportLab paragraphs, repeat header rows, and keep long Chinese table content inside page bounds.
+- Changed the report cover note builder to summarize the user objective, selected data source, TaskTree selections, and 风调雨顺 additions in the requested first-page structure.
+- Changed Python plotting bootstrap injection to register only verified project fonts instead of scanning system font directories on every code block.
+- Changed the main UI step navigator to recognize streaming/incomplete analysis tags immediately, auto-follow the current step, mark completed steps green, and mark the current running step red.
+- Changed the rain status badge to use a narrower rain graphic and larger label text, and moved the expanded left-panel collapse button to the right of the workspace clear button.
+
+### Fixed (v1.1.31)
+
+- Fixed final report extraction so the service completion line “分析完成，最终报告已生成。” is stripped from exported report body content.
+
+## v1.1.30 - 2026-05-09
+
+### Added (v1.1.30)
+
+- Added a System Settings “以案找案” page for external case-source intake, local case storage, hypothesis generation, task queue visibility, output configuration, and manual push simulation.
+- Added demo/chat case-finding APIs under `/v1/case-finding/*` with local SQLite persistence for case items, generated hypotheses, queued analysis tasks, and generated Markdown task plans.
+
+### Changed (v1.1.30)
+
+- Changed the analysis-history detail header so the selected `session_*` name sits beside the “详细信息” status header instead of consuming a separate content row.
+- Changed analysis-history run metadata chips into a compact truncating grid so mode, strategy, model, data source, report type, language, and provider fit into one or two rows.
+- Confirmed the `docs/` Markdown diagnostics are clean after batch normalization review.
+
+### Fixed (v1.1.30)
+
+- Fixed analysis-history detail overflow pressure by reducing header height and making the summary block scrollable, leaving more vertical room for the event detail list.
+
+## v1.1.29 - 2026-05-09
+
+### Added (v1.1.29)
+
+- Added an independent installable skill, `Customs-risk-analysis-skill`, with a dedicated main module at `API/local_skills/customs_risk_analysis_skill.py` that consolidates customs risk analysis methods for pricing anomalies, HS classification checks, regulatory certificate compliance, penetrative relationship analysis, and evidence-chain delivery.
+- Added automatic default install seeding for `customs-risk-analysis-skill` in the marketplace service so local environments boot with this core domain skill already available.
+- Added a local marketplace external executor bridge endpoint at `/v1/marketplace/external-executor/dispatch` to provide a deterministic default HTTP executor target for external-reference skills.
+- Added a top-level `VERSION` file pinned to `1.1.29` for release tracking and deployment scripting.
+
+### Changed (v1.1.29)
+
+- Changed marketplace bootstrap behavior to backfill `external_executor` defaults for installed `builtin:external_skill_reference` skills when missing, so integrations can move from metadata-only toward runnable status without manual per-skill edits.
+- Changed demo/chat skill market catalog and integration specs to include and surface `customs-risk-analysis-skill` as a ready, platform-loadable capability.
+- Changed API version constants to `1.1.29` (`API/config.py`, `API/__init__.py`) to match this release cut.
+
 ## v1.1.28 - 2026-05-09
 
 ### Added (v1.1.28)
@@ -8,6 +145,7 @@
 
 ### Changed (v1.1.28)
 
+- Changed the demo/chat report-generation prompts and fallback report assembler to prefer dynamic, evidence-backed, non-template professional reports with explicit reasoning, assumptions, chart placement, and conclusion boundaries.
 - Changed the analysis-history settings page into a denser operator layout with inline tracking toggles, session-focused detail panes, and scrollable grouped event views instead of a long flat settings-and-events stack.
 - Changed the in-app product handbook sidebar to use grouped section headings and to switch into the two-column navigation layout earlier on common-width windows.
 - Changed ECS release defaults to publish the demo/chat frontend and backend in CPU-only remote-API mode, including matching build-time and runtime provider defaults for the deployed site.

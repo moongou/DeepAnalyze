@@ -35,6 +35,7 @@ export function useProjects({
   const [showProjectManager, setShowProjectManager] = useState(false);
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   const [pendingSaveData, setPendingSaveData] = useState<any>(null);
+  const [exportingProjectId, setExportingProjectId] = useState<number | null>(null);
 
   const { data: userProjectsData } = useQuery({
     queryKey: ["projects", currentUser],
@@ -178,6 +179,62 @@ export function useProjects({
     deleteProjectMutation.mutate(projectId);
   }, [deleteProjectMutation]);
 
+  const exportProject = useCallback(async (projectId: number, exportName?: string) => {
+    if (!isLoggedIn) {
+      showAuthModal();
+      return;
+    }
+    if (!currentUser) {
+      toast({ description: "请先登录后再导出项目", variant: "destructive" });
+      return;
+    }
+
+    const targetProject = (userProjects as Array<{ id: number; name?: string }>).find((item) => item.id === projectId);
+    const normalizedExportName = (exportName || targetProject?.name || `project_${projectId}`).trim();
+    const params = new URLSearchParams({
+      project_id: String(projectId),
+      username: currentUser,
+    });
+    if (normalizedExportName) {
+      params.set("export_name", normalizedExportName);
+    }
+
+    setExportingProjectId(projectId);
+    try {
+      const response = await fetch(`${API_URLS.PROJECTS_EXPORT}?${params.toString()}`);
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload?.detail || payload?.message || "导出失败");
+      }
+
+      const disposition = response.headers.get("content-disposition") || "";
+      const utf8NameMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+      const plainNameMatch = disposition.match(/filename="?([^";]+)"?/i);
+      let downloadName = `${normalizedExportName || `project_${projectId}`}.da-project.zip`;
+      if (utf8NameMatch?.[1]) {
+        downloadName = decodeURIComponent(utf8NameMatch[1]);
+      } else if (plainNameMatch?.[1]) {
+        downloadName = plainNameMatch[1];
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = downloadName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      toast({ description: `项目导出已开始：${downloadName}` });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "导出失败";
+      toast({ description: message, variant: "destructive" });
+    } finally {
+      setExportingProjectId(null);
+    }
+  }, [currentUser, isLoggedIn, showAuthModal, toast, userProjects]);
+
   return {
     projectName, setProjectName,
     showSaveDialog, setShowSaveDialog,
@@ -185,6 +242,7 @@ export function useProjects({
     userProjects,
     saveConfirmOpen, setSaveConfirmOpen,
     pendingSaveData, setPendingSaveData,
-    saveProject, loadProject, deleteProject, listProjects,
+    exportingProjectId,
+    saveProject, loadProject, deleteProject, exportProject, listProjects,
   };
 }

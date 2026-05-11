@@ -15,13 +15,22 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
+from urllib.parse import unquote, urlparse
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Image, Table, TableStyle
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
+
+from font_allowlist import (
+    get_allowed_font_manifest,
+    get_fonts_dir_path,
+    get_preferred_font_name,
+)
 
 # 配置日志
 logging.basicConfig(
@@ -31,59 +40,62 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ==================== 字体配置 ====================
-# 使用中央配置模块
-try:
-    from config import get_fonts_dir
-    FONTS_DIR = get_fonts_dir()
-except ImportError:
-    # 回退到相对路径解析
-    _CURRENT_DIR = Path(__file__).parent.resolve()
-    _PROJECT_ROOT = _CURRENT_DIR.parent
-    FONTS_DIR = _PROJECT_ROOT / "assets" / "fonts"
-
-# 确保字体目录存在
-if not FONTS_DIR.exists():
-    logger.warning(f"字体目录不存在: {FONTS_DIR}")
-    # 尝试备用路径
-    _ALTERNATIVE_FONTS = [
-        Path(__file__).parent.parent / "assets" / "fonts",
-        Path.home() / "DeepAnalyze" / "assets" / "fonts",
-    ]
-    for alt_path in _ALTERNATIVE_FONTS:
-        if alt_path.exists():
-            FONTS_DIR = alt_path
-            logger.info(f"使用备用字体目录: {FONTS_DIR}")
-            break
-
-# 中文字体定义（按优先级排序）
-# 格式: (字体文件名, 字体名称, 字体类型, 描述)
-CHINESE_FONTS = [
-    ("simhei.ttf", "SimHei", "normal", "黑体 - 主标题/重点内容"),
-    ("simkai.ttf", "SimKai", "normal", "楷体 - 引用/强调"),
-    ("STFangSong.ttf", "STFangSong", "normal", "仿宋 - 正文/报告"),
-    ("STHeiti.ttf", "STHeiti", "normal", "黑体备选"),
-    ("LiSongPro.ttf", "LiSongPro", "normal", "宋体风格补充"),
-]
+FONTS_DIR = get_fonts_dir_path()
 
 AGENT_BRAND_NAME = "观雨"
 AGENT_BRAND_FULL = "观雨出口"
 AGENT_COVER_MOTTO = "观雨安澜 察微御险"
+REPORT_COVER_LOGO_PATH = Path(__file__).resolve().parents[2] / "assets" / "report_cover_logo.jpg"
+REPORT_FOOTER_BRAND = "海关分析系统：观雨听风知天下"
+
+
+def _format_report_generation_date() -> str:
+    now = datetime.now()
+    return f"{now.year}年{now.month}月{now.day}日"
+
+
+def _looks_like_generated_report_slug(title: str) -> bool:
+    candidate = re.sub(r"\s+", "", str(title or "")).strip("_-")
+    if not candidate:
+        return False
+    lowered = candidate.lower()
+    if lowered in {"report", "analysisreport", "analysis_report", "auto_report", "comparison_report"}:
+        return True
+    if lowered.startswith(("report_", "auto_report", "analysis_report", "comparison_report")):
+        return True
+    return bool(
+        re.fullmatch(r"[a-z0-9_-]+", candidate)
+        and any(token in lowered for token in ("report", "analysis", "import", "export", "compare", "risk"))
+    )
+
+
+def _strip_existing_report_footer_lines(md_text: str) -> str:
+    footer_patterns = [
+        r"^\*{0,2}\s*报告生成时间[:：].*$",
+        r"^\*{0,2}\s*分析工具[:：].*$",
+        r"^\*{0,2}\s*海关分析系统[:：].*$",
+    ]
+    cleaned_lines: List[str] = []
+    for raw_line in str(md_text or "").splitlines():
+        stripped = raw_line.strip()
+        if any(re.match(pattern, stripped, re.IGNORECASE) for pattern in footer_patterns):
+            continue
+        cleaned_lines.append(raw_line.rstrip())
+
+    while cleaned_lines and not cleaned_lines[-1].strip():
+        cleaned_lines.pop()
+    while cleaned_lines and re.fullmatch(r"[-*_]{3,}", cleaned_lines[-1].strip()):
+        cleaned_lines.pop()
+        while cleaned_lines and not cleaned_lines[-1].strip():
+            cleaned_lines.pop()
+    return "\n".join(cleaned_lines).strip()
 
 
 def _resolve_font_for_role(role: str) -> str:
     if not _REGISTERED_FONTS:
         register_chinese_fonts()
-
-    role_candidates = {
-        "title": ["SimHei", "STHeiti", "LiSongPro"],
-        "heading": ["SimHei", "STHeiti"],
-        "body": ["STFangSong", "LiSongPro", "SimHei"],
-        "quote": ["SimKai", "STFangSong", "SimHei"],
-    }
-    for candidate in role_candidates.get(role, []):
-        if candidate in _REGISTERED_FONTS:
-            return candidate
-    return get_chinese_font_name()
+    preferred = get_preferred_font_name(role=role, engine="reportlab", available_names=_REGISTERED_FONTS.keys())
+    return preferred or get_chinese_font_name(role=role)
 
 # 字体注册状态缓存
 _REGISTERED_FONTS: Dict[str, str] = {}  # font_name -> font_path
@@ -121,12 +133,9 @@ def register_chinese_fonts(force: bool = False) -> Dict[str, str]:
 
     logger.info(f"开始注册中文字体，字体目录: {FONTS_DIR}")
 
-    for font_filename, font_name, font_type, description in CHINESE_FONTS:
-        font_path = get_font_path(font_filename)
-
-        if not font_path:
-            logger.warning(f"字体文件不存在: {font_filename}")
-            continue
+    for item in get_allowed_font_manifest():
+        font_name = str(item["family"])
+        font_path = str(item["path"])
 
         try:
             # 使用绝对路径注册字体
@@ -136,15 +145,14 @@ def register_chinese_fonts(force: bool = False) -> Dict[str, str]:
 
             # 为粗体、斜体注册变体（如果需要）
             # reportlab 4.x 会自动处理粗体变体
-            if font_type == "normal":
-                bold_name = f"{font_name}-Bold"
-                if bold_name not in _REGISTERED_FONTS:
-                    try:
-                        pdfmetrics.registerFont(TTFont(bold_name, font_path))
-                        _REGISTERED_FONTS[bold_name] = font_path
-                        logger.info(f"注册粗体字体: {bold_name}")
-                    except Exception as e:
-                        logger.debug(f"粗体字体注册跳过: {bold_name} - {e}")
+            bold_name = f"{font_name}-Bold"
+            if bold_name not in _REGISTERED_FONTS:
+                try:
+                    pdfmetrics.registerFont(TTFont(bold_name, font_path))
+                    _REGISTERED_FONTS[bold_name] = font_path
+                    logger.info(f"注册粗体字体: {bold_name}")
+                except Exception as e:
+                    logger.debug(f"粗体字体注册跳过: {bold_name} - {e}")
 
         except Exception as e:
             error_msg = f"注册字体 {font_name} 失败: {e}"
@@ -166,13 +174,12 @@ def register_chinese_fonts(force: bool = False) -> Dict[str, str]:
     return _REGISTERED_FONTS
 
 
-def get_chinese_font_name() -> str:
-    """获取可用的中文字体名称（优先返回 SimHei）"""
+def get_chinese_font_name(role: str = "body") -> str:
+    """获取可用的中文字体名称，仅从允许清单中选择。"""
     if _REGISTERED_FONTS:
-        # 优先返回黑体
-        if "SimHei" in _REGISTERED_FONTS:
-            return "SimHei"
-        # 返回第一个注册的字体
+        preferred = get_preferred_font_name(role=role, engine="reportlab", available_names=_REGISTERED_FONTS.keys())
+        if preferred:
+            return preferred
         return list(_REGISTERED_FONTS.keys())[0]
     return "Helvetica"  # 回退字体
 
@@ -503,6 +510,90 @@ def clean_inline_markdown(text: str) -> str:
     return cleaned.strip()
 
 
+def _paragraph_safe_text(text: Any) -> str:
+    """Clean text for ReportLab Paragraph while preserving line breaks."""
+    cleaned = clean_inline_markdown(str(text or ""))
+    cleaned = xml_escape(cleaned, entities={"'": "&apos;", '"': "&quot;"})
+    return cleaned.replace("\n", "<br/>")
+
+
+def _normalize_asset_reference(asset_ref: str) -> str:
+    raw = str(asset_ref or "").strip().strip("'\"")
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme in {"http", "https", "file"}:
+        raw = parsed.path or raw
+    else:
+        raw = raw.split("#", 1)[0].split("?", 1)[0]
+    return unquote(raw).strip()
+
+
+def _resolve_report_asset_path(asset_ref: str, output_path: str) -> Optional[str]:
+    """Resolve report assets relative to report output without duplicating generated/."""
+    normalized_ref = _normalize_asset_reference(asset_ref)
+    if not normalized_ref:
+        return None
+
+    output_dir = Path(output_path).resolve().parent
+    session_dir = output_dir.parent if output_dir.name == "generated" else output_dir
+    ref_path = Path(normalized_ref)
+    candidates: List[Path] = []
+
+    def add_candidate(path: Path) -> None:
+        try:
+            if path not in candidates:
+                candidates.append(path)
+        except Exception:
+            candidates.append(path)
+
+    if ref_path.is_absolute():
+        add_candidate(ref_path)
+    else:
+        add_candidate(output_dir / ref_path)
+        if output_dir.name == "generated" and ref_path.parts[:1] == ("generated",):
+            add_candidate(session_dir / ref_path)
+            add_candidate(output_dir / ref_path.name)
+        else:
+            add_candidate(session_dir / ref_path)
+            add_candidate(output_dir / "generated" / ref_path.name)
+        add_candidate(output_dir / ref_path.name)
+        add_candidate(session_dir / "generated" / ref_path.name)
+
+    if ref_path.name:
+        add_candidate(output_dir / ref_path.name)
+        add_candidate(session_dir / "generated" / ref_path.name)
+
+    for candidate in candidates:
+        try:
+            if candidate.exists() and candidate.is_file():
+                return str(candidate.resolve())
+        except Exception:
+            continue
+
+    search_roots = [output_dir, session_dir / "generated"]
+    if output_dir.name == "generated":
+        search_roots.append(session_dir)
+    file_name = ref_path.name
+    if file_name:
+        for root in search_roots:
+            try:
+                if root.exists() and root.is_dir():
+                    found = next(root.rglob(file_name), None)
+                    if found and found.is_file():
+                        return str(found.resolve())
+            except Exception:
+                continue
+
+    logger.warning(
+        "报告图像解析失败: raw=%s normalized=%s candidates=%s",
+        asset_ref,
+        normalized_ref,
+        [str(item) for item in candidates[:8]],
+    )
+    return None
+
+
 def generate_pdf(
     md_text: str,
     output_path: str,
@@ -557,15 +648,19 @@ def generate_pdf(
             doc.keywords = keywords
 
         # 清理 Markdown 文本
-        clean_text = clean_md_text(md_text)
+        clean_text = _strip_existing_report_footer_lines(clean_md_text(md_text))
 
         # 提取并处理各个块
         blocks = extract_markdown_sections(clean_text)
         report_title = (title or "").strip()
+        if _looks_like_generated_report_slug(report_title):
+            report_title = ""
         if not report_title:
             for block in blocks:
                 if block.get("type") == "heading1":
-                    report_title = str(block.get("content") or "").strip()
+                    candidate_title = str(block.get("content") or "").strip()
+                    if not _looks_like_generated_report_slug(candidate_title):
+                        report_title = candidate_title
                     if report_title:
                         break
         if not report_title:
@@ -573,7 +668,7 @@ def generate_pdf(
 
         if blocks and blocks[0].get("type") == "heading1":
             first_heading = str(blocks[0].get("content") or "").strip()
-            if first_heading == report_title:
+            if first_heading == report_title or _looks_like_generated_report_slug(first_heading):
                 blocks = blocks[1:]
 
         cover_title_style = ParagraphStyle(
@@ -605,6 +700,38 @@ def generate_pdf(
             alignment=1,
             textColor=colors.HexColor("#EEF3F8"),
         )
+        cover_note_style = ParagraphStyle(
+            name="ChineseCoverNote",
+            parent=get_chinese_style("normal"),
+            fontName=body_font,
+            fontSize=11,
+            leading=19,
+            firstLineIndent=0,
+            alignment=0,
+            textColor=colors.HexColor("#1F2937"),
+            spaceBefore=2,
+            spaceAfter=0,
+        )
+        footer_brand_style = ParagraphStyle(
+            name="ChineseFooterBrand",
+            parent=get_chinese_style("normal"),
+            fontName=heading_font,
+            fontSize=11,
+            leading=16,
+            leftIndent=200,
+            textColor=colors.HexColor("#1F2937"),
+            spaceBefore=14,
+            spaceAfter=4,
+        )
+        footer_time_style = ParagraphStyle(
+            name="ChineseFooterTime",
+            parent=get_chinese_style("normal"),
+            fontName=body_font,
+            fontSize=10,
+            leading=14,
+            textColor=colors.HexColor("#4A5C73"),
+            spaceAfter=0,
+        )
 
         story.append(Spacer(1, A4[1] * 0.16))
         cover_card = Table(
@@ -613,7 +740,7 @@ def generate_pdf(
             ], [
                 Paragraph(AGENT_COVER_MOTTO, cover_subtitle_style),
             ], [
-                Paragraph(f"生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}", cover_meta_style),
+                Paragraph(f"报告生成时间：{_format_report_generation_date()}", cover_meta_style),
             ]],
             colWidths=[doc.width],
         )
@@ -627,11 +754,10 @@ def generate_pdf(
         ]))
         story.append(cover_card)
         story.append(Spacer(1, 18))
-        intro_style = get_chinese_style("normal")
         intro_text = str(cover_note or "").strip() or (
             f"本报告根据用户提出的分析目标和要求，对所选数据源开展分析生成，并整合{AGENT_BRAND_NAME}智能体在聊天区域最终输出的结论内容。"
         )
-        story.append(Paragraph(clean_inline_markdown(intro_text), intro_style))
+        story.append(Paragraph(_paragraph_safe_text(intro_text), cover_note_style))
         story.append(PageBreak())
 
         def _draw_page(canvas, pdf_doc):
@@ -644,6 +770,29 @@ def generate_pdf(
             canvas.setFillColor(colors.HexColor('#4A5C73'))
             canvas.drawRightString(A4[0] - pdf_doc.rightMargin, 14, f"第 {canvas.getPageNumber()} 页")
             canvas.restoreState()
+
+        def _draw_cover_page(canvas, pdf_doc):
+            _draw_page(canvas, pdf_doc)
+            if not REPORT_COVER_LOGO_PATH.exists():
+                return
+            try:
+                logo = ImageReader(str(REPORT_COVER_LOGO_PATH))
+                logo_width_px, logo_height_px = logo.getSize()
+                logo_width = pdf_doc.width / 6
+                logo_height = logo_width * (float(logo_height_px) / float(logo_width_px)) if logo_width_px else logo_width
+                logo_x = A4[0] - pdf_doc.rightMargin - logo_width
+                logo_y = A4[1] - pdf_doc.topMargin - logo_height
+                canvas.drawImage(
+                    logo,
+                    logo_x,
+                    logo_y,
+                    width=logo_width,
+                    height=logo_height,
+                    preserveAspectRatio=True,
+                    mask='auto',
+                )
+            except Exception as logo_error:
+                logger.warning("封面 logo 渲染失败: %s", logo_error)
 
         for block in blocks:
             block_type = block["type"]
@@ -668,17 +817,9 @@ def generate_pdf(
                 try:
                     # 尝试寻找图像文件
                     img_path = content
-                    if not os.path.isabs(img_path):
-                        # 如果是相对路径，尝试在输出目录寻找
-                        base_dir = os.path.dirname(output_path)
-                        full_img_path = os.path.join(base_dir, img_path)
-                        if not os.path.exists(full_img_path):
-                            # 如果还没找到，尝试当前目录
-                            full_img_path = os.path.abspath(img_path)
-                    else:
-                        full_img_path = img_path
+                    full_img_path = _resolve_report_asset_path(img_path, output_path)
 
-                    if os.path.exists(full_img_path):
+                    if full_img_path and os.path.exists(full_img_path):
                         img = Image(full_img_path)
                         # 自动缩放图像，兼顾页面宽度与视觉高度，避免“撑满整页”
                         available_width = doc.width * 0.92
@@ -710,7 +851,7 @@ def generate_pdf(
                             story.append(Paragraph(clean_inline_markdown(caption_text), caption_style))
                         story.append(Spacer(1, 12))
                     else:
-                        logger.warning(f"图像文件不存在，跳过: {full_img_path}")
+                        logger.warning(f"图像文件不存在，跳过: {img_path}")
                         style = get_chinese_style("normal")
                         story.append(Paragraph(f"[图像缺失: {img_path}]", style))
                 except Exception as img_err:
@@ -742,19 +883,49 @@ def generate_pdf(
 
                     if normalized and max_cols > 0:
                         # Calculate column widths (proportional to page width)
-                        available_width = A4[0] - 100  # page width minus margins
+                        available_width = doc.width
                         col_width = available_width / max_cols
+                        cell_style = ParagraphStyle(
+                            name="ChineseTableCell",
+                            parent=get_chinese_style("normal"),
+                            fontName=font_name,
+                            fontSize=8.5,
+                            leading=11,
+                            firstLineIndent=0,
+                            alignment=0,
+                            wordWrap="CJK",
+                            splitLongWords=1,
+                        )
+                        header_style = ParagraphStyle(
+                            name="ChineseTableHeader",
+                            parent=cell_style,
+                            fontName=font_name,
+                            fontSize=9,
+                            leading=11,
+                            alignment=1,
+                            textColor=colors.white,
+                            wordWrap="CJK",
+                            splitLongWords=1,
+                        )
+                        wrapped_rows = []
+                        for row_index, row in enumerate(normalized):
+                            row_style = header_style if row_index == 0 else cell_style
+                            wrapped_rows.append([
+                                Paragraph(_paragraph_safe_text(cell), row_style)
+                                for cell in row
+                            ])
 
-                        table = Table(normalized, colWidths=[col_width] * max_cols)
+                        table = Table(wrapped_rows, colWidths=[col_width] * max_cols, repeatRows=1)
                         table.setStyle(TableStyle([
                             ('FONTNAME', (0, 0), (-1, -1), font_name),
-                            ('FONTSIZE', (0, 0), (-1, -1), 9),
+                            ('FONTSIZE', (0, 0), (-1, -1), 8.5),
                             ('FONTNAME', (0, 0), (-1, 0), font_name),
-                            ('FONTSIZE', (0, 0), (-1, 0), 10),
+                            ('FONTSIZE', (0, 0), (-1, 0), 9),
                             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#003366')),
                             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                            ('ALIGN', (0, 1), (-1, -1), 'LEFT'),
+                            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
                             ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
                             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#F0F4F8')]),
                             ('TOPPADDING', (0, 0), (-1, -1), 4),
@@ -784,8 +955,12 @@ def generate_pdf(
                     story.append(Spacer(1, 4))
                 story.append(Spacer(1, 8))
 
+        story.append(Spacer(1, 12))
+        story.append(Paragraph(_paragraph_safe_text(REPORT_FOOTER_BRAND), footer_brand_style))
+        story.append(Paragraph(_paragraph_safe_text(f"报告生成时间：{_format_report_generation_date()}"), footer_time_style))
+
         # 构建 PDF
-        doc.build(story, onFirstPage=_draw_page, onLaterPages=_draw_page)
+        doc.build(story, onFirstPage=_draw_cover_page, onLaterPages=_draw_page)
 
         logger.info(f"PDF 生成成功: {output_path}")
         return True

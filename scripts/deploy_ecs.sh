@@ -14,8 +14,11 @@ ECS_HOST="${ECS_HOST:-39.97.253.10}"
 ECS_USER="${ECS_USER:-root}"
 ECS_SSH_PORT="${ECS_SSH_PORT:-22}"
 ECS_SSH_CONNECT_TIMEOUT="${ECS_SSH_CONNECT_TIMEOUT:-15}"
-DEPLOY_REMOTE_POLL_INTERVAL="${DEPLOY_REMOTE_POLL_INTERVAL:-10}"
-DEPLOY_REMOTE_POLL_ATTEMPTS="${DEPLOY_REMOTE_POLL_ATTEMPTS:-180}"
+DEPLOY_REMOTE_INITIAL_WAIT="${DEPLOY_REMOTE_INITIAL_WAIT:-45}"
+DEPLOY_REMOTE_POLL_INTERVAL="${DEPLOY_REMOTE_POLL_INTERVAL:-30}"
+DEPLOY_REMOTE_POLL_ATTEMPTS="${DEPLOY_REMOTE_POLL_ATTEMPTS:-60}"
+DEPLOY_REMOTE_POLL_BACKOFF_INTERVAL="${DEPLOY_REMOTE_POLL_BACKOFF_INTERVAL:-90}"
+DEPLOY_REMOTE_MAX_SSH_POLL_FAILURES="${DEPLOY_REMOTE_MAX_SSH_POLL_FAILURES:-4}"
 REMOTE_BASE_DIR="${REMOTE_BASE_DIR:-/opt/deepanalyze}"
 REMOTE_SERVICE_NAME="${REMOTE_SERVICE_NAME:-deepanalyze-api}"
 REMOTE_FRONTEND_SERVICE_NAME="${REMOTE_FRONTEND_SERVICE_NAME:-deepanalyze-web}"
@@ -26,19 +29,22 @@ REMOTE_PUBLIC_PORT="${REMOTE_PUBLIC_PORT:-8420}"
 REMOTE_DOMAIN="${REMOTE_DOMAIN:-rainforgrain.top}"
 REMOTE_PUBLIC_BASE_URL="${REMOTE_PUBLIC_BASE_URL:-https://${REMOTE_DOMAIN}:${REMOTE_PUBLIC_PORT}}"
 REMOTE_PUBLIC_FILE_BASE_URL="${REMOTE_PUBLIC_FILE_BASE_URL:-${REMOTE_PUBLIC_BASE_URL}/workspace-files}"
-REMOTE_MODEL_API_BASE="${REMOTE_MODEL_API_BASE:-http://127.0.0.1:8000/v1}"
+REMOTE_MODEL_API_BASE="${REMOTE_MODEL_API_BASE:-}"
+REMOTE_MODEL_API_KEY="${REMOTE_MODEL_API_KEY:-}"
 REMOTE_DEFAULT_MODEL_NAME="${REMOTE_DEFAULT_MODEL_NAME:-gpt-5}"
+REMOTE_DEFAULT_PROVIDER_TYPE="${REMOTE_DEFAULT_PROVIDER_TYPE:-openai_compatible}"
+REMOTE_DEFAULT_PROVIDER_LABEL="${REMOTE_DEFAULT_PROVIDER_LABEL:-云端兼容模型}"
+REMOTE_DEFAULT_PROVIDER_DESCRIPTION="${REMOTE_DEFAULT_PROVIDER_DESCRIPTION:-ECS 仅接入云端模型网关}"
+REMOTE_DEFAULT_PROVIDER_SUPPORTS_OPENAI_COMPATIBLE="${REMOTE_DEFAULT_PROVIDER_SUPPORTS_OPENAI_COMPATIBLE:-true}"
+REMOTE_ENFORCE_CLOUD_MODEL="${REMOTE_ENFORCE_CLOUD_MODEL:-1}"
+REMOTE_PURGE_LOCAL_MODEL_ARTIFACTS="${REMOTE_PURGE_LOCAL_MODEL_ARTIFACTS:-1}"
 REMOTE_CORS_ALLOW_ORIGINS="${REMOTE_CORS_ALLOW_ORIGINS:-https://rainforgrain.top,https://rainforgrain.top:8420}"
 REMOTE_RUN_USER="${REMOTE_RUN_USER:-$ECS_USER}"
 REMOTE_RUN_GROUP="${REMOTE_RUN_GROUP:-$ECS_USER}"
 
-SSH_IDENTITY_ARG=""
-if [ -n "${ECS_SSH_KEY_PATH:-}" ]; then
-    SSH_IDENTITY_ARG="-i $ECS_SSH_KEY_PATH"
-fi
-SSH_CONTROL_PATH="${ECS_SSH_CONTROL_PATH:-/tmp/da-ssh-%C}"
-
-SSH_OPTS="-p $ECS_SSH_PORT -o ConnectTimeout=$ECS_SSH_CONNECT_TIMEOUT -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o ControlMaster=auto -o ControlPersist=600 -o ControlPath=$SSH_CONTROL_PATH $SSH_IDENTITY_ARG"
+# shellcheck source=./ecs_ssh_common.sh
+source "$SCRIPT_DIR/ecs_ssh_common.sh"
+ecs_init_ssh_common
 
 require_cmd() {
     local cmd="$1"
@@ -53,7 +59,24 @@ require_cmd ssh
 require_cmd rsync
 require_cmd python3
 
+is_loopback_http_url() {
+    local url="$1"
+    printf '%s' "$url" | grep -Eiq '^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::[0-9]+)?(/|$)'
+}
+
 cd "$PROJECT_ROOT"
+
+if [ -z "$REMOTE_MODEL_API_BASE" ]; then
+    echo "Error: REMOTE_MODEL_API_BASE is required for ECS deployment." >&2
+    echo "Set it to your cloud model gateway, for example https://ollama.com/v1." >&2
+    exit 1
+fi
+
+if [ "$REMOTE_ENFORCE_CLOUD_MODEL" = "1" ] && is_loopback_http_url "$REMOTE_MODEL_API_BASE"; then
+    echo "Error: REMOTE_MODEL_API_BASE points to a loopback address: $REMOTE_MODEL_API_BASE" >&2
+    echo "This ECS deployment is configured to require a cloud model gateway and must not rely on local weights." >&2
+    exit 1
+fi
 
 COMMIT_SHA="$(git rev-parse --short HEAD)"
 TS="$(date +%Y%m%d%H%M%S)"
@@ -69,8 +92,11 @@ echo "==> API port:      $REMOTE_API_PORT"
 echo "==> File port:     $REMOTE_FILE_PORT"
 echo "==> Frontend port: $REMOTE_FRONTEND_PORT"
 echo "==> Public app:    $REMOTE_PUBLIC_BASE_URL"
+echo "==> Model gateway: $REMOTE_MODEL_API_BASE"
 
-ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "mkdir -p '$REMOTE_RELEASE_DIR'"
+ecs_prime_ssh_connection
+
+ecs_ssh "$SSH_TARGET" "mkdir -p '$REMOTE_RELEASE_DIR'"
 
 RSYNC_EXCLUDES=(
     --exclude ".git/"
@@ -83,19 +109,21 @@ RSYNC_EXCLUDES=(
     --exclude "workspace/"
     --exclude "demo/chat/logs/"
     --exclude "demo/chat/workspace/"
-    --exclude "demo/chat/frontend/node_modules/"
-    --exclude "demo/chat/frontend/.next/"
+    --exclude "node_modules/"
+    --exclude ".next/"
     --exclude "DeepAnalyze-8B/"
     --exclude "DeepAnalyze-8B-MLX-4bit/"
     --exclude "DeepAnalyze-8B-MLX-FP16/"
+    --exclude "*.safetensors"
+    --exclude "*.gguf"
     --exclude "assets/fonts/*.ttf"
 )
 
 echo "==> Syncing repository files to ECS..."
-rsync -az --delete -e "ssh $SSH_OPTS" "${RSYNC_EXCLUDES[@]}" "$PROJECT_ROOT/" "$ECS_USER@$ECS_HOST:$REMOTE_RELEASE_DIR/"
+ecs_rsync -az --delete "${RSYNC_EXCLUDES[@]}" "$PROJECT_ROOT/" "$SSH_TARGET:$REMOTE_RELEASE_DIR/"
 
 echo "==> Starting remote release job..."
-REMOTE_JOB_PID="$({ ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" \
+REMOTE_JOB_PID="$({ ecs_ssh "$SSH_TARGET" \
     REMOTE_BASE_DIR="$REMOTE_BASE_DIR" \
     REMOTE_RELEASE_DIR="$REMOTE_RELEASE_DIR" \
     REMOTE_SERVICE_NAME="$REMOTE_SERVICE_NAME" \
@@ -106,7 +134,13 @@ REMOTE_JOB_PID="$({ ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" \
     REMOTE_PUBLIC_BASE_URL="$REMOTE_PUBLIC_BASE_URL" \
     REMOTE_PUBLIC_FILE_BASE_URL="$REMOTE_PUBLIC_FILE_BASE_URL" \
     REMOTE_MODEL_API_BASE="$REMOTE_MODEL_API_BASE" \
+    REMOTE_MODEL_API_KEY="$REMOTE_MODEL_API_KEY" \
     REMOTE_DEFAULT_MODEL_NAME="$REMOTE_DEFAULT_MODEL_NAME" \
+    REMOTE_DEFAULT_PROVIDER_TYPE="$REMOTE_DEFAULT_PROVIDER_TYPE" \
+    REMOTE_DEFAULT_PROVIDER_LABEL="$REMOTE_DEFAULT_PROVIDER_LABEL" \
+    REMOTE_DEFAULT_PROVIDER_DESCRIPTION="$REMOTE_DEFAULT_PROVIDER_DESCRIPTION" \
+    REMOTE_DEFAULT_PROVIDER_SUPPORTS_OPENAI_COMPATIBLE="$REMOTE_DEFAULT_PROVIDER_SUPPORTS_OPENAI_COMPATIBLE" \
+    REMOTE_PURGE_LOCAL_MODEL_ARTIFACTS="$REMOTE_PURGE_LOCAL_MODEL_ARTIFACTS" \
     REMOTE_CORS_ALLOW_ORIGINS="$REMOTE_CORS_ALLOW_ORIGINS" \
     REMOTE_RUN_USER="$REMOTE_RUN_USER" \
     REMOTE_RUN_GROUP="$REMOTE_RUN_GROUP" \
@@ -130,7 +164,13 @@ nohup env \
     REMOTE_PUBLIC_BASE_URL="$REMOTE_PUBLIC_BASE_URL" \
     REMOTE_PUBLIC_FILE_BASE_URL="$REMOTE_PUBLIC_FILE_BASE_URL" \
     REMOTE_MODEL_API_BASE="$REMOTE_MODEL_API_BASE" \
+    REMOTE_MODEL_API_KEY="$REMOTE_MODEL_API_KEY" \
     REMOTE_DEFAULT_MODEL_NAME="$REMOTE_DEFAULT_MODEL_NAME" \
+    REMOTE_DEFAULT_PROVIDER_TYPE="$REMOTE_DEFAULT_PROVIDER_TYPE" \
+    REMOTE_DEFAULT_PROVIDER_LABEL="$REMOTE_DEFAULT_PROVIDER_LABEL" \
+    REMOTE_DEFAULT_PROVIDER_DESCRIPTION="$REMOTE_DEFAULT_PROVIDER_DESCRIPTION" \
+    REMOTE_DEFAULT_PROVIDER_SUPPORTS_OPENAI_COMPATIBLE="$REMOTE_DEFAULT_PROVIDER_SUPPORTS_OPENAI_COMPATIBLE" \
+    REMOTE_PURGE_LOCAL_MODEL_ARTIFACTS="$REMOTE_PURGE_LOCAL_MODEL_ARTIFACTS" \
     REMOTE_CORS_ALLOW_ORIGINS="$REMOTE_CORS_ALLOW_ORIGINS" \
     REMOTE_RUN_USER="$REMOTE_RUN_USER" \
     REMOTE_RUN_GROUP="$REMOTE_RUN_GROUP" \
@@ -151,8 +191,13 @@ echo "==> Remote release job PID: $REMOTE_JOB_PID"
 echo "==> Remote release log: $REMOTE_RELEASE_LOG_FILE"
 echo "==> Polling remote release status..."
 
+if [ "$DEPLOY_REMOTE_INITIAL_WAIT" -gt 0 ] 2>/dev/null; then
+    echo "==> Initial quiet period: waiting ${DEPLOY_REMOTE_INITIAL_WAIT}s before the first SSH status poll"
+    sleep "$DEPLOY_REMOTE_INITIAL_WAIT"
+fi
+
 read_remote_release_state() {
-    ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "test -f '$REMOTE_RELEASE_STATUS_FILE' && cat '$REMOTE_RELEASE_STATUS_FILE' || true" 2>/dev/null
+    ecs_ssh_quiet "$SSH_TARGET" "test -f '$REMOTE_RELEASE_STATUS_FILE' && cat '$REMOTE_RELEASE_STATUS_FILE' || true" 2>/dev/null
 }
 
 REMOTE_RELEASE_STATE=""
@@ -164,6 +209,17 @@ for attempt in $(seq 1 "$DEPLOY_REMOTE_POLL_ATTEMPTS"); do
         REMOTE_RELEASE_STATE=""
         REMOTE_POLL_SSH_FAILURES=$((REMOTE_POLL_SSH_FAILURES + 1))
         echo "==> Remote release status poll lost SSH connectivity ($REMOTE_POLL_SSH_FAILURES consecutive)"
+
+        if [ "$REMOTE_POLL_SSH_FAILURES" -ge "$DEPLOY_REMOTE_MAX_SSH_POLL_FAILURES" ]; then
+            echo "Error: stopping active SSH polling after $REMOTE_POLL_SSH_FAILURES consecutive failures to protect the ECS host."
+            echo "Check the release status later with one targeted command after connectivity stabilizes:"
+            echo "  ssh $SSH_TARGET 'cat $REMOTE_RELEASE_STATUS_FILE; tail -n 120 $REMOTE_RELEASE_LOG_FILE'"
+            exit 1
+        fi
+
+        echo "==> Backing off status polling for ${DEPLOY_REMOTE_POLL_BACKOFF_INTERVAL}s to avoid hammering sshd"
+        sleep "$DEPLOY_REMOTE_POLL_BACKOFF_INTERVAL"
+        continue
     fi
     if [ "$REMOTE_RELEASE_STATE" = "success" ]; then
         echo "==> Remote release completed successfully"
@@ -171,10 +227,14 @@ for attempt in $(seq 1 "$DEPLOY_REMOTE_POLL_ATTEMPTS"); do
     fi
     if printf '%s' "$REMOTE_RELEASE_STATE" | grep -q '^failed:'; then
         echo "Error: remote release failed with state $REMOTE_RELEASE_STATE"
-        ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "tail -n 120 '$REMOTE_RELEASE_LOG_FILE'" || true
+        ecs_ssh "$SSH_TARGET" "tail -n 120 '$REMOTE_RELEASE_LOG_FILE'" || true
         exit 1
     fi
-    echo "==> Remote release pending (attempt $attempt/$DEPLOY_REMOTE_POLL_ATTEMPTS)"
+    if [ "$REMOTE_RELEASE_STATE" = "running" ]; then
+        echo "==> Remote release still running (attempt $attempt/$DEPLOY_REMOTE_POLL_ATTEMPTS)"
+    else
+        echo "==> Remote release pending (attempt $attempt/$DEPLOY_REMOTE_POLL_ATTEMPTS)"
+    fi
     sleep "$DEPLOY_REMOTE_POLL_INTERVAL"
 done
 
@@ -188,9 +248,10 @@ if [ "$REMOTE_RELEASE_STATE" != "success" ]; then
 fi
 
 echo "==> Deployment finished"
-EFFECTIVE_API_PORT_REMOTE="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_API_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
-EFFECTIVE_FILE_PORT_REMOTE="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_HTTP_SERVER_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
-EFFECTIVE_FRONTEND_PORT_REMOTE="$(ssh $SSH_OPTS "$ECS_USER@$ECS_HOST" "grep '^DEEPANALYZE_FRONTEND_PORT=' '$REMOTE_BASE_DIR/shared/deploy.env' | head -n 1 | cut -d= -f2-" 2>/dev/null || true)"
+REMOTE_DEPLOY_ENV_SNAPSHOT="$(ecs_ssh_quiet "$SSH_TARGET" "awk -F= '/^(DEEPANALYZE_API_PORT|DEEPANALYZE_HTTP_SERVER_PORT|DEEPANALYZE_FRONTEND_PORT)=/ { print }' '$REMOTE_BASE_DIR/shared/deploy.env' 2>/dev/null" 2>/dev/null || true)"
+EFFECTIVE_API_PORT_REMOTE="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_API_PORT=//p' | head -n 1)"
+EFFECTIVE_FILE_PORT_REMOTE="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_HTTP_SERVER_PORT=//p' | head -n 1)"
+EFFECTIVE_FRONTEND_PORT_REMOTE="$(printf '%s\n' "$REMOTE_DEPLOY_ENV_SNAPSHOT" | sed -n 's/^DEEPANALYZE_FRONTEND_PORT=//p' | head -n 1)"
 
 if [ -z "$EFFECTIVE_API_PORT_REMOTE" ]; then
     EFFECTIVE_API_PORT_REMOTE="$REMOTE_API_PORT"
