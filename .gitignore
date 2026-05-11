@@ -49,3 +49,4 @@ demo/chat/frontend/.next/
 demo/chat/frontend/node_modules/
 demo/chat/frontend/.turbo/
 demo/chat/configs/
+tmp/
