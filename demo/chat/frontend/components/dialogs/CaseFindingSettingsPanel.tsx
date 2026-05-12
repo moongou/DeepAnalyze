@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { API_URLS } from "@/lib/config";
-import { CalendarClock, Database, FileText, Inbox, ListChecks, Loader2, RefreshCw, Save, Search, Send, Settings2, Webhook, Workflow } from "lucide-react";
+import { API_URLS, type ModelConfigRole, type ModelProviderConfig } from "@/lib/config";
+import { CalendarClock, Database, FileText, Inbox, ListChecks, Loader2, PenSquare, RefreshCw, Save, Search, Send, Settings2, Webhook, Workflow } from "lucide-react";
 
 interface CaseFindingConnector {
   id: string;
@@ -75,8 +76,28 @@ interface CaseFindingOverview {
   latest_tasks: CaseFindingTask[];
 }
 
+interface ManualCaseAnalysisResult {
+  title: string;
+  summary: string;
+  severity: number;
+  analysis_focus?: string;
+  keywords?: string[];
+  dimensions?: string[];
+  behavior_features?: string[];
+  risk_signals?: string[];
+  analysis_targets?: string[];
+  recommended_actions?: string[];
+  entities?: Record<string, unknown>;
+  feature_text?: string;
+  analysis_prompt?: string;
+  item?: Record<string, unknown>;
+}
+
 interface CaseFindingSettingsPanelProps {
   currentUser: string | null;
+  reloadToken?: number;
+  manualAnalyzeModelConfigs?: Record<ModelConfigRole, ModelProviderConfig> | null;
+  onApplyManualCaseAnalysis?: (analysisPrompt: string) => void;
 }
 
 const emptyConfig: CaseFindingConfig = {
@@ -100,21 +121,6 @@ const emptyConfig: CaseFindingConfig = {
   analysis_targets: [],
 };
 
-const demoPayload = JSON.stringify(
-  {
-    title: "某企业同类商品申报价格显著偏低",
-    case_no: "CF-2026-001",
-    summary: "外部查发信息显示，涉案商品在同口岸、同来源地口径下存在持续低价申报，需要扩展相似企业和同类商品。",
-    enterprise: "示例进出口有限公司",
-    commodity: "精密零部件",
-    hs_code: "8483900090",
-    origin: "示例来源地",
-    severity: 86,
-  },
-  null,
-  2,
-);
-
 function formatTime(value?: string) {
   if (!value) return "-";
   const parsed = new Date(value);
@@ -136,14 +142,23 @@ function connectorIcon(type: string) {
   return <Inbox className="h-4 w-4" />;
 }
 
-export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPanelProps) {
+export function CaseFindingSettingsPanel({
+  currentUser,
+  reloadToken = 0,
+  manualAnalyzeModelConfigs,
+  onApplyManualCaseAnalysis,
+}: CaseFindingSettingsPanelProps) {
   const username = currentUser || "default";
   const [config, setConfig] = useState<CaseFindingConfig>(emptyConfig);
   const [overview, setOverview] = useState<CaseFindingOverview | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isIngesting, setIsIngesting] = useState(false);
-  const [manualPayload, setManualPayload] = useState(demoPayload);
+  const [isManualCaseDialogOpen, setIsManualCaseDialogOpen] = useState(false);
+  const [manualCaseInput, setManualCaseInput] = useState("");
+  const [isAnalyzingManualCase, setIsAnalyzingManualCase] = useState(false);
+  const [manualAnalysis, setManualAnalysis] = useState<ManualCaseAnalysisResult | null>(null);
+  const [manualFeatureText, setManualFeatureText] = useState("");
   const [message, setMessage] = useState("");
 
   const enabledConnectorCount = useMemo(
@@ -171,7 +186,7 @@ export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPan
 
   useEffect(() => {
     void loadOverview();
-  }, [username]);
+  }, [reloadToken, username]);
 
   const saveConfig = async () => {
     setIsSaving(true);
@@ -195,15 +210,59 @@ export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPan
     }
   };
 
+  const analyzeManualCase = async () => {
+    const normalizedContent = manualCaseInput.trim();
+    if (!normalizedContent) {
+      setMessage("请先输入案件原文再提交");
+      return;
+    }
+    if (normalizedContent.length > 10000) {
+      setMessage("案件原文最多支持 10000 字");
+      return;
+    }
+
+    setIsAnalyzingManualCase(true);
+    setMessage("");
+    try {
+      const response = await fetch(API_URLS.CASE_FINDING_MANUAL_ANALYZE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username,
+          content: normalizedContent,
+          model_provider: manualAnalyzeModelConfigs?.vector || undefined,
+          role_providers: manualAnalyzeModelConfigs || undefined,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload?.success === false) {
+        throw new Error(payload?.detail || payload?.message || "案件内容解析失败");
+      }
+      const nextAnalysis = payload?.analysis && typeof payload.analysis === "object" ? payload.analysis as ManualCaseAnalysisResult : null;
+      setManualAnalysis(nextAnalysis);
+      setManualFeatureText(String(payload?.feature_text || nextAnalysis?.feature_text || ""));
+      setIsManualCaseDialogOpen(false);
+      setMessage(payload?.message || "案件内容已解析为案件要素及行为特征");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "案件内容解析失败");
+    } finally {
+      setIsAnalyzingManualCase(false);
+    }
+  };
+
   const ingestPayload = async () => {
+    if (!manualAnalysis?.item) {
+      setMessage("请先提交案件内容，生成案件要素及行为特征");
+      return;
+    }
+
     setIsIngesting(true);
     setMessage("");
     try {
-      const parsed = JSON.parse(manualPayload);
       const response = await fetch(API_URLS.CASE_FINDING_INGEST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, source_id: "manual-import", item: parsed }),
+        body: JSON.stringify({ username, source_id: "manual-text", item: manualAnalysis.item }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload?.success === false) {
@@ -211,6 +270,9 @@ export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPan
       }
       setOverview(payload.overview || null);
       setMessage(`已入库，生成假设 ${payload.generated_hypotheses || 0} 条、任务 ${payload.generated_tasks || 0} 条`);
+      if (manualAnalysis.analysis_prompt) {
+        onApplyManualCaseAnalysis?.(manualAnalysis.analysis_prompt);
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "案件线索入库失败");
     } finally {
@@ -241,6 +303,10 @@ export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPan
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setIsManualCaseDialogOpen(true)}>
+              <PenSquare className="mr-2 h-3.5 w-3.5" />
+              手动输入案件
+            </Button>
             <Button variant="outline" size="sm" onClick={loadOverview} disabled={isLoading}>
               {isLoading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}
               刷新
@@ -253,6 +319,39 @@ export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPan
         </div>
         {message ? <div className="mt-3 rounded-md border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-300">{message}</div> : null}
       </div>
+
+      <Dialog open={isManualCaseDialogOpen} onOpenChange={setIsManualCaseDialogOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>手动输入案件</DialogTitle>
+            <DialogDescription>
+              请输入或粘贴案件原文，最长支持 10000 字。系统将调用当前向量模型抽取案件要素、行为特征和建议分析方向。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Textarea
+              value={manualCaseInput}
+              onChange={(event) => setManualCaseInput(event.target.value.slice(0, 10000))}
+              className="min-h-[320px] text-sm leading-6"
+              placeholder="请输入案件原文，例如案件描述、查发线索、举报材料或历史案情摘要。"
+            />
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+              <span>支持清空后重新填写，再次提交会覆盖当前案件要素及行为特征。</span>
+              <span>{manualCaseInput.length}/10000</span>
+            </div>
+          </div>
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button variant="outline" onClick={() => setManualCaseInput("")}>清空重填</Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" onClick={() => setIsManualCaseDialogOpen(false)} disabled={isAnalyzingManualCase}>取消</Button>
+              <Button onClick={analyzeManualCase} disabled={isAnalyzingManualCase || manualCaseInput.trim().length === 0}>
+                {isAnalyzingManualCase ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+                提交解析
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <div className="min-h-0 flex-1 overflow-y-auto py-4 pr-1">
         <div className="grid gap-3 md:grid-cols-4">
@@ -332,10 +431,31 @@ export function CaseFindingSettingsPanel({ currentUser }: CaseFindingSettingsPan
             </div>
 
             <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-              <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><Send className="h-4 w-4 text-cyan-600" />案件推送模拟</div>
-              <Textarea className="mt-3 min-h-[180px] font-mono text-xs" value={manualPayload} onChange={(event) => setManualPayload(event.target.value)} spellCheck={false} />
-              <div className="mt-3 flex justify-end">
-                <Button size="sm" onClick={ingestPayload} disabled={isIngesting}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><Send className="h-4 w-4 text-cyan-600" />案件要素及行为特征</div>
+                  <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    手动提交案件原文后，系统会提炼可用于数据分析的关键要素、风险信号、行为特征和优先分析方向。
+                  </div>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => setIsManualCaseDialogOpen(true)}>
+                  <PenSquare className="mr-2 h-3.5 w-3.5" />
+                  {manualAnalysis ? "重新输入" : "输入案件"}
+                </Button>
+              </div>
+              <Textarea
+                className="mt-3 min-h-[220px] text-xs leading-6"
+                value={manualFeatureText}
+                readOnly
+                placeholder="提交案件原文后，这里会输出案件要素及行为特征。"
+              />
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {manualAnalysis?.analysis_targets?.length
+                    ? `建议优先方向：${manualAnalysis.analysis_targets.join("、")}`
+                    : "当前尚未生成案件要素，请先点击“手动输入案件”。"}
+                </div>
+                <Button size="sm" onClick={ingestPayload} disabled={isIngesting || !manualAnalysis?.item}>
                   {isIngesting ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-2 h-3.5 w-3.5" />}
                   入库并生成任务
                 </Button>

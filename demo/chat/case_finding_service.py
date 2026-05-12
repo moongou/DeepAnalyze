@@ -107,6 +107,18 @@ HYPOTHESIS_TEMPLATES: List[Dict[str, Any]] = [
 ]
 
 
+MANUAL_CASE_ENTITY_LABELS: Dict[str, str] = {
+    "enterprise": "涉案企业",
+    "commodity": "涉案商品",
+    "hs_code": "HS 编码",
+    "origin": "原产地",
+    "port": "口岸",
+    "declaration_no": "报关单号",
+    "supplier": "供应商",
+    "importer": "进口商",
+}
+
+
 def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -139,6 +151,46 @@ def _deep_merge(defaults: Dict[str, Any], override: Any) -> Dict[str, Any]:
         elif value is not None:
             merged[key] = value
     return merged
+
+
+def _normalize_text_value(value: Any, fallback: str = "", limit: int = 200) -> str:
+    text = str(value or fallback).strip()
+    if not text:
+        return ""
+    condensed = re.sub(r"\s+", " ", text)
+    return condensed[:limit]
+
+
+def _normalize_string_list(value: Any, limit: int = 8) -> List[str]:
+    if isinstance(value, list):
+        candidates = value
+    elif isinstance(value, str):
+        candidates = re.split(r"[；;、,\n]+", value)
+    elif value is None:
+        candidates = []
+    else:
+        candidates = [value]
+
+    normalized: List[str] = []
+    seen = set()
+    for item in candidates:
+        if isinstance(item, dict):
+            text = str(item.get("label") or item.get("name") or item.get("value") or item.get("target") or "").strip()
+        else:
+            text = str(item or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        normalized.append(text)
+        if len(normalized) >= limit:
+            break
+    return normalized
+
+
+def _stringify_entity_value(value: Any) -> str:
+    if isinstance(value, list):
+        return "、".join(str(item).strip() for item in value if str(item).strip())
+    return str(value or "").strip()
 
 
 class CaseFindingService:
@@ -279,6 +331,198 @@ class CaseFindingService:
         if hs_codes and "hs_code" not in entities:
             entities["hs_code"] = hs_codes[:5]
         return entities
+
+    def normalize_manual_analysis(self, raw_content: str, extracted: Dict[str, Any]) -> Dict[str, Any]:
+        content = str(raw_content or "").strip()
+        if not content:
+            raise ValueError("案件原文不能为空")
+
+        parsed = extracted if isinstance(extracted, dict) else {}
+        entity_source = parsed.get("entities") if isinstance(parsed.get("entities"), dict) else {}
+        entities: Dict[str, Any] = {}
+
+        for key in MANUAL_CASE_ENTITY_LABELS:
+            raw_value = entity_source.get(key)
+            if raw_value in (None, "", []):
+                raw_value = parsed.get(key)
+            if isinstance(raw_value, list):
+                values = _normalize_string_list(raw_value, limit=5)
+                if values:
+                    entities[key] = values if key == "hs_code" or len(values) > 1 else values[0]
+                continue
+            normalized_value = str(raw_value or "").strip()
+            if normalized_value:
+                entities[key] = normalized_value
+
+        keywords = _normalize_string_list(parsed.get("keywords"), limit=12)
+        dimensions = _normalize_string_list(parsed.get("dimensions"), limit=12)
+        behavior_features = _normalize_string_list(parsed.get("behavior_features") or parsed.get("behaviors"), limit=12)
+        risk_signals = _normalize_string_list(parsed.get("risk_signals"), limit=10)
+        analysis_targets = _normalize_string_list(parsed.get("analysis_targets") or parsed.get("targets"), limit=8)
+        recommended_actions = _normalize_string_list(parsed.get("recommended_actions"), limit=8)
+
+        title_seed = content.splitlines()[0][:48] if content else ""
+        summary_seed = content[:180]
+        title = _normalize_text_value(
+            parsed.get("title") or parsed.get("case_title") or parsed.get("name"),
+            fallback=title_seed or "未命名案件线索",
+            limit=80,
+        )
+        summary = _normalize_text_value(
+            parsed.get("summary") or parsed.get("case_summary") or parsed.get("description"),
+            fallback=summary_seed or title,
+            limit=220,
+        )
+        analysis_focus = _normalize_text_value(parsed.get("analysis_focus"), limit=220)
+        case_no = _normalize_text_value(parsed.get("case_no") or parsed.get("caseNumber"), limit=64)
+        source_url = _normalize_text_value(parsed.get("source_url") or parsed.get("url"), limit=300)
+
+        severity_raw = parsed.get("severity") or parsed.get("risk_score") or 68
+        try:
+            severity = int(float(str(severity_raw).strip()))
+        except Exception:
+            severity = 68
+        severity = max(1, min(severity, 100))
+
+        item: Dict[str, Any] = {
+            "title": title,
+            "summary": summary,
+            "content": content,
+            "severity": severity,
+            "source": "manual-text",
+        }
+        if case_no:
+            item["case_no"] = case_no
+        if source_url:
+            item["source_url"] = source_url
+        if keywords:
+            item["keywords"] = keywords
+        if dimensions:
+            item["dimensions"] = dimensions
+        if behavior_features:
+            item["behavior_features"] = behavior_features
+        if analysis_targets:
+            item["analysis_targets"] = analysis_targets
+        if risk_signals:
+            item["risk_signals"] = risk_signals
+
+        for key, value in entities.items():
+            item[key] = value
+
+        return {
+            "title": title,
+            "summary": summary,
+            "severity": severity,
+            "analysis_focus": analysis_focus,
+            "keywords": keywords,
+            "dimensions": dimensions,
+            "behavior_features": behavior_features,
+            "risk_signals": risk_signals,
+            "analysis_targets": analysis_targets,
+            "recommended_actions": recommended_actions,
+            "entities": entities,
+            "item": item,
+        }
+
+    def render_manual_feature_summary(self, analysis: Dict[str, Any]) -> str:
+        item = analysis.get("item") if isinstance(analysis.get("item"), dict) else {}
+        lines: List[str] = [
+            f"案件标题：{analysis.get('title') or item.get('title') or '未命名案件线索'}",
+            f"案情摘要：{analysis.get('summary') or item.get('summary') or '-'}",
+            f"风险强度：{analysis.get('severity') or item.get('severity') or 0}/100",
+        ]
+
+        analysis_focus = str(analysis.get("analysis_focus") or "").strip()
+        if analysis_focus:
+            lines.extend(["", f"初步研判：{analysis_focus}"])
+
+        entities = analysis.get("entities") if isinstance(analysis.get("entities"), dict) else {}
+        if entities:
+            lines.extend(["", "关键要素："])
+            for key, label in MANUAL_CASE_ENTITY_LABELS.items():
+                value = entities.get(key)
+                display = _stringify_entity_value(value)
+                if display:
+                    lines.append(f"- {label}：{display}")
+
+        sections = [
+            ("可分析维度", analysis.get("dimensions")),
+            ("行为特征", analysis.get("behavior_features")),
+            ("风险信号", analysis.get("risk_signals")),
+            ("建议优先方向", analysis.get("analysis_targets")),
+            ("建议动作", analysis.get("recommended_actions")),
+        ]
+        for title, values in sections:
+            items = _normalize_string_list(values, limit=12)
+            if not items:
+                continue
+            lines.extend(["", f"{title}："])
+            for item_text in items:
+                lines.append(f"- {item_text}")
+
+        keywords = _normalize_string_list(analysis.get("keywords"), limit=12)
+        if keywords:
+            lines.extend(["", f"关键词：{'、'.join(keywords)}"])
+
+        return "\n".join(lines).strip()
+
+    def build_manual_analysis_prompt(self, analysis: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> str:
+        item = analysis.get("item") if isinstance(analysis.get("item"), dict) else {}
+        entities = analysis.get("entities") if isinstance(analysis.get("entities"), dict) else {}
+        configured_targets = []
+        if isinstance(config, dict):
+            configured_targets = [
+                str(target.get("label") or target.get("id") or "").strip()
+                for target in config.get("analysis_targets", [])
+                if isinstance(target, dict) and str(target.get("label") or target.get("id") or "").strip()
+            ]
+
+        lines: List[str] = [
+            "请根据以下案件要素，直接生成后续数据分析任务。",
+            f"案件：{analysis.get('title') or item.get('title') or '未命名案件线索'}",
+            f"摘要：{analysis.get('summary') or item.get('summary') or '-'}",
+            f"风险：{analysis.get('severity') or item.get('severity') or 0}/100",
+        ]
+
+        analysis_focus = str(analysis.get("analysis_focus") or "").strip()
+        if analysis_focus:
+            lines.append(f"研判：{analysis_focus}")
+
+        if configured_targets:
+            lines.append(f"系统方向：{'、'.join(configured_targets[:5])}")
+
+        if entities:
+            entity_lines: List[str] = []
+            for key, label in MANUAL_CASE_ENTITY_LABELS.items():
+                value = entities.get(key)
+                display = _stringify_entity_value(value)
+                if display:
+                    entity_lines.append(f"{label}={display}")
+                if len(entity_lines) >= 4:
+                    break
+            if entity_lines:
+                lines.append(f"要素：{'；'.join(entity_lines)}")
+
+        sections = [
+            ("行为特征", analysis.get("behavior_features")),
+            ("可分析维度", analysis.get("dimensions")),
+            ("风险信号", analysis.get("risk_signals")),
+            ("建议优先方向", analysis.get("analysis_targets")),
+        ]
+        for title, values in sections:
+            items = _normalize_string_list(values, limit=4)
+            if not items:
+                continue
+            lines.append(f"{title}：{'；'.join(items)}")
+
+        lines.extend([
+            "请重点输出：",
+            "1. 核心风险判断与优先级。",
+            "2. 建议核查的数据表、字段、关联对象与时间范围。",
+            "3. 相似案件扩展路径、筛查条件与规则。",
+            "4. 推荐的分析步骤、预期证据链与产出物。",
+        ])
+        return "\n".join(lines).strip()
 
     def ingest(self, username: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         config = self.get_config(username)

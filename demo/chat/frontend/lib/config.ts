@@ -28,6 +28,37 @@ export interface ModelProviderConfig {
   supportsOpenAICompatible?: boolean;
 }
 
+export type ModelConfigRole = "analysis" | "vector" | "parsing";
+
+export interface ModelProviderRoleState {
+  providers: ModelProviderConfig[];
+  selectedId: string;
+}
+
+export type ModelProviderRoles = Record<ModelConfigRole, ModelProviderRoleState>;
+
+export const MODEL_CONFIG_ROLE_OPTIONS: Array<{
+  id: ModelConfigRole;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: "analysis",
+    label: "分析模型",
+    description: "用于主分析、推理和生成最终结论。",
+  },
+  {
+    id: "vector",
+    label: "向量模型",
+    description: "用于语义理解、特征提取和以案找案文本解析。",
+  },
+  {
+    id: "parsing",
+    label: "解析模型",
+    description: "用于 PDF/OCR 等需光学识别或内容解析的场景。",
+  },
+];
+
 export type StartupMode = "auto" | "cpu_only";
 
 export const STARTUP_MODE: StartupMode =
@@ -232,15 +263,23 @@ export const getModelProviderPreset = (id: string) => {
   return cloneModelProviderConfig(preset || MODEL_PROVIDER_PRESETS[0]);
 };
 
-export const API_CONFIG = {
-  // 后端API基础地址
-  BACKEND_BASE_URL:
-    process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8200",
+const stripTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
-  // 静态文件服务基础地址（前端可配置下载/预览所使用的文件基址）
-  // 例如：http://<server-ip>:8100 或 https://cdn.example.com
-  FILE_SERVER_BASE:
-    process.env.NEXT_PUBLIC_FILE_SERVER_BASE || "http://localhost:8100",
+const DEFAULT_BACKEND_BASE_URL = stripTrailingSlash(
+  process.env.NEXT_PUBLIC_BACKEND_URL || ""
+);
+
+const DEFAULT_FILE_SERVER_BASE = stripTrailingSlash(
+  process.env.NEXT_PUBLIC_FILE_SERVER_BASE || "/workspace-files"
+);
+
+export const API_CONFIG = {
+  // 后端API基础地址。默认走同源 /v1，由 Next dev rewrites 或公网反向代理转发。
+  BACKEND_BASE_URL: DEFAULT_BACKEND_BASE_URL,
+
+  // 静态文件服务基础地址。默认走同源 /workspace-files。
+  // 例如：http://<server-ip>:8100 或 https://cdn.example.com/workspace-files
+  FILE_SERVER_BASE: DEFAULT_FILE_SERVER_BASE,
 
   // 模拟AI API地址
   AI_API_BASE_URL:
@@ -299,6 +338,7 @@ export const API_CONFIG = {
 
     // 用户列表
     USERS_LIST: "/v1/auth/users",
+    ADMIN_LOGIN_ACTIVITY: "/v1/admin/login-activity",
 
     // 上传到指定目录
     WORKSPACE_UPLOAD_TO: "/v1/files/upload-to",
@@ -328,6 +368,8 @@ export const API_CONFIG = {
     CONFIG_DATA_DICTIONARY_DELETE: "/v1/config/data-dictionary",
     CONFIG_ANALYSIS_HISTORY_GET: "/v1/config/analysis-history",
     CONFIG_ANALYSIS_HISTORY_SAVE: "/v1/config/analysis-history",
+    CONFIG_SNAPSHOTS_GET: "/v1/config/snapshots",
+    CONFIG_SNAPSHOTS_SAVE: "/v1/config/snapshots",
     ANALYSIS_HISTORY_LIST: "/v1/analysis/history",
     ANALYSIS_HISTORY_DELETE: "/v1/analysis/history",
     CASE_FINDING_CONFIG: "/v1/case-finding/config",
@@ -335,6 +377,7 @@ export const API_CONFIG = {
     CASE_FINDING_ITEMS: "/v1/case-finding/items",
     CASE_FINDING_TASKS: "/v1/case-finding/tasks",
     CASE_FINDING_INGEST: "/v1/case-finding/ingest",
+    CASE_FINDING_MANUAL_ANALYZE: "/v1/case-finding/manual-analyze",
 
     // 知识库设置
     KB_SETTINGS_GET: "/v1/knowledge/settings",
@@ -414,6 +457,7 @@ export const API_URLS = {
 
   // 用户列表
   USERS_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.USERS_LIST),
+  ADMIN_LOGIN_ACTIVITY: buildApiUrl(API_CONFIG.ENDPOINTS.ADMIN_LOGIN_ACTIVITY),
 
   // 项目文件恢复
   PROJECTS_RESTORE_FILES: buildApiUrl(API_CONFIG.ENDPOINTS.PROJECTS_RESTORE_FILES),
@@ -466,6 +510,8 @@ export const API_URLS = {
   CONFIG_DATA_DICTIONARY_DELETE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_DATA_DICTIONARY_DELETE),
   CONFIG_ANALYSIS_HISTORY_GET: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_ANALYSIS_HISTORY_GET),
   CONFIG_ANALYSIS_HISTORY_SAVE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_ANALYSIS_HISTORY_SAVE),
+  CONFIG_SNAPSHOTS_GET: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_SNAPSHOTS_GET),
+  CONFIG_SNAPSHOTS_SAVE: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_SNAPSHOTS_SAVE),
   ANALYSIS_HISTORY_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.ANALYSIS_HISTORY_LIST),
   ANALYSIS_HISTORY_DELETE: buildApiUrl(API_CONFIG.ENDPOINTS.ANALYSIS_HISTORY_DELETE),
   CASE_FINDING_CONFIG: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_CONFIG),
@@ -473,6 +519,7 @@ export const API_URLS = {
   CASE_FINDING_ITEMS: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_ITEMS),
   CASE_FINDING_TASKS: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_TASKS),
   CASE_FINDING_INGEST: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_INGEST),
+  CASE_FINDING_MANUAL_ANALYZE: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_MANUAL_ANALYZE),
 
   // 知识库设置
   KB_SETTINGS_GET: buildApiUrl(API_CONFIG.ENDPOINTS.KB_SETTINGS_GET),

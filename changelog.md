@@ -1,5 +1,37 @@
 # Changelog
 
+## v2.0.0 - 2026-05-13
+
+### Added (v2.0.0)
+
+- Added a three-role model configuration flow in demo/chat system settings so analysis, vector, and parsing models can be configured, tested, and persisted independently.
+- Added configuration snapshot save/load support beside login management, allowing operators to preserve and restore the current system configuration set.
+- Added manual case-text intake under the case-finding settings page, including structured case-element extraction, feature-summary generation, and one-click task prompt handoff into the chat input area.
+
+### Changed (v2.0.0)
+
+- Changed manual case analysis prompt generation to produce a shorter, task-oriented prefill that keeps the downstream chat composer usable instead of flooding the input area with long source excerpts.
+- Changed the chat composer to cap auto-filled manual-analysis content height and use internal scrolling so the send action remains visible when generated tasks are still moderately long.
+- Changed case-finding manual analysis requests to carry role-specific model providers from the frontend, keeping the backend aligned with the operator's current three-role model setup.
+
+### Fixed (v2.0.0)
+
+- Fixed model connectivity tests so vector providers use embeddings checks while parsing and analysis providers use chat-completion checks, restoring valid health verification for independently configured role models.
+- Fixed manual case analysis failures when the configured vector model is embedding-only by automatically falling back through parsing and analysis roles instead of forcing chat parsing through the vector endpoint.
+- Fixed intermittent repeat manual-case parsing failures by hardening the backend role-resolution chain to retry request-scoped and saved role providers, then perform a saved-only retry pass for transient upstream model errors before returning a failure.
+
+## v1.1.37 - 2026-05-11
+
+### Changed (v1.1.37)
+
+- Changed the ECS 8420 ingress so `/workspace-files/` now proxies through the FastAPI backend instead of relying on the separate legacy file-port side server, removing the public dependency on whichever internal file port happened to be selected during release.
+- Changed the ECS 8420 ingress to forward the root-level `/proxy` endpoint to FastAPI as well, keeping text-file previews on the same public backend base that the frontend already uses in production.
+- Changed ECS release verification to probe the backend workspace-files route before declaring a release healthy, so broken file preview/download ingress no longer slips through a deploy that otherwise passes `/health` and frontend checks.
+
+### Fixed (v1.1.37)
+
+- Fixed ECS workspace file preview and download failures that returned `502 Bad Gateway` when the background `http.server` thread never bound the remapped file port, leaving nginx with a dead upstream for generated Markdown, PDF, image, and text artifacts.
+
 ## v1.1.36 - 2026-05-10
 
 ### Changed (v1.1.36)

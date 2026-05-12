@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { API_URLS, API_CONFIG, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, type ModelProviderConfig, type StartupMode } from "@/lib/config";
+import { API_URLS, API_CONFIG, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, type ModelConfigRole, type ModelProviderConfig, type ModelProviderRoleState, type ModelProviderRoles, type StartupMode } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -77,6 +77,7 @@ import { useDatabase, normalizeDbType as normalizeDbTypeForRequest, getDefaultPo
 import { useProjects } from "@/hooks/useProjects";
 import { useKnowledgeBase } from "@/hooks/useKnowledgeBase";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { isSuperUserUsername } from "@/lib/userRoles";
 import { AgentIntroDialog } from "@/components/dialogs/AgentIntroDialog";
 import { SideGuidanceDialog } from "@/components/dialogs/SideGuidanceDialog";
 import { TaskTreeDialog, type TaskTreeNode, parseTaskTreeContent } from "@/components/dialogs/TaskTreeDialog";
@@ -180,6 +181,17 @@ function normalizeReportDisplayMarkdown(content: string): string {
   for (const [pattern, replacement] of REPORT_HEADING_ALIASES) {
     normalized = normalized.replace(pattern, replacement);
   }
+
+  normalized = normalized
+    .split("\n")
+    .flatMap((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith(">") && /\s+(?=>)/.test(trimmed)) {
+        return trimmed.split(/\s+(?=>)/g);
+      }
+      return [line];
+    })
+    .join("\n");
 
   const lines = normalized.split("\n");
   const formattedLines: string[] = [];
@@ -551,6 +563,7 @@ const createClientId = () =>
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const MODEL_PROVIDER_STORE_KEY = "modelProviderStore";
+const MODEL_PROVIDER_ROLES_STORE_KEY = "modelProviderRolesStore";
 const ANALYSIS_LANGUAGE_STORE_KEY = "analysisLanguage";
 const LEGACY_DB_SETTINGS_STORE_KEY = "systemDbSettings";
 const LEFT_PANEL_DOCKED_STORE_KEY = "leftPanelDocked";
@@ -568,6 +581,85 @@ const getUserDbSettingsStorageKey = (username?: string | null) => {
 const getUserDataSourceSelectionStorageKey = (username?: string | null) => {
   const normalized = String(username || "default").trim() || "default";
   return `dataSourceSelection:${normalized}`;
+};
+
+const createEmptyModelProviderRoleState = (): ModelProviderRoleState => ({
+  providers: [],
+  selectedId: "",
+});
+
+const createEmptyModelProviderRoles = (): ModelProviderRoles => ({
+  analysis: createEmptyModelProviderRoleState(),
+  vector: createEmptyModelProviderRoleState(),
+  parsing: createEmptyModelProviderRoleState(),
+});
+
+const normalizeModelProviderRoles = (
+  raw: unknown,
+  startupMode: StartupMode = STARTUP_MODE,
+  legacyProviders?: Array<Partial<ModelProviderConfig>>,
+  legacySelectedId?: string
+): ModelProviderRoles => {
+  const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const incomingRoles =
+    source.roles && typeof source.roles === "object"
+      ? (source.roles as Record<string, unknown>)
+      : {};
+  const normalized = createEmptyModelProviderRoles();
+
+  MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+    const roleSource =
+      incomingRoles[id] && typeof incomingRoles[id] === "object"
+        ? (incomingRoles[id] as Record<string, unknown>)
+        : {};
+    const fallbackProviders =
+      id === "analysis"
+        ? Array.isArray(source.providers)
+          ? (source.providers as Array<Partial<ModelProviderConfig>>)
+          : Array.isArray(legacyProviders)
+            ? legacyProviders
+            : []
+        : [];
+    const providersInput = Array.isArray(roleSource.providers)
+      ? (roleSource.providers as Array<Partial<ModelProviderConfig>>)
+      : fallbackProviders;
+    const library = buildModelProviderLibrary(providersInput, startupMode);
+    const selectedId =
+      typeof roleSource.selectedId === "string"
+        ? roleSource.selectedId
+        : typeof roleSource.selected_id === "string"
+          ? roleSource.selected_id
+          : id === "analysis"
+            ? typeof source.selectedId === "string"
+              ? source.selectedId
+              : typeof source.selected_id === "string"
+                ? source.selected_id
+                : legacySelectedId || ""
+            : "";
+    const ordered = orderModelProviders(library, selectedId);
+    normalized[id] = {
+      providers: ordered,
+      selectedId: ordered[0]?.id || selectedId || "",
+    };
+  });
+
+  return normalized;
+};
+
+const resolveModelRoleState = (
+  roleState?: Partial<ModelProviderRoleState> | null,
+  startupMode: StartupMode = STARTUP_MODE
+) => {
+  const providers = Array.isArray(roleState?.providers) ? roleState?.providers : [];
+  const library = buildModelProviderLibrary(providers, startupMode);
+  const ordered = orderModelProviders(library, roleState?.selectedId);
+  const config = ordered[0] || sanitizeModelProviderForStartupMode(undefined, startupMode);
+  return {
+    config,
+    library,
+    ordered,
+    headersInput: stringifyModelHeaders(config.headers),
+  };
 };
 
 const sanitizeDbSourceToken = (value: unknown) =>
@@ -746,12 +838,13 @@ const sanitizeModelProviderForStartupMode = (
 };
 
 const buildModelProviderLibrary = (
-  providers: Array<Partial<ModelProviderConfig>>
+  providers: Array<Partial<ModelProviderConfig>>,
+  startupMode: StartupMode = STARTUP_MODE
 ): Record<string, ModelProviderConfig> => {
   const library: Record<string, ModelProviderConfig> = {};
   providers.forEach((item) => {
     if (!item || typeof item !== "object") return;
-    const normalized = sanitizeModelProviderForStartupMode(item);
+    const normalized = sanitizeModelProviderForStartupMode(item, startupMode);
     if (!normalized.id) return;
     library[normalized.id] = normalized;
   });
@@ -771,6 +864,12 @@ const orderModelProviders = (
 
   return [selected, ...providers.filter((item) => item.id !== selectedId)];
 };
+
+const normalizeComparableUrl = (value?: string | null) =>
+  String(value || "")
+    .trim()
+    .replace(/\/+$/, "")
+    .toLowerCase();
 
 type CodeBlockViewProps = {
   language: string;
@@ -1348,12 +1447,63 @@ export function ThreePanelInterface() {
     cloneModelProviderConfig()
   );
   const [modelProviderLibrary, setModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
+  const [vectorModelProviderConfig, setVectorModelProviderConfig] = useState<ModelProviderConfig>(
+    cloneModelProviderConfig()
+  );
+  const [vectorModelProviderLibrary, setVectorModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
+  const [parsingModelProviderConfig, setParsingModelProviderConfig] = useState<ModelProviderConfig>(
+    cloneModelProviderConfig()
+  );
+  const [parsingModelProviderLibrary, setParsingModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
+  const [serverDefaultProviderState, setServerDefaultProviderState] = useState<{
+    baseUrl: string;
+    hasApiKey: boolean;
+  }>({
+    baseUrl: API_CONFIG.AI_API_BASE_URL,
+    hasApiKey: false,
+  });
   const [modelHeadersInput, setModelHeadersInput] = useState("");
   const [showRawModelHeaders, setShowRawModelHeaders] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [isFetchingModelList, setIsFetchingModelList] = useState(false);
   const [isTestingModelConnection, setIsTestingModelConnection] = useState(false);
   const [modelTestStatus, setModelTestStatus] = useState<{
+    status: string;
+    message: string;
+    testedAt: string | null;
+    latencyMs?: number | null;
+    responseExcerpt?: string;
+  }>({
+    status: "never_tested",
+    message: "尚未获取模型列表",
+    testedAt: null,
+    latencyMs: null,
+    responseExcerpt: "",
+  });
+  const [vectorModelHeadersInput, setVectorModelHeadersInput] = useState("");
+  const [showRawVectorModelHeaders, setShowRawVectorModelHeaders] = useState(false);
+  const [vectorAvailableModels, setVectorAvailableModels] = useState<string[]>([]);
+  const [isFetchingVectorModelList, setIsFetchingVectorModelList] = useState(false);
+  const [isTestingVectorModelConnection, setIsTestingVectorModelConnection] = useState(false);
+  const [vectorModelTestStatus, setVectorModelTestStatus] = useState<{
+    status: string;
+    message: string;
+    testedAt: string | null;
+    latencyMs?: number | null;
+    responseExcerpt?: string;
+  }>({
+    status: "never_tested",
+    message: "尚未获取模型列表",
+    testedAt: null,
+    latencyMs: null,
+    responseExcerpt: "",
+  });
+  const [parsingModelHeadersInput, setParsingModelHeadersInput] = useState("");
+  const [showRawParsingModelHeaders, setShowRawParsingModelHeaders] = useState(false);
+  const [parsingAvailableModels, setParsingAvailableModels] = useState<string[]>([]);
+  const [isFetchingParsingModelList, setIsFetchingParsingModelList] = useState(false);
+  const [isTestingParsingModelConnection, setIsTestingParsingModelConnection] = useState(false);
+  const [parsingModelTestStatus, setParsingModelTestStatus] = useState<{
     status: string;
     message: string;
     testedAt: string | null;
@@ -1444,6 +1594,18 @@ export function ThreePanelInterface() {
   const [runtimeAnalysisRun, setRuntimeAnalysisRun] = useState<AnalysisHistoryRunSummary | null>(null);
   const [runtimeAnalysisEvents, setRuntimeAnalysisEvents] = useState<AnalysisHistoryEvent[]>([]);
   const [isLoadingRuntimeAnalysisTrace, setIsLoadingRuntimeAnalysisTrace] = useState(false);
+  const [configSnapshots, setConfigSnapshots] = useState<Array<{
+    id: string;
+    name: string;
+    created_at: string;
+    updated_at: string;
+    file_count: number;
+    paths: string[];
+  }>>([]);
+  const [isLoadingConfigSnapshots, setIsLoadingConfigSnapshots] = useState(false);
+  const [isSavingConfigSnapshot, setIsSavingConfigSnapshot] = useState(false);
+  const [loadingConfigSnapshotId, setLoadingConfigSnapshotId] = useState<string | null>(null);
+  const [caseFindingConfigReloadToken, setCaseFindingConfigReloadToken] = useState(0);
 
   const workspaceDataSourceFiles = useMemo(() => {
     return workspaceFiles.filter((file) => {
@@ -1479,15 +1641,22 @@ export function ThreePanelInterface() {
   }, [effectiveSelectedDbSourceIds, savedDbConnections]);
 
   const hasSelectedDataSource = selectedDatabaseSources.length > 0 || hasWorkspaceDataSource;
+  const hasReusableDbConfig = useMemo(() => {
+    if (savedDbConnections.length > 0) {
+      return true;
+    }
+    return Boolean(String(dbConfig.database || "").trim());
+  }, [dbConfig.database, savedDbConnections.length]);
   const hasKnowledgeSeed = useMemo(() => {
-    return workspaceDataSourceFiles.length > 0 || dataDictionaryEntries.length > 0 || Boolean(String(dbKnowledgeSummary || "").trim());
-  }, [dataDictionaryEntries.length, dbKnowledgeSummary, workspaceDataSourceFiles.length]);
-  const canUseKnowledgeCard = isDbTested || hasKnowledgeSeed;
+    return workspaceDataSourceFiles.length > 0;
+  }, [workspaceDataSourceFiles.length]);
+  const isDbReady = isDbTested || hasReusableDbConfig;
+  const canUseKnowledgeCard = hasKnowledgeSeed;
   const knowledgeCardTitle = canUseKnowledgeCard
-    ? "生成数据探查 SKILL 文档"
-    : savedDbConnections.length > 0 || String(dbConfig.database || "").trim()
-      ? "请先在系统设置中测试数据库连接，或先上传数据文件/数据知识"
-      : "请先上传数据文件/数据知识，或先配置并测试数据库连接";
+    ? (isDbReady
+        ? "生成上传文件语义上下文，并尝试与已选数据库字段建立映射"
+        : "生成上传文件语义上下文；如已连接数据库会自动补充字段映射")
+    : "请先上传数据文件；如已连接数据库，生成时会自动补充字段关联";
 
   const isModelProviderConfigured = useMemo(() => {
     const normalized = normalizeModelProviderEntry(modelProviderConfig);
@@ -1504,11 +1673,14 @@ export function ThreePanelInterface() {
     const providerType = String(normalized.providerType || "").toLowerCase();
     const requiresApiKey =
       !normalized.isLocal && !["deepanalyze", "ollama"].includes(providerType);
-    if (requiresApiKey && !String(normalized.apiKey || "").trim()) {
+    const isServerManagedRemoteProvider =
+      normalizeComparableUrl(baseUrl) === normalizeComparableUrl(serverDefaultProviderState.baseUrl) &&
+      serverDefaultProviderState.hasApiKey;
+    if (requiresApiKey && !String(normalized.apiKey || "").trim() && !isServerManagedRemoteProvider) {
       return false;
     }
     return true;
-  }, [isCpuOnlyStartupMode, modelProviderConfig]);
+  }, [isCpuOnlyStartupMode, modelProviderConfig, serverDefaultProviderState]);
 
   useEffect(() => {
     if (!isCpuOnlyStartupMode) {
@@ -1525,6 +1697,38 @@ export function ThreePanelInterface() {
     setModelHeadersInput(stringifyModelHeaders(fallback.headers));
     setAvailableModels([]);
   }, [isCpuOnlyStartupMode, modelProviderConfig, startupMode]);
+
+  useEffect(() => {
+    if (!isCpuOnlyStartupMode) {
+      return;
+    }
+
+    const normalized = normalizeModelProviderEntry(vectorModelProviderConfig);
+    if (!isLocalModelProvider(normalized)) {
+      return;
+    }
+
+    const fallback = sanitizeModelProviderForStartupMode(normalized, startupMode);
+    setVectorModelProviderConfig(fallback);
+    setVectorModelHeadersInput(stringifyModelHeaders(fallback.headers));
+    setVectorAvailableModels([]);
+  }, [isCpuOnlyStartupMode, startupMode, vectorModelProviderConfig]);
+
+  useEffect(() => {
+    if (!isCpuOnlyStartupMode) {
+      return;
+    }
+
+    const normalized = normalizeModelProviderEntry(parsingModelProviderConfig);
+    if (!isLocalModelProvider(normalized)) {
+      return;
+    }
+
+    const fallback = sanitizeModelProviderForStartupMode(normalized, startupMode);
+    setParsingModelProviderConfig(fallback);
+    setParsingModelHeadersInput(stringifyModelHeaders(fallback.headers));
+    setParsingAvailableModels([]);
+  }, [isCpuOnlyStartupMode, parsingModelProviderConfig, startupMode]);
 
   const blockLocalModelInCpuMode = useCallback(
     (config: ModelProviderConfig) => {
@@ -1637,37 +1841,215 @@ export function ThreePanelInterface() {
     return () => setToastPlacementScope("user");
   }, [showSystemSettings, showSettingsDialog, showDatabaseDialog, showKnowledgeSettings]);
 
-  const applyModelPreset = (presetId: string) => {
-    const nextConfig = modelProviderLibrary[presetId]
-      ? cloneModelProviderConfig(modelProviderLibrary[presetId])
-      : sanitizeModelProviderForStartupMode(
-        MODEL_PROVIDER_PRESETS.find((item) => item.id === presetId) || MODEL_PROVIDER_PRESETS[0]
-      );
-
-    setModelProviderConfig(nextConfig);
-    setModelHeadersInput(stringifyModelHeaders(nextConfig.headers));
+  const getModelRoleLabel = (role: ModelConfigRole) => {
+    return MODEL_CONFIG_ROLE_OPTIONS.find((item) => item.id === role)?.label || "模型";
   };
 
-  const handleFetchModelList = async () => {
-    if (blockLocalModelInCpuMode(modelProviderConfig)) {
+  const getModelRoleConfig = (role: ModelConfigRole) => {
+    switch (role) {
+      case "vector":
+        return vectorModelProviderConfig;
+      case "parsing":
+        return parsingModelProviderConfig;
+      case "analysis":
+      default:
+        return modelProviderConfig;
+    }
+  };
+
+  const getModelRoleLibrary = (role: ModelConfigRole) => {
+    switch (role) {
+      case "vector":
+        return vectorModelProviderLibrary;
+      case "parsing":
+        return parsingModelProviderLibrary;
+      case "analysis":
+      default:
+        return modelProviderLibrary;
+    }
+  };
+
+  const setModelProviderConfigByRole = (
+    role: ModelConfigRole,
+    value: React.SetStateAction<ModelProviderConfig>
+  ) => {
+    switch (role) {
+      case "vector":
+        setVectorModelProviderConfig(value);
+        break;
+      case "parsing":
+        setParsingModelProviderConfig(value);
+        break;
+      case "analysis":
+      default:
+        setModelProviderConfig(value);
+        break;
+    }
+  };
+
+  const setModelProviderLibraryByRole = (
+    role: ModelConfigRole,
+    value: React.SetStateAction<Record<string, ModelProviderConfig>>
+  ) => {
+    switch (role) {
+      case "vector":
+        setVectorModelProviderLibrary(value);
+        break;
+      case "parsing":
+        setParsingModelProviderLibrary(value);
+        break;
+      case "analysis":
+      default:
+        setModelProviderLibrary(value);
+        break;
+    }
+  };
+
+  const setModelHeadersInputByRole = (role: ModelConfigRole, value: string) => {
+    switch (role) {
+      case "vector":
+        setVectorModelHeadersInput(value);
+        break;
+      case "parsing":
+        setParsingModelHeadersInput(value);
+        break;
+      case "analysis":
+      default:
+        setModelHeadersInput(value);
+        break;
+    }
+  };
+
+  const setShowRawModelHeadersByRole = (role: ModelConfigRole, value: boolean) => {
+    switch (role) {
+      case "vector":
+        setShowRawVectorModelHeaders(value);
+        break;
+      case "parsing":
+        setShowRawParsingModelHeaders(value);
+        break;
+      case "analysis":
+      default:
+        setShowRawModelHeaders(value);
+        break;
+    }
+  };
+
+  const setAvailableModelsByRole = (
+    role: ModelConfigRole,
+    value: React.SetStateAction<string[]>
+  ) => {
+    switch (role) {
+      case "vector":
+        setVectorAvailableModels(value);
+        break;
+      case "parsing":
+        setParsingAvailableModels(value);
+        break;
+      case "analysis":
+      default:
+        setAvailableModels(value);
+        break;
+    }
+  };
+
+  const setIsFetchingModelListByRole = (role: ModelConfigRole, value: boolean) => {
+    switch (role) {
+      case "vector":
+        setIsFetchingVectorModelList(value);
+        break;
+      case "parsing":
+        setIsFetchingParsingModelList(value);
+        break;
+      case "analysis":
+      default:
+        setIsFetchingModelList(value);
+        break;
+    }
+  };
+
+  const setIsTestingModelConnectionByRole = (role: ModelConfigRole, value: boolean) => {
+    switch (role) {
+      case "vector":
+        setIsTestingVectorModelConnection(value);
+        break;
+      case "parsing":
+        setIsTestingParsingModelConnection(value);
+        break;
+      case "analysis":
+      default:
+        setIsTestingModelConnection(value);
+        break;
+    }
+  };
+
+  const setModelTestStatusByRole = (
+    role: ModelConfigRole,
+    value: React.SetStateAction<{
+      status: string;
+      message: string;
+      testedAt: string | null;
+      latencyMs?: number | null;
+      responseExcerpt?: string;
+    }>
+  ) => {
+    switch (role) {
+      case "vector":
+        setVectorModelTestStatus(value);
+        break;
+      case "parsing":
+        setParsingModelTestStatus(value);
+        break;
+      case "analysis":
+      default:
+        setModelTestStatus(value);
+        break;
+    }
+  };
+
+  const getModelRolePersistence = (role: ModelConfigRole) => {
+    const normalizedCurrent = normalizeModelProviderEntry(getModelRoleConfig(role));
+    const nextLibrary = {
+      ...getModelRoleLibrary(role),
+      [normalizedCurrent.id]: normalizedCurrent,
+    };
+    const providers = orderModelProviders(nextLibrary, normalizedCurrent.id);
+    return { normalizedCurrent, nextLibrary, providers };
+  };
+
+  const applyModelPresetForRole = (role: ModelConfigRole, presetId: string) => {
+    const library = getModelRoleLibrary(role);
+    const nextConfig = library[presetId]
+      ? cloneModelProviderConfig(library[presetId])
+      : sanitizeModelProviderForStartupMode(
+          MODEL_PROVIDER_PRESETS.find((item) => item.id === presetId) || MODEL_PROVIDER_PRESETS[0]
+        );
+
+    setModelProviderConfigByRole(role, nextConfig);
+    setModelHeadersInputByRole(role, stringifyModelHeaders(nextConfig.headers));
+  };
+
+  const handleFetchModelListForRole = async (role: ModelConfigRole) => {
+    const currentConfig = getModelRoleConfig(role);
+    if (blockLocalModelInCpuMode(currentConfig)) {
       return;
     }
 
-    setIsFetchingModelList(true);
+    setIsFetchingModelListByRole(role, true);
     try {
       const response = await fetch(API_URLS.MODEL_LIST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: modelProviderConfig }),
+        body: JSON.stringify({ config: currentConfig }),
       });
       const data = await response.json();
       if (data.success) {
         const models = Array.isArray(data.models) ? data.models.filter(Boolean) : [];
-        setAvailableModels(models);
+        setAvailableModelsByRole(role, models);
         if (data.selected_model && !models.includes(data.selected_model)) {
-          setAvailableModels((prev) => [data.selected_model, ...prev]);
+          setAvailableModelsByRole(role, (prev) => [data.selected_model, ...prev]);
         }
-        setModelTestStatus({
+        setModelTestStatusByRole(role, {
           status: "success",
           message: data.message || "模型列表获取成功",
           testedAt: data.tested_at || new Date().toISOString(),
@@ -1675,41 +2057,42 @@ export function ThreePanelInterface() {
           responseExcerpt: "",
         });
         if (data.selected_model) {
-          setModelProviderConfig((prev) => ({ ...prev, model: data.selected_model }));
+          setModelProviderConfigByRole(role, (prev) => ({ ...prev, model: data.selected_model }));
         }
-        toast({ description: data.message || "模型列表获取成功", placement: "system" });
+        toast({ description: `${getModelRoleLabel(role)}${data.message || "模型列表获取成功"}`, placement: "system" });
       } else {
-        setModelTestStatus({
+        setModelTestStatusByRole(role, {
           status: "failed",
           message: data.message || "模型列表获取失败",
           testedAt: new Date().toISOString(),
           latencyMs: null,
           responseExcerpt: "",
         });
-        toast({ description: data.message || "模型列表获取失败", variant: "destructive", placement: "system" });
+        toast({ description: `${getModelRoleLabel(role)}${data.message || "模型列表获取失败"}`, variant: "destructive", placement: "system" });
       }
     } catch (error) {
       console.error("Fetch model list error:", error);
-      setModelTestStatus({
+      setModelTestStatusByRole(role, {
         status: "failed",
         message: "模型列表请求失败",
         testedAt: new Date().toISOString(),
         latencyMs: null,
         responseExcerpt: "",
       });
-      toast({ description: "模型列表请求失败", variant: "destructive", placement: "system" });
+      toast({ description: `${getModelRoleLabel(role)}模型列表请求失败`, variant: "destructive", placement: "system" });
     } finally {
-      setIsFetchingModelList(false);
+      setIsFetchingModelListByRole(role, false);
     }
   };
 
-  const handleTestModelConnection = async () => {
-    if (blockLocalModelInCpuMode(modelProviderConfig)) {
+  const handleTestModelConnectionForRole = async (role: ModelConfigRole) => {
+    const currentConfig = getModelRoleConfig(role);
+    if (blockLocalModelInCpuMode(currentConfig)) {
       return;
     }
 
-    setIsTestingModelConnection(true);
-    setModelTestStatus((prev) => ({
+    setIsTestingModelConnectionByRole(role, true);
+    setModelTestStatusByRole(role, (prev) => ({
       ...prev,
       status: "testing",
       message: "正在进行模型连通测试...",
@@ -1720,13 +2103,13 @@ export function ThreePanelInterface() {
       const response = await fetch(API_URLS.MODEL_TEST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: modelProviderConfig }),
+        body: JSON.stringify({ config: currentConfig, role }),
       });
       const data = await response.json();
       const latencyMs = typeof data.latency_ms === "number" ? data.latency_ms : null;
       const nextStatus = data.success ? "success" : "failed";
       const message = data.message || (data.success ? "模型连通测试成功" : "模型连通测试失败");
-      setModelTestStatus({
+      setModelTestStatusByRole(role, {
         status: nextStatus,
         message,
         testedAt: data.tested_at || new Date().toISOString(),
@@ -1738,42 +2121,35 @@ export function ThreePanelInterface() {
           ? message
           : `${message}，响应时间 ${latencyMs} ms`;
       toast({
-        description: toastMessage,
+        description: `${getModelRoleLabel(role)}${toastMessage}`,
         variant: data.success ? "default" : "destructive",
         placement: "system",
       });
     } catch (error) {
       console.error("Model connection test error:", error);
-      setModelTestStatus({
+      setModelTestStatusByRole(role, {
         status: "failed",
         message: "模型连通测试请求失败",
         testedAt: new Date().toISOString(),
         latencyMs: null,
         responseExcerpt: "",
       });
-      toast({ description: "模型连通测试请求失败", variant: "destructive", placement: "system" });
+      toast({ description: `${getModelRoleLabel(role)}模型连通测试请求失败`, variant: "destructive", placement: "system" });
     } finally {
-      setIsTestingModelConnection(false);
+      setIsTestingModelConnectionByRole(role, false);
     }
   };
 
-  const handleSaveModelConfig = async () => {
-    // 同时保存到 localStorage（快速恢复）和后端（永久持久化）
-    const normalizedCurrent = normalizeModelProviderEntry(modelProviderConfig);
+  const handleSaveModelConfigForRole = async (role: ModelConfigRole) => {
+    const { normalizedCurrent, nextLibrary, providers } = getModelRolePersistence(role);
     if (blockLocalModelInCpuMode(normalizedCurrent)) {
       return;
     }
 
-    const nextLibrary = {
-      ...modelProviderLibrary,
-      [normalizedCurrent.id]: normalizedCurrent,
-    };
-    const providers = orderModelProviders(nextLibrary, normalizedCurrent.id);
+    setModelProviderLibraryByRole(role, nextLibrary);
+    setModelProviderConfigByRole(role, normalizedCurrent);
 
-    setModelProviderLibrary(nextLibrary);
-    setModelProviderConfig(normalizedCurrent);
-
-    if (typeof window !== "undefined") {
+    if (role === "analysis" && typeof window !== "undefined") {
       localStorage.setItem("modelProviderConfig", JSON.stringify(normalizedCurrent));
       localStorage.setItem(
         MODEL_PROVIDER_STORE_KEY,
@@ -1783,6 +2159,7 @@ export function ThreePanelInterface() {
         })
       );
     }
+
     try {
       await fetch(
         `${API_URLS.CONFIG_MODELS_SAVE}?username=${currentUser || "default"}`,
@@ -1791,15 +2168,53 @@ export function ThreePanelInterface() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             username: currentUser || "default",
-            selected_id: normalizedCurrent.id,
-            providers,
+            roles: {
+              [role]: {
+                selected_id: normalizedCurrent.id,
+                providers,
+              },
+            },
           }),
         }
       );
-      toast({ description: `当前分析模型已设置为 ${normalizedCurrent.model} 并保存到本地`, placement: "system" });
+      toast({ description: `当前${getModelRoleLabel(role)}已设置为 ${normalizedCurrent.model} 并保存到本地`, placement: "system" });
     } catch {
-      toast({ description: `当前分析模型已设置为 ${normalizedCurrent.model}（仅浏览器保存）`, placement: "system" });
+      toast({ description: `当前${getModelRoleLabel(role)}已设置为 ${normalizedCurrent.model}（仅浏览器保存）`, placement: "system" });
     }
+  };
+
+  const applyModelPreset = (presetId: string) => {
+    applyModelPresetForRole("analysis", presetId);
+  };
+
+  const handleFetchModelList = async () => {
+    await handleFetchModelListForRole("analysis");
+  };
+
+  const handleTestModelConnection = async () => {
+    await handleTestModelConnectionForRole("analysis");
+  };
+
+  const handleSaveModelConfig = async () => {
+    await handleSaveModelConfigForRole("analysis");
+  };
+
+  const applyModelRoleStateToFrontend = (
+    role: ModelConfigRole,
+    roleState?: Partial<ModelProviderRoleState> | null
+  ) => {
+    const resolved = resolveModelRoleState(roleState, startupMode);
+    setModelProviderLibraryByRole(role, resolved.library);
+    setModelProviderConfigByRole(role, resolved.config);
+    setModelHeadersInputByRole(role, resolved.headersInput);
+    setAvailableModelsByRole(role, []);
+    setModelTestStatusByRole(role, {
+      status: "never_tested",
+      message: "模型配置已恢复，请重新获取模型名称",
+      testedAt: null,
+      latencyMs: null,
+      responseExcerpt: "",
+    });
   };
 
   const handleSaveDatabaseConfig = useCallback(async (options?: { silent?: boolean }) => {
@@ -2005,7 +2420,7 @@ export function ThreePanelInterface() {
       return;
     }
 
-    const allowDatabaseSources = Boolean(isDbTested);
+    const allowDatabaseSources = Boolean(isDbReady);
     const selectedIdSet = allowDatabaseSources ? new Set(effectiveSelectedDbSourceIds) : new Set<string>();
     const databaseSourcesForReport = allowDatabaseSources
       ? savedDbConnections
@@ -2023,8 +2438,8 @@ export function ThreePanelInterface() {
       fallbackPayload = buildDbRequestPayload();
     }
 
-    if (!databaseSourcesForReport.length && !fallbackPayload && !hasKnowledgeSeed) {
-      toast({ description: "请先连接数据库或上传数据文件后再生成数据探查报告", variant: "destructive" });
+    if (!hasKnowledgeSeed) {
+      toast({ description: "请先上传数据文件，再生成上传数据语义上下文", variant: "destructive" });
       return;
     }
 
@@ -2048,12 +2463,12 @@ export function ThreePanelInterface() {
 
       await refreshWorkspace();
       if (payload?.skipped && payload?.filename) {
-        toast({ description: `已生成数据探查报告：${payload.filename}，无需重复生成。` });
+        toast({ description: `已刷新上传数据语义上下文：${payload.filename}` });
         return;
       }
-      toast({ description: payload.summary || payload.message || "数据探查 SKILL 文档已生成" });
+      toast({ description: payload.summary || payload.message || "上传数据语义上下文已生成" });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "数据探查报告生成失败";
+      const message = error instanceof Error ? error.message : "上传数据语义上下文生成失败";
       toast({ description: message, variant: "destructive" });
     } finally {
       setIsGeneratingDataProfileReport(false);
@@ -2069,7 +2484,7 @@ export function ThreePanelInterface() {
     sessionId,
     toast,
     hasKnowledgeSeed,
-    isDbTested,
+    isDbReady,
   ]);
 
   const loadAnalysisHistoryDetail = useCallback(async (runId: string, options?: { silent?: boolean }) => {
@@ -2706,6 +3121,9 @@ export function ThreePanelInterface() {
   useEffect(() => {
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
+    setSelectedAnalysisHistoryRun(null);
+    setAnalysisHistoryEvents([]);
+    setHasAnalysisCompleted(false);
   }, [sessionId]);
 
   // 智能体介绍面板状态
@@ -2945,7 +3363,7 @@ export function ThreePanelInterface() {
   };
 
   const initYutu = async () => {
-    if (currentUser !== "rainforgrain") {
+    if (!isSuperUserUsername(currentUser)) {
       toast({ description: "只有超级用户可以初始化", variant: "destructive" });
       return false;
     }
@@ -3271,6 +3689,209 @@ ${analysisContent}
       workflow_id: difyConfig.workflow_id,
     },
   });
+
+  const loadConfigSnapshots = useCallback(async () => {
+    if (!currentUser) {
+      setConfigSnapshots([]);
+      return;
+    }
+    setIsLoadingConfigSnapshots(true);
+    try {
+      const response = await fetch(`${API_URLS.CONFIG_SNAPSHOTS_GET}?username=${encodeURIComponent(currentUser)}`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.detail || data?.message || "配置快照列表加载失败");
+      }
+      setConfigSnapshots(Array.isArray(data?.snapshots) ? data.snapshots : []);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "配置快照列表加载失败";
+      toast({ description: message, variant: "destructive", placement: "system" });
+    } finally {
+      setIsLoadingConfigSnapshots(false);
+    }
+  }, [currentUser, toast]);
+
+  useEffect(() => {
+    if (
+      showSystemSettings &&
+      systemSettingsTab === "loginActivity" &&
+      currentUser &&
+      isSuperUserUsername(currentUser)
+    ) {
+      void loadConfigSnapshots();
+    }
+  }, [currentUser, loadConfigSnapshots, showSystemSettings, systemSettingsTab]);
+
+  const buildConfigSnapshotUiState = useCallback(() => {
+    const buildRolePayload = (role: ModelConfigRole) => {
+      const { normalizedCurrent, providers } = getModelRolePersistence(role);
+      return {
+        selected_id: normalizedCurrent.id,
+        providers,
+      };
+    };
+
+    return {
+      models: {
+        roles: {
+          analysis: buildRolePayload("analysis"),
+          vector: buildRolePayload("vector"),
+          parsing: buildRolePayload("parsing"),
+        },
+      },
+      database: {
+        db_type: dbType,
+        db_config: dbConfig,
+        saved_connections: savedDbConnections,
+        selected_ids: selectedDbSourceIds,
+      },
+      knowledge: {
+        preferred_view: knowledgePreferredView,
+        show_hints: showKnowledgeHints,
+        auto_open_yutu_after_analysis: autoOpenYutuAfterAnalysis,
+        persisted_settings: buildKnowledgeSettingsPayload(),
+      },
+      analysis_history: analysisHistorySettings,
+    };
+  }, [
+    analysisHistorySettings,
+    autoOpenYutuAfterAnalysis,
+    dbConfig,
+    dbType,
+    knowledgePreferredView,
+    savedDbConnections,
+    selectedDbSourceIds,
+    showKnowledgeHints,
+  ]);
+
+  const handleSaveConfigSnapshot = useCallback(async (name?: string) => {
+    if (!currentUser) {
+      toast({ description: "请先登录后再保存配置快照", variant: "destructive", placement: "system" });
+      return;
+    }
+    setIsSavingConfigSnapshot(true);
+    try {
+      const response = await fetch(API_URLS.CONFIG_SNAPSHOTS_SAVE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: currentUser,
+          name: String(name || "").trim(),
+          ui_state: buildConfigSnapshotUiState(),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.detail || data?.message || "配置快照保存失败");
+      }
+      toast({ description: data?.message || "配置快照已保存", placement: "system" });
+      await loadConfigSnapshots();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "配置快照保存失败";
+      toast({ description: message, variant: "destructive", placement: "system" });
+    } finally {
+      setIsSavingConfigSnapshot(false);
+    }
+  }, [buildConfigSnapshotUiState, currentUser, loadConfigSnapshots, toast]);
+
+  const handleLoadConfigSnapshot = useCallback(async (snapshotId: string) => {
+    if (!currentUser) {
+      toast({ description: "请先登录后再加载配置快照", variant: "destructive", placement: "system" });
+      return;
+    }
+    setLoadingConfigSnapshotId(snapshotId);
+    try {
+      const response = await fetch(`${API_URLS.CONFIG_SNAPSHOTS_SAVE}/${encodeURIComponent(snapshotId)}/load`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.detail || data?.message || "配置快照加载失败");
+      }
+
+      const uiState = data?.ui_state && typeof data.ui_state === "object" ? data.ui_state : {};
+      const normalizedRoles = normalizeModelProviderRoles(uiState.models, startupMode);
+      MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+        applyModelRoleStateToFrontend(id, normalizedRoles[id]);
+      });
+
+      const databaseState = uiState.database && typeof uiState.database === "object" ? uiState.database : {};
+      if (typeof databaseState.db_type === "string") {
+        handleDbTypeChange(databaseState.db_type);
+      }
+      if (databaseState.db_config && typeof databaseState.db_config === "object") {
+        setDbConfig((prev) => ({
+          ...prev,
+          ...(databaseState.db_config as typeof prev),
+        }));
+      }
+      if (Array.isArray(databaseState.saved_connections)) {
+        setSavedDbConnections(databaseState.saved_connections);
+      }
+      if (Array.isArray(databaseState.selected_ids)) {
+        setSelectedDbSourceIds(databaseState.selected_ids);
+        setDataSourceSelection((prev) => ({
+          ...prev,
+          selectedDbSourceIds: databaseState.selected_ids,
+        }));
+        setSourceSelectionExplicit(true);
+      }
+
+      const knowledgeState = uiState.knowledge && typeof uiState.knowledge === "object" ? uiState.knowledge : {};
+      if (typeof knowledgeState.preferred_view === "string") {
+        setKnowledgePreferredView(knowledgeState.preferred_view === "table" ? "table" : "html");
+      }
+      if (typeof knowledgeState.show_hints === "boolean") {
+        setShowKnowledgeHints(knowledgeState.show_hints);
+      }
+      if (typeof knowledgeState.auto_open_yutu_after_analysis === "boolean") {
+        setAutoOpenYutuAfterAnalysis(knowledgeState.auto_open_yutu_after_analysis);
+      }
+      if (knowledgeState.persisted_settings && typeof knowledgeState.persisted_settings === "object") {
+        applyKnowledgeSettings(knowledgeState.persisted_settings);
+      } else {
+        await loadKnowledgeConfig({ silent: true });
+      }
+
+      if (uiState.analysis_history && typeof uiState.analysis_history === "object") {
+        setAnalysisHistorySettings({
+          ...DEFAULT_ANALYSIS_HISTORY_SETTINGS,
+          ...uiState.analysis_history,
+        });
+      }
+
+      setCaseFindingConfigReloadToken((value) => value + 1);
+      toast({ description: data?.message || "配置快照已加载", placement: "system" });
+      await loadConfigSnapshots();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "配置快照加载失败";
+      toast({ description: message, variant: "destructive", placement: "system" });
+    } finally {
+      setLoadingConfigSnapshotId(null);
+    }
+  }, [
+    applyModelRoleStateToFrontend,
+    currentUser,
+    handleDbTypeChange,
+    loadConfigSnapshots,
+    loadKnowledgeConfig,
+    setDbConfig,
+    startupMode,
+    toast,
+  ]);
+
+  const handleApplyManualCaseAnalysis = useCallback((analysisPrompt: string) => {
+    const nextPrompt = String(analysisPrompt || "").trim();
+    if (!nextPrompt) {
+      return;
+    }
+    setInputValue(nextPrompt);
+    setIsComposerCollapsed(false);
+    setShowSystemSettings(false);
+    toast({ description: "已将案件要素转入分析输入框", placement: "system" });
+  }, [toast]);
 
   const handleSaveKnowledgeConfig = async () => {
     setIsSavingKnowledgeConfig(true);
@@ -3648,6 +4269,11 @@ ${analysisContent}
     setManualLocks({});
     setProjectName("");
     setSideGuidanceHistory([]);
+    setSelectedAnalysisHistoryRun(null);
+    setAnalysisHistoryEvents([]);
+    setRuntimeAnalysisRun(null);
+    setRuntimeAnalysisEvents([]);
+    setHasAnalysisCompleted(false);
     setShowTaskTreeDialog(false);
     setTaskTreeData(null);
     setSelectedTasks(new Set());
@@ -3737,30 +4363,71 @@ ${analysisContent}
       setIsRightPanelDocked(savedRightDockedState === "true");
     }
 
-    let hasLoadedModelProvider = false;
-    const savedModelProviderStore = localStorage.getItem(MODEL_PROVIDER_STORE_KEY);
-    if (savedModelProviderStore) {
-      try {
-        const parsedStore = JSON.parse(savedModelProviderStore);
-        const providers = Array.isArray(parsedStore?.providers)
-          ? parsedStore.providers
-          : [];
-        if (providers.length > 0) {
-          const library = buildModelProviderLibrary(providers);
-          const selectedId =
-            typeof parsedStore?.selectedId === "string"
-              ? parsedStore.selectedId
-              : providers[0]?.id;
+    const applyLoadedRoleState = (role: ModelConfigRole, roleState?: Partial<ModelProviderRoleState> | null) => {
+      const resolved = resolveModelRoleState(roleState, startupMode);
+      if (role === "analysis") {
+        setModelProviderLibrary(resolved.library);
+        setModelProviderConfig(resolved.config);
+        setModelHeadersInput(resolved.headersInput);
+        return;
+      }
+      if (role === "vector") {
+        setVectorModelProviderLibrary(resolved.library);
+        setVectorModelProviderConfig(resolved.config);
+        setVectorModelHeadersInput(resolved.headersInput);
+        return;
+      }
+      setParsingModelProviderLibrary(resolved.library);
+      setParsingModelProviderConfig(resolved.config);
+      setParsingModelHeadersInput(resolved.headersInput);
+    };
 
-          const ordered = orderModelProviders(library, selectedId);
-          const selected = ordered[0] || sanitizeModelProviderForStartupMode();
-          setModelProviderLibrary(library);
-          setModelProviderConfig(selected);
-          setModelHeadersInput(stringifyModelHeaders(selected.headers));
-          hasLoadedModelProvider = true;
-        }
+    let hasLoadedModelProvider = false;
+    const savedModelRoleStore = localStorage.getItem(MODEL_PROVIDER_ROLES_STORE_KEY);
+    if (savedModelRoleStore) {
+      try {
+        const parsedRoles = JSON.parse(savedModelRoleStore);
+        const normalizedRoles = normalizeModelProviderRoles(parsedRoles, startupMode);
+        MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+          applyLoadedRoleState(id, normalizedRoles[id]);
+        });
+        hasLoadedModelProvider = true;
       } catch {
-        // ignore invalid store cache
+        // ignore invalid role store cache
+      }
+    }
+
+    if (!hasLoadedModelProvider) {
+      const savedModelProviderStore = localStorage.getItem(MODEL_PROVIDER_STORE_KEY);
+      if (savedModelProviderStore) {
+        try {
+          const parsedStore = JSON.parse(savedModelProviderStore);
+          const providers = Array.isArray(parsedStore?.providers)
+            ? parsedStore.providers
+            : [];
+          if (providers.length > 0) {
+            const normalizedRoles = normalizeModelProviderRoles(
+              {
+                roles: {
+                  analysis: {
+                    providers,
+                    selectedId:
+                      typeof parsedStore?.selectedId === "string"
+                        ? parsedStore.selectedId
+                        : providers[0]?.id,
+                  },
+                },
+              },
+              startupMode
+            );
+            MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+              applyLoadedRoleState(id, normalizedRoles[id]);
+            });
+            hasLoadedModelProvider = true;
+          }
+        } catch {
+          // ignore invalid store cache
+        }
       }
     }
 
@@ -3769,10 +4436,11 @@ ${analysisContent}
       if (savedModelProvider) {
         try {
           const parsed = JSON.parse(savedModelProvider);
-          const nextConfig = sanitizeModelProviderForStartupMode(parsed);
-          setModelProviderLibrary({ [nextConfig.id]: nextConfig });
-          setModelProviderConfig(nextConfig);
-          setModelHeadersInput(stringifyModelHeaders(nextConfig.headers));
+          const nextConfig = sanitizeModelProviderForStartupMode(parsed, startupMode);
+          applyLoadedRoleState("analysis", {
+            providers: [nextConfig],
+            selectedId: nextConfig.id,
+          });
           hasLoadedModelProvider = true;
         } catch {
           // ignore invalid legacy cache
@@ -3781,10 +4449,12 @@ ${analysisContent}
     }
 
     if (!hasLoadedModelProvider) {
-      const fallback = sanitizeModelProviderForStartupMode();
-      setModelProviderLibrary({ [fallback.id]: fallback });
-      setModelProviderConfig(fallback);
-      setModelHeadersInput(stringifyModelHeaders(fallback.headers));
+      applyLoadedRoleState("analysis", null);
+    }
+
+    if (!savedModelRoleStore) {
+      applyLoadedRoleState("vector", null);
+      applyLoadedRoleState("parsing", null);
     }
 
     if (!isLoggedIn) {
@@ -3808,33 +4478,65 @@ ${analysisContent}
         );
         if (modelRes.ok) {
           const modelData = await modelRes.json();
-          const providers = Array.isArray(modelData?.providers)
-            ? modelData.providers
-            : [];
-          if (providers.length > 0) {
-            const library = buildModelProviderLibrary(providers);
-            const selectedId =
-              typeof modelData?.selected_id === "string"
-                ? modelData.selected_id
-                : providers[0]?.id;
-            const ordered = orderModelProviders(library, selectedId);
-            const nextConfig = ordered[0] || sanitizeModelProviderForStartupMode();
-
-            setModelProviderLibrary(library);
-            setModelProviderConfig(nextConfig);
-            setModelHeadersInput(stringifyModelHeaders(nextConfig.headers));
-
-            if (typeof window !== "undefined") {
-              localStorage.setItem("modelProviderConfig", JSON.stringify(nextConfig));
-              localStorage.setItem(
-                MODEL_PROVIDER_STORE_KEY,
-                JSON.stringify({
-                  selectedId: nextConfig.id,
-                  providers: ordered,
-                })
-              );
+          const serverDefaultProvider = modelData?.server_default_provider;
+          setServerDefaultProviderState({
+            baseUrl:
+              typeof serverDefaultProvider?.base_url === "string" && serverDefaultProvider.base_url.trim()
+                ? serverDefaultProvider.base_url
+                : API_CONFIG.AI_API_BASE_URL,
+            hasApiKey: Boolean(serverDefaultProvider?.has_api_key),
+          });
+          const normalizedRoles = normalizeModelProviderRoles(modelData, startupMode);
+          MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+            const resolved = resolveModelRoleState(normalizedRoles[id], startupMode);
+            if (id === "analysis") {
+              setModelProviderLibrary(resolved.library);
+              setModelProviderConfig(resolved.config);
+              setModelHeadersInput(resolved.headersInput);
+            } else if (id === "vector") {
+              setVectorModelProviderLibrary(resolved.library);
+              setVectorModelProviderConfig(resolved.config);
+              setVectorModelHeadersInput(resolved.headersInput);
+            } else {
+              setParsingModelProviderLibrary(resolved.library);
+              setParsingModelProviderConfig(resolved.config);
+              setParsingModelHeadersInput(resolved.headersInput);
             }
+          });
+
+          if (typeof window !== "undefined") {
+            const analysisResolved = resolveModelRoleState(normalizedRoles.analysis, startupMode);
+            localStorage.setItem("modelProviderConfig", JSON.stringify(analysisResolved.config));
+            localStorage.setItem(
+              MODEL_PROVIDER_STORE_KEY,
+              JSON.stringify({
+                selectedId: analysisResolved.config.id,
+                providers: analysisResolved.ordered,
+              })
+            );
+            localStorage.setItem(
+              MODEL_PROVIDER_ROLES_STORE_KEY,
+              JSON.stringify({
+                roles: Object.fromEntries(
+                  MODEL_CONFIG_ROLE_OPTIONS.map(({ id }) => {
+                    const resolved = resolveModelRoleState(normalizedRoles[id], startupMode);
+                    return [
+                      id,
+                      {
+                        selectedId: resolved.config.id,
+                        providers: resolved.ordered,
+                      },
+                    ];
+                  })
+                ),
+              })
+            );
           }
+        } else {
+          setServerDefaultProviderState({
+            baseUrl: API_CONFIG.AI_API_BASE_URL,
+            hasApiKey: false,
+          });
         }
 
         // 2. 加载数据库配置与数据源选择状态
@@ -4084,6 +4786,46 @@ ${analysisContent}
   }, [modelProviderConfig, modelProviderLibrary]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const buildRolePayload = (
+      config: ModelProviderConfig,
+      library: Record<string, ModelProviderConfig>
+    ) => {
+      const normalizedCurrent = normalizeModelProviderEntry(config);
+      const providers = orderModelProviders(
+        {
+          ...library,
+          [normalizedCurrent.id]: normalizedCurrent,
+        },
+        normalizedCurrent.id
+      );
+      return {
+        selectedId: normalizedCurrent.id,
+        providers,
+      };
+    };
+
+    localStorage.setItem(
+      MODEL_PROVIDER_ROLES_STORE_KEY,
+      JSON.stringify({
+        roles: {
+          analysis: buildRolePayload(modelProviderConfig, modelProviderLibrary),
+          vector: buildRolePayload(vectorModelProviderConfig, vectorModelProviderLibrary),
+          parsing: buildRolePayload(parsingModelProviderConfig, parsingModelProviderLibrary),
+        },
+      })
+    );
+  }, [
+    modelProviderConfig,
+    modelProviderLibrary,
+    parsingModelProviderConfig,
+    parsingModelProviderLibrary,
+    vectorModelProviderConfig,
+    vectorModelProviderLibrary,
+  ]);
+
+  useEffect(() => {
     setAvailableModels([]);
     setModelTestStatus({
       status: "never_tested",
@@ -4095,6 +4837,34 @@ ${analysisContent}
     modelProviderConfig.baseUrl,
     modelProviderConfig.apiKey,
     modelProviderConfig.headers,
+  ]);
+
+  useEffect(() => {
+    setVectorAvailableModels([]);
+    setVectorModelTestStatus({
+      status: "never_tested",
+      message: "模型配置已变更，请重新获取模型名称",
+      testedAt: null,
+    });
+  }, [
+    vectorModelProviderConfig.providerType,
+    vectorModelProviderConfig.baseUrl,
+    vectorModelProviderConfig.apiKey,
+    vectorModelProviderConfig.headers,
+  ]);
+
+  useEffect(() => {
+    setParsingAvailableModels([]);
+    setParsingModelTestStatus({
+      status: "never_tested",
+      message: "模型配置已变更，请重新获取模型名称",
+      testedAt: null,
+    });
+  }, [
+    parsingModelProviderConfig.providerType,
+    parsingModelProviderConfig.baseUrl,
+    parsingModelProviderConfig.apiKey,
+    parsingModelProviderConfig.headers,
   ]);
 
   useEffect(() => {
@@ -4429,7 +5199,7 @@ ${analysisContent}
 
   const normalizeToLocalFileUrl = (rawUrl: string): string => {
     const base =
-      (API_CONFIG as any).FILE_SERVER_BASE || "http://localhost:8100";
+      (API_CONFIG as any).FILE_SERVER_BASE || "/workspace-files";
     const safeBase = base.replace(/\/$/, "");
     const parsedBase = (() => {
       try {
@@ -4521,7 +5291,7 @@ ${analysisContent}
     try {
       const u = new URL(url);
       const base = new URL(
-        ((API_CONFIG as any).FILE_SERVER_BASE || "http://localhost:8100").replace(/\/$/, "") + "/",
+        ((API_CONFIG as any).FILE_SERVER_BASE || "/workspace-files").replace(/\/$/, "") + "/",
         typeof window !== "undefined" ? window.location.origin : "http://localhost"
       );
       const basePath = base.pathname.replace(/\/$/, "");
@@ -4978,7 +5748,7 @@ ${analysisContent}
       Understand: { icon: "🧠", color: "bg-cyan-500" },
       Code: { icon: "💻", color: "bg-gray-500" },
       Execute: { icon: "⚡", color: "bg-orange-500" },
-      Answer: { icon: "✅", color: "bg-green-500" },
+      Answer: { icon: "✅", color: "bg-blue-900" },
       File: { icon: "📎", color: "bg-purple-500" },
       TaskTree: { icon: "🌲", color: "bg-amber-500" },
       DataDictionary: { icon: "📚", color: "bg-amber-500" },
@@ -5037,15 +5807,23 @@ ${analysisContent}
 
   useEffect(() => {
     if (!analysisStepSections.length) return;
-    const currentSection = analysisStepSections.find((section) => !section.isComplete) || analysisStepSections[analysisStepSections.length - 1];
+    const completedAnswerSection =
+      hasAnalysisCompleted
+        ? [...analysisStepSections].reverse().find((section) => section.type === "Answer" && section.isComplete)
+        : null;
+    const currentSection =
+      completedAnswerSection ||
+      analysisStepSections.find((section) => !section.isComplete) ||
+      analysisStepSections[analysisStepSections.length - 1];
     if (!currentSection) return;
     setActiveSection((prev) => {
       const stillVisible = analysisStepSections.some((section) => section.sectionKey === prev);
       if (!stillVisible) return currentSection.sectionKey;
       if (isTyping) return currentSection.sectionKey;
+      if (completedAnswerSection) return currentSection.sectionKey;
       return prev || currentSection.sectionKey;
     });
-  }, [analysisStepSections, isTyping]);
+  }, [analysisStepSections, hasAnalysisCompleted, isTyping]);
 
   // 滚动到指定步骤
   const scrollToSection = (sectionKey: string) => {
@@ -5220,7 +5998,7 @@ ${analysisContent}
         Answer: {
           icon: "✅",
           color:
-            "bg-green-50 border-green-200 dark:bg-green-950/30 dark:border-green-800",
+            "bg-blue-100 border-blue-300 dark:bg-blue-950/45 dark:border-blue-700",
         },
         File: {
           icon: "📎",
@@ -5419,7 +6197,7 @@ ${analysisContent}
       Answer: {
         icon: "✅",
         color:
-          "bg-green-50 border-green-200 dark:bg-green-950/30 dark:border-green-800",
+          "bg-blue-100 border-blue-300 dark:bg-blue-950/45 dark:border-blue-700",
       },
       File: {
         icon: "📎",
@@ -6705,9 +7483,9 @@ ${analysisContent}
                           )}
                         </div>
                         <div className="min-w-0 transition-transform duration-200 group-hover:translate-x-0.5">
-                          <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-amber-200/70">Knowledge</div>
-                          <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-amber-50">数据知识</div>
-                          <div className="mt-1 text-[10px] text-amber-100/70">{canUseKnowledgeCard ? "可进入" : "待数据或连通校验"}</div>
+                          <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-amber-200/70">Context</div>
+                          <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-amber-50">文件语义</div>
+                          <div className="mt-1 text-[10px] text-amber-100/70">{canUseKnowledgeCard ? (isDbReady ? "文件与库关联已就绪" : "可生成文件语义") : "待上传数据文件"}</div>
                         </div>
                       </div>
                     </button>
@@ -6718,9 +7496,9 @@ ${analysisContent}
                         setShowDatabaseRelationshipDialog(true);
                         void handleLoadSchemaGraph();
                       }}
-                      disabled={isLoadingSchemaGraph || !isDbTested}
+                      disabled={isLoadingSchemaGraph || !isDbReady}
                       className="group relative h-20 w-full overflow-hidden rounded-lg border border-emerald-300/60 bg-[linear-gradient(135deg,rgba(8,27,30,1),rgba(5,88,91,0.92)_52%,rgba(15,23,42,1))] text-left text-emerald-50 shadow-[0_10px_26px_rgba(5,150,105,0.16)] transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_18px_34px_rgba(16,185,129,0.18)] active:translate-y-[1px] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200/70 disabled:cursor-not-allowed disabled:opacity-70"
-                      title={isDbTested ? "展示数据库表关系与数据脉络" : "请先在系统设置中测试数据库连接"}
+                      title={isDbReady ? "展示数据库表关系与数据脉络" : "请先在系统设置中配置数据库连接"}
                     >
                       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(52,211,153,0.18),transparent_38%),linear-gradient(90deg,rgba(16,185,129,0.14)_1px,transparent_1px),linear-gradient(0deg,rgba(52,211,153,0.08)_1px,transparent_1px)] bg-[size:auto,18px_18px,18px_18px]" />
                       <div className="absolute inset-0 opacity-0 transition-opacity duration-200 group-hover:opacity-100 bg-[radial-gradient(circle_at_center,rgba(52,211,153,0.12),transparent_52%)]" />
@@ -7222,7 +8000,7 @@ ${analysisContent}
                       <AlertDialogHeader>
                         <AlertDialogTitle>开启全新分析？</AlertDialogTitle>
                         <AlertDialogDescription>
-                          将清空当前所有聊天历史与工作区数据，开始一个全新的分析流程。
+                          将清空当前聊天、工作区文件、运行轨迹以及本会话缓存上下文，但保留已保存的模型与数据库配置。
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
@@ -7355,7 +8133,9 @@ ${analysisContent}
                                 className={`text-[11px] font-semibold whitespace-nowrap transition-all duration-300 ${isActive
                                   ? "text-red-600 dark:text-red-300 scale-105"
                                   : isCompleted
-                                    ? "text-green-600 dark:text-green-400"
+                                    ? section.type === "Answer"
+                                      ? "text-blue-900 dark:text-blue-300"
+                                      : "text-green-600 dark:text-green-400"
                                     : "text-gray-500 dark:text-gray-400 group-hover:text-gray-700 dark:group-hover:text-gray-300"
                                   }`}
                               >
@@ -7367,7 +8147,9 @@ ${analysisContent}
                                 className={`absolute top-0 left-0 w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold transition-all duration-300 ${isActive
                                   ? "bg-red-500 text-white shadow-sm"
                                   : isCompleted
-                                    ? "bg-green-500 text-white"
+                                    ? section.type === "Answer"
+                                      ? "bg-blue-900 text-blue-50"
+                                      : "bg-green-500 text-white"
                                     : "bg-gray-300 dark:bg-gray-600 text-gray-600 dark:text-gray-300"
                                   }`}
                               >
@@ -7482,7 +8264,7 @@ ${analysisContent}
                             }
                           }}
                           rows={6}
-                          className="min-h-[120px] resize-none border-gray-200 bg-white rounded-lg focus-visible:ring-1 dark:border-gray-700 dark:bg-black"
+                          className="min-h-[120px] max-h-[180px] resize-none overflow-y-auto border-gray-200 bg-white rounded-lg focus-visible:ring-1 dark:border-gray-700 dark:bg-black"
                         />
                       </div>
 
@@ -8073,6 +8855,27 @@ ${analysisContent}
                   </div>
                 </div>
               </div>
+            ) : previewType === "binary" ? (
+              <div className="h-full flex items-center justify-center p-6">
+                <div className="max-w-md text-center">
+                  <div className="text-sm text-gray-600 dark:text-gray-300">
+                    当前文件类型不适合直接文本预览。
+                  </div>
+                  <div className="mt-2 text-xs text-gray-500">
+                    请下载文件，或在系统关联程序中打开查看。
+                  </div>
+                  <div className="mt-4">
+                    <a
+                      className="inline-flex items-center rounded-md bg-gray-900 px-3 py-2 text-sm text-white hover:bg-gray-700 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-gray-300"
+                      href={previewDownloadUrl || previewContent}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      下载/打开文件
+                    </a>
+                  </div>
+                </div>
+              </div>
             ) : (
               <div className="p-4">
                 <div className="text-xs text-gray-500 mb-2">
@@ -8440,20 +9243,42 @@ ${analysisContent}
         startupMode={startupMode}
         systemSettingsTab={systemSettingsTab}
         setSystemSettingsTab={setSystemSettingsTab}
-        modelProviderConfig={modelProviderConfig}
-        setModelProviderConfig={setModelProviderConfig}
-        applyModelPreset={applyModelPreset}
-        showRawModelHeaders={showRawModelHeaders}
-        setShowRawModelHeaders={setShowRawModelHeaders}
-        modelHeadersInput={modelHeadersInput}
-        setModelHeadersInput={setModelHeadersInput}
-        handleFetchModelList={handleFetchModelList}
-        isFetchingModelList={isFetchingModelList}
-        handleTestModelConnection={handleTestModelConnection}
-        isTestingModelConnection={isTestingModelConnection}
-        handleSaveModelConfig={handleSaveModelConfig}
-        modelTestStatus={modelTestStatus}
-        availableModels={availableModels}
+        modelRoleStates={{
+          analysis: {
+            config: modelProviderConfig,
+            showRawModelHeaders,
+            modelHeadersInput,
+            availableModels,
+            isFetchingModelList,
+            isTestingModelConnection,
+            modelTestStatus,
+          },
+          vector: {
+            config: vectorModelProviderConfig,
+            showRawModelHeaders: showRawVectorModelHeaders,
+            modelHeadersInput: vectorModelHeadersInput,
+            availableModels: vectorAvailableModels,
+            isFetchingModelList: isFetchingVectorModelList,
+            isTestingModelConnection: isTestingVectorModelConnection,
+            modelTestStatus: vectorModelTestStatus,
+          },
+          parsing: {
+            config: parsingModelProviderConfig,
+            showRawModelHeaders: showRawParsingModelHeaders,
+            modelHeadersInput: parsingModelHeadersInput,
+            availableModels: parsingAvailableModels,
+            isFetchingModelList: isFetchingParsingModelList,
+            isTestingModelConnection: isTestingParsingModelConnection,
+            modelTestStatus: parsingModelTestStatus,
+          },
+        }}
+        setModelProviderConfigByRole={setModelProviderConfigByRole}
+        applyModelPresetForRole={applyModelPresetForRole}
+        setShowRawModelHeadersByRole={setShowRawModelHeadersByRole}
+        setModelHeadersInputByRole={setModelHeadersInputByRole}
+        handleFetchModelListForRole={handleFetchModelListForRole}
+        handleTestModelConnectionForRole={handleTestModelConnectionForRole}
+        handleSaveModelConfigForRole={handleSaveModelConfigForRole}
         dbType={dbType}
         handleDbTypeChange={handleDbTypeChange}
         dbConfig={dbConfig}
@@ -8470,7 +9295,7 @@ ${analysisContent}
         handleFetchDatabaseNames={handleFetchDatabaseNames}
         handleTestConnection={handleTestConnection}
         isTestingDb={isTestingDb}
-        isDbTested={isDbTested}
+        isDbTested={isDbReady}
         dbPrompt={dbPrompt}
         setDbPrompt={setDbPrompt}
         handleGenerateSql={handleGenerateSql}
@@ -8511,6 +9336,20 @@ ${analysisContent}
         handleSelectAnalysisHistoryRun={handleSelectAnalysisHistoryRun}
         handleSaveAnalysisHistorySettings={handleSaveAnalysisHistorySettings}
         handleDeleteAnalysisHistorySessions={handleDeleteAnalysisHistorySessions}
+        configSnapshots={configSnapshots}
+        isLoadingConfigSnapshots={isLoadingConfigSnapshots}
+        isSavingConfigSnapshot={isSavingConfigSnapshot}
+        loadingConfigSnapshotId={loadingConfigSnapshotId}
+        handleRefreshConfigSnapshots={() => void loadConfigSnapshots()}
+        handleSaveConfigSnapshot={handleSaveConfigSnapshot}
+        handleLoadConfigSnapshot={handleLoadConfigSnapshot}
+        caseFindingConfigReloadToken={caseFindingConfigReloadToken}
+        caseFindingManualAnalyzeModelConfigs={{
+          analysis: modelProviderConfig,
+          vector: vectorModelProviderConfig,
+          parsing: parsingModelProviderConfig,
+        }}
+        handleApplyManualCaseAnalysis={handleApplyManualCaseAnalysis}
         dataDictionaryEntries={dataDictionaryEntries}
         dataDictionaryTotal={dataDictionaryTotal}
         isLoadingDataDictionary={isLoadingDataDictionary}
@@ -8581,7 +9420,7 @@ ${analysisContent}
         onFetchDatabaseNames={handleFetchDatabaseNames}
         onTestConnection={handleTestConnection}
         isTestingDb={isTestingDb}
-        isDbTested={isDbTested}
+        isDbTested={isDbReady}
         dbPrompt={dbPrompt}
         setDbPrompt={setDbPrompt}
         onGenerateSql={handleGenerateSql}
