@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import json
 import os
@@ -8,6 +9,9 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from sqlalchemy import bindparam, create_engine, text
+from sqlalchemy.engine import URL
 
 
 CASE_FINDING_DEFAULT_CONFIG: Dict[str, Any] = {
@@ -61,7 +65,7 @@ CASE_FINDING_DEFAULT_CONFIG: Dict[str, Any] = {
     "outputs": {
         "project_prefix": "case-finding",
         "output_dir": "generated/case-finding",
-        "report_formats": ["md", "pdf"],
+        "report_formats": ["md", "pdf", "xlsx"],
         "reader_platform": "",
         "auto_export_plan": True,
     },
@@ -102,7 +106,7 @@ HYPOTHESIS_TEMPLATES: List[Dict[str, Any]] = [
         "target": "relationship",
         "title": "关联主体与相似案件扩展",
         "keywords": ["企业", "关联", "团伙", "供应商", "收发货人", "代理"],
-        "objective": "从涉案企业、供应商、代理、商品和时间窗口扩展相似案件，形成对象网络和批量筛查清单。",
+        "objective": "从涉案企业单证出发，在相近时间窗口内比对商品、税号、口岸、原产地与申报行为，锁定最接近的企业对象并形成批量筛查清单。",
     },
 ]
 
@@ -193,6 +197,43 @@ def _stringify_entity_value(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _safe_float(value: Any) -> float:
+    try:
+        return float(value)
+    except Exception:
+        return 0.0
+
+
+def _normalize_db_type(value: Any) -> str:
+    text = str(value or "mysql").strip().lower()
+    if text in {"postgres", "postgresql", "psql"}:
+        return "postgresql"
+    if text in {"mssql", "sqlserver", "sql_server"}:
+        return "mssql"
+    if text in {"sqlite", "sqlite3"}:
+        return "sqlite"
+    return "mysql"
+
+
+def _tokenize_similarity_text(value: Any) -> List[str]:
+    tokens = re.findall(r"[0-9a-z\u4e00-\u9fff]+", str(value or "").lower())
+    return [token for token in tokens if len(token) >= 2][:24]
+
+
+def _top_unique(values: List[str], limit: int = 5) -> List[str]:
+    seen = set()
+    result: List[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        result.append(text)
+        if len(result) >= limit:
+            break
+    return result
+
+
 class CaseFindingService:
     def __init__(self, config_base_dir: str, workspace_base_dir: str) -> None:
         self.config_base_dir = Path(config_base_dir)
@@ -208,6 +249,9 @@ class CaseFindingService:
 
     def _config_path(self, username: str) -> Path:
         return self._user_case_dir(username) / "config.json"
+
+    def _user_settings_path(self, username: str, filename: str) -> Path:
+        return self.config_base_dir / _safe_username(username) / filename
 
     def _workspace_output_dir(self, username: str, config: Dict[str, Any]) -> Path:
         output_dir = str(config.get("outputs", {}).get("output_dir") or "generated/case-finding").strip()
@@ -290,6 +334,413 @@ class CaseFindingService:
             json.dump(merged, handle, ensure_ascii=False, indent=2)
         os.replace(tmp_path, path)
         return merged
+
+    def _load_saved_db_sources(self, username: str) -> List[Dict[str, Any]]:
+        path = self._user_settings_path(username, "database_connections.json")
+        if not path.exists():
+            return []
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                payload = json.load(handle)
+        except Exception:
+            return []
+        connections = payload.get("connections") if isinstance(payload, dict) else []
+        return [item for item in connections if isinstance(item, dict)]
+
+    def _build_source_label(self, source: Dict[str, Any]) -> str:
+        config = source.get("config") if isinstance(source.get("config"), dict) else {}
+        db_type = _normalize_db_type(source.get("dbType") or source.get("db_type"))
+        label = str(source.get("label") or "").strip()
+        if label:
+            return label
+        database = str(config.get("database") or "").strip()
+        if db_type == "sqlite":
+            return f"sqlite@{database or 'local'}"
+        host = str(config.get("host") or "localhost").strip() or "localhost"
+        port = str(config.get("port") or "").strip() or "default"
+        return f"{db_type}@{host}:{port}/{database or 'database'}"
+
+    def _build_db_engine(self, source: Dict[str, Any]):
+        config = source.get("config") if isinstance(source.get("config"), dict) else {}
+        db_type = _normalize_db_type(source.get("dbType") or source.get("db_type"))
+
+        if db_type == "sqlite":
+            database = str(config.get("database") or "").strip()
+            if not database:
+                raise ValueError("SQLite 数据源缺少数据库文件路径")
+            return create_engine(f"sqlite:///{database}", pool_pre_ping=True)
+
+        driver_name = {
+            "mysql": "mysql+pymysql",
+            "postgresql": "postgresql+psycopg2",
+            "mssql": "mssql+pymssql",
+        }.get(db_type, "mysql+pymysql")
+        url = URL.create(
+            drivername=driver_name,
+            username=str(config.get("user") or "").strip() or None,
+            password=None if config.get("password") in (None, "") else str(config.get("password")),
+            host=str(config.get("host") or "localhost").strip() or "localhost",
+            port=int(str(config.get("port") or 0).strip() or 0) or None,
+            database=str(config.get("database") or "").strip() or None,
+            query={"charset": "utf8mb4"} if db_type == "mysql" else None,
+        )
+        return create_engine(url, pool_pre_ping=True)
+
+    def _resolve_first_table(self, conn: Any, candidates: List[str]) -> str:
+        for candidate in candidates:
+            try:
+                conn.execute(text(f"SELECT 1 FROM {candidate} LIMIT 1"))
+                return candidate
+            except Exception:
+                continue
+        raise ValueError(f"未找到可用的数据表: {', '.join(candidates)}")
+
+    def _build_similarity_reasons(
+        self,
+        overlap_hs: List[str],
+        overlap_origins: List[str],
+        overlap_ports: List[str],
+        overlap_tokens: List[str],
+        time_hits: int,
+    ) -> List[str]:
+        reasons: List[str] = []
+        if overlap_hs:
+            reasons.append(f"共享 HS 编码 { '、'.join(overlap_hs[:3]) }")
+        if overlap_origins:
+            reasons.append(f"共享原产地 { '、'.join(overlap_origins[:2]) }")
+        if overlap_ports:
+            reasons.append(f"共享口岸 { '、'.join(overlap_ports[:2]) }")
+        if overlap_tokens:
+            reasons.append(f"商品关键词重合 { '、'.join(overlap_tokens[:4]) }")
+        if time_hits:
+            reasons.append(f"在同时间窗口内出现 {time_hits} 票相近申报")
+        return reasons[:4]
+
+    def analyze_enterprise_similarity(
+        self,
+        username: str,
+        item_payload: Dict[str, Any],
+        selected_database_sources: Optional[List[Dict[str, Any]]] = None,
+        limit: int = 5,
+    ) -> Dict[str, Any]:
+        entities = self._extract_entities(item_payload)
+        enterprise_name = (
+            str(entities.get("enterprise") or item_payload.get("enterprise") or item_payload.get("importer") or "").strip()
+        )
+        if not enterprise_name:
+            return {"status": "skipped", "reason": "案件中缺少可用于比对的企业主体"}
+
+        sources = [item for item in (selected_database_sources or []) if isinstance(item, dict)]
+        if not sources:
+            sources = self._load_saved_db_sources(username)
+        if not sources:
+            return {"status": "skipped", "reason": "当前未配置可用的业务数据库连接", "enterprise_name": enterprise_name}
+
+        target_tokens = set(_tokenize_similarity_text(item_payload.get("commodity") or item_payload.get("summary") or item_payload.get("title")))
+        attempted_errors: List[str] = []
+
+        for source in sources[:3]:
+            engine = None
+            try:
+                engine = self._build_db_engine(source)
+                with engine.connect() as conn:
+                    enterprise_table = self._resolve_first_table(conn, ["public.enterprises", "enterprises"])
+                    declaration_table = self._resolve_first_table(conn, ["public.customs_declarations", "customs_declarations"])
+
+                    target_stmt = text(
+                        f"""
+                        SELECT id, enterprise_name, unified_social_credit_code, customs_credit_level
+                        FROM {enterprise_table}
+                        WHERE LOWER(COALESCE(enterprise_name, '')) = :exact_name
+                           OR LOWER(COALESCE(enterprise_name, '')) LIKE :fuzzy_name
+                        ORDER BY CASE WHEN LOWER(COALESCE(enterprise_name, '')) = :exact_name THEN 0 ELSE 1 END, id
+                        LIMIT 1
+                        """
+                    )
+                    target_row = conn.execute(
+                        target_stmt,
+                        {
+                            "exact_name": enterprise_name.lower(),
+                            "fuzzy_name": f"%{enterprise_name.lower()}%",
+                        },
+                    ).mappings().first()
+                    if not target_row:
+                        continue
+
+                    target_decl_stmt = text(
+                        f"""
+                        SELECT
+                            declaration_no,
+                            declaration_date,
+                            COALESCE(hs_code, '') AS hs_code,
+                            COALESCE(goods_name, '') AS goods_name,
+                            COALESCE(origin_country, '') AS origin_country,
+                            COALESCE(port_of_loading, '') AS port_of_loading,
+                            COALESCE(port_of_discharge, '') AS port_of_discharge,
+                            COALESCE(total_amount, 0) AS total_amount,
+                            COALESCE(goods_quantity, 0) AS goods_quantity
+                        FROM {declaration_table}
+                        WHERE declarant_enterprise_id = :enterprise_id
+                           OR consignor_enterprise_id = :enterprise_id
+                           OR consignee_enterprise_id = :enterprise_id
+                           OR agent_enterprise_id = :enterprise_id
+                        ORDER BY declaration_date DESC
+                        LIMIT 600
+                        """
+                    )
+                    target_rows = [dict(row) for row in conn.execute(target_decl_stmt, {"enterprise_id": target_row["id"]}).mappings().all()]
+                    if not target_rows:
+                        return {
+                            "status": "ok",
+                            "enterprise_name": target_row["enterprise_name"],
+                            "source_label": self._build_source_label(source),
+                            "matches": [],
+                            "target_profile": {"declaration_count": 0},
+                            "reason": "已定位企业主体，但未查到关联单证",
+                        }
+
+                    target_hs = {str(row.get("hs_code") or "").strip() for row in target_rows if str(row.get("hs_code") or "").strip()}
+                    target_origins = {str(row.get("origin_country") or "").strip() for row in target_rows if str(row.get("origin_country") or "").strip()}
+                    target_ports = {
+                        str(value).strip()
+                        for row in target_rows
+                        for value in [row.get("port_of_loading"), row.get("port_of_discharge"), item_payload.get("port")]
+                        if str(value or "").strip()
+                    }
+                    for row in target_rows[:50]:
+                        target_tokens.update(_tokenize_similarity_text(row.get("goods_name")))
+
+                    candidate_filters: List[str] = []
+                    candidate_params: Dict[str, Any] = {"target_id": target_row["id"], "limit": 4000}
+                    candidate_stmt = text(
+                        f"""
+                        SELECT
+                            COALESCE(d.declarant_enterprise_id, d.consignee_enterprise_id, d.consignor_enterprise_id, d.agent_enterprise_id) AS enterprise_id,
+                            e.enterprise_name,
+                            COALESCE(e.customs_credit_level, '') AS customs_credit_level,
+                            d.declaration_date,
+                            COALESCE(d.hs_code, '') AS hs_code,
+                            COALESCE(d.goods_name, '') AS goods_name,
+                            COALESCE(d.origin_country, '') AS origin_country,
+                            COALESCE(d.port_of_loading, '') AS port_of_loading,
+                            COALESCE(d.port_of_discharge, '') AS port_of_discharge,
+                            COALESCE(d.total_amount, 0) AS total_amount,
+                            COALESCE(d.goods_quantity, 0) AS goods_quantity
+                        FROM {declaration_table} d
+                        JOIN {enterprise_table} e
+                          ON e.id = COALESCE(d.declarant_enterprise_id, d.consignee_enterprise_id, d.consignor_enterprise_id, d.agent_enterprise_id)
+                        WHERE COALESCE(d.declarant_enterprise_id, d.consignee_enterprise_id, d.consignor_enterprise_id, d.agent_enterprise_id) IS NOT NULL
+                          AND e.id <> :target_id
+                          AND (
+                            1 = 0
+                            {" OR d.hs_code IN :hs_codes" if target_hs else ""}
+                            {" OR d.origin_country IN :origins" if target_origins else ""}
+                            {" OR d.port_of_loading IN :ports OR d.port_of_discharge IN :ports" if target_ports else ""}
+                            {''.join(f" OR LOWER(COALESCE(d.goods_name, '')) LIKE :kw_{index}" for index, _ in enumerate(_top_unique(list(target_tokens), limit=4)))}
+                          )
+                        ORDER BY d.declaration_date DESC
+                        LIMIT :limit
+                        """
+                    )
+                    bind_params = []
+                    if target_hs:
+                        candidate_params["hs_codes"] = sorted(target_hs)
+                        bind_params.append(bindparam("hs_codes", expanding=True))
+                    if target_origins:
+                        candidate_params["origins"] = sorted(target_origins)
+                        bind_params.append(bindparam("origins", expanding=True))
+                    if target_ports:
+                        candidate_params["ports"] = sorted(target_ports)
+                        bind_params.append(bindparam("ports", expanding=True))
+                    for index, token in enumerate(_top_unique(list(target_tokens), limit=4)):
+                        candidate_params[f"kw_{index}"] = f"%{token}%"
+                    if bind_params:
+                        candidate_stmt = candidate_stmt.bindparams(*bind_params)
+
+                    candidate_rows = [dict(row) for row in conn.execute(candidate_stmt, candidate_params).mappings().all()]
+
+                grouped: Dict[str, List[Dict[str, Any]]] = {}
+                for row in candidate_rows:
+                    candidate_id = str(row.get("enterprise_id") or "").strip()
+                    if not candidate_id:
+                        continue
+                    grouped.setdefault(candidate_id, []).append(row)
+
+                matches: List[Dict[str, Any]] = []
+                for candidate_id, rows in grouped.items():
+                    candidate_hs = {str(row.get("hs_code") or "").strip() for row in rows if str(row.get("hs_code") or "").strip()}
+                    candidate_origins = {str(row.get("origin_country") or "").strip() for row in rows if str(row.get("origin_country") or "").strip()}
+                    candidate_ports = {
+                        str(value).strip()
+                        for row in rows
+                        for value in [row.get("port_of_loading"), row.get("port_of_discharge")]
+                        if str(value or "").strip()
+                    }
+                    candidate_tokens = set()
+                    for row in rows[:40]:
+                        candidate_tokens.update(_tokenize_similarity_text(row.get("goods_name")))
+
+                    overlap_hs = sorted(target_hs & candidate_hs)
+                    overlap_origins = sorted(target_origins & candidate_origins)
+                    overlap_ports = sorted(target_ports & candidate_ports)
+                    overlap_tokens = sorted(target_tokens & candidate_tokens)
+
+                    target_row_count = max(len(target_rows), 1)
+                    hs_score = len(overlap_hs) / max(len(target_hs), 1)
+                    origin_score = len(overlap_origins) / max(len(target_origins), 1)
+                    port_score = len(overlap_ports) / max(len(target_ports), 1)
+                    goods_score = len(overlap_tokens) / max(len(target_tokens), 1)
+                    volume_score = min(len(rows), target_row_count) / target_row_count
+
+                    target_unit_prices = [
+                        _safe_float(row.get("total_amount")) / _safe_float(row.get("goods_quantity"))
+                        for row in target_rows
+                        if _safe_float(row.get("total_amount")) > 0 and _safe_float(row.get("goods_quantity")) > 0
+                    ]
+                    candidate_unit_prices = [
+                        _safe_float(row.get("total_amount")) / _safe_float(row.get("goods_quantity"))
+                        for row in rows
+                        if _safe_float(row.get("total_amount")) > 0 and _safe_float(row.get("goods_quantity")) > 0
+                    ]
+                    price_score = 0.0
+                    if target_unit_prices and candidate_unit_prices:
+                        target_avg = sum(target_unit_prices) / len(target_unit_prices)
+                        candidate_avg = sum(candidate_unit_prices) / len(candidate_unit_prices)
+                        if target_avg > 0 and candidate_avg > 0:
+                            price_score = max(0.0, 1 - abs(target_avg - candidate_avg) / max(target_avg, candidate_avg))
+
+                    score = round(
+                        100 * (
+                            0.28 * hs_score
+                            + 0.18 * origin_score
+                            + 0.16 * port_score
+                            + 0.18 * goods_score
+                            + 0.10 * volume_score
+                            + 0.10 * price_score
+                        ),
+                        1,
+                    )
+                    reasons = self._build_similarity_reasons(
+                        overlap_hs,
+                        overlap_origins,
+                        overlap_ports,
+                        overlap_tokens,
+                        min(len(rows), len(target_rows)),
+                    )
+                    if score <= 0 or not reasons:
+                        continue
+                    matches.append(
+                        {
+                            "enterprise_id": candidate_id,
+                            "enterprise_name": str(rows[0].get("enterprise_name") or "").strip() or f"企业 {candidate_id}",
+                            "score": score,
+                            "reasons": reasons,
+                            "shared_hs_codes": overlap_hs[:5],
+                            "shared_origins": overlap_origins[:3],
+                            "shared_ports": overlap_ports[:3],
+                            "declaration_count": len(rows),
+                            "credit_level": str(rows[0].get("customs_credit_level") or "").strip(),
+                        }
+                    )
+
+                matches.sort(key=lambda item: (-float(item.get("score") or 0), -int(item.get("declaration_count") or 0), str(item.get("enterprise_name") or "")))
+                date_values = _top_unique([
+                    str(row.get("declaration_date") or "").strip()
+                    for row in target_rows
+                    if str(row.get("declaration_date") or "").strip()
+                ], limit=600)
+                summary = {
+                    "status": "ok",
+                    "enterprise_name": str(target_row.get("enterprise_name") or enterprise_name).strip() or enterprise_name,
+                    "source_label": self._build_source_label(source),
+                    "target_profile": {
+                        "declaration_count": len(target_rows),
+                        "hs_codes": sorted(target_hs)[:8],
+                        "origins": sorted(target_origins)[:5],
+                        "ports": sorted(target_ports)[:5],
+                        "date_window": {
+                            "start": min(date_values) if date_values else "",
+                            "end": max(date_values) if date_values else "",
+                        },
+                    },
+                    "matches": matches[:limit],
+                }
+                if summary["matches"]:
+                    return summary
+                return {**summary, "reason": "已提取目标企业单证，但未找到足够接近的企业对象"}
+            except Exception as exc:
+                attempted_errors.append(f"{self._build_source_label(source)}: {str(exc).strip()[:160]}")
+            finally:
+                if engine is not None:
+                    engine.dispose()
+
+        return {
+            "status": "unavailable",
+            "enterprise_name": enterprise_name,
+            "reason": attempted_errors[0] if attempted_errors else "未能完成企业相似性分析",
+            "matches": [],
+        }
+
+    def _store_case_document(
+        self,
+        username: str,
+        item_id: str,
+        source_id: str,
+        item_payload: Dict[str, Any],
+        analysis_payload: Dict[str, Any],
+        similarity: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        mongo_uri = (
+            str(os.getenv("DEEPANALYZE_MONGO_URI") or os.getenv("MONGO_URI") or "mongodb://mongodb:27017").strip()
+            or "mongodb://mongodb:27017"
+        )
+        db_name = str(os.getenv("DEEPANALYZE_MONGO_DB") or "deepanalyze").strip() or "deepanalyze"
+        collection_name = str(os.getenv("DEEPANALYZE_MONGO_CASE_COLLECTION") or "case_finding_manual_cases").strip() or "case_finding_manual_cases"
+        client = None
+        try:
+            from pymongo import MongoClient
+
+            client = MongoClient(mongo_uri, serverSelectionTimeoutMS=3000)
+            client.admin.command("ping")
+            collection = client[db_name][collection_name]
+            document = {
+                "username": username,
+                "item_id": item_id,
+                "source_id": source_id,
+                "captured_at": _now_iso(),
+                "item": item_payload,
+                "analysis": analysis_payload,
+                "similarity": similarity,
+            }
+            collection.replace_one({"username": username, "item_id": item_id}, document, upsert=True)
+            return {
+                "status": "stored",
+                "database": db_name,
+                "collection": collection_name,
+            }
+        except Exception as exc:
+            return {
+                "status": "unavailable",
+                "reason": str(exc).strip()[:180] or "文档库不可用",
+                "database": db_name,
+                "collection": collection_name,
+            }
+        finally:
+            if client is not None:
+                client.close()
+
+    def _build_similarity_summary_line(self, similarity: Optional[Dict[str, Any]]) -> str:
+        if not isinstance(similarity, dict):
+            return ""
+        matches = similarity.get("matches") if isinstance(similarity.get("matches"), list) else []
+        if not matches:
+            return ""
+        labels = [
+            f"{str(item.get('enterprise_name') or '').strip()}({int(round(float(item.get('score') or 0)))})"
+            for item in matches[:3]
+            if str(item.get("enterprise_name") or "").strip()
+        ]
+        return "、".join(labels)
 
     def overview(self, username: str) -> Dict[str, Any]:
         with self._connect(username) as conn:
@@ -466,7 +917,12 @@ class CaseFindingService:
 
         return "\n".join(lines).strip()
 
-    def build_manual_analysis_prompt(self, analysis: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> str:
+    def build_manual_analysis_prompt(
+        self,
+        analysis: Dict[str, Any],
+        config: Optional[Dict[str, Any]] = None,
+        similarity: Optional[Dict[str, Any]] = None,
+    ) -> str:
         item = analysis.get("item") if isinstance(analysis.get("item"), dict) else {}
         entities = analysis.get("entities") if isinstance(analysis.get("entities"), dict) else {}
         configured_targets = []
@@ -490,6 +946,21 @@ class CaseFindingService:
 
         if configured_targets:
             lines.append(f"系统方向：{'、'.join(configured_targets[:5])}")
+
+        similarity_summary = self._build_similarity_summary_line(similarity)
+        if isinstance(similarity, dict):
+            source_label = str(similarity.get("source_label") or "").strip()
+            target_profile = similarity.get("target_profile") if isinstance(similarity.get("target_profile"), dict) else {}
+            if source_label:
+                lines.append(f"数据源：{source_label}")
+            if int(target_profile.get("declaration_count") or 0) > 0:
+                date_window = target_profile.get("date_window") if isinstance(target_profile.get("date_window"), dict) else {}
+                window_text = ""
+                if str(date_window.get("start") or "").strip() and str(date_window.get("end") or "").strip():
+                    window_text = f"，时间窗口 {date_window.get('start')} 至 {date_window.get('end')}"
+                lines.append(f"主体单证：已提取 {target_profile.get('declaration_count')} 票关联单证{window_text}")
+            if similarity_summary:
+                lines.append(f"优先比对企业：{similarity_summary}")
 
         if entities:
             entity_lines: List[str] = []
@@ -516,11 +987,11 @@ class CaseFindingService:
             lines.append(f"{title}：{'；'.join(items)}")
 
         lines.extend([
-            "请重点输出：",
-            "1. 核心风险判断与优先级。",
-            "2. 建议核查的数据表、字段、关联对象与时间范围。",
-            "3. 相似案件扩展路径、筛查条件与规则。",
-            "4. 推荐的分析步骤、预期证据链与产出物。",
+            "请按以案找案实战流程输出：",
+            "1. 先锁定涉案企业、别名及需要联查的关联主体。",
+            "2. 明确从 enterprises 与 customs_declarations 等单证表抽取哪些字段、时间范围与过滤条件。",
+            "3. 说明应如何计算价格、税号、原产地、口岸、贸易方式、申报频次等特征。",
+            "4. 列出最值得优先核查的相似企业对象、相似原因和预期证据链。",
         ])
         return "\n".join(lines).strip()
 
@@ -528,6 +999,8 @@ class CaseFindingService:
         config = self.get_config(username)
         source_id = str(payload.get("source_id") or payload.get("source") or "manual-import").strip() or "manual-import"
         item_payload = payload.get("item") if isinstance(payload.get("item"), dict) else payload
+        analysis_payload = payload.get("analysis") if isinstance(payload.get("analysis"), dict) else {}
+        selected_database_sources = payload.get("selected_database_sources") if isinstance(payload.get("selected_database_sources"), list) else []
         if not isinstance(item_payload, dict):
             raise ValueError("案件线索必须是 JSON 对象")
 
@@ -541,6 +1014,17 @@ class CaseFindingService:
         item_id = f"case_{dedupe_key[:16]}"
         entities = self._extract_entities(item_payload)
         now = _now_iso()
+        analysis_context = {
+            **analysis_payload,
+            "title": analysis_payload.get("title") or title,
+            "summary": analysis_payload.get("summary") or summary,
+            "severity": analysis_payload.get("severity") or severity,
+            "entities": analysis_payload.get("entities") if isinstance(analysis_payload.get("entities"), dict) else entities,
+            "item": analysis_payload.get("item") if isinstance(analysis_payload.get("item"), dict) else item_payload,
+        }
+        similarity = self.analyze_enterprise_similarity(username, item_payload, selected_database_sources=selected_database_sources)
+        document_store = self._store_case_document(username, item_id, source_id, item_payload, analysis_context, similarity)
+        analysis_prompt = self.build_manual_analysis_prompt(analysis_context, config, similarity=similarity)
 
         with self._connect(username) as conn:
             existing = conn.execute("SELECT id FROM case_items WHERE id = ?", (item_id,)).fetchone()
@@ -579,10 +1063,28 @@ class CaseFindingService:
                     _json_dumps(entities),
                 ),
             )
-            generated = self._generate_hypotheses_and_tasks(conn, username, config, item_id, title, summary, severity)
+            generated = self._generate_hypotheses_and_tasks(
+                conn,
+                username,
+                config,
+                item_id,
+                title,
+                summary,
+                severity,
+                item_payload=item_payload,
+                similarity=similarity,
+            )
             conn.commit()
 
-        return {"item_id": item_id, "status": status, **generated, "overview": self.overview(username)}
+        return {
+            "item_id": item_id,
+            "status": status,
+            "analysis_prompt": analysis_prompt,
+            "similarity": similarity,
+            "document_store": document_store,
+            **generated,
+            "overview": self.overview(username),
+        }
 
     def _generate_hypotheses_and_tasks(
         self,
@@ -593,6 +1095,8 @@ class CaseFindingService:
         title: str,
         summary: str,
         severity: int,
+        item_payload: Optional[Dict[str, Any]] = None,
+        similarity: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         text = f"{title}\n{summary}".lower()
         matched_templates = [
@@ -612,6 +1116,10 @@ class CaseFindingService:
         }
         generated_hypotheses = 0
         generated_tasks = 0
+        entities = self._extract_entities(item_payload or {})
+        enterprise_name = str(entities.get("enterprise") or (item_payload or {}).get("enterprise") or (item_payload or {}).get("importer") or "").strip()
+        similarity_summary = self._build_similarity_summary_line(similarity)
+        similarity_source = str((similarity or {}).get("source_label") or "").strip() if isinstance(similarity, dict) else ""
 
         for template in matched_templates[:4]:
             template_id = str(template["id"])
@@ -619,14 +1127,21 @@ class CaseFindingService:
             hypothesis_id = f"hyp_{item_id}_{template_id}"
             task_id = f"task_{item_id}_{template_id}"
             now = _now_iso()
-            rationale = f"案件线索触发“{template['title']}”规则，需要围绕相似案件、目标数据源和证据链继续验证。"
+            objective = str(template["objective"])
+            if enterprise_name:
+                objective = f"围绕企业“{enterprise_name}”调取单证并开展 {template['title']} 核查。{objective}"
+            if similarity_summary:
+                objective = f"{objective} 优先比对 {similarity_summary}。"
+            rationale = f"案件线索触发“{template['title']}”规则，需要围绕企业单证、相似主体和证据链继续验证。"
+            if similarity_source:
+                rationale += f" 当前优先使用数据源 {similarity_source}。"
             hypothesis_cursor = conn.execute(
                 """
                 INSERT OR IGNORE INTO case_hypotheses (
                     id, item_id, template_id, target, title, rationale, objective, status, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (hypothesis_id, item_id, template_id, target, template["title"], rationale, template["objective"], "open", now, now),
+                (hypothesis_id, item_id, template_id, target, template["title"], rationale, objective, "open", now, now),
             )
             if hypothesis_cursor.rowcount > 0:
                 generated_hypotheses += 1
@@ -634,7 +1149,7 @@ class CaseFindingService:
             priority = max(int(severity), target_priorities.get(target, 60))
             output_path = ""
             if config.get("outputs", {}).get("auto_export_plan", True):
-                output_path = self._write_task_plan(username, config, task_id, title, template, priority)
+                output_path = self._write_task_plan(username, config, task_id, title, template, priority, enterprise_name, similarity, objective)
             task_cursor = conn.execute(
                 """
                 INSERT OR IGNORE INTO case_tasks (
@@ -647,7 +1162,7 @@ class CaseFindingService:
                     hypothesis_id,
                     target,
                     f"以案找案：{template['title']}",
-                    template["objective"],
+                    objective,
                     task_status,
                     priority,
                     output_path,
@@ -660,25 +1175,50 @@ class CaseFindingService:
 
         return {"generated_hypotheses": generated_hypotheses, "generated_tasks": generated_tasks}
 
-    def _write_task_plan(self, username: str, config: Dict[str, Any], task_id: str, case_title: str, template: Dict[str, Any], priority: int) -> str:
+    def _write_task_plan(
+        self,
+        username: str,
+        config: Dict[str, Any],
+        task_id: str,
+        case_title: str,
+        template: Dict[str, Any],
+        priority: int,
+        enterprise_name: str,
+        similarity: Optional[Dict[str, Any]],
+        objective: str,
+    ) -> str:
         output_dir = self._workspace_output_dir(username, config)
         path = output_dir / f"{task_id}.md"
+        similarity_matches = similarity.get("matches") if isinstance(similarity, dict) and isinstance(similarity.get("matches"), list) else []
+        similarity_source = str(similarity.get("source_label") or "").strip() if isinstance(similarity, dict) else ""
         lines = [
             f"# 以案找案任务单：{template['title']}",
             "",
             f"- 关联线索：{case_title}",
-            f"- 分析目标：{template['objective']}",
+            f"- 分析目标：{objective}",
             f"- 任务优先级：{priority}",
             f"- 目标方向：{template['target']}",
             f"- 生成时间：{_now_iso()}",
             "",
             "## 自动化链路",
             "",
-            "1. 接收或拉取案件线索并完成去重。",
-            "2. 抽取企业、商品、税号、口岸、原产地等关键实体。",
-            "3. 生成待验证假设和数据分析目标。",
-            "4. 入队等待分析执行，后续可接入现有会话分析与报告导出流程。",
+            "1. 在 enterprises 中锁定涉案主体、别名和关联企业。",
+            "2. 从 customs_declarations 提取商品、税号、原产地、口岸、贸易方式、价格与数量等单证字段。",
+            "3. 计算价格区间、税号重合、口岸路径、原产地组合、申报频次与时间窗口等特征。",
+            "4. 在相近时间范围内筛出相似企业，输出 Top N 候选及其相似原因。",
         ]
+        if enterprise_name:
+            lines.extend(["", f"## 主体", "", f"- 涉案企业：{enterprise_name}"])
+        if similarity_source:
+            lines.append(f"- 数据源：{similarity_source}")
+        if similarity_matches:
+            lines.extend(["", "## 优先比对企业", ""])
+            for item in similarity_matches[:5]:
+                reasons = item.get("reasons") if isinstance(item.get("reasons"), list) else []
+                reason_text = "；".join(str(reason).strip() for reason in reasons if str(reason).strip())
+                lines.append(
+                    f"- {str(item.get('enterprise_name') or '未知企业').strip()} | 相似度 {item.get('score')} | {reason_text or '存在多维特征重合'}"
+                )
         path.write_text("\n".join(lines), encoding="utf-8")
         try:
             return str(path.relative_to(self.workspace_base_dir / _safe_username(username) / "case_finding"))

@@ -45,6 +45,7 @@ neo4j==6.1.0
 networkx==3.6.1
 numpy==2.4.4
 openai==2.32.0
+odfpy==1.4.1
 openpyxl==3.1.5
 packaging==26.1
 pandas==3.0.2
@@ -61,9 +62,11 @@ pydantic_core==2.46.1
 Pygments==2.20.0
 pymssql==2.3.13
 PyMySQL==1.1.2
+pymongo==4.15.3
 pypandoc==1.17
 pyparsing==3.3.2
 pypdfium2==5.7.0
+pyxlsb==1.0.10
 python-dateutil==2.9.0.post0
 python-docx==1.2.0
 python-dotenv==1.2.2
@@ -107,4 +110,5 @@ uvicorn==0.44.0
 websockets==16.0
 wheel==0.46.3
 xgboost==3.2.0
+xlrd==2.0.2
 xlsxwriter==3.2.9

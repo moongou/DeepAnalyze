@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.0.1 - 2026-05-14
+
+### Added (v2.0.1)
+
+- Added XLSX as a first-class report export type across the chat export pipeline and frontend report-type picker, with server-side Excel generation and generated-file download support.
+- Added optional MongoDB-backed manual-case document archival for case-finding intake, with Docker Compose provisioning and runtime environment variables for the document store.
+
+### Changed (v2.0.1)
+
+- Changed case-finding manual intake so ingest requests carry the full structured analysis result plus the currently selected business database sources, allowing downstream tasks to stay anchored to the operator's active data source context.
+- Changed manual case analysis prompt generation after ingest to focus on enterprise-level document extraction, feature computation, and Top-N similar enterprise screening instead of long generic text summaries.
+- Changed case-finding task and hypothesis generation to produce enterprise-document comparison objectives, prioritized similarity candidates, and more execution-oriented task plans for enterprises and customs declaration data.
+
+### Fixed (v2.0.1)
+
+- Fixed configuration snapshot saves failing with a server-side NameError by replacing the undefined timestamp helper in the snapshot persistence path.
+- Fixed manual case ingest so document-store unavailability or missing external business database connections no longer break the primary intake flow; the case is still stored and task prompts are still generated with graceful fallback status.
+
 ## v2.0.0 - 2026-05-13
 
 ### Added (v2.0.0)

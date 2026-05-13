@@ -5,6 +5,15 @@
 version: '3.8'
 
 services:
+  mongodb:
+    image: mongo:7
+    container_name: deepanalyze-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - deepanalyze-mongodb:/data/db
+    restart: unless-stopped
+
   deepanalyze:
     build:
       context: ..
@@ -47,6 +56,12 @@ services:
       - CUDA_VISIBLE_DEVICES=0
       - MPLBACKEND=Agg
       - PYTHONUNBUFFERED=1
+      - DEEPANALYZE_MONGO_URI=mongodb://mongodb:27017
+      - DEEPANALYZE_MONGO_DB=deepanalyze
+      - DEEPANALYZE_MONGO_CASE_COLLECTION=case_finding_manual_cases
+
+    depends_on:
+      - mongodb
 
     # Startup command
     command: /bin/bash /app/start_all.sh
@@ -63,6 +78,7 @@ services:
       start_period: 120s
 
 volumes:
+  deepanalyze-mongodb:
   deepanalyze-workspace:
   deepanalyze-projects:
   deepanalyze-db:

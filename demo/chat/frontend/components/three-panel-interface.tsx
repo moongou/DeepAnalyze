@@ -422,6 +422,7 @@ const OUTPUT_REPORT_EXTENSIONS = new Set([
   "docx",
   "ppt",
   "pptx",
+  "xlsx",
 ]);
 
 const OUTPUT_CHART_EXTENSIONS = new Set([
@@ -450,7 +451,7 @@ const OUTPUT_DATA_EXTENSIONS = new Set([
 const OUTPUT_CATEGORY_META = {
   reports: {
     label: "报告",
-    hint: "MD / PDF / Word / PPT",
+    hint: "MD / PDF / Word / PPT / XLSX",
     empty: "当前还没有分析报告文件。",
     icon: FileText,
     tone: "border-amber-300/70 bg-amber-50/90 text-amber-700 shadow-[0_12px_24px_rgba(245,158,11,0.14)] dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100",
@@ -495,6 +496,7 @@ const REPORT_TYPE_OPTIONS = [
   { value: "pdf", label: "PDF" },
   { value: "docx", label: "Word" },
   { value: "pptx", label: "PPT" },
+  { value: "xlsx", label: "Excel" },
 ] as const;
 
 const REPORT_TYPE_SET = new Set<string>(REPORT_TYPE_OPTIONS.map((item) => item.value));
@@ -9349,6 +9351,7 @@ ${analysisContent}
           vector: vectorModelProviderConfig,
           parsing: parsingModelProviderConfig,
         }}
+        selectedDatabaseSources={selectedDatabaseSources}
         handleApplyManualCaseAnalysis={handleApplyManualCaseAnalysis}
         dataDictionaryEntries={dataDictionaryEntries}
         dataDictionaryTotal={dataDictionaryTotal}

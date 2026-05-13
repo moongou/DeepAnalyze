@@ -97,6 +97,7 @@ interface CaseFindingSettingsPanelProps {
   currentUser: string | null;
   reloadToken?: number;
   manualAnalyzeModelConfigs?: Record<ModelConfigRole, ModelProviderConfig> | null;
+  selectedDatabaseSources?: Array<Record<string, unknown>>;
   onApplyManualCaseAnalysis?: (analysisPrompt: string) => void;
 }
 
@@ -114,7 +115,7 @@ const emptyConfig: CaseFindingConfig = {
   outputs: {
     project_prefix: "case-finding",
     output_dir: "generated/case-finding",
-    report_formats: ["md", "pdf"],
+    report_formats: ["md", "pdf", "xlsx"],
     reader_platform: "",
     auto_export_plan: true,
   },
@@ -146,6 +147,7 @@ export function CaseFindingSettingsPanel({
   currentUser,
   reloadToken = 0,
   manualAnalyzeModelConfigs,
+  selectedDatabaseSources = [],
   onApplyManualCaseAnalysis,
 }: CaseFindingSettingsPanelProps) {
   const username = currentUser || "default";
@@ -262,16 +264,32 @@ export function CaseFindingSettingsPanel({
       const response = await fetch(API_URLS.CASE_FINDING_INGEST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, source_id: "manual-text", item: manualAnalysis.item }),
+        body: JSON.stringify({
+          username,
+          source_id: "manual-text",
+          item: manualAnalysis.item,
+          analysis: manualAnalysis,
+          selected_database_sources: selectedDatabaseSources,
+        }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload?.success === false) {
         throw new Error(payload?.detail || payload?.message || "案件线索入库失败");
       }
       setOverview(payload.overview || null);
-      setMessage(`已入库，生成假设 ${payload.generated_hypotheses || 0} 条、任务 ${payload.generated_tasks || 0} 条`);
-      if (manualAnalysis.analysis_prompt) {
-        onApplyManualCaseAnalysis?.(manualAnalysis.analysis_prompt);
+      const similarityMatches = Array.isArray(payload?.similarity?.matches) ? payload.similarity.matches : [];
+      const similaritySummary = similarityMatches
+        .slice(0, 3)
+        .map((item: Record<string, unknown>) => String(item.enterprise_name || "").trim())
+        .filter(Boolean)
+        .join("、");
+      const docStoreStatus = String(payload?.document_store?.status || "").trim();
+      const docStoreMessage = docStoreStatus === "stored" ? "已写入文档库" : "文档库未接通";
+      const similarityMessage = similaritySummary ? `，优先比对企业：${similaritySummary}` : "";
+      setMessage(`已入库，生成假设 ${payload.generated_hypotheses || 0} 条、任务 ${payload.generated_tasks || 0} 条，${docStoreMessage}${similarityMessage}`);
+      const nextAnalysisPrompt = String(payload?.analysis_prompt || manualAnalysis.analysis_prompt || "").trim();
+      if (nextAnalysisPrompt) {
+        onApplyManualCaseAnalysis?.(nextAnalysisPrompt);
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "案件线索入库失败");

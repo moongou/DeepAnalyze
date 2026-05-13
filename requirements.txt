@@ -25,7 +25,10 @@ pydantic
 # --- Data Science & ML ---
 numpy
 pandas
+xlrd
 openpyxl
+pyxlsb
+odfpy
 scikit-learn
 seaborn
 matplotlib
@@ -40,6 +43,7 @@ catboost
 requests
 websockets
 python-multipart
+pymongo
 uvicorn
 fastapi
 openai

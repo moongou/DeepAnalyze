@@ -7975,7 +7975,7 @@ def bot_stream(
         requested_report_types = [
             str(item).strip().lower()
             for item in (report_types or ["pdf"])
-            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx"}
+            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx", "xlsx"}
         ]
         if not requested_report_types:
             requested_report_types = ["pdf"]
@@ -8090,6 +8090,13 @@ def bot_stream(
                             auto_generated_paths.append(pptx_path)
                     except Exception as pptx_error:
                         print(f"Auto report fallback pptx generation failed: {pptx_error}")
+                if "xlsx" in missing_types:
+                    try:
+                        xlsx_path = _save_xlsx(md_text, base_name, GENERATED_DIR)
+                        if xlsx_path:
+                            auto_generated_paths.append(xlsx_path)
+                    except Exception as xlsx_error:
+                        print(f"Auto report fallback xlsx generation failed: {xlsx_error}")
 
                 if auto_generated_paths:
                     lines = ["<File>"]
@@ -8147,12 +8154,12 @@ def bot_stream(
                 if not current_file.is_file():
                     continue
                 ext = current_file.suffix.lower().lstrip(".")
-                if ext in {"md", "pdf", "docx", "pptx"}:
+                if ext in {"md", "pdf", "docx", "pptx", "xlsx"}:
                     delivered_report_types.add(ext)
         requested_set = {
             str(item).strip().lower()
             for item in (requested_report_types or [])
-            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx"}
+            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx", "xlsx"}
         }
         if requested_set and requested_set.issubset(delivered_report_types):
             history_final_status = "completed"
@@ -9326,6 +9333,77 @@ def _save_md(md_text: str, base_name: str, workspace_dir: str) -> Path:
     return md_path
 
 
+def _save_xlsx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
+    Path(workspace_dir).mkdir(parents=True, exist_ok=True)
+    xlsx_path = uniquify_path(Path(workspace_dir) / f"{base_name}.xlsx")
+
+    try:
+        normalized_text = str(md_text or "").replace("\r\n", "\n")
+        sections: List[Dict[str, Any]] = []
+        current_title = "报告内容"
+        current_lines: List[str] = []
+
+        for raw_line in normalized_text.split("\n"):
+            line = raw_line.rstrip()
+            if re.match(r"^#{1,6}\s+", line):
+                if current_lines:
+                    sections.append(
+                        {
+                            "section": current_title,
+                            "content": "\n".join(current_lines).strip(),
+                        }
+                    )
+                    current_lines = []
+                current_title = re.sub(r"^#{1,6}\s+", "", line).strip() or "报告内容"
+                continue
+            current_lines.append(line)
+
+        if current_lines or not sections:
+            sections.append(
+                {
+                    "section": current_title,
+                    "content": "\n".join(current_lines).strip() or normalized_text.strip(),
+                }
+            )
+
+        rows: List[Dict[str, Any]] = []
+        for section in sections:
+            section_name = str(section.get("section") or "报告内容").strip() or "报告内容"
+            content = str(section.get("content") or "").strip()
+            if not content:
+                rows.append({"章节": section_name, "内容": ""})
+                continue
+            for block in re.split(r"\n\s*\n", content):
+                clean_block = block.strip()
+                if not clean_block:
+                    continue
+                rows.append(
+                    {
+                        "章节": section_name,
+                        "内容": re.sub(r"^[-*]\s+", "", clean_block, flags=re.MULTILINE),
+                    }
+                )
+
+        if not rows:
+            rows.append({"章节": "报告内容", "内容": normalized_text.strip()})
+
+        df = pd.DataFrame(rows, columns=["章节", "内容"])
+        with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
+            df.to_excel(writer, sheet_name="报告", index=False)
+            worksheet = writer.sheets.get("报告")
+            if worksheet is not None:
+                worksheet.column_dimensions["A"].width = 24
+                worksheet.column_dimensions["B"].width = 120
+                for row in worksheet.iter_rows(min_row=2):
+                    for cell in row:
+                        cell.alignment = cell.alignment.copy(wrap_text=True, vertical="top")
+        return xlsx_path
+    except Exception as exc:
+        print(f"XLSX 生成失败: {exc}")
+        traceback.print_exc()
+        return None
+
+
 def _get_available_fonts() -> dict:
     """
     返回所有可用字体信息的字典。
@@ -9951,6 +10029,7 @@ async def export_report(body: dict = Body(...)):
         docx_path = _save_docx(md_text, base_name, export_dir) if "docx" in report_types else None
         pdf_path = _save_pdf(md_text, base_name, export_dir, cover_note=cover_note) if "pdf" in report_types else None
         pptx_path = _save_pptx(md_text, base_name, export_dir) if "pptx" in report_types else None
+        xlsx_path = _save_xlsx(md_text, base_name, export_dir) if "xlsx" in report_types else None
 
         result = {
             "message": "exported",
@@ -9959,11 +10038,13 @@ async def export_report(body: dict = Body(...)):
             "pdf": pdf_path.name if pdf_path else None,
             "docx": docx_path.name if docx_path else None,
             "pptx": pptx_path.name if pptx_path else None,
+            "xlsx": xlsx_path.name if xlsx_path else None,
             "download_urls": {
                 "md": build_download_url(f"{username}/{session_id}/generated/{md_path.name}"),
                 "pdf": build_download_url(f"{username}/{session_id}/generated/{pdf_path.name}") if pdf_path else None,
                 "docx": build_download_url(f"{username}/{session_id}/generated/{docx_path.name}") if docx_path else None,
                 "pptx": build_download_url(f"{username}/{session_id}/generated/{pptx_path.name}") if pptx_path else None,
+                "xlsx": build_download_url(f"{username}/{session_id}/generated/{xlsx_path.name}") if xlsx_path else None,
             },
         }
         return JSONResponse(result)
@@ -13427,7 +13508,7 @@ async def save_user_config_snapshot(body: dict = Body(...)):
     ui_state = body.get("ui_state") if isinstance(body.get("ui_state"), dict) else {}
     data = _load_config_snapshots(username)
     snapshots = [entry for entry in data.get("snapshots", []) if isinstance(entry, dict)]
-    now = _now_iso()
+    now = datetime.now().isoformat(timespec="seconds")
     snapshot_name = str(body.get("name", "") or "").strip() or f"配置快照 {now.replace('T', ' ')}"
     snapshot_id = str(body.get("id", "") or "").strip() or f"snapshot_{datetime.now().strftime('%Y%m%d%H%M%S')}"
     files = _collect_config_snapshot_files(username, ui_state)
