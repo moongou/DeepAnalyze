@@ -77,13 +77,6 @@ def _parse_marketplace_request(code_str: str) -> Dict[str, Any]:
     if not isinstance(payload, dict):
         raise MarketplaceRuntimeError("marketplace code must be a JSON object")
 
-    kind = str(payload.get("kind") or "").strip().lower()
-    if not kind:
-        if payload.get("skill_id"):
-            kind = "skill"
-        elif payload.get("tool_id"):
-            kind = "tool"
-
     item_id = str(
         payload.get("id")
         or payload.get("tool_id")
@@ -92,6 +85,15 @@ def _parse_marketplace_request(code_str: str) -> Dict[str, Any]:
     ).strip()
     if not item_id:
         raise MarketplaceRuntimeError("marketplace request must include id/tool_id/skill_id")
+
+    kind = str(payload.get("kind") or "").strip().lower()
+    if item_id in TOOL_RUNTIME_IDS:
+        kind = "tool"
+    elif not kind:
+        if payload.get("skill_id"):
+            kind = "skill"
+        elif payload.get("tool_id"):
+            kind = "tool"
 
     if not kind:
         kind = "tool" if item_id in TOOL_RUNTIME_IDS else "skill"

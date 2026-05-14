@@ -248,7 +248,7 @@ function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: Analysi
   if (!run && !active) return null;
 
   const latestEvent = events.length > 0 ? events[events.length - 1] : null;
-  const activeStage = latestEvent?.stage || run?.last_stage || "session";
+  const activeStage = run?.status === "completed" ? "answer" : latestEvent?.stage || run?.last_stage || "session";
   const stageLabel = getStageLabel(activeStage);
   const rule = getStageStallRule(activeStage);
   const latestTimestampMs = parseTimestamp(latestEvent?.timestamp) ?? parseTimestamp(run?.updated_at) ?? parseTimestamp(run?.started_at);
@@ -407,7 +407,7 @@ export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, onOp
                   <span className="rounded-full border border-gray-200 px-2 py-1 dark:border-gray-800">开始 {formatDateTime(run.started_at)}</span>
                   <span className="rounded-full border border-gray-200 px-2 py-1 dark:border-gray-800">耗时 {formatDuration(run.duration_ms)}</span>
                   <span className="rounded-full border border-gray-200 px-2 py-1 dark:border-gray-800">事件 {run.event_count || 0}</span>
-                  <span className="rounded-full border border-gray-200 px-2 py-1 dark:border-gray-800">阶段 {getStageLabel(run.last_stage)} / {run.last_event || "-"}</span>
+                  <span className="rounded-full border border-gray-200 px-2 py-1 dark:border-gray-800">阶段 {getStageLabel(run.status === "completed" ? "answer" : run.last_stage)} / {run.last_event || "-"}</span>
                   <span className="rounded-full border border-gray-200 px-2 py-1 dark:border-gray-800">模式 {run.request_summary?.analysis_mode || "-"}</span>
                   <span className="rounded-full border border-gray-200 px-2 py-1 dark:border-gray-800">策略 {run.request_summary?.strategy || "-"}</span>
                 </div>

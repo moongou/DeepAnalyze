@@ -3,7 +3,7 @@ DeepAnalyze API Package
 OpenAI-compatible API server for DeepAnalyze model
 """
 
-__version__ = "2.0.1"
+__version__ = "2.0.2"
 __title__ = "DeepAnalyze OpenAI-Compatible API"
 
 __all__ = ["create_app", "main"]

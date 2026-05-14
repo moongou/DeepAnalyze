@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.0.2 - 2026-05-14
+
+### Added (v2.0.2)
+
+- Added a super-admin login activity panel in system settings, including login statistics, recent activity search/sort, CSV export, and snapshot operations backed by the stored auth token.
+- Added a local markdown2pdf compatibility shim plus focused PDF formatting tests so generated analysis code can keep calling legacy markdown2pdf-style APIs without crashing.
+
+### Changed (v2.0.2)
+
+- Changed superuser checks in auth, knowledge, Yutu, and login-management entry points to use one shared username-role resolver instead of hard-coded single-user comparisons.
+- Changed frontend dev/prod rewrites to proxy /v1, /workspace, /workspace-files, /proxy, and /health through the configured backend targets, reducing localhost/path drift between local and deployed environments.
+- Changed ECS deployment sync to exclude generated local state such as demo/chat/deepanalyze.db, demo/chat/yutu_zhanyilu.html, and temporary markdown2pdf validation output from release uploads.
+
+### Fixed (v2.0.2)
+
+- Fixed generated report/export flows that imported markdown2pdf from agent_utils by bridging them to the built-in PDF renderer instead of failing with import or runtime compatibility errors.
+- Fixed PDF/report normalization so quoted guidance blocks, numbered task items, and branded footer cleanup render more consistently in exported documents.
+- Fixed analysis runtime sidebar stage labeling so completed runs now surface the final answer stage instead of leaving stale intermediate stages visible.
+- Fixed ECS release verification and HTTPS ingress so workspace-files and /proxy are checked through the backend route, and remote provider payload normalization now preserves valid selected_id values.
+
 ## v2.0.1 - 2026-05-14
 
 ### Added (v2.0.1)

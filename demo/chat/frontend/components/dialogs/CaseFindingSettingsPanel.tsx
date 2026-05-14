@@ -97,7 +97,7 @@ interface CaseFindingSettingsPanelProps {
   currentUser: string | null;
   reloadToken?: number;
   manualAnalyzeModelConfigs?: Record<ModelConfigRole, ModelProviderConfig> | null;
-  selectedDatabaseSources?: Array<Record<string, unknown>>;
+  selectedDatabaseSources?: Array<unknown>;
   onApplyManualCaseAnalysis?: (analysisPrompt: string) => void;
 }
 

@@ -54,7 +54,7 @@ HTTP_SERVER_BASE = (
 API_HOST = "0.0.0.0"
 API_PORT = _get_int_env("DEEPANALYZE_API_PORT", 8200)
 API_TITLE = "DeepAnalyze OpenAI-Compatible API"
-API_VERSION = "2.0.1"
+API_VERSION = "2.0.2"
 
 # Thread cleanup configuration
 CLEANUP_TIMEOUT_HOURS = _get_int_env("DEEPANALYZE_CLEANUP_TIMEOUT_HOURS", 12)

@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { API_URLS } from "@/lib/config";
+import { isSuperUserUsername } from "@/lib/userRoles";
 import { useToast } from "@/hooks/use-toast";
 
 interface UseKnowledgeBaseOptions {
@@ -29,7 +30,7 @@ export function useKnowledgeBase({ currentUser }: UseKnowledgeBaseOptions) {
   const [externalKnowledgeEnabled, setExternalKnowledgeEnabled] = useState(true);
   const [isRecordingKnowledge, setIsRecordingKnowledge] = useState(false);
 
-  const isSuperUser = currentUser === "rainforgrain";
+  const isSuperUser = isSuperUserUsername(currentUser);
 
   const { data: yutuHtmlData } = useQuery({
     queryKey: ["yutu-html"],

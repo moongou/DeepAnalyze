@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { BookOpen } from "lucide-react";
+import { isSuperUserUsername } from "@/lib/userRoles";
 
 interface KnowledgeSettingsDialogProps {
   showKnowledgeSettings: boolean;
@@ -38,7 +39,7 @@ export function KnowledgeSettingsDialog({
   editRecord, setEditRecord, showDeleteConfirm, setShowDeleteConfirm,
   onUpdateRecord, onDeleteRecord,
 }: KnowledgeSettingsDialogProps) {
-  const isSuperUser = currentUser === "rainforgrain";
+  const isSuperUser = isSuperUserUsername(currentUser);
 
   return (
     <>

@@ -386,6 +386,21 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   }, [dbConfig, dbType]);
 
   useEffect(() => {
+    setDbPrompt("");
+    setDbGeneratedSql("");
+    setDbDatasetName("query_result");
+    setDbExecuteMode("overwrite");
+    setDbPreviewColumns([]);
+    setDbPreviewRows([]);
+    setDbPreviewRowCount(0);
+    setDbPreviewTruncated(false);
+    setDbContextSummary("");
+    setDbKnowledgeSummary("");
+    setDbKnowledgeUpdatedAt(null);
+    setDbSchemaGraph(null);
+  }, [sessionId, currentUser]);
+
+  useEffect(() => {
     const normalizedType = normalizeDbType(dbType);
     if (normalizedType === "sqlite") {
       setAvailableDatabaseNames((dbConfig.database || "").trim() ? [(dbConfig.database || "").trim()] : []);

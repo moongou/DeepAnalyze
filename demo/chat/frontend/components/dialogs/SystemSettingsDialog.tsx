@@ -191,6 +191,7 @@ interface SystemSettingsDialogProps {
   handleLoadConfigSnapshot: (snapshotId: string) => void;
   caseFindingConfigReloadToken: number;
   caseFindingManualAnalyzeModelConfigs: Record<ModelConfigRole, ModelProviderConfig>;
+  selectedDatabaseSources: Array<unknown>;
   handleApplyManualCaseAnalysis: (analysisPrompt: string) => void;
   // Data dictionary tab
   dataDictionaryEntries: DataDictionaryKnowledgeEntry[];
@@ -274,7 +275,7 @@ export function SystemSettingsDialog({
   handleRefreshAnalysisHistory, handleSelectAnalysisHistoryRun, handleSaveAnalysisHistorySettings, handleDeleteAnalysisHistorySessions,
   configSnapshots, isLoadingConfigSnapshots, isSavingConfigSnapshot, loadingConfigSnapshotId,
   handleRefreshConfigSnapshots, handleSaveConfigSnapshot, handleLoadConfigSnapshot,
-  caseFindingConfigReloadToken, caseFindingManualAnalyzeModelConfigs, handleApplyManualCaseAnalysis,
+  caseFindingConfigReloadToken, caseFindingManualAnalyzeModelConfigs, selectedDatabaseSources, handleApplyManualCaseAnalysis,
   dataDictionaryEntries, dataDictionaryTotal,
   isLoadingDataDictionary, isDeletingDataDictionary, isImportingDataDictionary,
   handleRefreshDataDictionary, handleDeleteDataDictionaryEntries, handleSaveDataDictionaryEntry, handleImportDataDictionaryFile,
@@ -1036,6 +1037,7 @@ export function SystemSettingsDialog({
                 currentUser={currentUser}
                 reloadToken={caseFindingConfigReloadToken}
                 manualAnalyzeModelConfigs={caseFindingManualAnalyzeModelConfigs}
+                selectedDatabaseSources={selectedDatabaseSources}
                 onApplyManualCaseAnalysis={handleApplyManualCaseAnalysis}
               />
             </TabsContent>
