@@ -1,7 +1,7 @@
 import os
 import re
 import pandas as pd
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # Try to import established utils
@@ -139,6 +139,10 @@ def _sanitize_report_filename(title, fallback_stem="analysis_report"):
     safe_title = re.sub(r"[\\/:*?\"<>|]+", "_", str(title or "")).strip()
     safe_title = re.sub(r"\s+", "", safe_title)
     return safe_title or fallback_stem
+
+
+def _timestamped_report_filename(title, fallback_stem="analysis_report"):
+    return f"{datetime.now().strftime('%Y%m%d%H%M')}{_sanitize_report_filename(title, fallback_stem)}"
 
 
 def _append_report_section(sections, title, *values, charts=None):
@@ -355,7 +359,7 @@ def _prepare_report_args(md_text=None, output_path=None, title="分析报告", d
     resolved_output_path = output_path or output_filename
     if not resolved_output_path:
         default_ext = Path(default_filename).suffix or ".pdf"
-        resolved_output_path = f"{_sanitize_report_filename(title, Path(default_filename).stem)}{default_ext}"
+        resolved_output_path = f"{_timestamped_report_filename(title, Path(default_filename).stem)}{default_ext}"
     if output_dir and not os.path.isabs(resolved_output_path):
         resolved_output_path = os.path.join(output_dir, resolved_output_path)
 

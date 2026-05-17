@@ -1,5 +1,74 @@
 # Changelog
 
+## v2.0.10 - 2026-05-17
+
+### Added (v2.0.10)
+
+- Added a queue-driven execution pipeline for `飓风行动` tasks, including persisted stage/progress/completion metadata, task worker pickup, delivery artifact tracking, and configurable report/project save modes tied to the operator's chosen delivery directory.
+- Added a richer `飓风行动` monitoring surface in the case-finding settings panel with completion-rate stats, task progress cards, batch checkbox enqueue, report-format selection, and explicit completion cleanup controls.
+- Added focused regression coverage for case-finding pipeline execution so ingest, enqueue, completion, artifact export, and timestamped report naming are now validated by pytest.
+
+### Changed (v2.0.10)
+
+- Changed shared report export defaults so generated report filenames now use the required `YYYYMMDDHHMM + 分析主题` convention instead of generic stems when callers do not supply an explicit output filename.
+- Changed case-finding output-path resolution to respect user-provided absolute delivery/report directories, allowing generated plans and deliverables to land in real operator-managed folders instead of being forced back under the workspace tree.
+
+### Fixed (v2.0.10)
+
+- Fixed the gap where `飓风行动` tasks could be generated but not actually progress through an internal worker lifecycle with durable completion flags, artifacts, and failure state visibility.
+- Fixed report naming inconsistency across export entry points so downstream Markdown/PDF/DOCX/PPTX generation now shares one timestamp-prefixed filename policy when using default names.
+
+## v2.0.9 - 2026-05-17
+
+### Added (v2.0.9)
+
+- Added role-aware model recommendations in `系统设置 -> 模型设置`: after fetching provider model names, the UI now produces a ranked recommended list for `分析模型`, `向量模型`, and `解析模型`, and each recommendation can be applied directly with one click.
+- Added a new `知识产权/品牌规避` enhancement lens in `飓风行动` prompt blueprints and backend prompt synthesis so explicit IP/brand-related infringement patterns can be surfaced as a first-class investigation focus.
+
+### Changed (v2.0.9)
+
+- Changed model-name selection from a flat “all discovered models are equal” experience into a role-sensitive workflow that prioritizes likely chat/reasoning models for analysis, embedding families for vector retrieval, and multimodal/OCR-capable models for parsing.
+- Changed case-analysis prompt goals and methods to treat explicit illegal techniques such as low-price declaration, regulatory-certificate evasion, and intellectual-property/brand disguise as priority analytical axes when they are present in the case text.
+- Changed similar-enterprise guidance to prohibit exact-match thinking on goods, price, HS code, and port; prompts now explicitly require broad recall using category similarity, price bands, HS prefixes, certificate clues, brand keywords, temporal rhythm, and relationship-network features before evidence-stage narrowing.
+
+### Fixed (v2.0.9)
+
+- Fixed the bias where operators were previously shown only a raw provider model list, which made it too easy to choose a model family unsuitable for the current role (for example using a chat model for vectors or an embedding model for parsing).
+
+## v2.0.8 - 2026-05-17
+
+### Added (v2.0.8)
+
+- Added a pre-push prompt preview dialog in `飓风行动` so operators can inspect the shared analytical backbone, active topic candidates, and the exact final handoff prompt before sending a case into the homepage analysis composer.
+- Added adjustable topic-weight controls for the five enhancement lenses (`价格/税基`, `原产地/路线`, `许可证/准入`, `归类/税号`, `贸易方式/链路`), with local persistence so each operator can tune how strongly each lens influences candidate ranking.
+
+### Changed (v2.0.8)
+
+- Changed both remote-case and local-case handoff actions to use the same blueprint-driven prompt pipeline, ensuring preview content and the actually pushed prompt stay identical under the current weight configuration.
+- Changed case ingest on both the frontend and backend to carry `prompt_theme_weights`, so generated analysis prompts, downstream hypotheses, and saved case context now reflect the operator's current topic-emphasis choices instead of a fixed keyword-only heuristic.
+- Changed backend topic reinforcement from static keyword-trigger paragraphs to scored candidates with normalized weights, priority ranking, and evidence strings aligned to the frontend preview model.
+
+### Fixed (v2.0.8)
+
+- Fixed the mismatch risk where a case could preview one prompt shape on the client but be stored or regenerated on the backend with a different topic emphasis because weights were not previously synchronized.
+
+## v2.0.7 - 2026-05-17
+
+### Added (v2.0.7)
+
+- Added an auto-growing homepage analysis composer that expands with pasted or pushed case text up to 70% of the chat pane height, while still allowing manual collapse to the bottom rail.
+- Added a manual resize handle for the homepage analysis composer so operators can drag the input area taller or shorter and restore adaptive sizing on demand.
+
+### Changed (v2.0.7)
+
+- Changed the case handoff prompt architecture in `飓风行动` from a single generic brief into a layered structure of shared analytical backbone, common deep-dive requirements, and dynamic topic-specific reinforcement.
+- Changed case-analysis prompts to preserve cross-case common requirements such as illegal-subject feature mining, behavior-pattern extraction, data-detail anomaly inspection, and logical-consistency checks, instead of switching to rigid per-topic templates.
+- Changed topic enhancement in case prompts to work as optional candidate lenses (for example price/tax-base, origin/remedy, license/admission, HS classification, trade-mode paths) that can be applied or ignored based on the case evidence.
+
+### Fixed (v2.0.7)
+
+- Fixed the risk that topic-oriented prompts could become over-rigid and suppress the broader investigative thinking needed to uncover subject-level patterns, hidden relationships, and data-level contradiction points.
+
 ## v2.0.6 - 2026-05-17
 
 ### Added (v2.0.6)
