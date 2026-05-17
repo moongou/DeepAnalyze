@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.0.6 - 2026-05-17
+
+### Added (v2.0.6)
+
+- Added single-case and batch deduplication in `飓风行动` workbench imports, comparing newly fetched remote cases against the already-imported pool by case number (or title + publish date fallback) and skipping duplicates with an explicit user notice.
+- Added a mount-time and reload-triggered effect that seeds the dedup fingerprint set from `/v1/case-finding/items` so duplicate detection survives page reloads.
+
+### Changed (v2.0.6)
+
+- Changed the four hero stat cards on `飓风行动` to a denser two-row layout (icon + label on row 1; large number and right-aligned qualifier baseline-aligned on row 2).
+- Changed the four workflow cards (`选择案源 / 筛选查案 / 导入落地 / 核查推进`) to a single horizontal row with distinct soft pastel palettes (sky / amber / emerald / violet), each with idle / active / done variants.
+- Changed the `飓风行动` workbench from a split left/right grid into a single full-width column, so the active step always occupies the entire workbench width.
+- Changed the case full-text reader dialog to a 2/3-viewport size (`66vw × 66vh`) for better readability inside large dialog hosts.
+- Changed the "push to next step" prompt builder to emit a short Chinese analysis directive focused on similar-entity mining (top-N ranked similar enterprises with similarity score, hit fields, and inferred reasons), hypothesis/counter-hypothesis paths, and evidence-grounded conclusions, instead of dumping the full case text.
+- Changed the wording in the screening step title from `筛选看案` to `筛选查案` for consistency with the requested vocabulary.
+
+### Fixed (v2.0.6)
+
+- Fixed inconsistent button names by unifying `全文阅读` to `查看全文` across the remote preview and analysis local-case sections.
+
 ## v2.0.5 - 2026-05-17
 
 ### Added (v2.0.5)
