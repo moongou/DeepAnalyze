@@ -69,6 +69,7 @@ import {
   PanelRightOpen,
   Square,
   Code2,
+  Workflow,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { setToastPlacementScope, useToast } from "@/hooks/use-toast";
@@ -92,6 +93,7 @@ import { YutuPanel } from "@/components/dialogs/YutuPanel";
 import { SimpleSettingsDialog } from "@/components/dialogs/SimpleSettingsDialog";
 import { KnowledgeSettingsDialog } from "@/components/dialogs/KnowledgeSettingsDialog";
 import { SystemSettingsDialog, type SystemSettingsTab } from "@/components/dialogs/SystemSettingsDialog";
+import { CaseFindingSettingsPanel } from "@/components/dialogs/CaseFindingSettingsPanel";
 import { type DataDictionaryKnowledgeEntry } from "@/components/dialogs/DataDictionarySettingsPanel";
 import {
   type MarketplaceCatalog,
@@ -1443,6 +1445,7 @@ export function ThreePanelInterface() {
 
   // 数据库连接相关状态
   const [showSystemSettings, setShowSystemSettings] = useState(false);
+  const [showCaseFindingWorkbench, setShowCaseFindingWorkbench] = useState(false);
   const [showDatabaseRelationshipDialog, setShowDatabaseRelationshipDialog] = useState(false);
   const [systemSettingsTab, setSystemSettingsTab] = useState<SystemSettingsTab>("model");
   const [modelProviderConfig, setModelProviderConfig] = useState<ModelProviderConfig>(
@@ -1837,11 +1840,11 @@ export function ThreePanelInterface() {
 
   useEffect(() => {
     const isSystemSurfaceOpen =
-      showSystemSettings || showSettingsDialog || showDatabaseDialog || showKnowledgeSettings;
+      showSystemSettings || showCaseFindingWorkbench || showSettingsDialog || showDatabaseDialog || showKnowledgeSettings;
     setToastPlacementScope(isSystemSurfaceOpen ? "system" : "user");
 
     return () => setToastPlacementScope("user");
-  }, [showSystemSettings, showSettingsDialog, showDatabaseDialog, showKnowledgeSettings]);
+  }, [showSystemSettings, showCaseFindingWorkbench, showSettingsDialog, showDatabaseDialog, showKnowledgeSettings]);
 
   const getModelRoleLabel = (role: ModelConfigRole) => {
     return MODEL_CONFIG_ROLE_OPTIONS.find((item) => item.id === role)?.label || "模型";
@@ -3892,6 +3895,7 @@ ${analysisContent}
     setInputValue(nextPrompt);
     setIsComposerCollapsed(false);
     setShowSystemSettings(false);
+    setShowCaseFindingWorkbench(false);
     toast({ description: "已将案件要素转入分析输入框", placement: "system" });
   }, [toast]);
 
@@ -7848,7 +7852,7 @@ ${analysisContent}
                       onClick={() => isLoggedIn ? setShowSaveDialog(true) : setShowAuthModal(true)}
                     >
                       <Save className="h-3 w-3" />
-                      保存快照
+                      保存
                     </Button>
                     <Button
                       variant="outline"
@@ -7857,7 +7861,7 @@ ${analysisContent}
                       onClick={() => isLoggedIn ? setShowProjectManager(true) : setShowAuthModal(true)}
                     >
                       <FolderOpen className="h-3 w-3" />
-                      项目中心
+                      打开
                     </Button>
                     {/* 报告类型选择 */}
                     <Popover
@@ -7877,7 +7881,7 @@ ${analysisContent}
                           className="h-7 text-[11px] px-2 gap-1 border-green-200 text-green-600 hover:bg-green-50 dark:border-green-900 dark:text-green-400"
                         >
                           <FileText className="h-3 w-3" />
-                          报告类型
+                          生成
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent
@@ -7984,6 +7988,15 @@ ${analysisContent}
                         </div>
                       </PopoverContent>
                     </Popover>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-[11px] px-2 gap-1 border-cyan-200 text-cyan-600 hover:bg-cyan-50 dark:border-cyan-900 dark:text-cyan-400"
+                      onClick={() => isLoggedIn ? setShowCaseFindingWorkbench(true) : setShowAuthModal(true)}
+                    >
+                      <Workflow className="h-3 w-3" />
+                      飓风行动
+                    </Button>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
@@ -9239,6 +9252,33 @@ ${analysisContent}
         onSubmit={handleSendGuidance}
       />
 
+      <Dialog open={showCaseFindingWorkbench} onOpenChange={setShowCaseFindingWorkbench}>
+        <DialogContent className="flex h-[92vh] max-w-[min(96vw,1480px)] flex-col overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Workflow className="h-4 w-4 text-cyan-600" />
+              飓风行动
+            </DialogTitle>
+            <DialogDescription>
+              独立案件筛查工作台，用于远端筛案、人工录案、导入落地与本地核查推进。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-hidden px-4 py-4 sm:px-6">
+            <CaseFindingSettingsPanel
+              currentUser={currentUser}
+              reloadToken={caseFindingConfigReloadToken}
+              manualAnalyzeModelConfigs={{
+                analysis: modelProviderConfig,
+                vector: vectorModelProviderConfig,
+                parsing: parsingModelProviderConfig,
+              }}
+              selectedDatabaseSources={selectedDatabaseSources}
+              onApplyManualCaseAnalysis={handleApplyManualCaseAnalysis}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <SystemSettingsDialog
         open={showSystemSettings}
         onOpenChange={setShowSystemSettings}
@@ -9345,14 +9385,6 @@ ${analysisContent}
         handleRefreshConfigSnapshots={() => void loadConfigSnapshots()}
         handleSaveConfigSnapshot={handleSaveConfigSnapshot}
         handleLoadConfigSnapshot={handleLoadConfigSnapshot}
-        caseFindingConfigReloadToken={caseFindingConfigReloadToken}
-        caseFindingManualAnalyzeModelConfigs={{
-          analysis: modelProviderConfig,
-          vector: vectorModelProviderConfig,
-          parsing: parsingModelProviderConfig,
-        }}
-        selectedDatabaseSources={selectedDatabaseSources}
-        handleApplyManualCaseAnalysis={handleApplyManualCaseAnalysis}
         dataDictionaryEntries={dataDictionaryEntries}
         dataDictionaryTotal={dataDictionaryTotal}
         isLoadingDataDictionary={isLoadingDataDictionary}

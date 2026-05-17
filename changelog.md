@@ -1,5 +1,62 @@
 # Changelog
 
+## v2.0.5 - 2026-05-17
+
+### Added (v2.0.5)
+
+- Added a standalone `飓风行动` entry on the homepage toolbar so the case-finding workbench is now launched directly beside language selection instead of being buried in system settings.
+
+### Changed (v2.0.5)
+
+- Changed the homepage action labels from `保存快照 / 项目中心 / 报告类型` to `保存 / 打开 / 生成`, while keeping the compact icon treatment consistent with the `语言` button.
+- Changed the case-finding hero area to the new `筛案、读案、识案、破案` framing with a condensed one-line description, compact right-side metrics, and a denser two-row workflow card layout.
+- Changed workflow navigation in the case-finding workbench so clicking `选择案源 / 筛选看案 / 导入落地 / 核查推进` now switches the entire content area instead of only changing emphasis.
+- Changed source selection into channel-style cards for `远端案件池` and `人工录入案情`, keeping the downstream content fully separated by channel.
+
+### Fixed (v2.0.5)
+
+- Fixed duplicated case-finding entry points by removing the old system-settings tab and eliminating repeated `打开录入窗口` exposure inside the workbench.
+- Fixed ambiguous automation controls by clarifying the relationship between the automation master switch and execution mode in the `执行策略` panel.
+
+## v2.0.4 - 2026-05-16
+
+### Added (v2.0.4)
+
+- Added a reusable `customs-admin-cases-fetch` connector preset in case-finding, preconfigured for `Customs-Admin-Cases` deep-read API intake (`item_path=items`, batched pull mode, and profile-aware field normalization).
+- Added connector-level query/display field hints so operators can quickly understand which fields are best for retrieval and detail rendering when wiring external case pools.
+- Added a one-click handoff action in case detail view to push the selected case as the next-stage analysis text source directly into the main composer workflow.
+- Added automatic connector self-healing on case-finding config load/save: missing preset connectors are now injected and persisted so historical user configs no longer hide required data sources.
+- Added per-connector request-parameter controls in the case-finding panel for Customs fetches (keyword/customs/type/nature/tags/raw-text/page size), enabling operator-side pull scoping without code changes.
+
+### Changed (v2.0.4)
+
+- Changed remote fetch normalization to map Customs-specific fields (`case_id`, `case_type`, `case_nature`, `customs_level1/2`, `quick_tags`, `raw_text_excerpt`, `attachment_urls`) into stable case-finding payload fields (`title`, `summary`, `content`, `case_no`, `source_url`, entities).
+- Changed case search to include structured payload and analysis JSON content, so category/customs/tag-oriented queries can be matched without adding new database columns.
+- Changed case list/detail rendering to surface Customs-oriented context (category, customs level, quick tags, publish date, attachment count) for faster operator triage and downstream selection.
+- Changed fetch runtime behavior to auto-sync remote schema contracts for `customs-admin-cases-v1`, updating connector query/display fields and request defaults from the provider schema endpoint before pulling.
+
+### Fixed (v2.0.4)
+
+- Fixed weak cross-project field compatibility where imported Customs cases could degrade into generic summaries without reliable case number/content mapping for downstream analysis.
+
+## v2.0.3 - 2026-05-15
+
+### Added (v2.0.3)
+
+- Added cross-project case-source connector operations in the case-finding flow, including webhook push guidance for external AI assistants, configurable remote fetch settings, manual connector execution, and stored runtime status for each connector.
+- Added a searchable case-reading entry under case-finding so operators can query stored cases and inspect detailed entities, source-backed field evidence, similarity candidates, generated hypotheses, generated tasks, and raw structured payloads in one view.
+
+### Changed (v2.0.3)
+
+- Changed manual case analysis, downstream prompts, and generated task plans to stay anchored to the currently selected business data sources and confirmed data-dictionary meanings instead of emitting generic objectives detached from available fields.
+- Changed case-finding persistence so each ingested case now stores grounded analysis context, source-context constraints, similarity results, and connector metadata for later review and replay.
+- Changed remote fetch connectors to support single-item or batched intake with configurable request method, auth mode, header/token fields, response item-path extraction, and background polling intervals.
+
+### Fixed (v2.0.3)
+
+- Fixed case-finding objective generation drifting away from connected data-source fields by restricting generated analysis directions to tables and columns actually discoverable in the selected sources.
+- Fixed the lack of a stable external-project handoff contract by defining a reusable webhook payload shape with optional shared-token validation for one-by-one case pushes.
+
 ## v2.0.2 - 2026-05-14
 
 ### Added (v2.0.2)
