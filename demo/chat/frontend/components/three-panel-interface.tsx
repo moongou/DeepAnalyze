@@ -92,7 +92,12 @@ import { DatabaseDialog } from "@/components/dialogs/DatabaseDialog";
 import { YutuPanel } from "@/components/dialogs/YutuPanel";
 import { SimpleSettingsDialog } from "@/components/dialogs/SimpleSettingsDialog";
 import { KnowledgeSettingsDialog } from "@/components/dialogs/KnowledgeSettingsDialog";
-import { SystemSettingsDialog, type SystemSettingsTab } from "@/components/dialogs/SystemSettingsDialog";
+import {
+  SystemSettingsDialog,
+  type KnowledgeConnectorConfig,
+  type KnowledgeConnectorDiscoveryMap,
+  type SystemSettingsTab,
+} from "@/components/dialogs/SystemSettingsDialog";
 import { CaseFindingSettingsPanel } from "@/components/dialogs/CaseFindingSettingsPanel";
 import { type DataDictionaryKnowledgeEntry } from "@/components/dialogs/DataDictionarySettingsPanel";
 import {
@@ -500,6 +505,8 @@ const REPORT_TYPE_OPTIONS = [
   { value: "pptx", label: "PPT" },
   { value: "xlsx", label: "Excel" },
 ] as const;
+
+const DEFAULT_REPORT_TYPES = ["md", "pdf"] as const;
 
 const REPORT_TYPE_SET = new Set<string>(REPORT_TYPE_OPTIONS.map((item) => item.value));
 
@@ -1061,6 +1068,58 @@ type StructuredSectionType =
   | "TaskTree"
   | "DataDictionary";
 
+type StepSectionConfig = {
+  icon: string;
+  color: string;
+};
+
+type DisplayStepSection = {
+  sectionKey: string;
+  label: string;
+  config: StepSectionConfig;
+  isComplete: boolean;
+  source: "message" | "runtime";
+  targetSectionKey?: string;
+};
+
+type RuntimeProgressMilestone = {
+  sectionKey: string;
+  stage: string;
+  label: string;
+  summary: string;
+  status: string;
+  config: StepSectionConfig;
+  isComplete: boolean;
+};
+
+const RUNTIME_EVENT_NOISE_MARKERS = [
+  "stream_progress",
+  "chunk",
+  "token",
+  "heartbeat",
+  "prompt_preview",
+  "prompt_snapshot",
+];
+
+const RUNTIME_STAGE_CONFIG: Record<string, { label: string; config: StepSectionConfig }> = {
+  session: { label: "会话启动", config: { icon: "◎", color: "bg-slate-500" } },
+  round: { label: "轮次推进", config: { icon: "↻", color: "bg-slate-500" } },
+  prompt: { label: "提示装配", config: { icon: "✳", color: "bg-indigo-500" } },
+  planner: { label: "任务规划", config: { icon: "◫", color: "bg-cyan-500" } },
+  guidance: { label: "过程指导", config: { icon: "☰", color: "bg-cyan-500" } },
+  knowledge: { label: "知识注入", config: { icon: "⚑", color: "bg-cyan-500" } },
+  database: { label: "数据库处理", config: { icon: "▣", color: "bg-blue-500" } },
+  sql: { label: "SQL取数", config: { icon: "◪", color: "bg-blue-500" } },
+  llm: { label: "模型推理", config: { icon: "🧠", color: "bg-cyan-500" } },
+  code: { label: "代码执行", config: { icon: "💻", color: "bg-gray-500" } },
+  r: { label: "R分析", config: { icon: "◬", color: "bg-orange-500" } },
+  artifact: { label: "产物整理", config: { icon: "⬚", color: "bg-violet-500" } },
+  report: { label: "报告整理", config: { icon: "▤", color: "bg-violet-500" } },
+  recovery: { label: "恢复兜底", config: { icon: "↺", color: "bg-amber-500" } },
+  export: { label: "结果导出", config: { icon: "⇪", color: "bg-violet-500" } },
+  answer: { label: "结论输出", config: { icon: "✅", color: "bg-blue-900" } },
+};
+
 type MarketplaceExecutionSummary = {
   invocationType: "tool" | "skill" | "unknown";
   itemId: string;
@@ -1398,7 +1457,12 @@ export function ThreePanelInterface() {
   const [messages, setMessages] = useState<Message[]>([
     createWelcomeMessage("welcome-1"),
   ]);
+  const composerMinHeight = 120;
+  const composerDefaultHeight = 144;
+  const composerMaxHeightRatio = 0.7;
   const [inputValue, setInputValue] = useState("");
+  const [composerHeight, setComposerHeight] = useState(composerDefaultHeight);
+  const [composerHeightMode, setComposerHeightMode] = useState<"auto" | "manual">("auto");
   const [isComposerCollapsed, setIsComposerCollapsed] = useState(false);
   const [historyInputs, setHistoryInputs] = useState<string[]>([]);
   const [isTyping, setIsTyping] = useState(false);
@@ -1610,6 +1674,7 @@ export function ThreePanelInterface() {
   const [isLoadingConfigSnapshots, setIsLoadingConfigSnapshots] = useState(false);
   const [isSavingConfigSnapshot, setIsSavingConfigSnapshot] = useState(false);
   const [loadingConfigSnapshotId, setLoadingConfigSnapshotId] = useState<string | null>(null);
+  const [deletingConfigSnapshotId, setDeletingConfigSnapshotId] = useState<string | null>(null);
   const [caseFindingConfigReloadToken, setCaseFindingConfigReloadToken] = useState(0);
 
   const workspaceDataSourceFiles = useMemo(() => {
@@ -1644,6 +1709,30 @@ export function ThreePanelInterface() {
     const selectedIdSet = new Set(effectiveSelectedDbSourceIds);
     return savedDbConnections.filter((item) => selectedIdSet.has(item.id));
   }, [effectiveSelectedDbSourceIds, savedDbConnections]);
+
+  const casePushAnalysisPrinciples = useMemo(() => {
+    return [
+      analysisMode === "interactive"
+        ? "按分步确认方式推进，在关键分叉点先交代下一步要验证什么。"
+        : "按全流程智能体方式推进，但每一步都要说明目的、输入和输出。",
+      analysisStrategy ? `当前策略倾向：${analysisStrategy}；请保持与该策略一致的聚焦路径。` : "",
+      selfCorrectionEnabled ? "遇到矛盾、异常或空结果时，先自检并修正查询或假设，再继续推进。" : "",
+      shortTestEnabled ? "关键假设先用小样本、短时间窗或窄条件做快速验证，再扩展全量。" : "",
+      taskDecompositionEnabled ? "复杂目标拆成主体识别、行为建模、候选召回、证据验证、风险扩展等子任务逐步完成。" : "",
+      explainabilityEnabled ? "输出需要包含判断依据、命中字段、阈值、对比逻辑与证据链，避免黑箱结论。" : "",
+      efficientProcessingEnabled ? "优先复用中间结果，避免重复检索；能并行的召回和对比尽量并行。" : "",
+      deadLoopDetectionEnabled ? "若多轮检索没有新增证据，要主动切换字段、时间窗或分析路径，避免陷入重复尝试。" : "",
+    ].filter(Boolean);
+  }, [
+    analysisMode,
+    analysisStrategy,
+    deadLoopDetectionEnabled,
+    efficientProcessingEnabled,
+    explainabilityEnabled,
+    selfCorrectionEnabled,
+    shortTestEnabled,
+    taskDecompositionEnabled,
+  ]);
 
   const hasSelectedDataSource = selectedDatabaseSources.length > 0 || hasWorkspaceDataSource;
   const hasReusableDbConfig = useMemo(() => {
@@ -1784,9 +1873,9 @@ export function ThreePanelInterface() {
   const [taskTreeData, setTaskTreeData] = useState<TaskTreeNode[] | null>(null);
   const [selectedTasks, setSelectedTasks] = useState<Set<string>>(new Set());
   // 报告类型选择状态
-  const [reportTypes, setReportTypes] = useState<string[]>(["pdf"]);
+  const [reportTypes, setReportTypes] = useState<string[]>(() => [...DEFAULT_REPORT_TYPES]);
   const [showReportTypePicker, setShowReportTypePicker] = useState(false);
-  const [pendingReportTypes, setPendingReportTypes] = useState<string[]>(["pdf"]);
+  const [pendingReportTypes, setPendingReportTypes] = useState<string[]>(() => [...DEFAULT_REPORT_TYPES]);
   // 分析语言选择状态
   const [analysisLanguage, setAnalysisLanguage] = useState<AnalysisLanguage>("zh-CN");
   const [showLanguagePicker, setShowLanguagePicker] = useState(false);
@@ -1814,6 +1903,268 @@ export function ThreePanelInterface() {
     deleteRecord: handleDeleteYutuRecord,
     organizeNotes: organizeYutuNotes,
   } = useKnowledgeBase({ currentUser });
+  const createDefaultKnowledgeConnectors = (): KnowledgeConnectorConfig[] => ([
+    {
+      id: "ragflow",
+      type: "ragflow",
+      label: "RagFlow",
+      description: "RagFlow HTTP API",
+      enabled: false,
+      base_url: "http://localhost:9380",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/api/health",
+      query_path: "/api/v1/retrieval",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "fastgpt",
+      type: "fastgpt",
+      label: "FastGPT",
+      description: "FastGPT 知识库检索接口",
+      enabled: false,
+      base_url: "http://localhost:3001",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/api/system/version",
+      query_path: "/api/core/dataset/searchTest",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "flowise",
+      type: "flowise",
+      label: "Flowise",
+      description: "Flowise Chatflow / Prediction API",
+      enabled: false,
+      base_url: "http://localhost:3001",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/api/v1/ping",
+      query_path: "/api/v1/prediction",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "qdrant",
+      type: "qdrant",
+      label: "Qdrant",
+      description: "Qdrant 向量库",
+      enabled: false,
+      base_url: "http://localhost:6333",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/collections",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "milvus",
+      type: "milvus",
+      label: "Milvus",
+      description: "Milvus / Zilliz 向量库",
+      enabled: false,
+      base_url: "",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/healthz",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "localhost",
+      port: "19530",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "weaviate",
+      type: "weaviate",
+      label: "Weaviate",
+      description: "Weaviate 向量检索接口",
+      enabled: false,
+      base_url: "http://localhost:8080",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/v1/meta",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "pgvector",
+      type: "pgvector",
+      label: "pgvector",
+      description: "PostgreSQL + pgvector",
+      enabled: false,
+      base_url: "",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "localhost",
+      port: "5432",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "elasticsearch",
+      type: "elasticsearch",
+      label: "Elasticsearch",
+      description: "Elasticsearch / OpenSearch",
+      enabled: false,
+      base_url: "http://localhost:9200",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/_cluster/health",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "generic_http",
+      type: "generic_http",
+      label: "Generic HTTP",
+      description: "通用 HTTP 检索/知识服务",
+      enabled: false,
+      base_url: "http://localhost:8088",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/health",
+      query_path: "/query",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "mcp",
+      type: "mcp",
+      label: "MCP Connector",
+      description: "MCP HTTP / SSE / stdio 连接器",
+      enabled: false,
+      base_url: "http://localhost:8081",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/health",
+      query_path: "/mcp",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+  ]);
   const [showKnowledgeSettings, setShowKnowledgeSettings] = useState(false); // 知识库设置弹窗
   const [knowledgePreferredView, setKnowledgePreferredView] = useState<"html" | "table">("html");
   const [showKnowledgeHints, setShowKnowledgeHints] = useState(true);
@@ -1821,8 +2172,9 @@ export function ThreePanelInterface() {
   const [knowledgeSettingsLoaded, setKnowledgeSettingsLoaded] = useState(false);
   const [isLoadingKnowledgeConfig, setIsLoadingKnowledgeConfig] = useState(false);
   const [isSavingKnowledgeConfig, setIsSavingKnowledgeConfig] = useState(false);
-  const [knowledgeTestTarget, setKnowledgeTestTarget] = useState<"onyx" | "dify" | "all" | null>(null);
+  const [knowledgeTestTarget, setKnowledgeTestTarget] = useState<string | null>(null);
   const [knowledgeTestResults, setKnowledgeTestResults] = useState<Record<string, { status: string; message: string; tested_at: string | null }>>({});
+  const [knowledgeConnectorDiscovery, setKnowledgeConnectorDiscovery] = useState<KnowledgeConnectorDiscoveryMap>({});
   const [onyxConfig, setOnyxConfig] = useState({
     enabled: false,
     base_url: "http://localhost:3000",
@@ -1832,11 +2184,14 @@ export function ThreePanelInterface() {
   });
   const [difyConfig, setDifyConfig] = useState({
     enabled: false,
-    base_url: "http://localhost:5000",
+    base_url: "http://localhost/v1",
     api_key: "",
+    resource_mode: "auto" as "auto" | "workflow" | "dataset",
     workflow_id: "",
+    dataset_id: "",
     has_api_key: false,
   });
+  const [knowledgeConnectors, setKnowledgeConnectors] = useState<KnowledgeConnectorConfig[]>(createDefaultKnowledgeConnectors());
 
   useEffect(() => {
     const isSystemSurfaceOpen =
@@ -3106,7 +3461,7 @@ export function ThreePanelInterface() {
     void loadRuntimeAnalysisTrace({ silent: true });
     const timer = window.setInterval(() => {
       void loadRuntimeAnalysisTrace({ silent: true });
-    }, 1500);
+    }, 800);
     return () => window.clearInterval(timer);
   }, [isAnalyzing, loadRuntimeAnalysisTrace, runtimeAnalysisRun?.status]);
 
@@ -3161,6 +3516,12 @@ export function ThreePanelInterface() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerResizeStateRef = useRef({
+    active: false,
+    startY: 0,
+    startHeight: composerDefaultHeight,
+  });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [contextPos, setContextPos] = useState<{ x: number; y: number } | null>(
     null
@@ -3618,8 +3979,64 @@ ${analysisContent}
     loadRegisteredUsers();
   };
 
+  const normalizeKnowledgeConnectorDiscovery = (value: unknown): KnowledgeConnectorDiscoveryMap => {
+    if (!value || typeof value !== "object") {
+      return {};
+    }
+    const normalized: KnowledgeConnectorDiscoveryMap = {};
+    Object.entries(value as Record<string, unknown>).forEach(([provider, rawConfig]) => {
+      if (!rawConfig || typeof rawConfig !== "object") {
+        return;
+      }
+      const source = rawConfig as Record<string, unknown>;
+      const rawFields = source.fields && typeof source.fields === "object"
+        ? (source.fields as Record<string, unknown>)
+        : {};
+      const fields = Object.fromEntries(
+        Object.entries(rawFields).flatMap(([fieldName, rawField]) => {
+          if (!rawField || typeof rawField !== "object") {
+            return [];
+          }
+          const fieldSource = rawField as Record<string, unknown>;
+          const options = Array.isArray(fieldSource.options)
+            ? fieldSource.options
+                .map((option) => {
+                  if (!option || typeof option !== "object") {
+                    return null;
+                  }
+                  const optionSource = option as Record<string, unknown>;
+                  const optionValue = String(optionSource.value || "").trim();
+                  if (!optionValue) {
+                    return null;
+                  }
+                  return {
+                    value: optionValue,
+                    label: String(optionSource.label || optionValue),
+                    description: typeof optionSource.description === "string" ? optionSource.description : undefined,
+                  };
+                })
+                .filter((option): option is NonNullable<typeof option> => Boolean(option))
+            : [];
+          return [[fieldName, {
+            label: String(fieldSource.label || fieldName),
+            options,
+            placeholder: typeof fieldSource.placeholder === "string" ? fieldSource.placeholder : undefined,
+            allow_manual_input: Boolean(fieldSource.allow_manual_input),
+          }]];
+        })
+      );
+      normalized[provider] = {
+        provider: typeof source.provider === "string" ? source.provider : provider,
+        fields,
+        message: typeof source.message === "string" ? source.message : undefined,
+      };
+    });
+    return normalized;
+  };
+
 
   const applyKnowledgeSettings = (settings: any) => {
+    const defaultConnectors = createDefaultKnowledgeConnectors();
     setKnowledgeBaseEnabled(Boolean(settings?.knowledge_base_enabled));
     setExternalKnowledgeEnabled(Boolean(settings?.providers_enabled));
     const internalPreferences = settings?.internal_preferences || {};
@@ -3641,11 +4058,30 @@ ${analysisContent}
     const nextDify = settings?.dify || {};
     setDifyConfig({
       enabled: Boolean(nextDify.enabled),
-      base_url: nextDify.base_url || "http://localhost:5000",
+      base_url: nextDify.base_url || "http://localhost/v1",
       api_key: "",
+      resource_mode: nextDify.resource_mode === "workflow" || nextDify.resource_mode === "dataset" ? nextDify.resource_mode : "auto",
       workflow_id: nextDify.workflow_id || "",
+      dataset_id: nextDify.dataset_id || "",
       has_api_key: Boolean(nextDify.has_api_key),
     });
+
+    const connectorMap = new Map(
+      (Array.isArray(settings?.connectors) ? settings.connectors : [])
+        .filter((item: any) => item && item.id && item.id !== "onyx" && item.id !== "dify")
+        .map((item: any) => [item.id, item]),
+    );
+    setKnowledgeConnectors(defaultConnectors.map((connector) => {
+      const loaded = (connectorMap.get(connector.id) || {}) as Partial<KnowledgeConnectorConfig>;
+      return {
+        ...connector,
+        ...loaded,
+        api_key: "",
+        has_api_key: Boolean(loaded.has_api_key),
+        password: "",
+        has_password: Boolean(loaded.has_password),
+      };
+    }));
 
     setKnowledgeTestResults(settings?.test_status || {});
     setKnowledgeSettingsLoaded(true);
@@ -3654,10 +4090,14 @@ ${analysisContent}
   const loadKnowledgeConfig = useCallback(async (options?: { silent?: boolean }) => {
     setIsLoadingKnowledgeConfig(true);
     try {
-      const response = await fetch(API_URLS.KB_SETTINGS_GET);
+      const endpoint = currentUser
+        ? `${API_URLS.CONFIG_KNOWLEDGE_GET}?username=${encodeURIComponent(currentUser)}`
+        : API_URLS.KB_SETTINGS_GET;
+      const response = await fetch(endpoint);
       const data = await response.json();
       if (data.success) {
         applyKnowledgeSettings(data.settings || {});
+        setKnowledgeConnectorDiscovery({});
       } else {
         if (!options?.silent) {
           toast({ description: `知识库配置加载失败: ${data.message || "未知错误"}`, variant: "destructive" });
@@ -3671,29 +4111,92 @@ ${analysisContent}
     } finally {
       setIsLoadingKnowledgeConfig(false);
     }
-  }, [toast]);
+  }, [currentUser, toast]);
 
-  const buildKnowledgeSettingsPayload = () => ({
-    knowledge_base_enabled: knowledgeBaseEnabled,
-    providers_enabled: externalKnowledgeEnabled,
-    internal_preferences: {
-      preferred_view: knowledgePreferredView,
-      show_hints: showKnowledgeHints,
-      auto_open_yutu_after_analysis: autoOpenYutuAfterAnalysis,
-    },
-    onyx: {
-      enabled: onyxConfig.enabled,
-      base_url: onyxConfig.base_url,
-      api_key: onyxConfig.api_key || (onyxConfig.has_api_key ? "••••••••" : ""),
-      search_path: onyxConfig.search_path,
-    },
-    dify: {
-      enabled: difyConfig.enabled,
-      base_url: difyConfig.base_url,
-      api_key: difyConfig.api_key || (difyConfig.has_api_key ? "••••••••" : ""),
-      workflow_id: difyConfig.workflow_id,
-    },
-  });
+  const buildKnowledgeSettingsPayload = () => {
+    const onyxApiKey = onyxConfig.api_key || (onyxConfig.has_api_key ? "••••••••" : "");
+    const difyApiKey = difyConfig.api_key || (difyConfig.has_api_key ? "••••••••" : "");
+    const serializedConnectors = [
+      {
+        id: "onyx",
+        type: "onyx",
+        label: "Onyx",
+        description: "Onyx 检索接口",
+        enabled: onyxConfig.enabled,
+        base_url: onyxConfig.base_url,
+        api_key: onyxApiKey,
+        search_path: onyxConfig.search_path,
+        health_path: "/api/health",
+        query_path: "",
+        workflow_id: "",
+        dataset_id: "",
+        resource_mode: "workflow",
+        host: "",
+        port: "",
+        database: "",
+        username: "",
+        password: "",
+        collection_name: "",
+        index_name: "",
+        transport: "http",
+        notes: "",
+      },
+      {
+        id: "dify",
+        type: "dify",
+        label: "Dify",
+        description: "Dify Workflow / Dataset",
+        enabled: difyConfig.enabled,
+        base_url: difyConfig.base_url,
+        api_key: difyApiKey,
+        search_path: "",
+        health_path: "",
+        query_path: "",
+        workflow_id: difyConfig.workflow_id,
+        dataset_id: difyConfig.dataset_id,
+        resource_mode: difyConfig.resource_mode,
+        host: "",
+        port: "",
+        database: "",
+        username: "",
+        password: "",
+        collection_name: "",
+        index_name: "",
+        transport: "http",
+        notes: "",
+      },
+      ...knowledgeConnectors.map((connector) => ({
+        ...connector,
+        api_key: connector.api_key || (connector.has_api_key ? "••••••••" : ""),
+        password: connector.password || (connector.has_password ? "••••••••" : ""),
+      })),
+    ];
+
+    return {
+      knowledge_base_enabled: knowledgeBaseEnabled,
+      providers_enabled: externalKnowledgeEnabled,
+      internal_preferences: {
+        preferred_view: knowledgePreferredView,
+        show_hints: showKnowledgeHints,
+        auto_open_yutu_after_analysis: autoOpenYutuAfterAnalysis,
+      },
+      onyx: {
+        enabled: onyxConfig.enabled,
+        base_url: onyxConfig.base_url,
+        api_key: onyxApiKey,
+        search_path: onyxConfig.search_path,
+      },
+      dify: {
+        enabled: difyConfig.enabled,
+        base_url: difyConfig.base_url,
+        api_key: difyApiKey,
+        resource_mode: difyConfig.resource_mode,
+        workflow_id: difyConfig.workflow_id,
+        dataset_id: difyConfig.dataset_id,
+      },
+      connectors: serializedConnectors,
+    };
+  };
 
   const loadConfigSnapshots = useCallback(async () => {
     if (!currentUser) {
@@ -3867,6 +4370,7 @@ ${analysisContent}
         });
       }
 
+      setKnowledgeConnectorDiscovery({});
       setCaseFindingConfigReloadToken((value) => value + 1);
       toast({ description: data?.message || "配置快照已加载", placement: "system" });
       await loadConfigSnapshots();
@@ -3887,17 +4391,161 @@ ${analysisContent}
     toast,
   ]);
 
+  const handleDeleteConfigSnapshot = useCallback(async (snapshotId: string) => {
+    if (!currentUser) {
+      toast({ description: "请先登录后再删除配置快照", variant: "destructive", placement: "system" });
+      return;
+    }
+    setDeletingConfigSnapshotId(snapshotId);
+    try {
+      const response = await fetch(`${API_URLS.CONFIG_SNAPSHOTS_DELETE}/${encodeURIComponent(snapshotId)}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.detail || data?.message || "配置快照删除失败");
+      }
+      toast({ description: data?.message || "配置快照已删除", placement: "system" });
+      await loadConfigSnapshots();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "配置快照删除失败";
+      toast({ description: message, variant: "destructive", placement: "system" });
+    } finally {
+      setDeletingConfigSnapshotId(null);
+    }
+  }, [currentUser, loadConfigSnapshots, toast]);
+
   const handleApplyManualCaseAnalysis = useCallback((analysisPrompt: string) => {
     const nextPrompt = String(analysisPrompt || "").trim();
     if (!nextPrompt) {
       return;
     }
+    setComposerHeightMode("auto");
     setInputValue(nextPrompt);
     setIsComposerCollapsed(false);
     setShowSystemSettings(false);
     setShowCaseFindingWorkbench(false);
     toast({ description: "已将案件要素转入分析输入框", placement: "system" });
   }, [toast]);
+
+  const getComposerMaxHeight = useCallback(() => {
+    if (typeof window === "undefined") {
+      return composerDefaultHeight;
+    }
+    const paneHeight = messagesContainerRef.current?.parentElement?.clientHeight || window.innerHeight;
+    return Math.max(composerMinHeight, Math.floor(paneHeight * composerMaxHeightRatio));
+  }, [composerDefaultHeight, composerMaxHeightRatio, composerMinHeight]);
+
+  const syncComposerHeightToContent = useCallback(() => {
+    if (isComposerCollapsed || composerHeightMode !== "auto") {
+      return;
+    }
+    const textarea = composerTextareaRef.current;
+    if (!textarea) {
+      return;
+    }
+    const nextHeight = Math.min(
+      Math.max(textarea.scrollHeight, composerMinHeight),
+      getComposerMaxHeight(),
+    );
+    setComposerHeight((current) => (Math.abs(current - nextHeight) <= 1 ? current : nextHeight));
+  }, [composerHeightMode, composerMinHeight, getComposerMaxHeight, isComposerCollapsed]);
+
+  const handleComposerInputChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInputValue(event.target.value);
+    if (composerHeightMode !== "auto") {
+      return;
+    }
+    const nextHeight = Math.min(
+      Math.max(event.currentTarget.scrollHeight, composerMinHeight),
+      getComposerMaxHeight(),
+    );
+    setComposerHeight((current) => (Math.abs(current - nextHeight) <= 1 ? current : nextHeight));
+  }, [composerHeightMode, composerMinHeight, getComposerMaxHeight]);
+
+  const handleComposerPaste = useCallback(() => {
+    setComposerHeightMode("auto");
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      syncComposerHeightToContent();
+    });
+  }, [syncComposerHeightToContent]);
+
+  const handleComposerResizeMove = useCallback((event: MouseEvent) => {
+    const resizeState = composerResizeStateRef.current;
+    if (!resizeState.active) {
+      return;
+    }
+    const delta = resizeState.startY - event.clientY;
+    const nextHeight = Math.min(
+      Math.max(resizeState.startHeight + delta, composerMinHeight),
+      getComposerMaxHeight(),
+    );
+    setComposerHeight(nextHeight);
+  }, [composerMinHeight, getComposerMaxHeight]);
+
+  const stopComposerResize = useCallback(() => {
+    composerResizeStateRef.current.active = false;
+    window.removeEventListener("mousemove", handleComposerResizeMove);
+    window.removeEventListener("mouseup", stopComposerResize);
+  }, [handleComposerResizeMove]);
+
+  const startComposerResize = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    setComposerHeightMode("manual");
+    composerResizeStateRef.current = {
+      active: true,
+      startY: event.clientY,
+      startHeight: composerHeight,
+    };
+    window.addEventListener("mousemove", handleComposerResizeMove);
+    window.addEventListener("mouseup", stopComposerResize);
+  }, [composerHeight, handleComposerResizeMove, stopComposerResize]);
+
+  const restoreComposerAutoHeight = useCallback(() => {
+    setComposerHeightMode("auto");
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      syncComposerHeightToContent();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [inputValue, syncComposerHeightToContent]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const pane = messagesContainerRef.current?.parentElement;
+    if (!pane || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      const maxHeight = getComposerMaxHeight();
+      setComposerHeight((current) => Math.min(Math.max(current, composerMinHeight), maxHeight));
+      window.requestAnimationFrame(() => {
+        syncComposerHeightToContent();
+      });
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [composerMinHeight, getComposerMaxHeight, syncComposerHeightToContent]);
+
+  useEffect(() => () => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.removeEventListener("mousemove", handleComposerResizeMove);
+    window.removeEventListener("mouseup", stopComposerResize);
+  }, [handleComposerResizeMove, stopComposerResize]);
 
   const handleSaveKnowledgeConfig = async () => {
     setIsSavingKnowledgeConfig(true);
@@ -3946,31 +4594,74 @@ ${analysisContent}
     }
   };
 
-  const handleTestKnowledgeProvider = async (provider: "onyx" | "dify" | "all") => {
+  const handleTestKnowledgeProvider = async (provider: string) => {
     setKnowledgeTestTarget(provider);
+    setKnowledgeConnectorDiscovery((prev) => {
+      if (provider === "all") {
+        return {};
+      }
+      if (!(provider in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[provider];
+      return next;
+    });
     try {
       const response = await fetch(API_URLS.KB_TEST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, settings: buildKnowledgeSettingsPayload() }),
+        body: JSON.stringify({
+          provider,
+          username: currentUser || "default",
+          settings: buildKnowledgeSettingsPayload(),
+        }),
       });
       const data = await response.json();
       if (Array.isArray(data.results)) {
         const nextResults: Record<string, { status: string; message: string; tested_at: string | null }> = {};
+        const nextDiscovery: KnowledgeConnectorDiscoveryMap = {};
         data.results.forEach((item: any) => {
           nextResults[item.provider] = {
             status: item.status,
             message: item.message,
             tested_at: item.tested_at || null,
           };
+          if (item.discovery && typeof item.discovery === "object") {
+            Object.assign(nextDiscovery, normalizeKnowledgeConnectorDiscovery({ [item.provider]: item.discovery }));
+          }
         });
         setKnowledgeTestResults((prev) => ({ ...prev, ...nextResults }));
+        setKnowledgeConnectorDiscovery((prev) => ({
+          ...prev,
+          ...nextDiscovery,
+        }));
+      } else if (data.discovery && typeof data.discovery === "object") {
+        setKnowledgeConnectorDiscovery((prev) => ({
+          ...prev,
+          ...normalizeKnowledgeConnectorDiscovery({ [provider]: data.discovery }),
+        }));
       }
       if (data.settings) {
         applyKnowledgeSettings(data.settings);
       }
       if (data.success) {
-        toast({ description: provider === "all" ? "知识服务测试通过" : `${provider === "onyx" ? "Onyx" : "Dify"} 测试通过` });
+        const providerLabels: Record<string, string> = {
+          all: "知识服务",
+          onyx: "Onyx",
+          dify: "Dify",
+          ragflow: "RagFlow",
+          fastgpt: "FastGPT",
+          flowise: "Flowise",
+          qdrant: "Qdrant",
+          milvus: "Milvus",
+          weaviate: "Weaviate",
+          pgvector: "pgvector",
+          elasticsearch: "Elasticsearch",
+          generic_http: "Generic HTTP",
+          mcp: "MCP Connector",
+        };
+        toast({ description: provider === "all" ? "知识服务测试通过" : `${providerLabels[provider] || provider} 测试通过` });
       } else {
         const errorMessage = data.message || data.results?.find((item: any) => !item.success)?.message || "测试失败";
         toast({ description: errorMessage, variant: "destructive" });
@@ -5795,6 +6486,80 @@ ${analysisContent}
     }));
   };
 
+  const runtimeProgressMilestones = useMemo<RuntimeProgressMilestone[]>(() => {
+    const active = isAnalyzing || runtimeAnalysisRun?.status === "running";
+    const orderedEvents = [...runtimeAnalysisEvents].sort(
+      (left, right) => left.sequence - right.sequence
+    );
+    const visibleEvents = orderedEvents.filter((event) => {
+      const markerText = `${event.stage || ""} ${event.event || ""}`.toLowerCase();
+      return !RUNTIME_EVENT_NOISE_MARKERS.some((marker) => markerText.includes(marker));
+    });
+
+    const milestones: RuntimeProgressMilestone[] = [];
+
+    visibleEvents.forEach((event) => {
+      const stage = String(event.stage || "session").trim().toLowerCase() || "session";
+      const stageConfig =
+        RUNTIME_STAGE_CONFIG[stage] || {
+          label: event.stage || "运行阶段",
+          config: { icon: "•", color: "bg-slate-500" },
+        };
+      const status = String(event.status || "running").trim().toLowerCase() || "running";
+      const summary =
+        String(event.message || "").trim() ||
+        `${stageConfig.label}${status === "completed" ? "已完成" : "进行中"}`;
+      const previous = milestones[milestones.length - 1];
+
+      if (previous && previous.stage === stage) {
+        previous.summary = summary;
+        previous.status = status;
+        return;
+      }
+
+      milestones.push({
+        sectionKey: `runtime-${stage}-${milestones.length}`,
+        stage,
+        label: stageConfig.label,
+        summary,
+        status,
+        config: stageConfig.config,
+        isComplete: false,
+      });
+    });
+
+    if (milestones.length === 0 && (active || runtimeAnalysisRun)) {
+      const stage =
+        String(runtimeAnalysisRun?.last_stage || "session").trim().toLowerCase() || "session";
+      const stageConfig =
+        RUNTIME_STAGE_CONFIG[stage] || {
+          label: runtimeAnalysisRun?.last_stage || "会话启动",
+          config: { icon: "◎", color: "bg-slate-500" },
+        };
+      milestones.push({
+        sectionKey: `runtime-${stage}-0`,
+        stage,
+        label: stageConfig.label,
+        summary:
+          String(runtimeAnalysisRun?.last_message || "").trim() ||
+          (active ? "分析任务已启动，正在准备执行路径。" : `${stageConfig.label}已完成`),
+        status: String(runtimeAnalysisRun?.status || (active ? "running" : "completed"))
+          .trim()
+          .toLowerCase(),
+        config: stageConfig.config,
+        isComplete: !active,
+      });
+    }
+
+    milestones.forEach((milestone, index) => {
+      const hasNext = index < milestones.length - 1;
+      const runFinished = runtimeAnalysisRun?.status && runtimeAnalysisRun.status !== "running";
+      milestone.isComplete = hasNext || Boolean(runFinished && index === milestones.length - 1);
+    });
+
+    return milestones;
+  }, [isAnalyzing, runtimeAnalysisEvents, runtimeAnalysisRun]);
+
   const analysisStepSections = useMemo(() => {
     let lastAiMsgIndex = -1;
     let lastAiMsg: Message | null = null;
@@ -5811,25 +6576,68 @@ ${analysisContent}
     return extractSections(lastAiMsg.content, lastAiMsgIndex);
   }, [messages]);
 
+  const displayStepSections = useMemo<DisplayStepSection[]>(() => {
+    const shouldPreferRuntimeSteps =
+      runtimeProgressMilestones.length > 0 &&
+      ((isAnalyzing || runtimeAnalysisRun?.status === "running") ||
+        analysisStepSections.length === 0);
+
+    if (shouldPreferRuntimeSteps) {
+      return runtimeProgressMilestones.map((milestone) => ({
+        sectionKey: milestone.sectionKey,
+        label: milestone.label,
+        config: milestone.config,
+        isComplete: milestone.isComplete,
+        source: "runtime",
+      }));
+    }
+
+    return analysisStepSections.map((section) => ({
+      sectionKey: section.sectionKey,
+      label: section.type,
+      config: section.config,
+      isComplete: section.isComplete,
+      source: "message",
+      targetSectionKey: section.sectionKey,
+    }));
+  }, [analysisStepSections, isAnalyzing, runtimeAnalysisRun?.status, runtimeProgressMilestones]);
+
   useEffect(() => {
-    if (!analysisStepSections.length) return;
+    if (!displayStepSections.length) return;
+    if (displayStepSections[0]?.source === "runtime") {
+      const currentRuntimeSection =
+        displayStepSections.find((section) => !section.isComplete) ||
+        displayStepSections[displayStepSections.length - 1];
+      if (!currentRuntimeSection) return;
+      setActiveSection((prev) => {
+        const stillVisible = displayStepSections.some(
+          (section) => section.sectionKey === prev
+        );
+        if (!stillVisible) return currentRuntimeSection.sectionKey;
+        if (isAnalyzing || runtimeAnalysisRun?.status === "running") {
+          return currentRuntimeSection.sectionKey;
+        }
+        return prev || currentRuntimeSection.sectionKey;
+      });
+      return;
+    }
     const completedAnswerSection =
       hasAnalysisCompleted
-        ? [...analysisStepSections].reverse().find((section) => section.type === "Answer" && section.isComplete)
+        ? [...displayStepSections].reverse().find((section) => section.label === "Answer" && section.isComplete)
         : null;
     const currentSection =
       completedAnswerSection ||
-      analysisStepSections.find((section) => !section.isComplete) ||
-      analysisStepSections[analysisStepSections.length - 1];
+      displayStepSections.find((section) => !section.isComplete) ||
+      displayStepSections[displayStepSections.length - 1];
     if (!currentSection) return;
     setActiveSection((prev) => {
-      const stillVisible = analysisStepSections.some((section) => section.sectionKey === prev);
+      const stillVisible = displayStepSections.some((section) => section.sectionKey === prev);
       if (!stillVisible) return currentSection.sectionKey;
       if (isTyping) return currentSection.sectionKey;
       if (completedAnswerSection) return currentSection.sectionKey;
       return prev || currentSection.sectionKey;
     });
-  }, [analysisStepSections, hasAnalysisCompleted, isTyping]);
+  }, [displayStepSections, hasAnalysisCompleted, isAnalyzing, isTyping, runtimeAnalysisRun?.status]);
 
   // 滚动到指定步骤
   const scrollToSection = (sectionKey: string) => {
@@ -5919,7 +6727,7 @@ ${analysisContent}
         rect.bottom > containerRect.top
       ) {
         closestDistance = distance;
-        closestSection = section.getAttribute("data-section-key") || "";
+        closestSection = (section as HTMLElement).dataset.sectionKey || "";
       }
     });
 
@@ -5947,7 +6755,7 @@ ${analysisContent}
       });
     };
 
-    onScroll(); // 初始化
+    onScroll();
     container.addEventListener("scroll", onScroll);
     return () => {
       container.removeEventListener("scroll", onScroll);
@@ -6999,35 +7807,20 @@ ${analysisContent}
         }
       };
 
-      // 启动平滑动画循环
-      const loop = () => {
-        const pending = aiPendingContentRef.current;
-        const displayed = aiDisplayedContentRef.current;
-
-        if (displayed !== pending) {
-          const diff = pending.length - displayed.length;
-          // 若 pending 比 displayed 短（理论不应发生），或差异极小，则直接同步
-          if (diff < 0) {
-            aiDisplayedContentRef.current = pending;
-            flushAiMessage(pending);
-          } else {
-            // 自适应速度：
-            // 如果落后很多（网络卡顿后突然涌入），则步进大一些以快速追赶
-            // 如果落后很少，则步进小，实现打字机效果
-            // min=1 保证不卡死，max 限制瞬时渲染量
-            // Math.ceil(diff / 10) 意味着每帧追赶 10% 的差距 -> 渐进式平滑
-            const step = Math.max(1, Math.ceil(diff / 5));
-
-            const next = pending.slice(0, displayed.length + step);
-            aiDisplayedContentRef.current = next;
-            flushAiMessage(next);
-
-
-          }
+      const scheduleFlushAiMessage = () => {
+        if (streamRafRef.current !== null) {
+          return;
         }
-        streamRafRef.current = requestAnimationFrame(loop);
+        streamRafRef.current = requestAnimationFrame(() => {
+          streamRafRef.current = null;
+          const pending = aiPendingContentRef.current;
+          if (aiDisplayedContentRef.current === pending) {
+            return;
+          }
+          aiDisplayedContentRef.current = pending;
+          flushAiMessage(pending);
+        });
       };
-      streamRafRef.current = requestAnimationFrame(loop);
 
       let buffer = "";
 
@@ -7051,8 +7844,8 @@ ${analysisContent}
 
             if (deltaContent) {
               accumulatedMessage += deltaContent;
-              // 仅更新 pending，不直接刷新 UI
               aiPendingContentRef.current = accumulatedMessage;
+              scheduleFlushAiMessage();
             }
           } catch (e) {
             console.warn("JSON parse error for line:", trimmed, e);
@@ -7067,6 +7860,7 @@ ${analysisContent}
           if (deltaContent) {
             accumulatedMessage += deltaContent;
             aiPendingContentRef.current = accumulatedMessage;
+            scheduleFlushAiMessage();
           }
         } catch (e) { }
       }
@@ -7078,6 +7872,7 @@ ${analysisContent}
         streamRafRef.current = null;
       }
       // 强制同步最后状态
+      aiDisplayedContentRef.current = accumulatedMessage;
       flushAiMessage(accumulatedMessage);
       autoCollapseForContent(accumulatedMessage, aiMessageIndex);
 
@@ -8050,7 +8845,7 @@ ${analysisContent}
 
               {/* Step Navigator - Top Horizontal */}
               {(() => {
-                const allSections = analysisStepSections;
+                const allSections = displayStepSections;
 
                 if (allSections.length === 0) return null;
                 const hasRunningStep = isTyping || allSections.some((section) => !section.isComplete);
@@ -8091,9 +8886,11 @@ ${analysisContent}
                           >
                             {/* 步骤节点 */}
                             <button
-                              onClick={() =>
-                                scrollToSection(section.sectionKey)
-                              }
+                              onClick={() => {
+                                if (section.targetSectionKey) {
+                                  scrollToSection(section.targetSectionKey);
+                                }
+                              }}
                               className={`group relative flex flex-col items-center gap-1.5 px-2 py-1.5 rounded-lg transition-all duration-300 ${isActive
                                 ? "scale-105"
                                 : "hover:scale-102 hover:bg-gray-50 dark:hover:bg-gray-900/50"
@@ -8148,13 +8945,13 @@ ${analysisContent}
                                 className={`text-[11px] font-semibold whitespace-nowrap transition-all duration-300 ${isActive
                                   ? "text-red-600 dark:text-red-300 scale-105"
                                   : isCompleted
-                                    ? section.type === "Answer"
+                                    ? section.label === "Answer"
                                       ? "text-blue-900 dark:text-blue-300"
                                       : "text-green-600 dark:text-green-400"
                                     : "text-gray-500 dark:text-gray-400 group-hover:text-gray-700 dark:group-hover:text-gray-300"
                                   }`}
                               >
-                                {section.type}
+                                {section.label}
                               </div>
 
                               {/* 序号 */}
@@ -8162,7 +8959,7 @@ ${analysisContent}
                                 className={`absolute top-0 left-0 w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold transition-all duration-300 ${isActive
                                   ? "bg-red-500 text-white shadow-sm"
                                   : isCompleted
-                                    ? section.type === "Answer"
+                                    ? section.label === "Answer"
                                       ? "bg-blue-900 text-blue-50"
                                       : "bg-green-500 text-white"
                                     : "bg-gray-300 dark:bg-gray-600 text-gray-600 dark:text-gray-300"
@@ -8241,6 +9038,7 @@ ${analysisContent}
                               variant="ghost"
                               size="sm"
                               onClick={() => {
+                                setComposerHeightMode("auto");
                                 setInputValue(hist);
                                 setIsComposerCollapsed(false);
                               }}
@@ -8268,9 +9066,33 @@ ${analysisContent}
                   ) : (
                     <>
                       <div className="relative">
+                        <div className="mb-2 flex items-center justify-between gap-3 px-1">
+                          <button
+                            type="button"
+                            onMouseDown={startComposerResize}
+                            onDoubleClick={restoreComposerAutoHeight}
+                            className="group flex flex-1 items-center justify-center py-1"
+                            title="拖拽调高或缩小输入框；双击恢复自适应高度"
+                          >
+                            <span className="h-1.5 w-16 rounded-full bg-gray-200 transition-colors group-hover:bg-emerald-300 dark:bg-gray-700 dark:group-hover:bg-emerald-700" />
+                          </button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={restoreComposerAutoHeight}
+                            className="h-7 px-2 text-[11px] text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-200"
+                          >
+                            {composerHeightMode === "manual" ? "恢复自适应" : "自适应中"}
+                          </Button>
+                        </div>
                         <Textarea
+                          ref={composerTextareaRef}
                           value={inputValue}
-                          onChange={(e) => setInputValue(e.target.value)}
+                          onChange={handleComposerInputChange}
+                          onPaste={handleComposerPaste}
+                          aria-label="分析指令输入框"
+                          title="分析指令输入框"
                           placeholder="在此输入分析指令或提问..."
                           onKeyDown={(e) => {
                             if (e.key === "Enter" && !e.shiftKey) {
@@ -8279,7 +9101,8 @@ ${analysisContent}
                             }
                           }}
                           rows={6}
-                          className="min-h-[120px] max-h-[180px] resize-none overflow-y-auto border-gray-200 bg-white rounded-lg focus-visible:ring-1 dark:border-gray-700 dark:bg-black"
+                          style={{ height: `${composerHeight}px`, maxHeight: `${getComposerMaxHeight()}px` }}
+                          className="min-h-[120px] resize-none overflow-y-auto rounded-lg border-gray-200 bg-white focus-visible:ring-1 dark:border-gray-700 dark:bg-black"
                         />
                       </div>
 
@@ -8294,7 +9117,10 @@ ${analysisContent}
                                     key={idx}
                                     variant="ghost"
                                     size="sm"
-                                    onClick={() => setInputValue(hist)}
+                                    onClick={() => {
+                                      setComposerHeightMode("auto");
+                                      setInputValue(hist);
+                                    }}
                                     className="h-6 shrink-0 rounded-full bg-gray-100 px-2 text-[10px] text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"
                                   >
                                     {idx + 1}
@@ -8361,7 +9187,7 @@ ${analysisContent}
                           <Button
                             variant="ghost"
                             size="sm"
-                            title="收起输入框"
+                            title="收起到底边"
                             className={composerToggleButtonClass}
                             onClick={() => setIsComposerCollapsed(true)}
                           >
@@ -8838,7 +9664,8 @@ ${analysisContent}
             ) : previewType === "pdf" ? (
               <iframe
                 src={previewContent}
-                title={previewTitle || "文件预览"}
+                title={previewTitle?.trim() || "文件预览"}
+                aria-label={previewTitle?.trim() || "文件预览"}
                 className="w-full h-full"
               />
             ) : previewType === "text" ? (
@@ -9253,17 +10080,17 @@ ${analysisContent}
       />
 
       <Dialog open={showCaseFindingWorkbench} onOpenChange={setShowCaseFindingWorkbench}>
-        <DialogContent className="flex h-[92vh] max-w-[min(96vw,1480px)] flex-col overflow-hidden p-0">
-          <DialogHeader className="shrink-0 border-b px-6 py-4">
+        <DialogContent className="dialog-page-like max-w-none w-auto h-auto p-0 overflow-hidden flex flex-col">
+          <DialogHeader className="shrink-0 border-b border-slate-200/80 bg-white/90 px-6 py-4 backdrop-blur dark:border-slate-800 dark:bg-gray-950/90">
             <DialogTitle className="flex items-center gap-2 text-base">
               <Workflow className="h-4 w-4 text-cyan-600" />
               飓风行动
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="sr-only">
               独立案件筛查工作台，用于远端筛案、人工录案、导入落地与本地核查推进。
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-hidden px-4 py-4 sm:px-6">
+          <div className="min-h-0 flex-1 overflow-hidden px-6 py-4">
             <CaseFindingSettingsPanel
               currentUser={currentUser}
               reloadToken={caseFindingConfigReloadToken}
@@ -9273,6 +10100,7 @@ ${analysisContent}
                 parsing: parsingModelProviderConfig,
               }}
               selectedDatabaseSources={selectedDatabaseSources}
+              analysisPrinciples={casePushAnalysisPrinciples}
               onApplyManualCaseAnalysis={handleApplyManualCaseAnalysis}
             />
           </div>
@@ -9382,9 +10210,11 @@ ${analysisContent}
         isLoadingConfigSnapshots={isLoadingConfigSnapshots}
         isSavingConfigSnapshot={isSavingConfigSnapshot}
         loadingConfigSnapshotId={loadingConfigSnapshotId}
+        deletingConfigSnapshotId={deletingConfigSnapshotId}
         handleRefreshConfigSnapshots={() => void loadConfigSnapshots()}
         handleSaveConfigSnapshot={handleSaveConfigSnapshot}
         handleLoadConfigSnapshot={handleLoadConfigSnapshot}
+        handleDeleteConfigSnapshot={handleDeleteConfigSnapshot}
         dataDictionaryEntries={dataDictionaryEntries}
         dataDictionaryTotal={dataDictionaryTotal}
         isLoadingDataDictionary={isLoadingDataDictionary}
@@ -9413,6 +10243,9 @@ ${analysisContent}
         setOnyxConfig={setOnyxConfig}
         difyConfig={difyConfig}
         setDifyConfig={setDifyConfig}
+        knowledgeConnectors={knowledgeConnectors}
+        setKnowledgeConnectors={setKnowledgeConnectors}
+        knowledgeConnectorDiscovery={knowledgeConnectorDiscovery}
         knowledgeTestResults={knowledgeTestResults}
         handleTestKnowledgeProvider={handleTestKnowledgeProvider}
         knowledgeTestTarget={knowledgeTestTarget}

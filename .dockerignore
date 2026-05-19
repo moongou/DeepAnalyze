@@ -1,0 +1,54 @@
+# Docker build context exclusions for local DeepAnalyze images
+
+# VCS / editor
+.git/
+.gitignore
+.idea/
+.vscode/
+
+# Python caches and virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+ENV/
+demo/jupyter/.venv/
+
+# Node/build caches
+node_modules/
+demo/chat/frontend/node_modules/
+demo/chat/frontend/.next/
+
+# Local runtime data
+logs/
+demo/chat/logs/
+demo/chat/deepanalyze.db
+demo/chat/deepanalyze.db-*
+demo/chat/configs/
+demo/chat/workspace/
+demo/chat/projects/
+demo/chat/yutu_zhanyilu.html
+demo/chat/yutu_backups/
+
+# Temporary validation artifacts
+demo/chat/tmp_validation_markdown2pdf/
+
+# Large local model/training assets
+DeepAnalyze-8B/
+DeepAnalyze-8B-MLX-4bit/
+DeepAnalyze-8B-MLX-FP16/
+deepanalyze/ms-swift/
+deepanalyze/SkyRL/
+playground/
+.cache/
+
+# Archives and binaries
+*.tar
+*.tar.gz
+*.zip
+*.safetensors
+*.bin
+*.log
+*.tmp
+.DS_Store

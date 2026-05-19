@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Download, RefreshCw, Save, Search } from "lucide-react";
+import { Download, RefreshCw, Save, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -75,9 +75,11 @@ interface UserLoginActivityPanelProps {
   isLoadingConfigSnapshots: boolean;
   isSavingConfigSnapshot: boolean;
   loadingConfigSnapshotId: string | null;
+  deletingConfigSnapshotId: string | null;
   onRefreshConfigSnapshots: () => void;
   onSaveConfigSnapshot: (name?: string) => void;
   onLoadConfigSnapshot: (snapshotId: string) => void;
+  onDeleteConfigSnapshot: (snapshotId: string) => void;
 }
 
 export function UserLoginActivityPanel({
@@ -86,9 +88,11 @@ export function UserLoginActivityPanel({
   isLoadingConfigSnapshots,
   isSavingConfigSnapshot,
   loadingConfigSnapshotId,
+  deletingConfigSnapshotId,
   onRefreshConfigSnapshots,
   onSaveConfigSnapshot,
   onLoadConfigSnapshot,
+  onDeleteConfigSnapshot,
 }: UserLoginActivityPanelProps) {
   const isSuperUser = isSuperUserUsername(currentUser);
   const [records, setRecords] = useState<LoginActivityRecord[]>([]);
@@ -382,15 +386,31 @@ export function UserLoginActivityPanel({
                     <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100" title={snapshot.name}>{snapshot.name}</div>
                     <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{formatDateTime(snapshot.updated_at || snapshot.created_at)}</div>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onLoadConfigSnapshot(snapshot.id)}
-                    disabled={loadingConfigSnapshotId === snapshot.id}
-                  >
-                    {loadingConfigSnapshotId === snapshot.id ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
-                    加载
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onLoadConfigSnapshot(snapshot.id)}
+                      disabled={loadingConfigSnapshotId === snapshot.id || deletingConfigSnapshotId === snapshot.id}
+                    >
+                      {loadingConfigSnapshotId === snapshot.id ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+                      加载
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        if (typeof window !== "undefined" && !window.confirm(`确定删除配置快照“${snapshot.name}”吗？`)) {
+                          return;
+                        }
+                        onDeleteConfigSnapshot(snapshot.id);
+                      }}
+                      disabled={loadingConfigSnapshotId === snapshot.id || deletingConfigSnapshotId === snapshot.id}
+                    >
+                      {deletingConfigSnapshotId === snapshot.id ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+                      删除
+                    </Button>
+                  </div>
                 </div>
                 <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">覆盖文件 {snapshot.file_count} 个</div>
                 <div className="mt-2 flex flex-wrap gap-1.5">

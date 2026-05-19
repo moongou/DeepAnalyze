@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.0.11 - 2026-05-19
+
+### Added (v2.0.11)
+
+- Added an extensible external-knowledge connector matrix in `系统设置 -> 知识库`, covering Dify resource-mode selection and discovery plus ready-to-configure templates for RagFlow, FastGPT, Flowise, Qdrant, Milvus, Weaviate, pgvector, Elasticsearch, Generic HTTP, and MCP connectors.
+- Added configuration-snapshot deletion controls and API wiring so operators can remove stale saved settings directly from the login-activity/config-snapshot panel.
+- Added a local CPU-oriented Docker packaging path for the real `demo/chat` web stack, including a dedicated container entrypoint that starts the backend API, workspace file server, and frontend together on Docker Desktop-friendly defaults without bundling existing local config history, SQLite records, or generated `雨途斩棘录` HTML state.
+
+### Changed (v2.0.11)
+
+- Changed knowledge-settings serialization and loading to treat Onyx, Dify, and all extension connectors as one normalized connector payload with shared test-status and discovery-state handling.
+- Changed the chat runtime experience so streamed `Analyze`, `Code`, `Execute`, and `File` sections surface in the conversation immediately instead of waiting for a delayed smoothing pass, and removed the redundant in-chat runtime progress card.
+
+### Fixed (v2.0.11)
+
+- Fixed repeated `将当前数据库生成上下文` actions creating duplicate database-context files by making session database context loading idempotent for the same database fingerprint and reusing the existing generated snapshot.
+- Fixed Dify and knowledge-connector settings coverage across the frontend and backend so discovery endpoints, snapshot deletion, and case-finding connector endpoints all share the same public config surface.
+- Fixed legacy `datetime.utcnow()` usage in the touched backend paths by switching release/runtime timestamps to timezone-aware UTC generation.
+- Fixed manual case-analysis JSON normalization so aliased or partially structured model outputs can be coerced back into the expected schema before downstream use.
+
 ## v2.0.10 - 2026-05-17
 
 ### Added (v2.0.10)
