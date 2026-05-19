@@ -78,7 +78,7 @@ server {
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
     location ^~ /workspace-files/ {
-        proxy_pass http://127.0.0.1:${EFFECTIVE_FILE_PORT}/;
+        proxy_pass http://127.0.0.1:${EFFECTIVE_API_PORT};
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
@@ -112,6 +112,18 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_connect_timeout 30s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+    }
+
+    location = /proxy {
+        proxy_pass http://127.0.0.1:${EFFECTIVE_API_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
         proxy_connect_timeout 30s;
         proxy_send_timeout 300s;
         proxy_read_timeout 300s;
@@ -202,8 +214,10 @@ ufw allow 8420/tcp >/dev/null 2>&1 || true
 
 curl -k -fsS "https://127.0.0.1:${REMOTE_PUBLIC_PORT}/" >/dev/null
 curl -k -fsS "https://127.0.0.1:${REMOTE_PUBLIC_PORT}/health" >/dev/null
+curl -k -fsS "https://127.0.0.1:${REMOTE_PUBLIC_PORT}/workspace-files/" >/dev/null
+curl -k -fsS "https://127.0.0.1:${REMOTE_PUBLIC_PORT}/proxy?url=http%3A%2F%2F127.0.0.1%3A${EFFECTIVE_API_PORT}%2Fhealth" >/dev/null
 
-echo "HTTPS ${REMOTE_PUBLIC_PORT} enabled -> frontend 127.0.0.1:${EFFECTIVE_FRONTEND_PORT}, api 127.0.0.1:${EFFECTIVE_API_PORT}, file 127.0.0.1:${EFFECTIVE_FILE_PORT}"
+echo "HTTPS ${REMOTE_PUBLIC_PORT} enabled -> frontend 127.0.0.1:${EFFECTIVE_FRONTEND_PORT}, api 127.0.0.1:${EFFECTIVE_API_PORT}, workspace-files/proxy via api"
 EOF
 
 echo "HTTPS endpoint ready: https://${REMOTE_DOMAIN}:${REMOTE_PUBLIC_PORT}/"

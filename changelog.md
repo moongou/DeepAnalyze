@@ -1,5 +1,241 @@
 # Changelog
 
+## v2.0.11 - 2026-05-19
+
+### Added (v2.0.11)
+
+- Added an extensible external-knowledge connector matrix in `系统设置 -> 知识库`, covering Dify resource-mode selection and discovery plus ready-to-configure templates for RagFlow, FastGPT, Flowise, Qdrant, Milvus, Weaviate, pgvector, Elasticsearch, Generic HTTP, and MCP connectors.
+- Added configuration-snapshot deletion controls and API wiring so operators can remove stale saved settings directly from the login-activity/config-snapshot panel.
+- Added a local CPU-oriented Docker packaging path for the real `demo/chat` web stack, including a dedicated container entrypoint that starts the backend API, workspace file server, and frontend together on Docker Desktop-friendly defaults without bundling existing local config history, SQLite records, or generated `雨途斩棘录` HTML state.
+
+### Changed (v2.0.11)
+
+- Changed knowledge-settings serialization and loading to treat Onyx, Dify, and all extension connectors as one normalized connector payload with shared test-status and discovery-state handling.
+- Changed the chat runtime experience so streamed `Analyze`, `Code`, `Execute`, and `File` sections surface in the conversation immediately instead of waiting for a delayed smoothing pass, and removed the redundant in-chat runtime progress card.
+
+### Fixed (v2.0.11)
+
+- Fixed repeated `将当前数据库生成上下文` actions creating duplicate database-context files by making session database context loading idempotent for the same database fingerprint and reusing the existing generated snapshot.
+- Fixed Dify and knowledge-connector settings coverage across the frontend and backend so discovery endpoints, snapshot deletion, and case-finding connector endpoints all share the same public config surface.
+- Fixed legacy `datetime.utcnow()` usage in the touched backend paths by switching release/runtime timestamps to timezone-aware UTC generation.
+- Fixed manual case-analysis JSON normalization so aliased or partially structured model outputs can be coerced back into the expected schema before downstream use.
+
+## v2.0.10 - 2026-05-17
+
+### Added (v2.0.10)
+
+- Added a queue-driven execution pipeline for `飓风行动` tasks, including persisted stage/progress/completion metadata, task worker pickup, delivery artifact tracking, and configurable report/project save modes tied to the operator's chosen delivery directory.
+- Added a richer `飓风行动` monitoring surface in the case-finding settings panel with completion-rate stats, task progress cards, batch checkbox enqueue, report-format selection, and explicit completion cleanup controls.
+- Added focused regression coverage for case-finding pipeline execution so ingest, enqueue, completion, artifact export, and timestamped report naming are now validated by pytest.
+
+### Changed (v2.0.10)
+
+- Changed shared report export defaults so generated report filenames now use the required `YYYYMMDDHHMM + 分析主题` convention instead of generic stems when callers do not supply an explicit output filename.
+- Changed case-finding output-path resolution to respect user-provided absolute delivery/report directories, allowing generated plans and deliverables to land in real operator-managed folders instead of being forced back under the workspace tree.
+
+### Fixed (v2.0.10)
+
+- Fixed the gap where `飓风行动` tasks could be generated but not actually progress through an internal worker lifecycle with durable completion flags, artifacts, and failure state visibility.
+- Fixed report naming inconsistency across export entry points so downstream Markdown/PDF/DOCX/PPTX generation now shares one timestamp-prefixed filename policy when using default names.
+
+## v2.0.9 - 2026-05-17
+
+### Added (v2.0.9)
+
+- Added role-aware model recommendations in `系统设置 -> 模型设置`: after fetching provider model names, the UI now produces a ranked recommended list for `分析模型`, `向量模型`, and `解析模型`, and each recommendation can be applied directly with one click.
+- Added a new `知识产权/品牌规避` enhancement lens in `飓风行动` prompt blueprints and backend prompt synthesis so explicit IP/brand-related infringement patterns can be surfaced as a first-class investigation focus.
+
+### Changed (v2.0.9)
+
+- Changed model-name selection from a flat “all discovered models are equal” experience into a role-sensitive workflow that prioritizes likely chat/reasoning models for analysis, embedding families for vector retrieval, and multimodal/OCR-capable models for parsing.
+- Changed case-analysis prompt goals and methods to treat explicit illegal techniques such as low-price declaration, regulatory-certificate evasion, and intellectual-property/brand disguise as priority analytical axes when they are present in the case text.
+- Changed similar-enterprise guidance to prohibit exact-match thinking on goods, price, HS code, and port; prompts now explicitly require broad recall using category similarity, price bands, HS prefixes, certificate clues, brand keywords, temporal rhythm, and relationship-network features before evidence-stage narrowing.
+
+### Fixed (v2.0.9)
+
+- Fixed the bias where operators were previously shown only a raw provider model list, which made it too easy to choose a model family unsuitable for the current role (for example using a chat model for vectors or an embedding model for parsing).
+
+## v2.0.8 - 2026-05-17
+
+### Added (v2.0.8)
+
+- Added a pre-push prompt preview dialog in `飓风行动` so operators can inspect the shared analytical backbone, active topic candidates, and the exact final handoff prompt before sending a case into the homepage analysis composer.
+- Added adjustable topic-weight controls for the five enhancement lenses (`价格/税基`, `原产地/路线`, `许可证/准入`, `归类/税号`, `贸易方式/链路`), with local persistence so each operator can tune how strongly each lens influences candidate ranking.
+
+### Changed (v2.0.8)
+
+- Changed both remote-case and local-case handoff actions to use the same blueprint-driven prompt pipeline, ensuring preview content and the actually pushed prompt stay identical under the current weight configuration.
+- Changed case ingest on both the frontend and backend to carry `prompt_theme_weights`, so generated analysis prompts, downstream hypotheses, and saved case context now reflect the operator's current topic-emphasis choices instead of a fixed keyword-only heuristic.
+- Changed backend topic reinforcement from static keyword-trigger paragraphs to scored candidates with normalized weights, priority ranking, and evidence strings aligned to the frontend preview model.
+
+### Fixed (v2.0.8)
+
+- Fixed the mismatch risk where a case could preview one prompt shape on the client but be stored or regenerated on the backend with a different topic emphasis because weights were not previously synchronized.
+
+## v2.0.7 - 2026-05-17
+
+### Added (v2.0.7)
+
+- Added an auto-growing homepage analysis composer that expands with pasted or pushed case text up to 70% of the chat pane height, while still allowing manual collapse to the bottom rail.
+- Added a manual resize handle for the homepage analysis composer so operators can drag the input area taller or shorter and restore adaptive sizing on demand.
+
+### Changed (v2.0.7)
+
+- Changed the case handoff prompt architecture in `飓风行动` from a single generic brief into a layered structure of shared analytical backbone, common deep-dive requirements, and dynamic topic-specific reinforcement.
+- Changed case-analysis prompts to preserve cross-case common requirements such as illegal-subject feature mining, behavior-pattern extraction, data-detail anomaly inspection, and logical-consistency checks, instead of switching to rigid per-topic templates.
+- Changed topic enhancement in case prompts to work as optional candidate lenses (for example price/tax-base, origin/remedy, license/admission, HS classification, trade-mode paths) that can be applied or ignored based on the case evidence.
+
+### Fixed (v2.0.7)
+
+- Fixed the risk that topic-oriented prompts could become over-rigid and suppress the broader investigative thinking needed to uncover subject-level patterns, hidden relationships, and data-level contradiction points.
+
+## v2.0.6 - 2026-05-17
+
+### Added (v2.0.6)
+
+- Added single-case and batch deduplication in `飓风行动` workbench imports, comparing newly fetched remote cases against the already-imported pool by case number (or title + publish date fallback) and skipping duplicates with an explicit user notice.
+- Added a mount-time and reload-triggered effect that seeds the dedup fingerprint set from `/v1/case-finding/items` so duplicate detection survives page reloads.
+
+### Changed (v2.0.6)
+
+- Changed the four hero stat cards on `飓风行动` to a denser two-row layout (icon + label on row 1; large number and right-aligned qualifier baseline-aligned on row 2).
+- Changed the four workflow cards (`选择案源 / 筛选查案 / 导入落地 / 核查推进`) to a single horizontal row with distinct soft pastel palettes (sky / amber / emerald / violet), each with idle / active / done variants.
+- Changed the `飓风行动` workbench from a split left/right grid into a single full-width column, so the active step always occupies the entire workbench width.
+- Changed the case full-text reader dialog to a 2/3-viewport size (`66vw × 66vh`) for better readability inside large dialog hosts.
+- Changed the "push to next step" prompt builder to emit a short Chinese analysis directive focused on similar-entity mining (top-N ranked similar enterprises with similarity score, hit fields, and inferred reasons), hypothesis/counter-hypothesis paths, and evidence-grounded conclusions, instead of dumping the full case text.
+- Changed the wording in the screening step title from `筛选看案` to `筛选查案` for consistency with the requested vocabulary.
+
+### Fixed (v2.0.6)
+
+- Fixed inconsistent button names by unifying `全文阅读` to `查看全文` across the remote preview and analysis local-case sections.
+
+## v2.0.5 - 2026-05-17
+
+### Added (v2.0.5)
+
+- Added a standalone `飓风行动` entry on the homepage toolbar so the case-finding workbench is now launched directly beside language selection instead of being buried in system settings.
+
+### Changed (v2.0.5)
+
+- Changed the homepage action labels from `保存快照 / 项目中心 / 报告类型` to `保存 / 打开 / 生成`, while keeping the compact icon treatment consistent with the `语言` button.
+- Changed the case-finding hero area to the new `筛案、读案、识案、破案` framing with a condensed one-line description, compact right-side metrics, and a denser two-row workflow card layout.
+- Changed workflow navigation in the case-finding workbench so clicking `选择案源 / 筛选看案 / 导入落地 / 核查推进` now switches the entire content area instead of only changing emphasis.
+- Changed source selection into channel-style cards for `远端案件池` and `人工录入案情`, keeping the downstream content fully separated by channel.
+
+### Fixed (v2.0.5)
+
+- Fixed duplicated case-finding entry points by removing the old system-settings tab and eliminating repeated `打开录入窗口` exposure inside the workbench.
+- Fixed ambiguous automation controls by clarifying the relationship between the automation master switch and execution mode in the `执行策略` panel.
+
+## v2.0.4 - 2026-05-16
+
+### Added (v2.0.4)
+
+- Added a reusable `customs-admin-cases-fetch` connector preset in case-finding, preconfigured for `Customs-Admin-Cases` deep-read API intake (`item_path=items`, batched pull mode, and profile-aware field normalization).
+- Added connector-level query/display field hints so operators can quickly understand which fields are best for retrieval and detail rendering when wiring external case pools.
+- Added a one-click handoff action in case detail view to push the selected case as the next-stage analysis text source directly into the main composer workflow.
+- Added automatic connector self-healing on case-finding config load/save: missing preset connectors are now injected and persisted so historical user configs no longer hide required data sources.
+- Added per-connector request-parameter controls in the case-finding panel for Customs fetches (keyword/customs/type/nature/tags/raw-text/page size), enabling operator-side pull scoping without code changes.
+
+### Changed (v2.0.4)
+
+- Changed remote fetch normalization to map Customs-specific fields (`case_id`, `case_type`, `case_nature`, `customs_level1/2`, `quick_tags`, `raw_text_excerpt`, `attachment_urls`) into stable case-finding payload fields (`title`, `summary`, `content`, `case_no`, `source_url`, entities).
+- Changed case search to include structured payload and analysis JSON content, so category/customs/tag-oriented queries can be matched without adding new database columns.
+- Changed case list/detail rendering to surface Customs-oriented context (category, customs level, quick tags, publish date, attachment count) for faster operator triage and downstream selection.
+- Changed fetch runtime behavior to auto-sync remote schema contracts for `customs-admin-cases-v1`, updating connector query/display fields and request defaults from the provider schema endpoint before pulling.
+
+### Fixed (v2.0.4)
+
+- Fixed weak cross-project field compatibility where imported Customs cases could degrade into generic summaries without reliable case number/content mapping for downstream analysis.
+
+## v2.0.3 - 2026-05-15
+
+### Added (v2.0.3)
+
+- Added cross-project case-source connector operations in the case-finding flow, including webhook push guidance for external AI assistants, configurable remote fetch settings, manual connector execution, and stored runtime status for each connector.
+- Added a searchable case-reading entry under case-finding so operators can query stored cases and inspect detailed entities, source-backed field evidence, similarity candidates, generated hypotheses, generated tasks, and raw structured payloads in one view.
+
+### Changed (v2.0.3)
+
+- Changed manual case analysis, downstream prompts, and generated task plans to stay anchored to the currently selected business data sources and confirmed data-dictionary meanings instead of emitting generic objectives detached from available fields.
+- Changed case-finding persistence so each ingested case now stores grounded analysis context, source-context constraints, similarity results, and connector metadata for later review and replay.
+- Changed remote fetch connectors to support single-item or batched intake with configurable request method, auth mode, header/token fields, response item-path extraction, and background polling intervals.
+
+### Fixed (v2.0.3)
+
+- Fixed case-finding objective generation drifting away from connected data-source fields by restricting generated analysis directions to tables and columns actually discoverable in the selected sources.
+- Fixed the lack of a stable external-project handoff contract by defining a reusable webhook payload shape with optional shared-token validation for one-by-one case pushes.
+
+## v2.0.2 - 2026-05-14
+
+### Added (v2.0.2)
+
+- Added a super-admin login activity panel in system settings, including login statistics, recent activity search/sort, CSV export, and snapshot operations backed by the stored auth token.
+- Added a local markdown2pdf compatibility shim plus focused PDF formatting tests so generated analysis code can keep calling legacy markdown2pdf-style APIs without crashing.
+
+### Changed (v2.0.2)
+
+- Changed superuser checks in auth, knowledge, Yutu, and login-management entry points to use one shared username-role resolver instead of hard-coded single-user comparisons.
+- Changed frontend dev/prod rewrites to proxy /v1, /workspace, /workspace-files, /proxy, and /health through the configured backend targets, reducing localhost/path drift between local and deployed environments.
+- Changed ECS deployment sync to exclude generated local state such as demo/chat/deepanalyze.db, demo/chat/yutu_zhanyilu.html, and temporary markdown2pdf validation output from release uploads.
+
+### Fixed (v2.0.2)
+
+- Fixed generated report/export flows that imported markdown2pdf from agent_utils by bridging them to the built-in PDF renderer instead of failing with import or runtime compatibility errors.
+- Fixed PDF/report normalization so quoted guidance blocks, numbered task items, and branded footer cleanup render more consistently in exported documents.
+- Fixed analysis runtime sidebar stage labeling so completed runs now surface the final answer stage instead of leaving stale intermediate stages visible.
+- Fixed ECS release verification and HTTPS ingress so workspace-files and /proxy are checked through the backend route, and remote provider payload normalization now preserves valid selected_id values.
+
+## v2.0.1 - 2026-05-14
+
+### Added (v2.0.1)
+
+- Added XLSX as a first-class report export type across the chat export pipeline and frontend report-type picker, with server-side Excel generation and generated-file download support.
+- Added optional MongoDB-backed manual-case document archival for case-finding intake, with Docker Compose provisioning and runtime environment variables for the document store.
+
+### Changed (v2.0.1)
+
+- Changed case-finding manual intake so ingest requests carry the full structured analysis result plus the currently selected business database sources, allowing downstream tasks to stay anchored to the operator's active data source context.
+- Changed manual case analysis prompt generation after ingest to focus on enterprise-level document extraction, feature computation, and Top-N similar enterprise screening instead of long generic text summaries.
+- Changed case-finding task and hypothesis generation to produce enterprise-document comparison objectives, prioritized similarity candidates, and more execution-oriented task plans for enterprises and customs declaration data.
+
+### Fixed (v2.0.1)
+
+- Fixed configuration snapshot saves failing with a server-side NameError by replacing the undefined timestamp helper in the snapshot persistence path.
+- Fixed manual case ingest so document-store unavailability or missing external business database connections no longer break the primary intake flow; the case is still stored and task prompts are still generated with graceful fallback status.
+
+## v2.0.0 - 2026-05-13
+
+### Added (v2.0.0)
+
+- Added a three-role model configuration flow in demo/chat system settings so analysis, vector, and parsing models can be configured, tested, and persisted independently.
+- Added configuration snapshot save/load support beside login management, allowing operators to preserve and restore the current system configuration set.
+- Added manual case-text intake under the case-finding settings page, including structured case-element extraction, feature-summary generation, and one-click task prompt handoff into the chat input area.
+
+### Changed (v2.0.0)
+
+- Changed manual case analysis prompt generation to produce a shorter, task-oriented prefill that keeps the downstream chat composer usable instead of flooding the input area with long source excerpts.
+- Changed the chat composer to cap auto-filled manual-analysis content height and use internal scrolling so the send action remains visible when generated tasks are still moderately long.
+- Changed case-finding manual analysis requests to carry role-specific model providers from the frontend, keeping the backend aligned with the operator's current three-role model setup.
+
+### Fixed (v2.0.0)
+
+- Fixed model connectivity tests so vector providers use embeddings checks while parsing and analysis providers use chat-completion checks, restoring valid health verification for independently configured role models.
+- Fixed manual case analysis failures when the configured vector model is embedding-only by automatically falling back through parsing and analysis roles instead of forcing chat parsing through the vector endpoint.
+- Fixed intermittent repeat manual-case parsing failures by hardening the backend role-resolution chain to retry request-scoped and saved role providers, then perform a saved-only retry pass for transient upstream model errors before returning a failure.
+
+## v1.1.37 - 2026-05-11
+
+### Changed (v1.1.37)
+
+- Changed the ECS 8420 ingress so `/workspace-files/` now proxies through the FastAPI backend instead of relying on the separate legacy file-port side server, removing the public dependency on whichever internal file port happened to be selected during release.
+- Changed the ECS 8420 ingress to forward the root-level `/proxy` endpoint to FastAPI as well, keeping text-file previews on the same public backend base that the frontend already uses in production.
+- Changed ECS release verification to probe the backend workspace-files route before declaring a release healthy, so broken file preview/download ingress no longer slips through a deploy that otherwise passes `/health` and frontend checks.
+
+### Fixed (v1.1.37)
+
+- Fixed ECS workspace file preview and download failures that returned `502 Bad Gateway` when the background `http.server` thread never bound the remapped file port, leaving nginx with a dead upstream for generated Markdown, PDF, image, and text artifacts.
+
 ## v1.1.36 - 2026-05-10
 
 ### Changed (v1.1.36)

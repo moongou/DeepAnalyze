@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { BookOpen, Trash2 } from "lucide-react";
+import { isSuperUserUsername } from "@/lib/userRoles";
 
 interface YutuPanelProps {
   open: boolean;
@@ -33,7 +34,7 @@ export function YutuPanel({
   onOpenBackupRestore, yutuRecords, searchKeyword, setSearchKeyword, loadYutuRecords,
   yutuHtmlContent, onDeleteRecord, panelRef,
 }: YutuPanelProps) {
-  const isSuperUser = currentUser === "rainforgrain";
+  const isSuperUser = isSuperUserUsername(currentUser);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

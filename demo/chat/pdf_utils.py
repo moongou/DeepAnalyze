@@ -46,7 +46,7 @@ AGENT_BRAND_NAME = "观雨"
 AGENT_BRAND_FULL = "观雨出口"
 AGENT_COVER_MOTTO = "观雨安澜 察微御险"
 REPORT_COVER_LOGO_PATH = Path(__file__).resolve().parents[2] / "assets" / "report_cover_logo.jpg"
-REPORT_FOOTER_BRAND = "海关分析系统：观雨听风知天下"
+REPORT_FOOTER_BRAND = "观雨 听风 知天下"
 
 
 def _format_report_generation_date() -> str:
@@ -74,6 +74,7 @@ def _strip_existing_report_footer_lines(md_text: str) -> str:
         r"^\*{0,2}\s*报告生成时间[:：].*$",
         r"^\*{0,2}\s*分析工具[:：].*$",
         r"^\*{0,2}\s*海关分析系统[:：].*$",
+        r"^\*{0,2}\s*观雨\s*听风\s*知天下\s*\*{0,2}$",
     ]
     cleaned_lines: List[str] = []
     for raw_line in str(md_text or "").splitlines():
@@ -432,6 +433,41 @@ def extract_markdown_sections(md_text: str) -> List[Dict[str, Any]]:
             })
             continue
 
+        # 引用说明块
+        if stripped.startswith('>'):
+            quote_paragraphs = []
+            quote_list_items = []
+            raw_quote_lines = []
+            while i < len(lines):
+                quote_line = lines[i].strip()
+                if not quote_line:
+                    i += 1
+                    break
+                if not quote_line.startswith('>'):
+                    break
+                raw_quote_lines.append(lines[i])
+                quote_content = re.sub(r'^>\s*', '', quote_line).strip()
+                if quote_content:
+                    if quote_content.startswith('- ') or quote_content.startswith('* ') or re.match(r'^\d+[.)、]\s+', quote_content):
+                        quote_list_items.append(re.sub(r'^(?:[•●▪▫·]\s*|[-*]\s+|\d+[.)、]\s*)+', '', quote_content))
+                    else:
+                        quote_paragraphs.append(quote_content)
+                i += 1
+
+            if quote_paragraphs:
+                blocks.append({
+                    "type": "paragraph",
+                    "content": '\n'.join(quote_paragraphs),
+                    "raw": '\n'.join(raw_quote_lines)
+                })
+            if quote_list_items:
+                blocks.append({
+                    "type": "list",
+                    "content": quote_list_items,
+                    "raw": '\n'.join(raw_quote_lines)
+                })
+            continue
+
         # 普通段落
         paragraph_lines = []
         while i < len(lines):
@@ -482,6 +518,17 @@ def clean_md_text(md_text: str) -> str:
         flags=re.MULTILINE,
     )
 
+    quote_normalized_lines = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith('>') and re.search(r'\s+(?=>)', stripped):
+            quote_normalized_lines.extend(
+                part.strip() for part in re.split(r'\s+(?=>)', stripped) if part.strip()
+            )
+        else:
+            quote_normalized_lines.append(raw_line)
+    text = "\n".join(quote_normalized_lines)
+
     normalized_lines = []
     for raw_line in text.splitlines():
         line = raw_line.rstrip()
@@ -496,25 +543,76 @@ def clean_md_text(md_text: str) -> str:
     return "\n".join(normalized_lines).strip()
 
 
-def clean_inline_markdown(text: str) -> str:
+def clean_inline_markdown(
+    text: str,
+    preserve_leading_space: bool = False,
+    preserve_list_marker: bool = False,
+) -> str:
+    def _normalize_cjk_spacing(raw_text: str) -> str:
+        normalized = str(raw_text or "").replace("\u00A0", " ")
+        normalized = re.sub(r'[ \t]+', ' ', normalized)
+        normalized = re.sub(r'(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])', '', normalized)
+        normalized = re.sub(r'(?<=[\u4e00-\u9fff])\s+(?=[A-Za-z0-9@_:/%-])', '', normalized)
+        normalized = re.sub(r'(?<=[A-Za-z0-9@_:/%-])\s+(?=[\u4e00-\u9fff])', '', normalized)
+        normalized = re.sub(r'([，。！？；：、）】》％%,.;!?])\s+(?=[\u4e00-\u9fffA-Za-z0-9])', r'\1', normalized)
+        normalized = re.sub(r'\s+([，。！？；：、）】》％%,.;!?])', r'\1', normalized)
+        normalized = re.sub(r'([（【《])\s+', r'\1', normalized)
+        return normalized.strip()
+
     if not text:
         return ""
     cleaned = str(text)
-    cleaned = re.sub(r'^[•●▪▫·]\s*', '', cleaned.strip())
-    cleaned = re.sub(r'^(?:[-*]\s+|\d+[.)、]\s*)+', '', cleaned)
+    leading_prefix = ""
+    if preserve_leading_space:
+        cleaned = cleaned.rstrip()
+        prefix_match = re.match(r'^[\u3000\s]+', cleaned)
+        if prefix_match:
+            leading_prefix = prefix_match.group(0).replace(' ', '\u00A0')
+            cleaned = cleaned[len(prefix_match.group(0)):]
+    else:
+        cleaned = cleaned.strip()
+    cleaned = re.sub(r'^[•●▪▫·]\s*', '', cleaned)
+    if not preserve_list_marker:
+        cleaned = re.sub(r'^(?:[-*]\s+|\d+[.)、．]\s*)+', '', cleaned)
     cleaned = re.sub(r'^#{1,6}\s*', '', cleaned)
     cleaned = re.sub(r'\*\*(.*?)\*\*', r'\1', cleaned)
     cleaned = re.sub(r'(?<!\*)\*(?!\*)(.*?)(?<!\*)\*(?!\*)', r'\1', cleaned)
     cleaned = re.sub(r'`([^`]*)`', r'\1', cleaned)
     cleaned = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', cleaned)
-    return cleaned.strip()
+    cleaned = _normalize_cjk_spacing(cleaned)
+    cleaned = re.sub(r'([，。！？；：、）】》％%,.;!?])\s+(?=[\u4e00-\u9fffA-Za-z0-9])', r'\1', cleaned)
+    cleaned = re.sub(r'(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])', '', cleaned)
+    if preserve_list_marker:
+        cleaned = re.sub(r'^(\d+)[.)、．]\s*', r'\1. ', cleaned)
+    return f"{leading_prefix}{cleaned.rstrip()}" if preserve_leading_space else cleaned.strip()
 
 
-def _paragraph_safe_text(text: Any) -> str:
+def _paragraph_safe_text(
+    text: Any,
+    preserve_leading_space: bool = False,
+    preserve_list_marker: bool = False,
+) -> str:
     """Clean text for ReportLab Paragraph while preserving line breaks."""
-    cleaned = clean_inline_markdown(str(text or ""))
+    cleaned = clean_inline_markdown(
+        str(text or ""),
+        preserve_leading_space=preserve_leading_space,
+        preserve_list_marker=preserve_list_marker,
+    )
     cleaned = xml_escape(cleaned, entities={"'": "&apos;", '"': "&quot;"})
     return cleaned.replace("\n", "<br/>")
+
+
+def _split_cover_note_blocks(cover_note: str) -> List[dict[str, str]]:
+    """Split cover-note prose into styled paragraphs instead of relying on literal spaces."""
+    blocks: List[dict[str, str]] = []
+    for raw_line in str(cover_note or "").splitlines():
+        line = str(raw_line or "").strip()
+        if not line:
+            continue
+        normalized = re.sub(r'^[\u3000\s]+', '', line)
+        block_type = "task_item" if re.match(r'^\d+[.)、．]\s*', normalized) else "paragraph"
+        blocks.append({"type": block_type, "text": normalized})
+    return blocks
 
 
 def _normalize_asset_reference(asset_ref: str) -> str:
@@ -704,13 +802,21 @@ def generate_pdf(
             name="ChineseCoverNote",
             parent=get_chinese_style("normal"),
             fontName=body_font,
-            fontSize=11,
-            leading=19,
-            firstLineIndent=0,
+            fontSize=12,
+            leading=20,
+            firstLineIndent=24,
             alignment=0,
             textColor=colors.HexColor("#1F2937"),
             spaceBefore=2,
             spaceAfter=0,
+            wordWrap="CJK",
+        )
+        cover_note_task_style = ParagraphStyle(
+            name="ChineseCoverTask",
+            parent=cover_note_style,
+            firstLineIndent=0,
+            leftIndent=48,
+            wordWrap="CJK",
         )
         footer_brand_style = ParagraphStyle(
             name="ChineseFooterBrand",
@@ -726,10 +832,11 @@ def generate_pdf(
         footer_time_style = ParagraphStyle(
             name="ChineseFooterTime",
             parent=get_chinese_style("normal"),
-            fontName=body_font,
-            fontSize=10,
-            leading=14,
-            textColor=colors.HexColor("#4A5C73"),
+            fontName=heading_font,
+            fontSize=11,
+            leading=16,
+            leftIndent=200,
+            textColor=colors.HexColor("#1F2937"),
             spaceAfter=0,
         )
 
@@ -757,7 +864,19 @@ def generate_pdf(
         intro_text = str(cover_note or "").strip() or (
             f"本报告根据用户提出的分析目标和要求，对所选数据源开展分析生成，并整合{AGENT_BRAND_NAME}智能体在聊天区域最终输出的结论内容。"
         )
-        story.append(Paragraph(_paragraph_safe_text(intro_text), cover_note_style))
+        cover_note_blocks = _split_cover_note_blocks(intro_text)
+        if not cover_note_blocks:
+            cover_note_blocks = [{"type": "paragraph", "text": intro_text}]
+        for block in cover_note_blocks:
+            block_style = cover_note_task_style if block.get("type") == "task_item" else cover_note_style
+            story.append(Paragraph(
+                _paragraph_safe_text(
+                    block.get("text") or "",
+                    preserve_list_marker=block.get("type") == "task_item",
+                ),
+                block_style,
+            ))
+            story.append(Spacer(1, 4))
         story.append(PageBreak())
 
         def _draw_page(canvas, pdf_doc):

@@ -14,6 +14,7 @@ ECS_HOST="${ECS_HOST:-39.97.253.10}"
 ECS_USER="${ECS_USER:-root}"
 ECS_SSH_PORT="${ECS_SSH_PORT:-22}"
 ECS_SSH_CONNECT_TIMEOUT="${ECS_SSH_CONNECT_TIMEOUT:-15}"
+DEPLOY_RSYNC_BWLIMIT_KBPS="${DEPLOY_RSYNC_BWLIMIT_KBPS:-0}"
 DEPLOY_REMOTE_INITIAL_WAIT="${DEPLOY_REMOTE_INITIAL_WAIT:-45}"
 DEPLOY_REMOTE_POLL_INTERVAL="${DEPLOY_REMOTE_POLL_INTERVAL:-30}"
 DEPLOY_REMOTE_POLL_ATTEMPTS="${DEPLOY_REMOTE_POLL_ATTEMPTS:-60}"
@@ -103,12 +104,31 @@ RSYNC_EXCLUDES=(
     --exclude ".venv/"
     --exclude ".idea/"
     --exclude ".vscode/"
+    --exclude "API/"
     --exclude "__pycache__/"
     --exclude "*.pyc"
+    --exclude "deepanalyze/"
+    --exclude "docker/"
+    --exclude "docs/"
+    --exclude "example/"
     --exclude "logs/"
+    --exclude "packages_py/"
+    --exclude "playground/"
     --exclude "workspace/"
+    --exclude "demo/cli/"
     --exclude "demo/chat/logs/"
+    --exclude "demo/chat/configs/"
+    --exclude "demo/chat/deepanalyze.db"
+    --exclude "demo/chat/projects/"
+    --exclude "demo/chat/tmp_validation_markdown2pdf/"
     --exclude "demo/chat/workspace/"
+    --exclude "demo/chat/yutu_backups/"
+    --exclude "demo/chat/yutu_zhanyilu.html"
+    --exclude "demo/chat_v2/"
+    --exclude "demo/chat_v2_backup/"
+    --exclude "demo/deepanalyze_general/"
+    --exclude "demo/jupyter/"
+    --exclude "demo/mock_vllm/"
     --exclude "node_modules/"
     --exclude ".next/"
     --exclude "DeepAnalyze-8B/"
@@ -119,8 +139,14 @@ RSYNC_EXCLUDES=(
     --exclude "assets/fonts/*.ttf"
 )
 
+RSYNC_ARGS=(-az --delete)
+if [ "$DEPLOY_RSYNC_BWLIMIT_KBPS" -gt 0 ] 2>/dev/null; then
+    RSYNC_ARGS+=(--bwlimit="$DEPLOY_RSYNC_BWLIMIT_KBPS")
+    echo "==> Rsync bandwidth limit: ${DEPLOY_RSYNC_BWLIMIT_KBPS} KB/s"
+fi
+
 echo "==> Syncing repository files to ECS..."
-ecs_rsync -az --delete "${RSYNC_EXCLUDES[@]}" "$PROJECT_ROOT/" "$SSH_TARGET:$REMOTE_RELEASE_DIR/"
+ecs_rsync "${RSYNC_ARGS[@]}" "${RSYNC_EXCLUDES[@]}" "$PROJECT_ROOT/" "$SSH_TARGET:$REMOTE_RELEASE_DIR/"
 
 echo "==> Starting remote release job..."
 REMOTE_JOB_PID="$({ ecs_ssh "$SSH_TARGET" \
@@ -266,13 +292,13 @@ if [ -z "$EFFECTIVE_FRONTEND_PORT_REMOTE" ]; then
 fi
 
 echo "Effective API endpoint (ECS):  http://$ECS_HOST:$EFFECTIVE_API_PORT_REMOTE/health"
-echo "Effective file endpoint (ECS): http://$ECS_HOST:$EFFECTIVE_FILE_PORT_REMOTE"
+echo "Workspace file route (ECS):   http://$ECS_HOST:$EFFECTIVE_API_PORT_REMOTE/workspace-files/"
 echo "Effective frontend endpoint:   http://$ECS_HOST:$EFFECTIVE_FRONTEND_PORT_REMOTE"
 if [ "$EFFECTIVE_API_PORT_REMOTE" != "$REMOTE_API_PORT" ]; then
     echo "Note: requested API port $REMOTE_API_PORT was occupied on ECS and remapped to $EFFECTIVE_API_PORT_REMOTE."
 fi
 if [ "$EFFECTIVE_FILE_PORT_REMOTE" != "$REMOTE_FILE_PORT" ]; then
-    echo "Note: requested file port $REMOTE_FILE_PORT was occupied on ECS and remapped to $EFFECTIVE_FILE_PORT_REMOTE."
+    echo "Note: requested legacy file port $REMOTE_FILE_PORT was occupied on ECS and remapped to $EFFECTIVE_FILE_PORT_REMOTE. Public ingress now serves /workspace-files via the API service."
 fi
 if [ "$EFFECTIVE_FRONTEND_PORT_REMOTE" != "$REMOTE_FRONTEND_PORT" ]; then
     echo "Note: requested frontend port $REMOTE_FRONTEND_PORT was occupied on ECS and remapped to $EFFECTIVE_FRONTEND_PORT_REMOTE."

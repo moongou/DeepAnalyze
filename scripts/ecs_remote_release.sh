@@ -102,6 +102,7 @@ def is_local_provider(provider: dict) -> bool:
 def normalize_payload(payload: dict) -> dict:
     raw_providers = payload.get("providers", [])
     providers = raw_providers if isinstance(raw_providers, list) else []
+    selected_id = str(payload.get("selected_id") or "").strip()
     sanitized = [dict(remote_provider)]
 
     for item in providers:
@@ -120,10 +121,13 @@ def normalize_payload(payload: dict) -> dict:
         seen_ids.add(provider_id)
         deduped.append(item)
 
+    selected_id_set = {str(item.get("id") or "").strip() for item in deduped}
+    normalized_selected_id = selected_id if selected_id in selected_id_set else remote_provider["id"]
+
     return {
         **payload,
         "providers": deduped,
-        "selected_id": remote_provider["id"],
+        "selected_id": normalized_selected_id,
     }
 
 
@@ -532,6 +536,20 @@ if [ "$HEALTH_OK" -ne 1 ]; then
     exit 1
 fi
 
+WORKSPACE_FILES_OK=0
+for _ in $(seq 1 20); do
+    if curl -fsS "http://127.0.0.1:$EFFECTIVE_API_PORT/workspace-files/" >/dev/null 2>&1; then
+        WORKSPACE_FILES_OK=1
+        break
+    fi
+    sleep 1
+done
+
+if [ "$WORKSPACE_FILES_OK" -ne 1 ]; then
+    echo "Error: workspace-files route check failed on :$EFFECTIVE_API_PORT/workspace-files/"
+    exit 1
+fi
+
 FRONTEND_OK=0
 for _ in $(seq 1 30); do
     if curl -fsS "http://127.0.0.1:$EFFECTIVE_FRONTEND_PORT" >/dev/null 2>&1; then
@@ -547,6 +565,7 @@ if [ "$FRONTEND_OK" -ne 1 ]; then
 fi
 
 echo "Remote health check passed on :$EFFECTIVE_API_PORT"
+echo "Workspace file route check passed on :$EFFECTIVE_API_PORT/workspace-files/"
 echo "Frontend health check passed on :$EFFECTIVE_FRONTEND_PORT"
 echo "Requested API port: $REMOTE_API_PORT"
 echo "Effective API port: $EFFECTIVE_API_PORT"

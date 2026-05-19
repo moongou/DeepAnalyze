@@ -21,7 +21,8 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelProviderConfig, type StartupMode } from "@/lib/config";
+import { MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelConfigRole, type ModelProviderConfig, type StartupMode } from "@/lib/config";
+import { isSuperUserUsername } from "@/lib/userRoles";
 import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight } from "lucide-react";
 import {
   AnalysisHistorySettingsPanel,
@@ -40,9 +41,9 @@ import {
   type MarketplaceItemType,
   type MarketplaceSkillDraft,
 } from "./MarketplaceSettingsPanel";
-import { CaseFindingSettingsPanel } from "./CaseFindingSettingsPanel";
+import { UserLoginActivityPanel } from "./UserLoginActivityPanel";
 
-export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "caseFinding";
+export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "loginActivity";
 
 interface DbConfig {
   host: string;
@@ -77,9 +78,58 @@ interface DifyConfig {
   enabled: boolean;
   base_url: string;
   api_key: string;
+  resource_mode: "auto" | "workflow" | "dataset";
   workflow_id: string;
+  dataset_id: string;
   has_api_key: boolean;
 }
+
+export interface KnowledgeConnectorConfig {
+  id: string;
+  type: string;
+  label: string;
+  description: string;
+  category?: string;
+  enabled: boolean;
+  base_url: string;
+  api_key: string;
+  has_api_key: boolean;
+  search_path: string;
+  health_path: string;
+  query_path: string;
+  workflow_id: string;
+  dataset_id: string;
+  resource_mode: "auto" | "workflow" | "dataset";
+  host: string;
+  port: string;
+  database: string;
+  username: string;
+  password: string;
+  has_password: boolean;
+  collection_name: string;
+  index_name: string;
+  transport: "http" | "sse" | "stdio";
+  notes: string;
+}
+
+export interface KnowledgeConnectorDiscoveryOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface KnowledgeConnectorDiscoveryField {
+  label: string;
+  options: KnowledgeConnectorDiscoveryOption[];
+  placeholder?: string;
+  allow_manual_input?: boolean;
+}
+
+export type KnowledgeConnectorDiscoveryMap = Record<string, {
+  provider?: string;
+  fields?: Record<string, KnowledgeConnectorDiscoveryField>;
+  message?: string;
+}>;
 
 interface ModelTestStatus {
   status: string;
@@ -89,6 +139,16 @@ interface ModelTestStatus {
   responseExcerpt?: string;
 }
 
+interface ModelRolePanelState {
+  config: ModelProviderConfig;
+  showRawModelHeaders: boolean;
+  modelHeadersInput: string;
+  availableModels: string[];
+  isFetchingModelList: boolean;
+  isTestingModelConnection: boolean;
+  modelTestStatus: ModelTestStatus;
+}
+
 interface SystemSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -96,20 +156,14 @@ interface SystemSettingsDialogProps {
   systemSettingsTab: SystemSettingsTab;
   setSystemSettingsTab: (tab: SystemSettingsTab) => void;
   // Model tab
-  modelProviderConfig: ModelProviderConfig;
-  setModelProviderConfig: React.Dispatch<React.SetStateAction<ModelProviderConfig>>;
-  applyModelPreset: (presetId: string) => void;
-  showRawModelHeaders: boolean;
-  setShowRawModelHeaders: (v: boolean) => void;
-  modelHeadersInput: string;
-  setModelHeadersInput: (v: string) => void;
-  handleFetchModelList: () => void;
-  isFetchingModelList: boolean;
-  handleTestModelConnection: () => void;
-  isTestingModelConnection: boolean;
-  handleSaveModelConfig: () => void;
-  modelTestStatus: ModelTestStatus;
-  availableModels: string[];
+  modelRoleStates: Record<ModelConfigRole, ModelRolePanelState>;
+  setModelProviderConfigByRole: (role: ModelConfigRole, value: React.SetStateAction<ModelProviderConfig>) => void;
+  applyModelPresetForRole: (role: ModelConfigRole, presetId: string) => void;
+  setShowRawModelHeadersByRole: (role: ModelConfigRole, value: boolean) => void;
+  setModelHeadersInputByRole: (role: ModelConfigRole, value: string) => void;
+  handleFetchModelListForRole: (role: ModelConfigRole) => void;
+  handleTestModelConnectionForRole: (role: ModelConfigRole) => void;
+  handleSaveModelConfigForRole: (role: ModelConfigRole) => void;
   // Database tab
   dbType: string;
   handleDbTypeChange: (type: string) => void;
@@ -169,6 +223,22 @@ interface SystemSettingsDialogProps {
   handleSelectAnalysisHistoryRun: (runId: string) => void;
   handleSaveAnalysisHistorySettings: () => void;
   handleDeleteAnalysisHistorySessions: (sessionIds: string[]) => void;
+  configSnapshots: Array<{
+    id: string;
+    name: string;
+    created_at: string;
+    updated_at: string;
+    file_count: number;
+    paths: string[];
+  }>;
+  isLoadingConfigSnapshots: boolean;
+  isSavingConfigSnapshot: boolean;
+  loadingConfigSnapshotId: string | null;
+  deletingConfigSnapshotId: string | null;
+  handleRefreshConfigSnapshots: () => void;
+  handleSaveConfigSnapshot: (name?: string) => void;
+  handleLoadConfigSnapshot: (snapshotId: string) => void;
+  handleDeleteConfigSnapshot: (snapshotId: string) => void;
   // Data dictionary tab
   dataDictionaryEntries: DataDictionaryKnowledgeEntry[];
   dataDictionaryTotal: number;
@@ -199,9 +269,12 @@ interface SystemSettingsDialogProps {
   setOnyxConfig: React.Dispatch<React.SetStateAction<OnyxConfig>>;
   difyConfig: DifyConfig;
   setDifyConfig: React.Dispatch<React.SetStateAction<DifyConfig>>;
+  knowledgeConnectors: KnowledgeConnectorConfig[];
+  setKnowledgeConnectors: React.Dispatch<React.SetStateAction<KnowledgeConnectorConfig[]>>;
+  knowledgeConnectorDiscovery: KnowledgeConnectorDiscoveryMap;
   knowledgeTestResults: Record<string, { status: string; message: string; tested_at: string | null }>;
-  handleTestKnowledgeProvider: (provider: "onyx" | "dify" | "all") => void;
-  knowledgeTestTarget: "onyx" | "dify" | "all" | null;
+  handleTestKnowledgeProvider: (provider: string) => void;
+  knowledgeTestTarget: string | null;
   isSavingKnowledgeConfig: boolean;
   handleSaveKnowledgeConfig: () => void;
   knowledgeSettingsLoaded: boolean;
@@ -223,12 +296,132 @@ const DB_TYPES = [
   { id: "sqlite", label: "SQLite", icon: "📂" },
 ];
 
+const KB_CONNECTORS_WITH_BASE_URL = new Set(["ragflow", "fastgpt", "flowise", "qdrant", "weaviate", "elasticsearch", "generic_http", "mcp", "milvus"]);
+const KB_CONNECTORS_WITH_API_KEY = new Set(["ragflow", "fastgpt", "flowise", "qdrant", "weaviate", "elasticsearch", "generic_http", "mcp", "milvus"]);
+const KB_CONNECTORS_WITH_HOST_PORT = new Set(["milvus", "pgvector"]);
+const KB_CONNECTORS_WITH_DATABASE = new Set(["pgvector"]);
+const KB_CONNECTORS_WITH_USERNAME = new Set(["milvus", "pgvector"]);
+const KB_CONNECTORS_WITH_PASSWORD = new Set(["milvus", "pgvector"]);
+const KB_CONNECTORS_WITH_COLLECTION = new Set(["qdrant", "milvus", "weaviate", "pgvector"]);
+const KB_CONNECTORS_WITH_INDEX = new Set(["elasticsearch"]);
+const KB_CONNECTORS_WITH_HEALTH_PATH = new Set(["ragflow", "fastgpt", "flowise", "generic_http", "mcp"]);
+const KB_CONNECTORS_WITH_QUERY_PATH = new Set(["ragflow", "fastgpt", "flowise", "generic_http", "mcp"]);
+
+interface ModelRecommendationItem {
+  modelName: string;
+  score: number;
+  reasons: string[];
+}
+
+interface ModelRecommendationRule {
+  keywords: string[];
+  score: number;
+  reason: string;
+}
+
+const MODEL_ROLE_RECOMMENDATION_RULES: Record<ModelConfigRole, {
+  summary: string;
+  positive: ModelRecommendationRule[];
+  negative: ModelRecommendationRule[];
+  fallbackReason: string;
+}> = {
+  analysis: {
+    summary: "优先推荐适合主分析、推理和结论生成的对话/指令模型。",
+    positive: [
+      { keywords: ["chat", "instruct", "assistant"], score: 32, reason: "带有对话或指令跟随特征，适合作为主分析模型" },
+      { keywords: ["reason", "thinking", "r1", "sonnet", "opus"], score: 28, reason: "名称显示出推理取向，更适合复杂分析任务" },
+      { keywords: ["gpt", "claude", "gemini", "deepseek", "qwen", "glm", "kimi", "doubao", "ernie"], score: 16, reason: "属于通用分析/生成模型家族，适合作为候选主模型" },
+      { keywords: ["max", "plus", "pro", "turbo", "flash", "128k", "200k", "32k"], score: 10, reason: "通常具备更强能力或更长上下文，更适合主分析链路" },
+    ],
+    negative: [
+      { keywords: ["embedding", "embed", "rerank", "bge", "e5", "gte", "m3e", "voyage"], score: -90, reason: "更像向量/召回模型，不适合直接承担主分析生成" },
+      { keywords: ["tts", "whisper", "speech", "asr"], score: -60, reason: "偏语音能力，不适合作为主分析模型" },
+    ],
+    fallbackReason: "未命中明显专用特征，按通用生成模型候选保留。",
+  },
+  vector: {
+    summary: "优先推荐适合语义向量、召回和相似度计算的 embedding 模型。",
+    positive: [
+      { keywords: ["embedding", "embed", "text-embedding"], score: 50, reason: "明确是 embedding 命名，优先用于向量检索" },
+      { keywords: ["bge", "e5", "gte", "m3e", "jina", "voyage", "bce"], score: 38, reason: "属于常见向量/检索模型家族，更适合作为向量模型" },
+      { keywords: ["multilingual", "large", "base", "small", "v3", "m3"], score: 8, reason: "名称显示为向量系列规格，可作为细分候选" },
+    ],
+    negative: [
+      { keywords: ["chat", "instruct", "assistant", "reason", "sonnet", "opus", "gpt", "claude", "gemini", "deepseek", "qwen-max"], score: -70, reason: "更像对话/推理模型，不宜优先承担向量检索" },
+      { keywords: ["ocr", "vision", "vl", "parser", "parse", "pdf"], score: -40, reason: "更偏解析或多模态理解，不是典型向量模型" },
+    ],
+    fallbackReason: "未命中典型 embedding 特征，保留为兜底候选但建议谨慎使用。",
+  },
+  parsing: {
+    summary: "优先推荐适合 PDF、OCR、图文理解和结构化抽取的解析模型。",
+    positive: [
+      { keywords: ["vision", "vl", "ocr", "omni", "doc", "document", "pdf", "parser", "parse", "visual"], score: 42, reason: "名称显示具备文档、OCR 或多模态解析取向" },
+      { keywords: ["4o", "gemini", "claude", "sonnet", "qwen-vl", "qvq"], score: 24, reason: "常用于复杂文档/多模态理解，适合作为解析候选" },
+      { keywords: ["pro", "max", "turbo", "flash"], score: 8, reason: "通常具备更稳定或更快的解析能力，可优先尝试" },
+      { keywords: ["gpt", "qwen", "deepseek"], score: 6, reason: "可作为通用解析兜底模型，用于纯文本抽取或半结构化清洗" },
+    ],
+    negative: [
+      { keywords: ["embedding", "embed", "rerank", "bge", "e5", "gte", "m3e", "voyage"], score: -85, reason: "更像向量模型，不适合承担文档解析/OCR" },
+      { keywords: ["tts", "whisper", "speech", "asr"], score: -55, reason: "偏语音识别，不适合文档解析链路" },
+    ],
+    fallbackReason: "未命中明显多模态/解析特征，按通用文本解析兜底候选保留。",
+  },
+};
+
+function dedupeRecommendationReasons(reasons: string[]): string[] {
+  return Array.from(new Set(reasons.map((item) => item.trim()).filter(Boolean)));
+}
+
+function buildModelRecommendations(role: ModelConfigRole, models: string[]): ModelRecommendationItem[] {
+  const rules = MODEL_ROLE_RECOMMENDATION_RULES[role];
+  const uniqueModels = Array.from(new Set(models.map((item) => String(item || "").trim()).filter(Boolean)));
+
+  return uniqueModels
+    .map((modelName) => {
+      const normalized = modelName.toLowerCase();
+      let score = 0;
+      const reasons: string[] = [];
+
+      for (const rule of rules.positive) {
+        if (rule.keywords.some((keyword) => normalized.includes(keyword.toLowerCase()))) {
+          score += rule.score;
+          reasons.push(rule.reason);
+        }
+      }
+
+      for (const rule of rules.negative) {
+        if (rule.keywords.some((keyword) => normalized.includes(keyword.toLowerCase()))) {
+          score += rule.score;
+          reasons.push(rule.reason);
+        }
+      }
+
+      if (!reasons.length) {
+        reasons.push(rules.fallbackReason);
+      }
+
+      return {
+        modelName,
+        score,
+        reasons: dedupeRecommendationReasons(reasons),
+      } satisfies ModelRecommendationItem;
+    })
+    .sort((left, right) => right.score - left.score || left.modelName.localeCompare(right.modelName))
+    .slice(0, 5);
+}
+
+function getRecommendationLevel(score: number) {
+  if (score >= 45) return "高度推荐";
+  if (score >= 18) return "推荐";
+  if (score >= 0) return "可尝试";
+  return "谨慎使用";
+}
+
 export function SystemSettingsDialog({
   open, onOpenChange, startupMode, systemSettingsTab, setSystemSettingsTab,
-  modelProviderConfig, setModelProviderConfig, applyModelPreset,
-  showRawModelHeaders, setShowRawModelHeaders, modelHeadersInput, setModelHeadersInput,
-  handleFetchModelList, isFetchingModelList, handleTestModelConnection, isTestingModelConnection, handleSaveModelConfig,
-  modelTestStatus, availableModels,
+  modelRoleStates, setModelProviderConfigByRole, applyModelPresetForRole,
+  setShowRawModelHeadersByRole, setModelHeadersInputByRole,
+  handleFetchModelListForRole, handleTestModelConnectionForRole, handleSaveModelConfigForRole,
   dbType, handleDbTypeChange, dbConfig, setDbConfig, getDefaultPort,
   availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
   dbContextSummary, dbKnowledgeSummary, dbKnowledgeUpdatedAt,
@@ -250,6 +443,8 @@ export function SystemSettingsDialog({
   isLoadingAnalysisHistory, isLoadingAnalysisHistoryDetail,
   isSavingAnalysisHistorySettings, isDeletingAnalysisHistory,
   handleRefreshAnalysisHistory, handleSelectAnalysisHistoryRun, handleSaveAnalysisHistorySettings, handleDeleteAnalysisHistorySessions,
+  configSnapshots, isLoadingConfigSnapshots, isSavingConfigSnapshot, loadingConfigSnapshotId, deletingConfigSnapshotId,
+  handleRefreshConfigSnapshots, handleSaveConfigSnapshot, handleLoadConfigSnapshot, handleDeleteConfigSnapshot,
   dataDictionaryEntries, dataDictionaryTotal,
   isLoadingDataDictionary, isDeletingDataDictionary, isImportingDataDictionary,
   handleRefreshDataDictionary, handleDeleteDataDictionaryEntries, handleSaveDataDictionaryEntry, handleImportDataDictionaryFile,
@@ -261,18 +456,27 @@ export function SystemSettingsDialog({
   autoOpenYutuAfterAnalysis, setAutoOpenYutuAfterAnalysis,
   externalKnowledgeEnabled, setExternalKnowledgeEnabled,
   onyxConfig, setOnyxConfig, difyConfig, setDifyConfig,
+  knowledgeConnectors, setKnowledgeConnectors, knowledgeConnectorDiscovery,
   knowledgeTestResults, handleTestKnowledgeProvider, knowledgeTestTarget,
   isSavingKnowledgeConfig, handleSaveKnowledgeConfig, knowledgeSettingsLoaded,
   marketplaceCatalog, isLoadingMarketplace, isMarketplaceActionPending,
   handleRefreshMarketplace, handleInstallMarketplaceItem, handleUpdateMarketplaceItemStatus,
   handleUninstallMarketplaceItem, handleRegisterMarketplaceSkill,
 }: SystemSettingsDialogProps) {
+  const isSuperUser = isSuperUserUsername(currentUser);
+  const [activeModelRole, setActiveModelRole] = useState<ModelConfigRole>("analysis");
   const availablePresets = useMemo(
     () =>
       startupMode === "cpu_only"
         ? MODEL_PROVIDER_PRESETS.filter((preset) => !preset.isLocal)
         : MODEL_PROVIDER_PRESETS,
     [startupMode]
+  );
+  const activeModelRoleState = modelRoleStates[activeModelRole];
+  const activeModelProviderConfig = activeModelRoleState.config;
+  const activeModelRecommendations = useMemo(
+    () => buildModelRecommendations(activeModelRole, activeModelRoleState.availableModels),
+    [activeModelRole, activeModelRoleState.availableModels]
   );
 
   const formattedDbKnowledgeUpdatedAt = dbKnowledgeUpdatedAt
@@ -284,6 +488,25 @@ export function SystemSettingsDialog({
         return parsed.toLocaleString("zh-CN", { hour12: false });
       })()
     : "-";
+
+  const updateKnowledgeConnector = <K extends keyof KnowledgeConnectorConfig>(
+    connectorId: string,
+    key: K,
+    value: KnowledgeConnectorConfig[K],
+  ) => {
+    setKnowledgeConnectors((prev) => prev.map((connector) => (
+      connector.id === connectorId ? { ...connector, [key]: value } : connector
+    )));
+  };
+
+  const getKnowledgeConnectorTestLabel = (connectorId: string) => {
+    const connector = knowledgeConnectors.find((item) => item.id === connectorId);
+    return connector?.label || connectorId;
+  };
+
+  const getKnowledgeDiscoveryField = (connectorId: string, fieldName: string) => {
+    return knowledgeConnectorDiscovery[connectorId]?.fields?.[fieldName];
+  };
 
   const [expandedDbGroups, setExpandedDbGroups] = useState<Record<string, boolean>>({});
   const [pendingDeleteConnection, setPendingDeleteConnection] = useState<SavedDatabaseConnection | null>(null);
@@ -385,6 +608,12 @@ export function SystemSettingsDialog({
     }
   }, [dbGroupStateStorageKey, expandedDbGroups]);
 
+  useEffect(() => {
+    if (!isSuperUser && systemSettingsTab === "loginActivity") {
+      setSystemSettingsTab("model");
+    }
+  }, [isSuperUser, setSystemSettingsTab, systemSettingsTab]);
+
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -400,14 +629,14 @@ export function SystemSettingsDialog({
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
           <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as SystemSettingsTab)} className="h-full flex flex-col">
-            <TabsList className="grid w-full grid-cols-7 max-w-[1280px]">
+            <TabsList className={`grid w-full max-w-[1280px] ${isSuperUser ? "grid-cols-7" : "grid-cols-6"}`}>
               <TabsTrigger value="model">模型设置</TabsTrigger>
               <TabsTrigger value="database">数据库设置</TabsTrigger>
               <TabsTrigger value="knowledge">知识库设置</TabsTrigger>
               <TabsTrigger value="marketplace">工具与技能</TabsTrigger>
               <TabsTrigger value="dictionary">数据字典</TabsTrigger>
-              <TabsTrigger value="caseFinding">以案找案</TabsTrigger>
               <TabsTrigger value="history">分析历史</TabsTrigger>
+              {isSuperUser ? <TabsTrigger value="loginActivity">登录管理</TabsTrigger> : null}
             </TabsList>
 
             <TabsContent value="model" className="mt-4 flex-1 overflow-y-auto">
@@ -421,52 +650,79 @@ export function SystemSettingsDialog({
                 <div className="rounded-lg border bg-white p-4 dark:bg-gray-950">
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                     <div className="space-y-1">
-                      <div className="text-sm font-medium">模型配置测试</div>
+                      <div className="text-sm font-medium">模型角色</div>
                       <div className="text-xs text-gray-500 dark:text-gray-400">
-                        先获取当前提供商可用模型，再直接选择目标模型。
+                        分析、向量、解析三类模型分别独立配置与保存。
+                      </div>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      {MODEL_CONFIG_ROLE_OPTIONS.map((roleOption) => {
+                        const active = roleOption.id === activeModelRole;
+                        return (
+                          <button
+                            key={roleOption.id}
+                            type="button"
+                            onClick={() => setActiveModelRole(roleOption.id)}
+                            className={`rounded-lg border px-3 py-2 text-left transition-colors ${active ? "border-cyan-300 bg-cyan-50 text-cyan-900 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-100" : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-200 dark:hover:bg-slate-900"}`}
+                          >
+                            <div className="text-sm font-medium">{roleOption.label}</div>
+                            <div className="mt-1 text-[11px] leading-5 opacity-80">{roleOption.description}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border bg-white p-4 dark:bg-gray-950">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="space-y-1">
+                      <div className="text-sm font-medium">{MODEL_CONFIG_ROLE_OPTIONS.find((item) => item.id === activeModelRole)?.label || "模型"}配置测试</div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400">
+                        当前角色独立连通测试、获取模型名称并保存，不影响其他角色。
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={handleFetchModelList}
-                        disabled={isFetchingModelList}
+                        onClick={() => handleFetchModelListForRole(activeModelRole)}
+                        disabled={activeModelRoleState.isFetchingModelList}
                       >
-                        {isFetchingModelList ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
+                        {activeModelRoleState.isFetchingModelList ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                         获取模型名称
                       </Button>
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={handleTestModelConnection}
-                        disabled={isTestingModelConnection}
+                        onClick={() => handleTestModelConnectionForRole(activeModelRole)}
+                        disabled={activeModelRoleState.isTestingModelConnection}
                       >
-                        {isTestingModelConnection ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
+                        {activeModelRoleState.isTestingModelConnection ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
                         连通测试
                       </Button>
-                      <Button size="sm" onClick={handleSaveModelConfig}>
+                      <Button size="sm" onClick={() => handleSaveModelConfigForRole(activeModelRole)}>
                         保存当前提供商
                       </Button>
                     </div>
                   </div>
                   <div className="mt-3 grid gap-2 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2 xl:grid-cols-4">
-                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">状态：{modelTestStatus.status}</div>
-                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">结果：{modelTestStatus.message}</div>
-                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">响应时间：{typeof modelTestStatus.latencyMs === "number" ? `${modelTestStatus.latencyMs} ms` : "-"}</div>
-                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">当前模型：{modelProviderConfig.model || "-"}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">状态：{activeModelRoleState.modelTestStatus.status}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">结果：{activeModelRoleState.modelTestStatus.message}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">响应时间：{typeof activeModelRoleState.modelTestStatus.latencyMs === "number" ? `${activeModelRoleState.modelTestStatus.latencyMs} ms` : "-"}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">当前模型：{activeModelProviderConfig.model || "-"}</div>
                   </div>
                   <div className="mt-2 grid gap-2 text-xs text-gray-600 dark:text-gray-300 sm:grid-cols-2">
-                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">测试时间：{modelTestStatus.testedAt || "-"}</div>
-                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">响应摘录：{modelTestStatus.responseExcerpt || "-"}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">测试时间：{activeModelRoleState.modelTestStatus.testedAt || "-"}</div>
+                    <div className="rounded-md border bg-gray-50 px-3 py-2 dark:bg-gray-900/30">响应摘录：{activeModelRoleState.modelTestStatus.responseExcerpt || "-"}</div>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                   <div className="space-y-1.5">
-                    <Label htmlFor="model-preset">提供商预设</Label>
-                    <Select value={modelProviderConfig.id} onValueChange={applyModelPreset}>
-                      <SelectTrigger id="model-preset">
+                    <Label htmlFor={`model-preset-${activeModelRole}`}>提供商预设</Label>
+                    <Select value={activeModelProviderConfig.id} onValueChange={(value) => applyModelPresetForRole(activeModelRole, value)}>
+                      <SelectTrigger id={`model-preset-${activeModelRole}`}>
                         <SelectValue placeholder="选择提供商预设" />
                       </SelectTrigger>
                       <SelectContent>
@@ -478,17 +734,19 @@ export function SystemSettingsDialog({
                       </SelectContent>
                     </Select>
                     <div className="text-[11px] text-gray-500 dark:text-gray-400">
-                      {modelProviderConfig.description || "选择预设后可继续微调模型、Base URL 与认证信息。"}
+                      {activeModelProviderConfig.description || "选择预设后可继续微调模型、Base URL 与认证信息。"}
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="model-provider-type">Provider 协议类型</Label>
+                    <Label htmlFor={`model-provider-type-${activeModelRole}`}>Provider 协议类型</Label>
                     <Input
-                      id="model-provider-type"
-                      value={modelProviderConfig.providerType}
+                      id={`model-provider-type-${activeModelRole}`}
+                      aria-label="Provider 协议类型"
+                      title="Provider 协议类型"
+                      value={activeModelProviderConfig.providerType}
                       onChange={(e) =>
-                        setModelProviderConfig((prev) => ({
+                        setModelProviderConfigByRole(activeModelRole, (prev) => ({
                           ...prev,
                           providerType: e.target.value,
                         }))
@@ -497,82 +755,132 @@ export function SystemSettingsDialog({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="model-label">显示名称</Label>
+                    <Label htmlFor={`model-label-${activeModelRole}`}>显示名称</Label>
                     <Input
-                      id="model-label"
-                      value={modelProviderConfig.label}
+                      id={`model-label-${activeModelRole}`}
+                      aria-label="显示名称"
+                      title="显示名称"
+                      value={activeModelProviderConfig.label}
                       onChange={(e) =>
-                        setModelProviderConfig((prev) => ({ ...prev, label: e.target.value }))
+                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, label: e.target.value }))
                       }
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="model-name">模型名</Label>
-                    {availableModels.length > 0 ? (
+                    <Label htmlFor={`model-name-${activeModelRole}`}>模型名</Label>
+                    <Input
+                      id={`model-name-${activeModelRole}`}
+                      aria-label="模型名"
+                      title="模型名"
+                      value={activeModelProviderConfig.model}
+                      onChange={(e) =>
+                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, model: e.target.value }))
+                      }
+                      placeholder="可手动输入模型名称"
+                    />
+                    {activeModelRoleState.availableModels.length > 0 ? (
                       <Select
-                        value={modelProviderConfig.model}
+                        value={activeModelProviderConfig.model}
                         onValueChange={(value) =>
-                          setModelProviderConfig((prev) => ({ ...prev, model: value }))
+                          setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, model: value }))
                         }
                       >
-                        <SelectTrigger id="model-name">
+                        <SelectTrigger id={`model-name-select-${activeModelRole}`}>
                           <SelectValue placeholder="从已获取模型列表中选择" />
                         </SelectTrigger>
                         <SelectContent>
-                          {availableModels.map((modelName) => (
+                          {activeModelRoleState.availableModels.map((modelName) => (
                             <SelectItem key={modelName} value={modelName}>
                               {modelName}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
-                    ) : (
-                      <Input
-                        id="model-name"
-                        value={modelProviderConfig.model}
-                        onChange={(e) =>
-                          setModelProviderConfig((prev) => ({ ...prev, model: e.target.value }))
-                        }
-                      />
-                    )}
+                    ) : null}
+                    {activeModelRecommendations.length > 0 ? (
+                      <div className="rounded-lg border border-cyan-200 bg-cyan-50/70 p-3 dark:border-cyan-900 dark:bg-cyan-950/20">
+                        <div className="flex items-start gap-2">
+                          <Sparkles className="mt-0.5 h-4 w-4 text-cyan-600 dark:text-cyan-300" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-cyan-900 dark:text-cyan-100">推荐模型列表</div>
+                            <div className="mt-1 text-[11px] leading-5 text-cyan-800/90 dark:text-cyan-200/90">
+                              {MODEL_ROLE_RECOMMENDATION_RULES[activeModelRole].summary} 点击下方条目即可直接设为当前模型。
+                            </div>
+                          </div>
+                        </div>
+                        <div className="mt-3 space-y-2">
+                          {activeModelRecommendations.map((recommendation, index) => {
+                            const selected = recommendation.modelName === activeModelProviderConfig.model;
+                            return (
+                              <button
+                                key={recommendation.modelName}
+                                type="button"
+                                onClick={() =>
+                                  setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, model: recommendation.modelName }))
+                                }
+                                className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors ${selected ? "border-cyan-400 bg-white dark:border-cyan-700 dark:bg-slate-900/80" : "border-cyan-100 bg-white/80 hover:border-cyan-300 hover:bg-white dark:border-cyan-950 dark:bg-slate-900/60 dark:hover:border-cyan-800"}`}
+                              >
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="min-w-0 text-sm font-medium text-slate-900 dark:text-slate-100">
+                                    {index + 1}. {recommendation.modelName}
+                                  </div>
+                                  <div className="shrink-0 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[10px] font-medium text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-200">
+                                    {getRecommendationLevel(recommendation.score)}
+                                  </div>
+                                </div>
+                                <div className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300">
+                                  {recommendation.reasons.join("；")}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
                     <div className="text-[11px] text-gray-500 dark:text-gray-400">
-                      {availableModels.length > 0
-                        ? `已获取 ${availableModels.length} 个模型，选择即生效。`
-                        : "未获取模型列表时可手动输入模型名称。"}
+                      {activeModelRoleState.availableModels.length > 0
+                        ? `已获取 ${activeModelRoleState.availableModels.length} 个模型；上方已按当前用途给出推荐顺序，仍可手动输入覆盖。`
+                        : "未获取模型列表时可手动输入模型名称；后续拉取结果仅作辅助选择。"}
                     </div>
                   </div>
 
                   <div className="space-y-1.5 md:col-span-2 xl:col-span-2">
-                    <Label htmlFor="model-base-url">Base URL</Label>
+                    <Label htmlFor={`model-base-url-${activeModelRole}`}>Base URL</Label>
                     <Input
-                      id="model-base-url"
-                      value={modelProviderConfig.baseUrl}
+                      id={`model-base-url-${activeModelRole}`}
+                      aria-label="Base URL"
+                      title="Base URL"
+                      value={activeModelProviderConfig.baseUrl}
                       onChange={(e) =>
-                        setModelProviderConfig((prev) => ({ ...prev, baseUrl: e.target.value }))
+                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, baseUrl: e.target.value }))
                       }
                     />
                   </div>
 
                   <div className="space-y-1.5 md:col-span-2 xl:col-span-1">
-                    <Label htmlFor="model-api-key">API Key</Label>
+                    <Label htmlFor={`model-api-key-${activeModelRole}`}>API Key</Label>
                     <Input
-                      id="model-api-key"
+                      id={`model-api-key-${activeModelRole}`}
+                      aria-label="API Key"
+                      title="API Key"
                       type="password"
-                      value={modelProviderConfig.apiKey}
+                      value={activeModelProviderConfig.apiKey}
                       onChange={(e) =>
-                        setModelProviderConfig((prev) => ({ ...prev, apiKey: e.target.value }))
+                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, apiKey: e.target.value }))
                       }
                     />
                   </div>
 
                   <div className="space-y-1.5 md:col-span-2 xl:col-span-3">
-                    <Label htmlFor="model-description">描述</Label>
+                    <Label htmlFor={`model-description-${activeModelRole}`}>描述</Label>
                     <Input
-                      id="model-description"
-                      value={modelProviderConfig.description}
+                      id={`model-description-${activeModelRole}`}
+                      aria-label="模型描述"
+                      title="模型描述"
+                      value={activeModelProviderConfig.description}
                       onChange={(e) =>
-                        setModelProviderConfig((prev) => ({ ...prev, description: e.target.value }))
+                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, description: e.target.value }))
                       }
                     />
                   </div>
@@ -586,17 +894,17 @@ export function SystemSettingsDialog({
                         用于兼容自定义 OpenAI 接口、网关或厂商额外认证头。
                       </div>
                     </div>
-                    <Button variant="outline" size="sm" onClick={() => setShowRawModelHeaders(!showRawModelHeaders)}>
-                      {showRawModelHeaders ? "收起" : "展开"}
+                    <Button variant="outline" size="sm" onClick={() => setShowRawModelHeadersByRole(activeModelRole, !activeModelRoleState.showRawModelHeaders)}>
+                      {activeModelRoleState.showRawModelHeaders ? "收起" : "展开"}
                     </Button>
                   </div>
-                  {showRawModelHeaders ? (
+                  {activeModelRoleState.showRawModelHeaders ? (
                     <Textarea
-                      value={modelHeadersInput}
+                      value={activeModelRoleState.modelHeadersInput}
                       onChange={(e) => {
                         const nextValue = e.target.value;
-                        setModelHeadersInput(nextValue);
-                        setModelProviderConfig((prev) => ({
+                        setModelHeadersInputByRole(activeModelRole, nextValue);
+                        setModelProviderConfigByRole(activeModelRole, (prev) => ({
                           ...prev,
                           headers: parseModelHeadersInput(nextValue),
                         }));
@@ -968,10 +1276,6 @@ export function SystemSettingsDialog({
               />
             </TabsContent>
 
-            <TabsContent value="caseFinding" className="mt-0 flex-1 min-h-0 overflow-hidden">
-              <CaseFindingSettingsPanel currentUser={currentUser} />
-            </TabsContent>
-
             <TabsContent value="knowledge" className="mt-4 flex-1 overflow-y-auto space-y-6">
               <section className="space-y-6">
                 <div className="rounded-lg border p-4 bg-white dark:bg-gray-950 space-y-4">
@@ -1000,7 +1304,7 @@ export function SystemSettingsDialog({
                       <div className="text-sm font-medium">当前状态摘要</div>
                       <div className="text-xs text-gray-500 dark:text-gray-400">内部知识库：{knowledgeBaseEnabled ? "已启用" : "已停用"}</div>
                       <div className="text-xs text-gray-500 dark:text-gray-400">雨途记录数：{yutuRecords.length}</div>
-                      <div className="text-xs text-gray-500 dark:text-gray-400">当前用户：{currentUser === "rainforgrain" ? "超级用户" : "普通用户"}</div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400">当前用户：{isSuperUser ? "超级用户" : "普通用户"}</div>
                       <div className="text-xs text-gray-500 dark:text-gray-400">知识记录中：{isRecordingKnowledge ? "是" : "否"}</div>
                     </div>
                   </div>
@@ -1041,7 +1345,7 @@ export function SystemSettingsDialog({
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium">外部知识服务（本地 Docker）</div>
-                      <div className="text-xs text-gray-500 dark:text-gray-400">正式保存并测试本地 Docker 下的 Onyx 与 Dify Workflow 配置。</div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400">统一管理 Onyx、Dify 以及其他知识库/向量库/HTTP 连接器配置。</div>
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-xs text-gray-500 dark:text-gray-400">启用外部知识服务</span>
@@ -1049,7 +1353,7 @@ export function SystemSettingsDialog({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                     <div className="rounded-lg border p-4 space-y-4">
                       <div className="flex items-center justify-between">
                         <div>
@@ -1091,14 +1395,14 @@ export function SystemSettingsDialog({
                     <div className="rounded-lg border p-4 space-y-4">
                       <div className="flex items-center justify-between">
                         <div>
-                          <div className="text-sm font-medium">Dify Workflow</div>
-                          <div className="text-[11px] text-gray-500 dark:text-gray-400">测试 Workflow API、鉴权和 workflow_id。</div>
+                          <div className="text-sm font-medium">Dify</div>
+                          <div className="text-[11px] text-gray-500 dark:text-gray-400">支持 Workflow Token 与 Dataset Token。测试通过后会自动尝试发现可选资源，Dataset 模式可直接以下拉选择 dataset_id。</div>
                         </div>
                         <Switch checked={difyConfig.enabled} onCheckedChange={(checked) => setDifyConfig((prev) => ({ ...prev, enabled: checked }))} />
                       </div>
                       <div className="space-y-1.5">
                         <Label>Base URL</Label>
-                        <Input value={difyConfig.base_url} onChange={(e) => setDifyConfig((prev) => ({ ...prev, base_url: e.target.value }))} placeholder="http://localhost:5000" />
+                        <Input value={difyConfig.base_url} onChange={(e) => setDifyConfig((prev) => ({ ...prev, base_url: e.target.value }))} placeholder="http://localhost 或 http://localhost/v1" />
                       </div>
                       <div className="space-y-1.5">
                         <Label>API Key</Label>
@@ -1110,9 +1414,53 @@ export function SystemSettingsDialog({
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <Label>Workflow ID</Label>
-                        <Input value={difyConfig.workflow_id} onChange={(e) => setDifyConfig((prev) => ({ ...prev, workflow_id: e.target.value }))} placeholder="workflow-xxxx" />
+                        <Label>资源模式</Label>
+                        <Select value={difyConfig.resource_mode} onValueChange={(value) => setDifyConfig((prev) => ({ ...prev, resource_mode: value as DifyConfig["resource_mode"] }))}>
+                          <SelectTrigger>
+                            <SelectValue placeholder="选择 Dify 资源模式" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="auto">自动识别</SelectItem>
+                            <SelectItem value="workflow">Workflow</SelectItem>
+                            <SelectItem value="dataset">Dataset</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
+                      <div className="space-y-1.5">
+                        <Label>Workflow ID（可选）</Label>
+                        <Input value={difyConfig.workflow_id} onChange={(e) => setDifyConfig((prev) => ({ ...prev, workflow_id: e.target.value }))} placeholder="留空时使用 API Key 绑定的默认 Workflow" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Dataset ID（可选）</Label>
+                        {getKnowledgeDiscoveryField("dify", "dataset_id")?.options?.length ? (
+                          <div className="space-y-2">
+                            <Select
+                              value={difyConfig.dataset_id || "__empty__"}
+                              onValueChange={(value) => setDifyConfig((prev) => ({ ...prev, dataset_id: value === "__empty__" ? "" : value }))}
+                            >
+                              <SelectTrigger>
+                                <SelectValue placeholder={getKnowledgeDiscoveryField("dify", "dataset_id")?.placeholder || "测试通过后选择 dataset"} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__empty__">自动选择 / 手动填写</SelectItem>
+                                {getKnowledgeDiscoveryField("dify", "dataset_id")?.options.map((option) => (
+                                  <SelectItem key={option.value} value={option.value}>
+                                    {option.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <Input value={difyConfig.dataset_id} onChange={(e) => setDifyConfig((prev) => ({ ...prev, dataset_id: e.target.value }))} placeholder="也可手动输入 dataset_id" />
+                          </div>
+                        ) : (
+                          <Input value={difyConfig.dataset_id} onChange={(e) => setDifyConfig((prev) => ({ ...prev, dataset_id: e.target.value }))} placeholder="dataset Token 可留空，测试时自动发现第一个可用数据集" />
+                        )}
+                      </div>
+                      {knowledgeConnectorDiscovery.dify?.message ? (
+                        <div className="rounded-md border border-dashed p-3 text-[11px] text-gray-500 dark:text-gray-400">
+                          {knowledgeConnectorDiscovery.dify.message}
+                        </div>
+                      ) : null}
                       <div className="rounded-md border bg-gray-50 dark:bg-gray-900/30 p-3 text-xs text-gray-600 dark:text-gray-300 space-y-1">
                         <div>状态：{knowledgeTestResults.dify?.status || "never_tested"}</div>
                         <div>结果：{knowledgeTestResults.dify?.message || "尚未测试"}</div>
@@ -1127,9 +1475,212 @@ export function SystemSettingsDialog({
                     </div>
                   </div>
 
+                  <div className="space-y-3">
+                    <div>
+                      <div className="text-sm font-medium">扩展连接器模板</div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400">下方展示 RagFlow、FastGPT、Flowise、Qdrant、Milvus、Weaviate、pgvector、Elasticsearch、Generic HTTP 与 MCP Connector。Onyx / Dify 保持在上方单列配置。</div>
+                    </div>
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                      {knowledgeConnectors.map((connector) => {
+                        const testResult = knowledgeTestResults[connector.id];
+                        const connectorType = connector.type || connector.id;
+                        const databaseDiscoveryField = getKnowledgeDiscoveryField(connector.id, "database");
+                        const collectionDiscoveryField = getKnowledgeDiscoveryField(connector.id, "collection_name");
+                        const indexDiscoveryField = getKnowledgeDiscoveryField(connector.id, "index_name");
+                        return (
+                          <div key={connector.id} className="rounded-lg border p-4 space-y-4 bg-gray-50/40 dark:bg-gray-900/20">
+                            <div className="flex items-center justify-between gap-4">
+                              <div>
+                                <div className="text-sm font-medium">{connector.label}</div>
+                                <div className="text-[11px] text-gray-500 dark:text-gray-400">{connector.description || "可按需填写连接参数并单独测试。"}</div>
+                              </div>
+                              <Switch checked={connector.enabled} onCheckedChange={(checked) => updateKnowledgeConnector(connector.id, "enabled", checked)} />
+                            </div>
+
+                            {KB_CONNECTORS_WITH_BASE_URL.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>{connectorType === "milvus" ? "REST Base URL（可选）" : "Base URL"}</Label>
+                                <Input
+                                  value={connector.base_url}
+                                  onChange={(e) => updateKnowledgeConnector(connector.id, "base_url", e.target.value)}
+                                  placeholder={connectorType === "mcp" ? "http://localhost:8081" : "http://localhost:8080"}
+                                />
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_API_KEY.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>API Key</Label>
+                                <Input
+                                  type="password"
+                                  value={connector.api_key}
+                                  onChange={(e) => updateKnowledgeConnector(connector.id, "api_key", e.target.value)}
+                                  placeholder={connector.has_api_key ? "已保存，留空则保持不变" : "按需填写 API Key"}
+                                />
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_HOST_PORT.has(connectorType) ? (
+                              <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1.5">
+                                  <Label>Host</Label>
+                                  <Input value={connector.host} onChange={(e) => updateKnowledgeConnector(connector.id, "host", e.target.value)} placeholder="localhost" />
+                                </div>
+                                <div className="space-y-1.5">
+                                  <Label>Port</Label>
+                                  <Input value={connector.port} onChange={(e) => updateKnowledgeConnector(connector.id, "port", e.target.value)} placeholder="5432" />
+                                </div>
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_DATABASE.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>Database</Label>
+                                {databaseDiscoveryField?.options?.length ? (
+                                  <div className="space-y-2">
+                                    <Select value={connector.database || "__empty__"} onValueChange={(value) => updateKnowledgeConnector(connector.id, "database", value === "__empty__" ? "" : value)}>
+                                      <SelectTrigger>
+                                        <SelectValue placeholder={databaseDiscoveryField.placeholder || "选择数据库"} />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="__empty__">手动填写</SelectItem>
+                                        {databaseDiscoveryField.options.map((option) => (
+                                          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                    <Input value={connector.database} onChange={(e) => updateKnowledgeConnector(connector.id, "database", e.target.value)} placeholder="也可手动输入数据库名" />
+                                  </div>
+                                ) : (
+                                  <Input value={connector.database} onChange={(e) => updateKnowledgeConnector(connector.id, "database", e.target.value)} placeholder="postgres" />
+                                )}
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_USERNAME.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>用户名</Label>
+                                <Input value={connector.username} onChange={(e) => updateKnowledgeConnector(connector.id, "username", e.target.value)} placeholder="按需填写" />
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_PASSWORD.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>密码</Label>
+                                <Input
+                                  type="password"
+                                  value={connector.password}
+                                  onChange={(e) => updateKnowledgeConnector(connector.id, "password", e.target.value)}
+                                  placeholder={connector.has_password ? "已保存，留空则保持不变" : "按需填写数据库密码"}
+                                />
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_HEALTH_PATH.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>健康检查路径</Label>
+                                <Input value={connector.health_path} onChange={(e) => updateKnowledgeConnector(connector.id, "health_path", e.target.value)} placeholder="/health" />
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_QUERY_PATH.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>查询/调用路径</Label>
+                                <Input value={connector.query_path} onChange={(e) => updateKnowledgeConnector(connector.id, "query_path", e.target.value)} placeholder="/query" />
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_COLLECTION.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>{connectorType === "pgvector" ? "表 / 集合名" : "集合名（可选）"}</Label>
+                                {collectionDiscoveryField?.options?.length ? (
+                                  <div className="space-y-2">
+                                    <Select value={connector.collection_name || "__empty__"} onValueChange={(value) => updateKnowledgeConnector(connector.id, "collection_name", value === "__empty__" ? "" : value)}>
+                                      <SelectTrigger>
+                                        <SelectValue placeholder={collectionDiscoveryField.placeholder || "选择集合 / 表"} />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="__empty__">手动填写</SelectItem>
+                                        {collectionDiscoveryField.options.map((option) => (
+                                          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                    <Input value={connector.collection_name} onChange={(e) => updateKnowledgeConnector(connector.id, "collection_name", e.target.value)} placeholder="也可手动输入集合 / 表名" />
+                                  </div>
+                                ) : (
+                                  <Input value={connector.collection_name} onChange={(e) => updateKnowledgeConnector(connector.id, "collection_name", e.target.value)} placeholder="按需填写" />
+                                )}
+                              </div>
+                            ) : null}
+
+                            {KB_CONNECTORS_WITH_INDEX.has(connectorType) ? (
+                              <div className="space-y-1.5">
+                                <Label>索引名（可选）</Label>
+                                {indexDiscoveryField?.options?.length ? (
+                                  <div className="space-y-2">
+                                    <Select value={connector.index_name || "__empty__"} onValueChange={(value) => updateKnowledgeConnector(connector.id, "index_name", value === "__empty__" ? "" : value)}>
+                                      <SelectTrigger>
+                                        <SelectValue placeholder={indexDiscoveryField.placeholder || "选择索引"} />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="__empty__">手动填写</SelectItem>
+                                        {indexDiscoveryField.options.map((option) => (
+                                          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                    <Input value={connector.index_name} onChange={(e) => updateKnowledgeConnector(connector.id, "index_name", e.target.value)} placeholder="也可手动输入索引名" />
+                                  </div>
+                                ) : (
+                                  <Input value={connector.index_name} onChange={(e) => updateKnowledgeConnector(connector.id, "index_name", e.target.value)} placeholder="按需填写" />
+                                )}
+                              </div>
+                            ) : null}
+
+                            {knowledgeConnectorDiscovery[connector.id]?.message ? (
+                              <div className="rounded-md border border-dashed p-3 text-[11px] text-gray-500 dark:text-gray-400">
+                                {knowledgeConnectorDiscovery[connector.id]?.message}
+                              </div>
+                            ) : null}
+
+                            {connectorType === "mcp" ? (
+                              <div className="space-y-1.5">
+                                <Label>传输方式</Label>
+                                <Select value={connector.transport} onValueChange={(value) => updateKnowledgeConnector(connector.id, "transport", value as KnowledgeConnectorConfig["transport"])}>
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="选择 MCP 传输方式" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="http">HTTP</SelectItem>
+                                    <SelectItem value="sse">SSE</SelectItem>
+                                    <SelectItem value="stdio">stdio</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            ) : null}
+
+                            <div className="rounded-md border bg-white dark:bg-gray-950 p-3 text-xs text-gray-600 dark:text-gray-300 space-y-1">
+                              <div>状态：{testResult?.status || "never_tested"}</div>
+                              <div>结果：{testResult?.message || "尚未测试"}</div>
+                              <div>时间：{testResult?.tested_at || "-"}</div>
+                            </div>
+
+                            <div className="flex justify-end">
+                              <Button variant="outline" size="sm" onClick={() => handleTestKnowledgeProvider(connector.id)} disabled={knowledgeTestTarget !== null || isSavingKnowledgeConfig}>
+                                {knowledgeTestTarget === connector.id ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
+                                测试 {getKnowledgeConnectorTestLabel(connector.id)}
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {showKnowledgeHints ? (
                     <div className="rounded-lg border border-dashed p-4 text-xs text-gray-500 dark:text-gray-400">
-                      建议先保存，再分别测试 Onyx 与 Dify。保存成功不代表可用，只有测试通过才会更新最近测试状态。
+                      建议先保存，再分别测试各连接器。保存成功不代表可用，只有测试通过才会更新最近测试状态；Dify dataset Token 在未填写 dataset_id 时会在测试时自动探测第一个可用数据集。
                     </div>
                   ) : null}
                 </div>
@@ -1146,6 +1697,21 @@ export function SystemSettingsDialog({
                 onUpdateStatus={handleUpdateMarketplaceItemStatus}
                 onUninstall={handleUninstallMarketplaceItem}
                 onRegisterSkill={handleRegisterMarketplaceSkill}
+              />
+            </TabsContent>
+
+            <TabsContent value="loginActivity" className="mt-4 flex-1 overflow-y-auto">
+              <UserLoginActivityPanel
+                currentUser={currentUser}
+                configSnapshots={configSnapshots}
+                isLoadingConfigSnapshots={isLoadingConfigSnapshots}
+                isSavingConfigSnapshot={isSavingConfigSnapshot}
+                loadingConfigSnapshotId={loadingConfigSnapshotId}
+                deletingConfigSnapshotId={deletingConfigSnapshotId}
+                onRefreshConfigSnapshots={handleRefreshConfigSnapshots}
+                onSaveConfigSnapshot={handleSaveConfigSnapshot}
+                onLoadConfigSnapshot={handleLoadConfigSnapshot}
+                onDeleteConfigSnapshot={handleDeleteConfigSnapshot}
               />
             </TabsContent>
           </Tabs>
@@ -1202,15 +1768,15 @@ export function SystemSettingsDialog({
                   ? `已加载分析历史 ${analysisHistoryRuns.length} 条`
                 : systemSettingsTab === "marketplace"
                   ? `已安装 ${marketplaceCatalog?.summary.installed_count || 0} 项，启用 ${marketplaceCatalog?.summary.enabled_count || 0} 项，已接入 ${marketplaceCatalog?.summary.ready_count || 0} 项`
-                : systemSettingsTab === "caseFinding"
-                  ? "以案找案自动化配置"
+                : systemSettingsTab === "loginActivity"
+                  ? "超级管理员登录审计与使用情况总览"
                 : knowledgeSettingsLoaded
                   ? "配置已加载"
                   : "尚未加载配置"}
           </div>
           <div className="flex items-center gap-2">
             {systemSettingsTab === "model" ? (
-              <Button onClick={handleSaveModelConfig}>保存模型配置</Button>
+              <Button onClick={() => handleSaveModelConfigForRole(activeModelRole)}>保存模型配置</Button>
             ) : null}
             {systemSettingsTab === "database" ? (
               <Button onClick={handleSaveDatabaseConfig}>保存数据库配置</Button>

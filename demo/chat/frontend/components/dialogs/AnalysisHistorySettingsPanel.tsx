@@ -552,15 +552,15 @@ export function AnalysisHistorySettingsPanel({
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
               <Label htmlFor="analysis-history-max-runs" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">保留 run 数量</Label>
-              <Input id="analysis-history-max-runs" className="mt-2 h-8 text-xs" type="number" min={10} value={settings.max_runs} onChange={(event) => setSettings((prev) => ({ ...prev, max_runs: Math.max(10, Number(event.target.value || prev.max_runs)) }))} />
+              <Input id="analysis-history-max-runs" aria-label="保留 run 数量" title="保留 run 数量" className="mt-2 h-8 text-xs" type="number" min={10} value={settings.max_runs} onChange={(event) => setSettings((prev) => ({ ...prev, max_runs: Math.max(10, Number(event.target.value || prev.max_runs)) }))} />
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
               <Label htmlFor="analysis-history-chunk-interval" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">流式 chunk 间隔</Label>
-              <Input id="analysis-history-chunk-interval" className="mt-2 h-8 text-xs" type="number" min={5} value={settings.stream_progress_chunk_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_chunk_interval: Math.max(5, Number(event.target.value || prev.stream_progress_chunk_interval)) }))} />
+              <Input id="analysis-history-chunk-interval" aria-label="流式 chunk 间隔" title="流式 chunk 间隔" className="mt-2 h-8 text-xs" type="number" min={5} value={settings.stream_progress_chunk_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_chunk_interval: Math.max(5, Number(event.target.value || prev.stream_progress_chunk_interval)) }))} />
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
               <Label htmlFor="analysis-history-char-interval" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">流式字符间隔</Label>
-              <Input id="analysis-history-char-interval" className="mt-2 h-8 text-xs" type="number" min={200} value={settings.stream_progress_char_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_char_interval: Math.max(200, Number(event.target.value || prev.stream_progress_char_interval)) }))} />
+              <Input id="analysis-history-char-interval" aria-label="流式字符间隔" title="流式字符间隔" className="mt-2 h-8 text-xs" type="number" min={200} value={settings.stream_progress_char_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_char_interval: Math.max(200, Number(event.target.value || prev.stream_progress_char_interval)) }))} />
             </div>
           </div>
         </div>
@@ -719,7 +719,7 @@ export function AnalysisHistorySettingsPanel({
               </div>
 
               <div className="w-full shrink-0 xl:w-[240px]">
-                <Input value={detailKeyword} onChange={(event) => setDetailKeyword(event.target.value)} placeholder="按事件名、消息或 details 过滤" className="h-8" />
+                <Input aria-label="分析历史事件过滤" title="分析历史事件过滤" value={detailKeyword} onChange={(event) => setDetailKeyword(event.target.value)} placeholder="按事件名、消息或 details 过滤" className="h-8" />
                 <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">当前显示 {selectedGroupEvents.length} / {currentGroup?.events.length || 0} 条关键事件</div>
               </div>
             </div>

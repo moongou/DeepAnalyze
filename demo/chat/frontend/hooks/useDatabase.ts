@@ -345,6 +345,13 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         setDbKnowledgeUpdatedAt(new Date().toISOString());
       }
 
+      if (data.already_loaded) {
+        toast({
+          description: `${data.message || "当前数据库上下文已生成，无需重复导入"}。后续分析将继续使用现有数据库知识库。`,
+        });
+        return;
+      }
+
       toast({ description: `${summary}。后续分析将自动使用该数据库知识库。` });
       await onRefreshWorkspace();
     },
@@ -384,6 +391,21 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     setIsDbTested(false);
     setDbSchemaGraph(null);
   }, [dbConfig, dbType]);
+
+  useEffect(() => {
+    setDbPrompt("");
+    setDbGeneratedSql("");
+    setDbDatasetName("query_result");
+    setDbExecuteMode("overwrite");
+    setDbPreviewColumns([]);
+    setDbPreviewRows([]);
+    setDbPreviewRowCount(0);
+    setDbPreviewTruncated(false);
+    setDbContextSummary("");
+    setDbKnowledgeSummary("");
+    setDbKnowledgeUpdatedAt(null);
+    setDbSchemaGraph(null);
+  }, [sessionId, currentUser]);
 
   useEffect(() => {
     const normalizedType = normalizeDbType(dbType);

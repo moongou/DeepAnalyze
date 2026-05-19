@@ -1,0 +1,99 @@
+ARG BASE_IMAGE=python:3.11-bookworm
+FROM ${BASE_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    MPLBACKEND=Agg \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    DEEPANALYZE_COMPUTE_BACKEND=cpu \
+    DEEPANALYZE_STARTUP_MODE=cpu_only \
+    DEEPANALYZE_MODEL_AUTOSTART=off \
+    DEEPANALYZE_DEFAULT_PROVIDER_TYPE=openai \
+    DEEPANALYZE_DEFAULT_PROVIDER_LABEL="Remote API (CPU Only)" \
+    DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="Containerized CPU-only DeepAnalyze" \
+    DEEPANALYZE_DEFAULT_MODEL_BASE_URL=https://api.openai.com/v1 \
+    DEEPANALYZE_DEFAULT_MODEL_NAME=gpt-5 \
+    NEXT_PUBLIC_AI_API_URL=https://api.openai.com/v1 \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE=openai \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="Remote API (CPU Only)" \
+    NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="Containerized CPU-only DeepAnalyze" \
+    NEXT_PUBLIC_DEFAULT_MODEL_NAME=gpt-5 \
+    NEXT_PUBLIC_STARTUP_MODE=cpu_only \
+    NEXT_PUBLIC_COMPUTE_BACKEND=cpu \
+    NEXT_PUBLIC_BACKEND_URL=http://127.0.0.1:8200 \
+    NEXT_PUBLIC_FILE_SERVER_BASE=http://127.0.0.1:8100 \
+    NEXT_TELEMETRY_DISABLED=1
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    build-essential \
+    pkg-config \
+    git \
+    curl \
+    ca-certificates \
+    nodejs \
+    npm \
+    r-base \
+    r-base-dev \
+    fonts-noto-cjk \
+    fonts-wqy-zenhei \
+    fonts-wqy-microhei \
+    fontconfig \
+    libxml2-dev \
+    libxslt1-dev \
+    zlib1g-dev \
+    libjpeg-dev \
+    libpng-dev \
+    libfreetype6-dev \
+    libpq-dev \
+    freetds-dev \
+    graphviz \
+    libgraphviz-dev \
+    pandoc \
+    poppler-utils \
+    ghostscript \
+    libcairo2 \
+    libpango-1.0-0 \
+    libgdk-pixbuf-2.0-0 \
+    libpangocairo-1.0-0 \
+    libffi-dev \
+    shared-mime-info \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt requirements_python.txt /app/
+
+RUN python -m pip install --upgrade pip wheel setuptools \
+    && grep -Ev '^(mlx|mlx-lm|mlx-metal)([<>=].*)?$' /app/requirements.txt > /tmp/requirements-core-linux.txt \
+    && grep -Ev '^(mlx|mlx-lm|mlx-metal)([<>=].*)?$' /app/requirements_python.txt > /tmp/requirements-linux.txt \
+    && python -m pip install -r /tmp/requirements-core-linux.txt -r /tmp/requirements-linux.txt
+
+COPY . /app/
+
+RUN rm -f /app/demo/chat/deepanalyze.db /app/demo/chat/deepanalyze.db-* /app/demo/chat/yutu_zhanyilu.html \
+    && rm -rf /app/demo/chat/configs
+
+RUN if [ -d /app/assets/fonts ]; then \
+      cp /app/assets/fonts/*.ttf /usr/local/share/fonts/ 2>/dev/null || true; \
+      cp /app/assets/fonts/*.ttc /usr/local/share/fonts/ 2>/dev/null || true; \
+      fc-cache -fv; \
+    fi
+
+RUN cd /app/demo/chat/frontend \
+    && npm ci \
+    && npm run build
+
+RUN mkdir -p /app/demo/chat/logs /app/demo/chat/workspace /app/demo/chat/projects /app/demo/chat/configs /app/demo/chat/yutu_backups
+
+COPY docker/local-entrypoint.sh /usr/local/bin/deepanalyze-local-entrypoint
+RUN chmod +x /usr/local/bin/deepanalyze-local-entrypoint
+
+EXPOSE 4000 8200 8100
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=5 \
+    CMD curl -fsS http://127.0.0.1:8200/health >/dev/null || exit 1
+
+CMD ["/usr/local/bin/deepanalyze-local-entrypoint"]

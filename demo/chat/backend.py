@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 import subprocess
 import sys
+import socket
 import tempfile
 import zipfile
 import requests
@@ -77,7 +78,7 @@ from docx import Document
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 # 使用新的模块化 PDF 工具
 from pdf_utils import (
@@ -112,6 +113,36 @@ from yutu_zhanyilu import (
 
 
 # ========== 自动错误记录功能 ==========
+_OBSOLETE_YUTU_ERROR_PATTERNS = (
+    "no module named 'markdown2pdf'",
+    'no module named "markdown2pdf"',
+    "skill is not installed for current user: markdown2pdf",
+    "unsupported marketplace tool runtime: markdown2pdf",
+    "unsupported marketplace tool runtime: gov-style-pdf-exporter",
+    "gov-style-pdf-exporter 技能无法通过 marketplace 直接调用",
+    "gov-style-pdf-exporter skill cannot be executed directly",
+)
+
+
+def _normalize_runtime_error_text(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip().lower()
+
+
+def _is_obsolete_yutu_runtime_error(error_type: str, error_message: str, exe_output: str) -> bool:
+    combined = " ".join(
+        part for part in [
+            str(error_type or ""),
+            str(error_message or ""),
+            str(exe_output or ""),
+        ]
+        if str(part or "").strip()
+    )
+    normalized = _normalize_runtime_error_text(combined)
+    if not normalized:
+        return False
+    return any(pattern in normalized for pattern in _OBSOLETE_YUTU_ERROR_PATTERNS)
+
+
 def detect_and_record_error(exe_output: str, code_str: str, workspace_dir: str) -> dict:
     """
     检测代码执行输出中的错误，并自动记录到雨途斩棘录
@@ -125,8 +156,6 @@ def detect_and_record_error(exe_output: str, code_str: str, workspace_dir: str) 
             "similar_found": bool        # 是否发现相似错误
         }
     """
-    import re
-
     result = {
         "has_error": False,
         "error_type": "Unknown",
@@ -221,6 +250,9 @@ def detect_and_record_error(exe_output: str, code_str: str, workspace_dir: str) 
         error_message = exe_output[:500]
 
     if not has_error:
+        return result
+
+    if _is_obsolete_yutu_runtime_error(error_type, error_message, exe_output):
         return result
 
     result["has_error"] = True
@@ -1338,8 +1370,16 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deepanalyze.
 case_finding_service = CaseFindingService(CONFIG_BASE_DIR, WORKSPACE_BASE_DIR)
 
 # Built-in superuser credentials can be configured via environment variables.
-# Default keeps backward compatibility with existing empty-password local setups.
-BUILTIN_SUPERUSER_USERNAME = os.getenv("DEEPANALYZE_SUPERUSER_USERNAME", "rainforgrain").strip() or "rainforgrain"
+# Default keeps backward compatibility with existing empty-password local setups,
+# while migrating the historical rainforgrain account to rfg.
+LEGACY_SUPERUSER_USERNAME_ALIASES = {
+    "rainforgrain": "rfg",
+}
+BUILTIN_SUPERUSER_USERNAMES = (
+    "rfg",
+    "yuanmugui",
+)
+BUILTIN_SUPERUSER_USER_SET = set(BUILTIN_SUPERUSER_USERNAMES)
 BUILTIN_SUPERUSER_PASSWORD_HASH = os.getenv("DEEPANALYZE_SUPERUSER_PASSWORD_HASH", "").strip()
 if not BUILTIN_SUPERUSER_PASSWORD_HASH:
     _builtin_superuser_password = os.getenv("DEEPANALYZE_SUPERUSER_PASSWORD")
@@ -1347,14 +1387,63 @@ if not BUILTIN_SUPERUSER_PASSWORD_HASH:
         BUILTIN_SUPERUSER_PASSWORD_HASH = hashlib.sha256(_builtin_superuser_password.encode()).hexdigest()
 
 
+def canonicalize_username(username: Optional[str]) -> str:
+    normalized = (username or "").strip()
+    if not normalized:
+        return ""
+    return LEGACY_SUPERUSER_USERNAME_ALIASES.get(normalized, normalized)
+
+
 def is_builtin_superuser(username: Optional[str]) -> bool:
-    return (username or "").strip() == BUILTIN_SUPERUSER_USERNAME
+    return canonicalize_username(username) in BUILTIN_SUPERUSER_USER_SET
 
 
-def verify_builtin_superuser_password(password: str) -> bool:
+def verify_builtin_superuser_password(username: Optional[str], password: str) -> bool:
+    if not is_builtin_superuser(username):
+        return False
     if BUILTIN_SUPERUSER_PASSWORD_HASH:
         return hash_password(password or "") == BUILTIN_SUPERUSER_PASSWORD_HASH
     return (password or "") == ""
+
+
+def _merge_user_storage_tree(base_dir: str, legacy_username: str, canonical_username: str) -> None:
+    legacy_dir = os.path.join(base_dir, legacy_username)
+    canonical_dir = os.path.join(base_dir, canonical_username)
+    if not os.path.exists(legacy_dir) or legacy_dir == canonical_dir:
+        return
+    os.makedirs(base_dir, exist_ok=True)
+    if not os.path.exists(canonical_dir):
+        shutil.move(legacy_dir, canonical_dir)
+        return
+    shutil.copytree(legacy_dir, canonical_dir, dirs_exist_ok=True)
+    shutil.rmtree(legacy_dir, ignore_errors=True)
+
+
+def _migrate_legacy_superuser_storage() -> None:
+    for legacy_username, canonical_username in LEGACY_SUPERUSER_USERNAME_ALIASES.items():
+        _merge_user_storage_tree(CONFIG_BASE_DIR, legacy_username, canonical_username)
+        _merge_user_storage_tree(WORKSPACE_BASE_DIR, legacy_username, canonical_username)
+
+
+def _migrate_legacy_superuser_records(cursor: sqlite3.Cursor) -> None:
+    cursor.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'projects'")
+    has_projects_table = cursor.fetchone() is not None
+    for legacy_username, canonical_username in LEGACY_SUPERUSER_USERNAME_ALIASES.items():
+        if legacy_username == canonical_username:
+            continue
+        cursor.execute(
+            "INSERT OR IGNORE INTO users (username, password_hash) VALUES (?, ?)",
+            (canonical_username, BUILTIN_SUPERUSER_PASSWORD_HASH),
+        )
+        if has_projects_table:
+            cursor.execute(
+                "UPDATE projects SET username = ? WHERE username = ?",
+                (canonical_username, legacy_username),
+            )
+        cursor.execute(
+            "DELETE FROM users WHERE username = ?",
+            (legacy_username,),
+        )
 
 
 def _is_runtime_noise_relative_path(relative_path: Path) -> bool:
@@ -1385,28 +1474,31 @@ def _collect_workspace_file_state(workspace_dir: str) -> Dict[Path, Tuple[int, i
 
 
 def ensure_builtin_superuser(cursor: sqlite3.Cursor) -> None:
-    cursor.execute(
-        "SELECT username, password_hash FROM users WHERE username = ?",
-        (BUILTIN_SUPERUSER_USERNAME,),
-    )
-    row = cursor.fetchone()
-    if row is None:
+    _migrate_legacy_superuser_records(cursor)
+    for superuser_username in BUILTIN_SUPERUSER_USERNAMES:
         cursor.execute(
-            "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-            (BUILTIN_SUPERUSER_USERNAME, BUILTIN_SUPERUSER_PASSWORD_HASH),
+            "SELECT username, password_hash FROM users WHERE username = ?",
+            (superuser_username,),
         )
-        return
+        row = cursor.fetchone()
+        if row is None:
+            cursor.execute(
+                "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                (superuser_username, BUILTIN_SUPERUSER_PASSWORD_HASH),
+            )
+            continue
 
-    stored_hash = row["password_hash"] if isinstance(row, sqlite3.Row) else row[1]
-    if stored_hash != BUILTIN_SUPERUSER_PASSWORD_HASH:
-        cursor.execute(
-            "UPDATE users SET password_hash = ? WHERE username = ?",
-            (BUILTIN_SUPERUSER_PASSWORD_HASH, BUILTIN_SUPERUSER_USERNAME),
-        )
+        stored_hash = row["password_hash"] if isinstance(row, sqlite3.Row) else row[1]
+        if stored_hash != BUILTIN_SUPERUSER_PASSWORD_HASH:
+            cursor.execute(
+                "UPDATE users SET password_hash = ? WHERE username = ?",
+                (BUILTIN_SUPERUSER_PASSWORD_HASH, superuser_username),
+            )
 
 
 def _get_user_config_dir(username: str) -> str:
-    d = os.path.join(CONFIG_BASE_DIR, username)
+    normalized_username = canonicalize_username(username) or "default"
+    d = os.path.join(CONFIG_BASE_DIR, normalized_username)
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -2315,7 +2407,7 @@ def _build_marketplace_integration_prompt(username: str, analysis_language: str)
 
 
 def _marketplace_now_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _marketplace_lookup_token(value: str) -> str:
@@ -2387,6 +2479,219 @@ def _extract_json_from_text(raw_text: str) -> Any:
         except Exception:
             continue
     raise ValueError("无法解析 API marketplace bridge 返回结果")
+
+
+def _extract_json_object_from_llm_output(raw_text: Any) -> Dict[str, Any]:
+    text = str(raw_text or "").strip()
+    if not text:
+        raise ValueError("模型未返回有效内容")
+
+    candidates = [text]
+    cleaned = text
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+        candidates.append(cleaned.strip())
+
+    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if match:
+        candidates.append(match.group(0).strip())
+
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except Exception:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+
+    raise ValueError("模型返回的解析结果不是合法 JSON 对象")
+
+
+_MANUAL_ANALYSIS_EXPECTED_KEYS = {
+    "title",
+    "summary",
+    "severity",
+    "analysis_focus",
+    "analysis_targets",
+    "dimensions",
+    "behavior_features",
+    "risk_signals",
+    "keywords",
+    "recommended_actions",
+    "entities",
+}
+
+_MANUAL_ANALYSIS_LIST_FIELDS = {
+    "analysis_targets",
+    "dimensions",
+    "behavior_features",
+    "risk_signals",
+    "keywords",
+    "recommended_actions",
+}
+
+_MANUAL_ANALYSIS_FIELD_ALIASES = {
+    "title": ("title", "案件标题", "标题", "线索主题", "案件名称", "案情标题"),
+    "summary": ("summary", "摘要", "案情摘要", "案件摘要", "简要案情", "概述"),
+    "severity": ("severity", "风险强度", "风险等级", "严重程度", "risk_score"),
+    "analysis_focus": ("analysis_focus", "分析重点", "核查重点", "核心问题", "风险焦点", "priority_focus"),
+    "analysis_targets": ("analysis_targets", "分析方向", "建议优先方向", "分析目标", "核查方向", "targets"),
+    "dimensions": ("dimensions", "可分析维度", "分析维度", "维度", "筛查维度"),
+    "behavior_features": ("behavior_features", "行为特征", "行为模式", "违法特征", "behaviors"),
+    "risk_signals": ("risk_signals", "风险信号", "风险提示", "异常信号", "风险点"),
+    "keywords": ("keywords", "关键词", "检索词", "聚类关键词"),
+    "recommended_actions": ("recommended_actions", "建议动作", "建议措施", "下一步动作", "处置建议"),
+}
+
+_MANUAL_ANALYSIS_ENTITY_ALIASES = {
+    "enterprise": ("enterprise", "案件主体", "涉案企业", "企业", "进口企业", "importer"),
+    "commodity": ("commodity", "商品", "商品类型", "货物", "涉案商品"),
+    "hs_code": ("hs_code", "hs编码", "HS编码", "税号", "商品编码"),
+    "origin": ("origin", "原产地", "起运地", "来源地"),
+    "port": ("port", "口岸", "进境口岸", "申报口岸"),
+    "declaration_no": ("declaration_no", "报关单号", "申报单号"),
+    "supplier": ("supplier", "供应商", "境外供应商"),
+    "importer": ("importer", "收货人", "进口商"),
+}
+
+
+def _normalize_manual_analysis_list(value: Any, limit: int = 8) -> List[str]:
+    if value in (None, "", [], {}):
+        return []
+
+    candidates: List[str] = []
+    if isinstance(value, dict):
+        iterable = value.values()
+    elif isinstance(value, (list, tuple, set)):
+        iterable = value
+    else:
+        iterable = [value]
+
+    for item in iterable:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        parts = re.split(r"[\n；;，,、]+", text)
+        for part in parts:
+            normalized = str(part or "").strip()
+            if normalized and normalized not in candidates:
+                candidates.append(normalized)
+            if len(candidates) >= limit:
+                return candidates
+    return candidates
+
+
+def _coerce_manual_analysis_payload(payload: Any) -> Dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {}
+
+    normalized = dict(payload)
+    entity_source = payload.get("entities") if isinstance(payload.get("entities"), dict) else {}
+
+    def pick_value(*aliases: str):
+        for key in aliases:
+            if key in payload and payload.get(key) not in (None, "", [], {}):
+                return payload.get(key)
+        return None
+
+    for field, aliases in _MANUAL_ANALYSIS_FIELD_ALIASES.items():
+        raw_value = pick_value(*aliases)
+        if raw_value in (None, "", [], {}):
+            continue
+
+        if field in _MANUAL_ANALYSIS_LIST_FIELDS:
+            values = _normalize_manual_analysis_list(raw_value, limit=12)
+            if values:
+                normalized[field] = values
+            continue
+
+        if field == "severity":
+            try:
+                normalized[field] = int(float(str(raw_value).strip()))
+            except Exception:
+                pass
+            continue
+
+        text_value = str(raw_value or "").strip()
+        if text_value:
+            normalized[field] = text_value
+
+    entities: Dict[str, Any] = {}
+    for field, aliases in _MANUAL_ANALYSIS_ENTITY_ALIASES.items():
+        raw_value = None
+        for key in aliases:
+            if key in entity_source and entity_source.get(key) not in (None, "", [], {}):
+                raw_value = entity_source.get(key)
+                break
+            if key in payload and payload.get(key) not in (None, "", [], {}):
+                raw_value = payload.get(key)
+                break
+
+        if raw_value in (None, "", [], {}):
+            continue
+
+        if isinstance(raw_value, (list, tuple, set, dict)):
+            values = _normalize_manual_analysis_list(raw_value, limit=5)
+            if values:
+                entities[field] = values if field == "hs_code" or len(values) > 1 else values[0]
+            continue
+
+        text_value = str(raw_value or "").strip()
+        if text_value:
+            entities[field] = text_value
+
+    if entities:
+        normalized["entities"] = entities
+
+    if not str(normalized.get("analysis_focus") or "").strip():
+        focus_values = _normalize_manual_analysis_list(
+            pick_value("分析重点", "核查重点", "核心问题", "风险焦点", "priority_focus"),
+            limit=3,
+        )
+        if focus_values:
+            normalized["analysis_focus"] = "；".join(focus_values)
+
+    return normalized
+
+
+def _looks_like_manual_analysis_payload(payload: Any) -> bool:
+    if not isinstance(payload, dict) or not payload:
+        return False
+    return bool(_MANUAL_ANALYSIS_EXPECTED_KEYS.intersection(payload.keys()))
+
+
+def _repair_manual_analysis_json_output(
+    llm_client: openai.OpenAI,
+    llm_model: str,
+    raw_text: str,
+):
+    response = _create_chat_completion_with_retry(
+        llm_client,
+        {
+            "model": llm_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "你是海关案件结构化整理助手，只负责把已有文本重整为合法 JSON 对象。",
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "请把下面文本整理成一个合法 JSON 对象，只输出 JSON，不要输出解释、标签或代码块。\n"
+                        "必须使用这些字段：title, summary, severity, analysis_focus, analysis_targets, dimensions, behavior_features, risk_signals, keywords, recommended_actions, entities。\n"
+                        "字段缺失时请使用空字符串、空数组或空对象，不要编造具体编号、网址或新事实。\n\n"
+                        f"待整理文本：\n{str(raw_text or '').strip()}"
+                    ),
+                },
+            ],
+            "temperature": 0,
+            "max_tokens": 1200,
+            "response_format": {"type": "json_object"},
+        },
+    )
+    repaired_text = str(response.choices[0].message.content or "").strip()
+    return _extract_json_object_from_llm_output(repaired_text)
 
 
 class MarketplaceBridgeError(RuntimeError):
@@ -3200,6 +3505,323 @@ class AnalysisHistoryRecorder:
             details=details or {},
         )
 KB_MASK = "••••••••"
+KB_CONNECTOR_ORDER = [
+    "onyx",
+    "dify",
+    "ragflow",
+    "fastgpt",
+    "flowise",
+    "qdrant",
+    "milvus",
+    "weaviate",
+    "pgvector",
+    "elasticsearch",
+    "generic_http",
+    "mcp",
+]
+
+KB_CONNECTOR_TEMPLATES: Dict[str, Dict[str, Any]] = {
+    "onyx": {
+        "label": "Onyx",
+        "description": "Onyx 检索接口",
+        "category": "search",
+        "enabled": False,
+        "base_url": "http://localhost:3000",
+        "api_key": "",
+        "search_path": "/api/chat/search",
+        "health_path": "/api/health",
+        "query_path": "",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "dify": {
+        "label": "Dify",
+        "description": "Dify Workflow / Dataset",
+        "category": "workflow",
+        "enabled": False,
+        "base_url": "http://localhost/v1",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "",
+        "query_path": "",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "auto",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "ragflow": {
+        "label": "RagFlow",
+        "description": "RagFlow HTTP API",
+        "category": "search",
+        "enabled": False,
+        "base_url": "http://localhost:9380",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/api/health",
+        "query_path": "/api/v1/retrieval",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "fastgpt": {
+        "label": "FastGPT",
+        "description": "FastGPT 检索或知识库接口",
+        "category": "search",
+        "enabled": False,
+        "base_url": "http://localhost:3001",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/api/system/version",
+        "query_path": "/api/core/dataset/searchTest",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "flowise": {
+        "label": "Flowise",
+        "description": "Flowise HTTP API",
+        "category": "workflow",
+        "enabled": False,
+        "base_url": "http://localhost:3001",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/api/v1/ping",
+        "query_path": "/api/v1/prediction",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "qdrant": {
+        "label": "Qdrant",
+        "description": "Qdrant 向量库",
+        "category": "vector",
+        "enabled": False,
+        "base_url": "http://localhost:6333",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/collections",
+        "query_path": "/collections",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "milvus": {
+        "label": "Milvus",
+        "description": "Milvus / Zilliz 向量库",
+        "category": "vector",
+        "enabled": False,
+        "base_url": "",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/healthz",
+        "query_path": "",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "localhost",
+        "port": "19530",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "weaviate": {
+        "label": "Weaviate",
+        "description": "Weaviate 向量检索接口",
+        "category": "vector",
+        "enabled": False,
+        "base_url": "http://localhost:8080",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/v1/meta",
+        "query_path": "/v1/graphql",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "pgvector": {
+        "label": "pgvector",
+        "description": "PostgreSQL + pgvector",
+        "category": "database",
+        "enabled": False,
+        "base_url": "",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "",
+        "query_path": "",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "localhost",
+        "port": "5432",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "elasticsearch": {
+        "label": "Elasticsearch",
+        "description": "Elasticsearch / OpenSearch",
+        "category": "search",
+        "enabled": False,
+        "base_url": "http://localhost:9200",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/_cluster/health",
+        "query_path": "/_search",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "generic_http": {
+        "label": "Generic HTTP",
+        "description": "通用 HTTP 检索/知识服务",
+        "category": "search",
+        "enabled": False,
+        "base_url": "http://localhost:8088",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/health",
+        "query_path": "/query",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+    "mcp": {
+        "label": "MCP Connector",
+        "description": "MCP HTTP / SSE / stdio 连接器",
+        "category": "transport",
+        "enabled": False,
+        "base_url": "http://localhost:8081",
+        "api_key": "",
+        "search_path": "",
+        "health_path": "/health",
+        "query_path": "/mcp",
+        "workflow_id": "",
+        "dataset_id": "",
+        "resource_mode": "workflow",
+        "host": "",
+        "port": "",
+        "database": "",
+        "username": "",
+        "password": "",
+        "collection_name": "",
+        "index_name": "",
+        "transport": "http",
+        "notes": "",
+    },
+}
+
+
+def _build_default_kb_connector(connector_id: str) -> Dict[str, Any]:
+    connector = deepcopy(KB_CONNECTOR_TEMPLATES[connector_id])
+    connector["id"] = connector_id
+    connector["type"] = connector_id
+    return connector
+
+
+def _build_default_kb_connectors() -> List[Dict[str, Any]]:
+    return [_build_default_kb_connector(connector_id) for connector_id in KB_CONNECTOR_ORDER]
+
+
+def _build_default_kb_test_status() -> Dict[str, Dict[str, Any]]:
+    return {
+        connector_id: {
+            "status": "never_tested",
+            "message": "尚未测试",
+            "tested_at": None,
+        }
+        for connector_id in KB_CONNECTOR_ORDER
+    }
+
+
 KB_DEFAULT_SETTINGS = {
     "knowledge_base_enabled": True,
     "providers_enabled": True,
@@ -3216,26 +3838,19 @@ KB_DEFAULT_SETTINGS = {
     },
     "dify": {
         "enabled": False,
-        "base_url": "http://localhost:5000",
+        "base_url": "http://localhost/v1",
         "api_key": "",
+        "resource_mode": "auto",
         "workflow_id": "",
+        "dataset_id": "",
     },
-    "test_status": {
-        "onyx": {
-            "status": "never_tested",
-            "message": "尚未测试",
-            "tested_at": None,
-        },
-        "dify": {
-            "status": "never_tested",
-            "message": "尚未测试",
-            "tested_at": None,
-        },
-    },
+    "connectors": _build_default_kb_connectors(),
+    "test_status": _build_default_kb_test_status(),
 }
 
 
 def init_db():
+    _migrate_legacy_superuser_storage()
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     # Users table
@@ -3265,6 +3880,18 @@ def init_db():
             id INTEGER PRIMARY KEY CHECK (id = 1),
             settings_json TEXT NOT NULL,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS user_login_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            success INTEGER NOT NULL DEFAULT 1,
+            login_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            client_ip TEXT DEFAULT '',
+            user_agent TEXT DEFAULT '',
+            auth_source TEXT DEFAULT 'web',
+            note TEXT DEFAULT ''
         )
     ''')
     # 兼容旧数据库：projects 表可能已存在但缺少 files_data 或 side_tasks 列
@@ -3311,6 +3938,11 @@ def normalize_base_url(value: str) -> str:
     if not re.match(r"^https?://", base_url, re.IGNORECASE):
         raise ValueError("base_url 必须以 http:// 或 https:// 开头")
     return base_url
+
+
+def normalize_dify_base_url(value: str) -> str:
+    base_url = normalize_base_url(value)
+    return re.sub(r"/v1$", "", base_url, flags=re.IGNORECASE)
 
 
 def _is_local_model_endpoint(base_url: str) -> bool:
@@ -3633,6 +4265,7 @@ def _is_retryable_llm_exception(exc: Exception) -> bool:
 def _create_chat_completion_with_retry(llm_client: openai.OpenAI, request_kwargs: Dict[str, Any]):
     active_kwargs = dict(request_kwargs)
     dropped_extra_body = False
+    dropped_response_format = False
     for attempt in range(1, LLM_RETRY_MAX_ATTEMPTS + 1):
         try:
             return llm_client.chat.completions.create(**active_kwargs)
@@ -3642,6 +4275,13 @@ def _create_chat_completion_with_retry(llm_client: openai.OpenAI, request_kwargs
                 active_kwargs.pop("extra_body", None)
                 dropped_extra_body = True
                 print("[LLM] Request failed with extra_body, retrying without provider-specific controls")
+                continue
+
+            if "response_format" in active_kwargs and not dropped_response_format:
+                active_kwargs = dict(active_kwargs)
+                active_kwargs.pop("response_format", None)
+                dropped_response_format = True
+                print("[LLM] Request failed with response_format, retrying without structured output controls")
                 continue
 
             if attempt >= LLM_RETRY_MAX_ATTEMPTS or not _is_retryable_llm_exception(exc):
@@ -3819,10 +4459,162 @@ def fetch_model_names(model_provider: Optional[Dict[str, Any]] = None) -> List[s
     return deduped
 
 
+def normalize_optional_base_url(value: Any, *, dify: bool = False) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return normalize_dify_base_url(raw) if dify else normalize_base_url(raw)
+
+
+def normalize_connector_path(value: Any, default: str = "") -> str:
+    raw = str(value or "").strip()
+    if not raw and not default:
+        return ""
+    fallback = default or "/"
+    return normalize_optional_path(raw or fallback, fallback)
+
+
+def normalize_optional_port_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def redact_connector(connector: Dict[str, Any]) -> Dict[str, Any]:
+    masked = deepcopy(connector)
+    api_key = str(masked.get("api_key") or "")
+    password = str(masked.get("password") or "")
+    masked["has_api_key"] = bool(api_key)
+    masked["api_key"] = mask_secret(api_key)
+    masked["has_password"] = bool(password)
+    masked["password"] = mask_secret(password)
+    return masked
+
+
+def _legacy_provider_from_connector(connector: Dict[str, Any]) -> Dict[str, Any]:
+    connector_type = str(connector.get("type") or connector.get("id") or "").strip().lower()
+    if connector_type == "onyx":
+        return {
+            "enabled": bool(connector.get("enabled")),
+            "base_url": str(connector.get("base_url") or ""),
+            "api_key": str(connector.get("api_key") or ""),
+            "search_path": str(connector.get("search_path") or "/api/chat/search"),
+        }
+    if connector_type == "dify":
+        return {
+            "enabled": bool(connector.get("enabled")),
+            "base_url": str(connector.get("base_url") or ""),
+            "api_key": str(connector.get("api_key") or ""),
+            "resource_mode": str(connector.get("resource_mode") or "auto"),
+            "workflow_id": str(connector.get("workflow_id") or ""),
+            "dataset_id": str(connector.get("dataset_id") or ""),
+        }
+    return {}
+
+
+def _normalize_kb_connector(raw: Dict[str, Any], existing: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    incoming = raw if isinstance(raw, dict) else {}
+    connector_type = str(
+        incoming.get("type")
+        or incoming.get("id")
+        or (existing or {}).get("type")
+        or (existing or {}).get("id")
+        or ""
+    ).strip().lower()
+    if connector_type not in KB_CONNECTOR_TEMPLATES:
+        raise ValueError(f"Unsupported knowledge connector type: {connector_type or 'unknown'}")
+
+    base = _build_default_kb_connector(connector_type)
+    if isinstance(existing, dict):
+        base = deep_merge_dict(base, existing)
+    merged = deep_merge_dict(base, incoming)
+
+    merged["id"] = connector_type
+    merged["type"] = connector_type
+    merged["label"] = str(merged.get("label") or base.get("label") or connector_type).strip() or str(base.get("label") or connector_type)
+    merged["description"] = str(merged.get("description") or base.get("description") or "").strip()
+    merged["category"] = str(merged.get("category") or base.get("category") or "search").strip() or "search"
+    merged["enabled"] = bool(merged.get("enabled"))
+    merged["base_url"] = normalize_optional_base_url(merged.get("base_url", ""), dify=connector_type == "dify")
+    merged["api_key"] = str(merged.get("api_key") or "").strip()
+    merged["search_path"] = normalize_connector_path(merged.get("search_path"), str(base.get("search_path") or ""))
+    merged["health_path"] = normalize_connector_path(merged.get("health_path"), str(base.get("health_path") or ""))
+    merged["query_path"] = normalize_connector_path(merged.get("query_path"), str(base.get("query_path") or ""))
+    merged["workflow_id"] = str(merged.get("workflow_id") or "").strip()
+    merged["dataset_id"] = str(merged.get("dataset_id") or "").strip()
+    resource_mode = str(merged.get("resource_mode") or base.get("resource_mode") or "auto").strip().lower()
+    if resource_mode not in {"auto", "workflow", "dataset"}:
+        resource_mode = "auto"
+    merged["resource_mode"] = resource_mode
+    merged["host"] = str(merged.get("host") or "").strip()
+    merged["port"] = normalize_optional_port_text(merged.get("port"))
+    merged["database"] = str(merged.get("database") or "").strip()
+    merged["username"] = str(merged.get("username") or "").strip()
+    merged["password"] = str(merged.get("password") or "").strip()
+    merged["collection_name"] = str(merged.get("collection_name") or "").strip()
+    merged["index_name"] = str(merged.get("index_name") or "").strip()
+    transport = str(merged.get("transport") or base.get("transport") or "http").strip().lower()
+    if transport not in {"http", "sse", "stdio"}:
+        transport = "http"
+    merged["transport"] = transport
+    merged["notes"] = str(merged.get("notes") or "").strip()
+    return merged
+
+
+def _synchronize_kb_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
+    normalized = deepcopy(settings if isinstance(settings, dict) else {})
+    connector_map = {connector_id: _build_default_kb_connector(connector_id) for connector_id in KB_CONNECTOR_ORDER}
+
+    raw_connectors = normalized.get("connectors") if isinstance(normalized.get("connectors"), list) else []
+    for raw_connector in raw_connectors:
+        if not isinstance(raw_connector, dict):
+            continue
+        connector_id = str(raw_connector.get("id") or raw_connector.get("type") or "").strip().lower()
+        if connector_id not in connector_map:
+            continue
+        connector_map[connector_id] = _normalize_kb_connector(raw_connector, connector_map[connector_id])
+
+    if isinstance(normalized.get("onyx"), dict):
+        connector_map["onyx"] = _normalize_kb_connector(
+            {**normalized["onyx"], "id": "onyx", "type": "onyx"},
+            connector_map["onyx"],
+        )
+    if isinstance(normalized.get("dify"), dict):
+        connector_map["dify"] = _normalize_kb_connector(
+            {**normalized["dify"], "id": "dify", "type": "dify"},
+            connector_map["dify"],
+        )
+
+    normalized["connectors"] = [connector_map[connector_id] for connector_id in KB_CONNECTOR_ORDER]
+    normalized["onyx"] = _legacy_provider_from_connector(connector_map["onyx"])
+    normalized["dify"] = _legacy_provider_from_connector(connector_map["dify"])
+
+    test_status = normalized.get("test_status") if isinstance(normalized.get("test_status"), dict) else {}
+    for connector_id in KB_CONNECTOR_ORDER:
+        entry = test_status.get(connector_id) if isinstance(test_status.get(connector_id), dict) else {}
+        test_status[connector_id] = {
+            "status": str(entry.get("status") or "never_tested"),
+            "message": str(entry.get("message") or "尚未测试"),
+            "tested_at": entry.get("tested_at"),
+        }
+    normalized["test_status"] = test_status
+    return normalized
+
+
+def _get_kb_connector(settings: Dict[str, Any], connector_id: str) -> Dict[str, Any]:
+    if connector_id == "onyx" and isinstance(settings.get("onyx"), dict):
+        return _normalize_kb_connector({**settings.get("onyx", {}), "id": "onyx", "type": "onyx"})
+    if connector_id == "dify" and isinstance(settings.get("dify"), dict):
+        return _normalize_kb_connector({**settings.get("dify", {}), "id": "dify", "type": "dify"})
+    for connector in settings.get("connectors", []):
+        if isinstance(connector, dict) and str(connector.get("id") or connector.get("type") or "").strip().lower() == connector_id:
+            return _normalize_kb_connector(connector)
+    raise ValueError(f"Unsupported provider: {connector_id}")
+
+
 def build_kb_settings_response(settings: Dict[str, Any]) -> Dict[str, Any]:
-    response = deepcopy(settings)
+    response = _synchronize_kb_settings(settings)
     response["onyx"] = redact_provider(response.get("onyx", {}))
     response["dify"] = redact_provider(response.get("dify", {}))
+    response["connectors"] = [redact_connector(item) for item in response.get("connectors", []) if isinstance(item, dict)]
     return response
 
 
@@ -3842,17 +4634,28 @@ def load_kb_settings(raw: bool = False) -> Dict[str, Any]:
             stored = {}
     else:
         stored = {}
-    merged = deep_merge_dict(KB_DEFAULT_SETTINGS, stored)
+    merged = _synchronize_kb_settings(deep_merge_dict(KB_DEFAULT_SETTINGS, stored))
+    return merged if raw else build_kb_settings_response(merged)
+
+
+def _load_effective_user_kb_settings(username: str, raw: bool = False) -> Dict[str, Any]:
+    base_settings = load_kb_settings(raw=True)
+    user_settings = _load_user_config(username, "knowledge_settings.json", {})
+    if isinstance(user_settings, dict) and user_settings:
+        merged = normalize_kb_settings_input(user_settings, base_settings)
+    else:
+        merged = base_settings
     return merged if raw else build_kb_settings_response(merged)
 
 
 def save_kb_settings(settings: Dict[str, Any]) -> None:
+    normalized_settings = _synchronize_kb_settings(settings)
     conn = sqlite3.connect(DB_PATH)
     try:
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE knowledge_provider_settings SET settings_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = 1",
-            (json.dumps(settings, ensure_ascii=False),),
+            (json.dumps(normalized_settings, ensure_ascii=False),),
         )
         conn.commit()
     finally:
@@ -3862,7 +4665,7 @@ def save_kb_settings(settings: Dict[str, Any]) -> None:
 def merge_provider_input(existing: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
     merged = deepcopy(existing)
     for key, value in incoming.items():
-        if key == "api_key" and isinstance(value, str) and value == KB_MASK:
+        if key in {"api_key", "password"} and isinstance(value, str) and value == KB_MASK:
             continue
         merged[key] = value
     return merged
@@ -3897,12 +4700,34 @@ def normalize_kb_settings_input(payload: Dict[str, Any], existing: Dict[str, Any
     if isinstance(payload.get("dify"), dict):
         dify = merge_provider_input(settings.get("dify", {}), payload["dify"])
         dify["enabled"] = bool(dify.get("enabled"))
-        dify["base_url"] = normalize_base_url(dify.get("base_url", ""))
+        dify["base_url"] = normalize_dify_base_url(dify.get("base_url", ""))
         dify["api_key"] = (dify.get("api_key") or "").strip()
+        resource_mode = str(dify.get("resource_mode") or "auto").strip().lower()
+        if resource_mode not in {"auto", "workflow", "dataset"}:
+            resource_mode = "auto"
+        dify["resource_mode"] = resource_mode
         dify["workflow_id"] = (dify.get("workflow_id") or "").strip()
+        dify["dataset_id"] = (dify.get("dataset_id") or "").strip()
         settings["dify"] = dify
 
-    return settings
+    if isinstance(payload.get("connectors"), list):
+        existing_connectors = {
+            str(item.get("id") or item.get("type") or "").strip().lower(): item
+            for item in settings.get("connectors", [])
+            if isinstance(item, dict)
+        }
+        merged_connectors = []
+        for connector in payload["connectors"]:
+            if not isinstance(connector, dict):
+                continue
+            connector_id = str(connector.get("id") or connector.get("type") or "").strip().lower()
+            if connector_id not in KB_CONNECTOR_TEMPLATES:
+                continue
+            base_connector = existing_connectors.get(connector_id, _build_default_kb_connector(connector_id))
+            merged_connectors.append(merge_provider_input(base_connector, connector))
+        settings["connectors"] = merged_connectors
+
+    return _synchronize_kb_settings(settings)
 
 
 def normalize_http_error(error: Exception) -> str:
@@ -3917,7 +4742,7 @@ def normalize_http_error(error: Exception) -> str:
         if status_code in {401, 403}:
             return f"鉴权失败（HTTP {status_code}），请检查 API Key"
         if status_code == 404:
-            return "接口路径不存在，请检查 base_url、检索路径或 workflow_id"
+            return "接口路径不存在，请检查 base_url、检索路径、workflow_id 或 dataset_id"
         if status_code == 429:
             return "服务当前限流，请稍后重试"
         if status_code in {502, 503, 504}:
@@ -3929,6 +4754,627 @@ def normalize_http_error(error: Exception) -> str:
     if "overloaded" in lowered or "service unavailable" in lowered:
         return "模型服务当前过载，请稍后重试"
     return str(error)
+
+
+def _build_kb_discovery_option(value: Any, label: Optional[str] = None, description: str = "") -> Dict[str, str]:
+    normalized_value = str(value or "").strip()
+    return {
+        "value": normalized_value,
+        "label": str(label or normalized_value).strip() or normalized_value,
+        "description": str(description or "").strip(),
+    }
+
+
+def _build_kb_discovery_field(
+    label: str,
+    options: List[Dict[str, str]],
+    *,
+    placeholder: str = "",
+    allow_manual_input: bool = True,
+) -> Dict[str, Any]:
+    deduped: List[Dict[str, str]] = []
+    seen = set()
+    for option in options:
+        value = str(option.get("value") or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        deduped.append(
+            {
+                "value": value,
+                "label": str(option.get("label") or value).strip() or value,
+                "description": str(option.get("description") or "").strip(),
+            }
+        )
+    return {
+        "label": label,
+        "options": deduped,
+        "placeholder": placeholder,
+        "allow_manual_input": bool(allow_manual_input),
+    }
+
+
+def _kb_connector_sqlalchemy_config(connector: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "host": str(connector.get("host") or "").strip(),
+        "port": str(connector.get("port") or "").strip(),
+        "user": str(connector.get("username") or "").strip(),
+        "password": str(connector.get("password") or ""),
+        "database": str(connector.get("database") or "").strip(),
+    }
+
+
+def _trim_runtime_fragment(text: Any, max_len: int = 220) -> str:
+    normalized = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not normalized:
+        return ""
+    if len(normalized) > max_len:
+        return normalized[: max_len - 1].rstrip() + "…"
+    return normalized
+
+
+def _extract_runtime_text_fragments(payload: Any, max_items: int = 6) -> List[str]:
+    fragments: List[str] = []
+    seen = set()
+    preferred_keys = [
+        "content",
+        "text",
+        "snippet",
+        "answer",
+        "summary",
+        "paragraph",
+        "segment",
+        "chunk",
+        "excerpt",
+        "message",
+        "output",
+        "outputs",
+        "title",
+        "name",
+        "description",
+    ]
+    blocked_keys = {
+        "id",
+        "ids",
+        "uuid",
+        "url",
+        "path",
+        "created_at",
+        "updated_at",
+        "score",
+        "index",
+    }
+    text_key_tokens = {
+        "content",
+        "text",
+        "snippet",
+        "answer",
+        "summary",
+        "paragraph",
+        "segment",
+        "chunk",
+        "excerpt",
+        "message",
+        "output",
+        "title",
+        "name",
+        "description",
+    }
+
+    def _append(candidate: Any, parent_key: str = "") -> None:
+        if len(fragments) >= max_items:
+            return
+        key_lower = parent_key.lower()
+        normalized = _trim_runtime_fragment(candidate, max_len=260)
+        if not normalized:
+            return
+        if key_lower in blocked_keys and len(normalized) < 80:
+            return
+        if key_lower and not any(token in key_lower for token in text_key_tokens) and len(normalized) < 60:
+            return
+        fingerprint = normalized.lower()
+        if fingerprint in seen:
+            return
+        seen.add(fingerprint)
+        fragments.append(normalized)
+
+    def _walk(value: Any, parent_key: str = "") -> None:
+        if len(fragments) >= max_items:
+            return
+        if isinstance(value, str):
+            _append(value, parent_key)
+            return
+        if isinstance(value, dict):
+            for key in preferred_keys:
+                if key in value:
+                    _walk(value.get(key), key)
+            for key, nested in value.items():
+                if key in preferred_keys:
+                    continue
+                if isinstance(nested, (dict, list)):
+                    _walk(nested, key)
+                elif isinstance(nested, str) and len(nested.strip()) >= 100:
+                    _append(nested, key)
+            return
+        if isinstance(value, list):
+            for item in value:
+                _walk(item, parent_key)
+
+    _walk(payload)
+    return fragments[:max_items]
+
+
+def _http_request_json_with_variants(
+    base_url: str,
+    paths: List[str],
+    api_key: str,
+    *,
+    payload_variants: Optional[List[Dict[str, Any]]] = None,
+    methods: Optional[List[str]] = None,
+    timeout: float = 10.0,
+) -> Any:
+    normalized_paths = [normalize_connector_path(path) for path in paths if str(path or "").strip()]
+    if not normalized_paths:
+        raise ValueError("缺少可用的接口路径")
+
+    header_variants = _build_auth_header_variants(api_key)
+    payloads = payload_variants or [{}]
+    request_methods = methods or ["GET"]
+    last_error: Optional[Exception] = None
+
+    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+        for path in normalized_paths:
+            url = f"{base_url}{path}" if path != "/" else f"{base_url}/"
+            for method in request_methods:
+                normalized_method = method.upper()
+                effective_payloads = payloads if normalized_method != "GET" else [None]
+                for headers in header_variants:
+                    for payload in effective_payloads:
+                        request_headers = dict(headers)
+                        if normalized_method != "GET":
+                            request_headers["Content-Type"] = "application/json"
+                        try:
+                            response = client.request(
+                                normalized_method,
+                                url,
+                                headers=request_headers,
+                                json=payload if normalized_method != "GET" else None,
+                            )
+                            if response.status_code in {401, 403}:
+                                response.raise_for_status()
+                            if response.status_code in {404, 405, 422}:
+                                last_error = httpx.HTTPStatusError(
+                                    "knowledge connector request rejected",
+                                    request=response.request,
+                                    response=response,
+                                )
+                                continue
+                            response.raise_for_status()
+                            try:
+                                return response.json()
+                            except ValueError:
+                                return {"text": response.text}
+                        except Exception as error:
+                            last_error = error
+        if last_error:
+            raise last_error
+    raise ValueError("连接器请求失败")
+
+
+def _discover_dify_connector_resources(connector: Dict[str, Any]) -> Dict[str, Any]:
+    base_url = normalize_dify_base_url(connector.get("base_url", ""))
+    api_key = str(connector.get("api_key") or "").strip()
+    resource_mode = str(connector.get("resource_mode") or "auto").strip().lower() or "auto"
+    if not api_key:
+        raise ValueError("Dify API Key 不能为空")
+    if resource_mode == "auto":
+        resource_mode = "dataset" if _is_dify_dataset_token(api_key) else "workflow"
+    if resource_mode != "dataset":
+        return {
+            "provider": "dify",
+            "fields": {},
+            "message": "当前 Dify 配置为 Workflow 模式。普通 app/workflow token 不提供标准的 workflow 列表枚举接口，因此无法像 dataset 一样自动下拉。",
+        }
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+    }
+    with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+        response = client.get(f"{base_url}/v1/datasets", headers=headers)
+        response.raise_for_status()
+        payload = response.json()
+    dataset_rows = payload.get("data", []) if isinstance(payload, dict) else []
+    options = []
+    for row in dataset_rows:
+        if not isinstance(row, dict):
+            continue
+        dataset_id = str(row.get("id") or "").strip()
+        if not dataset_id:
+            continue
+        dataset_name = str(row.get("name") or "").strip() or dataset_id
+        description = []
+        if row.get("permission"):
+            description.append(str(row.get("permission")))
+        if row.get("document_count") not in (None, ""):
+            description.append(f"文档 {row.get('document_count')}")
+        if row.get("word_count") not in (None, ""):
+            description.append(f"词数 {row.get('word_count')}")
+        options.append(
+            _build_kb_discovery_option(
+                dataset_id,
+                dataset_name,
+                " | ".join(description),
+            )
+        )
+    return {
+        "provider": "dify",
+        "fields": {
+            "dataset_id": _build_kb_discovery_field(
+                "Dataset ID",
+                options,
+                placeholder="测试通过后可下拉选择可访问的数据集",
+            )
+        },
+        "message": f"已发现 {len(options)} 个 Dify 数据集" if options else "当前 token 下未发现可访问的数据集",
+    }
+
+
+def _discover_qdrant_connector_resources(connector: Dict[str, Any]) -> Dict[str, Any]:
+    payload = _http_request_json_with_variants(
+        normalize_base_url(connector.get("base_url", "")),
+        [connector.get("query_path") or "/collections", "/collections"],
+        str(connector.get("api_key") or "").strip(),
+        methods=["GET"],
+    )
+    collections = []
+    if isinstance(payload, dict):
+        collections = payload.get("result", {}).get("collections", []) if isinstance(payload.get("result"), dict) else []
+    options = []
+    for item in collections if isinstance(collections, list) else []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if name:
+            options.append(_build_kb_discovery_option(name))
+    return {
+        "provider": "qdrant",
+        "fields": {
+            "collection_name": _build_kb_discovery_field("Collection", options, placeholder="选择 Qdrant collection")
+        },
+        "message": f"已发现 {len(options)} 个 Qdrant collection" if options else "当前实例未返回任何 collection",
+    }
+
+
+def _discover_weaviate_connector_resources(connector: Dict[str, Any]) -> Dict[str, Any]:
+    payload = _http_request_json_with_variants(
+        normalize_base_url(connector.get("base_url", "")),
+        ["/v1/schema", "/v1/meta"],
+        str(connector.get("api_key") or "").strip(),
+        methods=["GET"],
+    )
+    classes: List[Any] = []
+    if isinstance(payload, dict):
+        if isinstance(payload.get("classes"), list):
+            classes = payload.get("classes", [])
+        elif isinstance(payload.get("schema"), dict) and isinstance(payload["schema"].get("classes"), list):
+            classes = payload["schema"].get("classes", [])
+    options = []
+    for item in classes:
+        if not isinstance(item, dict):
+            continue
+        class_name = str(item.get("class") or item.get("name") or "").strip()
+        if class_name:
+            options.append(_build_kb_discovery_option(class_name))
+    return {
+        "provider": "weaviate",
+        "fields": {
+            "collection_name": _build_kb_discovery_field("Class / Collection", options, placeholder="选择 Weaviate class")
+        },
+        "message": f"已发现 {len(options)} 个 Weaviate class" if options else "当前实例未返回任何 Weaviate class",
+    }
+
+
+def _discover_elasticsearch_connector_resources(connector: Dict[str, Any]) -> Dict[str, Any]:
+    payload = _http_request_json_with_variants(
+        normalize_base_url(connector.get("base_url", "")),
+        ["/_cat/indices?format=json", "/_aliases"],
+        str(connector.get("api_key") or "").strip(),
+        methods=["GET"],
+    )
+    options = []
+    if isinstance(payload, list):
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            index_name = str(item.get("index") or "").strip()
+            if index_name:
+                options.append(_build_kb_discovery_option(index_name))
+    elif isinstance(payload, dict):
+        for key in payload.keys():
+            normalized_key = str(key or "").strip()
+            if normalized_key:
+                options.append(_build_kb_discovery_option(normalized_key))
+    return {
+        "provider": "elasticsearch",
+        "fields": {
+            "index_name": _build_kb_discovery_field("Index", options, placeholder="选择 Elasticsearch index")
+        },
+        "message": f"已发现 {len(options)} 个 Elasticsearch index" if options else "当前实例未返回任何 index",
+    }
+
+
+def _discover_pgvector_connector_resources(connector: Dict[str, Any]) -> Dict[str, Any]:
+    db_config = _kb_connector_sqlalchemy_config(connector)
+    options_by_field: Dict[str, Any] = {}
+    database_options = [_build_kb_discovery_option(name) for name in list_accessible_databases("postgresql", db_config)]
+    if database_options:
+        options_by_field["database"] = _build_kb_discovery_field(
+            "Database",
+            database_options,
+            placeholder="选择 PostgreSQL 数据库",
+        )
+
+    table_options: List[Dict[str, str]] = []
+    if db_config.get("database"):
+        engine = build_db_engine("postgresql", db_config)
+        try:
+            with engine.connect() as connection:
+                rows = connection.execute(
+                    text(
+                        """
+                        SELECT table_schema, table_name
+                        FROM information_schema.tables
+                        WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+                        ORDER BY table_schema, table_name
+                        LIMIT 200
+                        """
+                    )
+                )
+                for row in rows:
+                    schema_name = str(row[0] or "").strip()
+                    table_name = str(row[1] or "").strip()
+                    if not table_name:
+                        continue
+                    qualified_name = f"{schema_name}.{table_name}" if schema_name else table_name
+                    table_options.append(_build_kb_discovery_option(qualified_name, qualified_name))
+        finally:
+            engine.dispose()
+    if table_options:
+        options_by_field["collection_name"] = _build_kb_discovery_field(
+            "Table / Collection",
+            table_options,
+            placeholder="选择 pgvector 所在表",
+        )
+
+    return {
+        "provider": "pgvector",
+        "fields": options_by_field,
+        "message": "已加载 pgvector 可选数据库/表" if options_by_field else "当前 pgvector 配置尚无法发现数据库或表，请先补全连接信息",
+    }
+
+
+def discover_kb_connector_resources(provider: str, settings: Dict[str, Any]) -> Dict[str, Any]:
+    connector = _get_kb_connector(settings, provider)
+    if provider == "dify":
+        return _discover_dify_connector_resources(connector)
+    if provider == "qdrant":
+        return _discover_qdrant_connector_resources(connector)
+    if provider == "weaviate":
+        return _discover_weaviate_connector_resources(connector)
+    if provider == "elasticsearch":
+        return _discover_elasticsearch_connector_resources(connector)
+    if provider == "pgvector":
+        return _discover_pgvector_connector_resources(connector)
+    return {
+        "provider": provider,
+        "fields": {},
+        "message": "当前连接器暂无可稳定枚举的标准资源列表；保留手动填写。",
+    }
+
+
+def _query_dify_runtime_fragments(connector: Dict[str, Any], user_query: str) -> List[str]:
+    base_url = normalize_dify_base_url(connector.get("base_url", ""))
+    api_key = str(connector.get("api_key") or "").strip()
+    resource_mode = str(connector.get("resource_mode") or "auto").strip().lower() or "auto"
+    dataset_id = str(connector.get("dataset_id") or "").strip()
+    if not api_key:
+        return []
+    if resource_mode == "auto":
+        resource_mode = "dataset" if _is_dify_dataset_token(api_key) else "workflow"
+    if resource_mode != "dataset":
+        return []
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    with httpx.Client(timeout=8.0, follow_redirects=True) as client:
+        if not dataset_id:
+            dataset_id, _ = _discover_dify_dataset(base_url, headers, client)
+        response = client.post(
+            f"{base_url}/v1/datasets/{quote(dataset_id)}/retrieve",
+            headers=headers,
+            json={
+                "query": user_query,
+                "retrieval_model": {
+                    "search_method": "semantic_search",
+                    "reranking_enable": False,
+                    "top_k": 3,
+                    "score_threshold": 0.0,
+                    "score_threshold_enabled": False,
+                },
+            },
+        )
+        response.raise_for_status()
+        payload = response.json()
+    records = payload.get("records", []) if isinstance(payload, dict) else []
+    return _extract_runtime_text_fragments(records, max_items=4)
+
+
+def _query_onyx_runtime_fragments(connector: Dict[str, Any], user_query: str) -> List[str]:
+    base_url = normalize_base_url(connector.get("base_url", ""))
+    search_path = normalize_optional_path(connector.get("search_path", ""), "/api/chat/search")
+    api_key = str(connector.get("api_key") or "").strip()
+    payload = _http_request_json_with_variants(
+        base_url,
+        [search_path, "/api/chat/search", "/api/search", "/search"],
+        api_key,
+        payload_variants=[
+            {"query": user_query, "search_type": "keyword"},
+            {"query": user_query},
+            {"message": user_query},
+            {"text": user_query},
+        ],
+        methods=["POST"],
+        timeout=8.0,
+    )
+    return _extract_runtime_text_fragments(payload, max_items=4)
+
+
+def _query_generic_http_runtime_fragments(connector: Dict[str, Any], user_query: str) -> List[str]:
+    if str(connector.get("transport") or "http").strip().lower() == "stdio":
+        return []
+    base_url = normalize_base_url(connector.get("base_url", ""))
+    query_path = str(connector.get("query_path") or "").strip()
+    candidate_paths = [query_path] if query_path else []
+    candidate_paths.extend([str(connector.get("health_path") or "").strip(), "/query", "/search", "/retrieve", "/api/search", "/api/query"])
+    payload = _http_request_json_with_variants(
+        base_url,
+        candidate_paths,
+        str(connector.get("api_key") or "").strip(),
+        payload_variants=[
+            {"query": user_query},
+            {"question": user_query},
+            {"message": user_query},
+            {"text": user_query},
+            {"inputs": {"query": user_query}, "question": user_query},
+        ],
+        methods=["POST", "GET"],
+        timeout=8.0,
+    )
+    return _extract_runtime_text_fragments(payload, max_items=4)
+
+
+def build_external_kb_runtime_context(settings: Dict[str, Any], user_query: str, analysis_language: str) -> Tuple[str, List[str], List[str]]:
+    normalized_query = str(user_query or "").strip()
+    if not normalized_query:
+        return "", [], []
+    if not bool(settings.get("knowledge_base_enabled", True)) or not bool(settings.get("providers_enabled", True)):
+        return "", [], []
+
+    supported_ids = {"dify", "onyx", "ragflow", "fastgpt", "flowise", "generic_http", "mcp"}
+    connector_candidates = [
+        _normalize_kb_connector(item)
+        for item in settings.get("connectors", [])
+        if isinstance(item, dict)
+        and bool(item.get("enabled"))
+        and str(item.get("id") or item.get("type") or "").strip().lower() in supported_ids
+    ]
+    sections: List[str] = []
+    used_connectors: List[str] = []
+    errors: List[str] = []
+
+    for connector in connector_candidates[:4]:
+        connector_id = str(connector.get("id") or connector.get("type") or "").strip().lower()
+        label = str(connector.get("label") or connector_id).strip() or connector_id
+        try:
+            if connector_id == "dify":
+                fragments = _query_dify_runtime_fragments(connector, normalized_query)
+            elif connector_id == "onyx":
+                fragments = _query_onyx_runtime_fragments(connector, normalized_query)
+            else:
+                fragments = _query_generic_http_runtime_fragments(connector, normalized_query)
+            cleaned_fragments = [_trim_runtime_fragment(item, max_len=220) for item in fragments if _trim_runtime_fragment(item, max_len=220)]
+            if not cleaned_fragments:
+                continue
+            used_connectors.append(connector_id)
+            if analysis_language == "en":
+                snippet_block = "\n".join(f"- {item}" for item in cleaned_fragments[:3])
+                sections.append(f"[{label}]\n{snippet_block}")
+            else:
+                snippet_block = "\n".join(f"- {item}" for item in cleaned_fragments[:3])
+                sections.append(f"[{label}]\n{snippet_block}")
+        except Exception as error:
+            errors.append(f"{label}: {normalize_http_error(error)}")
+
+    if not sections:
+        return "", used_connectors, errors
+
+    if analysis_language == "en":
+        context_text = (
+            "External knowledge retrieved from enabled connectors. Use these snippets as supporting context, not as unquestioned ground truth:\n"
+            + "\n\n".join(sections)
+        )
+    else:
+        context_text = (
+            "已从启用的外部知识连接器检索到以下上下文片段。请将其作为补充证据使用，而不是不加核验地直接视为事实：\n"
+            + "\n\n".join(sections)
+        )
+    return trim_text_for_budget(context_text, max_chars=2600), used_connectors, errors
+
+
+def _build_auth_header_variants(api_key: str) -> List[Dict[str, str]]:
+    base_headers = {"Accept": "application/json"}
+    if not api_key:
+        return [base_headers]
+    return [
+        {**base_headers, "Authorization": f"Bearer {api_key}"},
+        {**base_headers, "X-API-Key": api_key},
+        {**base_headers, "Api-Key": api_key},
+        {**base_headers, "api-key": api_key},
+    ]
+
+
+def _probe_http_connector(
+    label: str,
+    base_url: str,
+    api_key: str,
+    candidate_paths: List[str],
+    method: str = "GET",
+    json_body: Optional[Dict[str, Any]] = None,
+) -> str:
+    if not base_url:
+        raise ValueError(f"{label} base_url 不能为空")
+
+    headers_variants = _build_auth_header_variants(api_key)
+    last_error: Optional[Exception] = None
+    with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+        for path in candidate_paths:
+            normalized_path = normalize_connector_path(path)
+            url = f"{base_url}{normalized_path}" if normalized_path != "/" else f"{base_url}/"
+            for headers in headers_variants:
+                request_headers = dict(headers)
+                if method.upper() != "GET":
+                    request_headers["Content-Type"] = "application/json"
+                try:
+                    response = client.request(method.upper(), url, headers=request_headers, json=json_body)
+                    if response.status_code in {401, 403}:
+                        response.raise_for_status()
+                    if response.status_code in {404, 405, 422}:
+                        last_error = httpx.HTTPStatusError(
+                            f"{label} endpoint rejected request",
+                            request=response.request,
+                            response=response,
+                        )
+                        continue
+                    response.raise_for_status()
+                    return f"{label} 接口测试通过（{normalized_path}）"
+                except Exception as error:
+                    last_error = error
+        if last_error:
+            raise last_error
+    raise ValueError(f"{label} 接口测试失败")
+
+
+def _probe_tcp_connector(label: str, host: str, port: str) -> str:
+    normalized_host = str(host or "").strip()
+    normalized_port = str(port or "").strip()
+    if not normalized_host or not normalized_port:
+        raise ValueError(f"{label} host/port 不能为空")
+    with socket.create_connection((normalized_host, int(normalized_port)), timeout=5.0):
+        return f"{label} TCP 连通性测试通过（{normalized_host}:{normalized_port}）"
 
 
 def test_onyx_provider(config: Dict[str, Any]) -> Tuple[bool, str]:
@@ -4005,28 +5451,90 @@ def test_onyx_provider(config: Dict[str, Any]) -> Tuple[bool, str]:
     raise ValueError("Onyx 检索接口测试失败")
 
 
+def _is_dify_dataset_token(api_key: str) -> bool:
+    return api_key.startswith("dataset-")
+
+
+def _discover_dify_dataset(base_url: str, headers: Dict[str, str], client: httpx.Client) -> Tuple[str, str]:
+    response = client.get(f"{base_url}/v1/datasets", headers=headers)
+    response.raise_for_status()
+    result = response.json()
+    datasets = result.get("data", []) if isinstance(result, dict) else []
+    normalized_datasets = [item for item in datasets if isinstance(item, dict) and item.get("id")]
+    if not normalized_datasets:
+        raise ValueError("Dify Dataset Token 下未发现可用数据集")
+    sorted_datasets = sorted(
+        normalized_datasets,
+        key=lambda item: int(item.get("updated_at") or 0),
+        reverse=True,
+    )
+    selected = next((item for item in sorted_datasets if item.get("enable_api")), sorted_datasets[0])
+    dataset_id = str(selected.get("id") or "").strip()
+    dataset_name = str(selected.get("name") or "").strip()
+    if not dataset_id:
+        raise ValueError("Dify Dataset Token 未返回合法 dataset_id")
+    return dataset_id, dataset_name
+
+
 def test_dify_provider(config: Dict[str, Any]) -> Tuple[bool, str]:
-    base_url = normalize_base_url(config.get("base_url", ""))
+    base_url = normalize_dify_base_url(config.get("base_url", ""))
     api_key = (config.get("api_key") or "").strip()
+    resource_mode = str(config.get("resource_mode") or "auto").strip().lower() or "auto"
     workflow_id = (config.get("workflow_id") or "").strip()
+    dataset_id = (config.get("dataset_id") or "").strip()
     if not api_key:
         raise ValueError("Dify API Key 不能为空")
-    if not workflow_id:
-        raise ValueError("Dify workflow_id 不能为空")
-    run_url = f"{base_url}/v1/workflows/run"
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-    payload = {
-        "inputs": {"ping": "health_check"},
-        "response_mode": "blocking",
-        "user": "deepanalyze-local-test",
-        "workflow_id": workflow_id,
-    }
+
+    if resource_mode not in {"auto", "workflow", "dataset"}:
+        resource_mode = "auto"
+
+    if resource_mode == "auto":
+        if _is_dify_dataset_token(api_key):
+            resource_mode = "dataset"
+        else:
+            resource_mode = "workflow"
 
     with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+        if resource_mode == "dataset":
+            selected_dataset_name = ""
+            if not dataset_id:
+                dataset_id, selected_dataset_name = _discover_dify_dataset(base_url, headers, client)
+            retrieve_url = f"{base_url}/v1/datasets/{quote(dataset_id)}/retrieve"
+            payload = {
+                "query": "health_check",
+                "retrieval_model": {
+                    "search_method": "semantic_search",
+                    "reranking_enable": False,
+                    "top_k": 1,
+                    "score_threshold": 0.0,
+                    "score_threshold_enabled": False,
+                },
+            }
+            response = client.post(retrieve_url, headers=headers, json=payload)
+            response.raise_for_status()
+            try:
+                result = response.json()
+            except ValueError as exc:
+                raise ValueError("Dify Dataset 接口未返回 JSON") from exc
+            if not isinstance(result, dict):
+                raise ValueError("Dify Dataset 接口返回结构异常")
+            suffix = f"（dataset_id={dataset_id}）"
+            if selected_dataset_name:
+                suffix = f"（{selected_dataset_name} / {dataset_id}）"
+            return True, f"Dify Dataset 接口测试通过{suffix}"
+
+        run_path = f"/v1/workflows/{quote(workflow_id)}/run" if workflow_id else "/v1/workflows/run"
+        run_url = f"{base_url}{run_path}"
+        payload = {
+            "inputs": {"ping": "health_check"},
+            "response_mode": "blocking",
+            "user": "deepanalyze-local-test",
+        }
         response = client.post(run_url, headers=headers, json=payload)
         response.raise_for_status()
         try:
@@ -4034,21 +5542,64 @@ def test_dify_provider(config: Dict[str, Any]) -> Tuple[bool, str]:
         except ValueError as exc:
             raise ValueError("Dify Workflow 接口未返回 JSON") from exc
         if not isinstance(result, dict):
-            raise ValueError("Dify Workflow 接口返回结构异常")
+            raise ValueError("Dify Workflow 接口返回结构异常") from None
         if not any(key in result for key in ("data", "workflow_run_id", "task_id", "outputs")):
             raise ValueError("Dify Workflow 响应缺少预期字段")
+    if workflow_id:
+        return True, "Dify Workflow 接口测试通过（按 workflow_id）"
     return True, "Dify Workflow 接口测试通过"
+
+
+def test_generic_kb_connector(connector_id: str, config: Dict[str, Any]) -> Tuple[bool, str]:
+    if connector_id == "ragflow":
+        return True, _probe_http_connector("RagFlow", normalize_base_url(config.get("base_url", "")), str(config.get("api_key") or "").strip(), [config.get("health_path") or "/api/health", "/healthz", "/health", "/"])
+    if connector_id == "fastgpt":
+        return True, _probe_http_connector("FastGPT", normalize_base_url(config.get("base_url", "")), str(config.get("api_key") or "").strip(), [config.get("health_path") or "/api/system/version", "/api/system/health", "/"])
+    if connector_id == "flowise":
+        return True, _probe_http_connector("Flowise", normalize_base_url(config.get("base_url", "")), str(config.get("api_key") or "").strip(), [config.get("health_path") or "/api/v1/ping", "/api/v1", "/"])
+    if connector_id == "qdrant":
+        return True, _probe_http_connector("Qdrant", normalize_base_url(config.get("base_url", "")), str(config.get("api_key") or "").strip(), [config.get("health_path") or "/collections", "/readyz", "/"])
+    if connector_id == "milvus":
+        base_url = normalize_optional_base_url(config.get("base_url", ""))
+        if base_url:
+            return True, _probe_http_connector("Milvus", base_url, str(config.get("api_key") or "").strip(), [config.get("health_path") or "/healthz", "/"])
+        return True, _probe_tcp_connector("Milvus", str(config.get("host") or "").strip(), str(config.get("port") or "").strip())
+    if connector_id == "weaviate":
+        return True, _probe_http_connector("Weaviate", normalize_base_url(config.get("base_url", "")), str(config.get("api_key") or "").strip(), [config.get("health_path") or "/v1/meta", "/.well-known/ready", "/"])
+    if connector_id == "pgvector":
+        return True, _probe_tcp_connector("pgvector", str(config.get("host") or "").strip(), str(config.get("port") or "").strip())
+    if connector_id == "elasticsearch":
+        return True, _probe_http_connector("Elasticsearch", normalize_base_url(config.get("base_url", "")), str(config.get("api_key") or "").strip(), [config.get("health_path") or "/_cluster/health", "/"])
+    if connector_id == "generic_http":
+        candidate_paths = [config.get("health_path") or "/health"]
+        query_path = str(config.get("query_path") or "").strip()
+        if query_path:
+            candidate_paths.append(query_path)
+        candidate_paths.append("/")
+        return True, _probe_http_connector("Generic HTTP", normalize_base_url(config.get("base_url", "")), str(config.get("api_key") or "").strip(), candidate_paths)
+    if connector_id == "mcp":
+        transport = str(config.get("transport") or "http").strip().lower()
+        if transport == "stdio":
+            return True, "MCP stdio 连接器配置已保存；需在实际运行时验证"
+        candidate_paths = [config.get("health_path") or "/health"]
+        query_path = str(config.get("query_path") or "").strip()
+        if query_path:
+            candidate_paths.append(query_path)
+        candidate_paths.append("/")
+        return True, _probe_http_connector("MCP Connector", normalize_base_url(config.get("base_url", "")), str(config.get("api_key") or "").strip(), candidate_paths)
+    raise ValueError(f"Unsupported provider: {connector_id}")
 
 
 def run_kb_provider_test(provider: str, settings: Dict[str, Any]) -> Dict[str, Any]:
     tested_at = datetime.now().isoformat(timespec="seconds")
     try:
+        connector_config = _get_kb_connector(settings, provider)
         if provider == "onyx":
-            _, message = test_onyx_provider(settings.get("onyx", {}))
+            _, message = test_onyx_provider(connector_config)
         elif provider == "dify":
-            _, message = test_dify_provider(settings.get("dify", {}))
+            _, message = test_dify_provider(connector_config)
         else:
-            raise ValueError(f"Unsupported provider: {provider}")
+            _, message = test_generic_kb_connector(provider, connector_config)
         return {
             "provider": provider,
             "success": True,
@@ -4111,8 +5662,7 @@ HTTP_SERVER_BASE = (
 
 def get_session_workspace(session_id: str, username: str = "default") -> str:
     """返回指定 user 和 session 的 workspace 路径（workspace/{username}/{session_id}/）。"""
-    if not username:
-        username = "default"
+    username = canonicalize_username(username) or "default"
     if not session_id:
         session_id = "default"
     session_dir = os.path.join(WORKSPACE_BASE_DIR, username, session_id)
@@ -4126,6 +5676,20 @@ def build_download_url(rel_path: str) -> str:
     except Exception:
         encoded = rel_path
     return f"{HTTP_SERVER_BASE}/{encoded}"
+
+
+def _resolve_workspace_public_file(file_path: str) -> Path:
+    rel_path = str(file_path or "").strip().replace("\\", "/").lstrip("/")
+    if not rel_path:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    workspace_root = Path(WORKSPACE_BASE_DIR).resolve()
+    candidate = (workspace_root / rel_path).resolve()
+    if candidate == workspace_root or workspace_root not in candidate.parents:
+        raise HTTPException(status_code=403, detail="Access denied")
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    return candidate
 
 
 # FastAPI app
@@ -4151,6 +5715,27 @@ async def health_check():
         "timestamp": datetime.now().isoformat(timespec="seconds"),
     }
 
+
+@app.get("/workspace-files/")
+async def workspace_files_health():
+    return {
+        "status": "ok",
+        "workspace_root": Path(WORKSPACE_BASE_DIR).resolve().as_posix(),
+    }
+
+
+@app.get("/workspace-files/{file_path:path}")
+async def get_workspace_public_file(file_path: str):
+    resolved_path = _resolve_workspace_public_file(file_path)
+    return FileResponse(
+        resolved_path,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
+
 # --- v1 path rewrite map (frontend expects /v1/*, backend has legacy paths) ---
 _V1_REWRITE = {
     "/v1/chat/completions":       "/chat/completions",
@@ -4170,9 +5755,11 @@ _V1_REWRITE = {
     "/v1/config/data-dictionary": "/api/config/data-dictionary",
     "/v1/config/data-dictionary/import": "/api/config/data-dictionary/import",
     "/v1/config/analysis-history": "/api/config/analysis-history",
+    "/v1/config/snapshots":    "/api/config/snapshots",
     "/v1/config/export":          "/api/config/export",
     "/v1/knowledge/settings":     "/api/kb/settings",
     "/v1/knowledge/test":         "/api/kb/test",
+    "/v1/knowledge/discover":     "/api/kb/discover",
     "/v1/knowledge/entries":      "/api/yutu/search",
     "/v1/knowledge/entries/search":"/api/yutu/search",
     # yutu nested routes: frontend kebab-case → backend slash-separated
@@ -4202,10 +5789,12 @@ _V1_REWRITE = {
     "/v1/case-finding/items":     "/api/case-finding/items",
     "/v1/case-finding/tasks":     "/api/case-finding/tasks",
     "/v1/case-finding/ingest":    "/api/case-finding/ingest",
+    "/v1/case-finding/manual-analyze": "/api/case-finding/manual-analyze",
     "/v1/chat/guidance":          "/api/chat/guidance",
     "/v1/code/execute":           "/execute",
 }
 _V1_PREFIX_REWRITE = {
+    "/v1/config/snapshots/": "/api/config/snapshots/",
     "/v1/knowledge/yutu/":  "/api/yutu/",
     "/v1/projects/":        "/api/projects/",
     "/v1/files/":           "/workspace/",
@@ -4394,32 +5983,52 @@ async def test_model_connection(body: dict = Body(...)):
     started_at = time_module.perf_counter()
     try:
         config = body.get("config") or body.get("model_provider") or {}
+        role = str(body.get("role") or "analysis").strip().lower() or "analysis"
         llm_client, llm_model, normalized = get_runtime_llm(config)
-        response = _create_chat_completion_with_retry(
-            llm_client,
-            {
-                "model": llm_model,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "You are a connectivity test endpoint. Reply with OK only.",
-                    },
-                    {"role": "user", "content": "ping"},
-                ],
-                "temperature": 0,
-                "max_tokens": 16,
-            },
-        )
-        elapsed_ms = int((time_module.perf_counter() - started_at) * 1000)
         content = ""
-        try:
-            content = str(response.choices[0].message.content or "").strip()
-        except Exception:
-            content = ""
+        test_target = "chat"
+
+        if role == "vector":
+            test_target = "embedding"
+            response = llm_client.embeddings.create(
+                model=llm_model,
+                input="connectivity test",
+            )
+            vector_length = 0
+            try:
+                vector_length = len(response.data[0].embedding or [])
+            except Exception:
+                vector_length = 0
+            content = f"embedding dimension {vector_length}" if vector_length > 0 else "embedding ok"
+        else:
+            response = _create_chat_completion_with_retry(
+                llm_client,
+                {
+                    "model": llm_model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "You are a connectivity test endpoint. Reply with OK only.",
+                        },
+                        {"role": "user", "content": "ping"},
+                    ],
+                    "temperature": 0,
+                    "max_tokens": 16,
+                },
+            )
+            try:
+                content = str(response.choices[0].message.content or "").strip()
+            except Exception:
+                content = ""
+
+        elapsed_ms = int((time_module.perf_counter() - started_at) * 1000)
+
         return {
             "success": True,
             "model": normalized.get("model") or llm_model,
             "provider": normalized.get("label") or normalized.get("providerType") or "model",
+            "role": role,
+            "test_target": test_target,
             "latency_ms": elapsed_ms,
             "response_excerpt": content[:160] or "OK",
             "message": f"模型连通测试成功，响应时间 {elapsed_ms} ms",
@@ -4428,10 +6037,16 @@ async def test_model_connection(body: dict = Body(...)):
     except Exception as e:
         elapsed_ms = int((time_module.perf_counter() - started_at) * 1000)
         print(f"Model connection test error: {e}")
+        normalized_message = normalize_http_error(e)[:300]
+        if role == "vector":
+            lowered_message = normalized_message.lower()
+            if any(keyword in lowered_message for keyword in ["/v1/embeddings", "embeddings", "embedding"]):
+                normalized_message = "当前服务未提供 embeddings 接口，或所选模型不支持向量嵌入；请改用支持 embeddings 的向量模型服务/模型。"
         return {
             "success": False,
+            "role": role,
             "latency_ms": elapsed_ms,
-            "message": f"模型连通测试失败（{elapsed_ms} ms）：{normalize_http_error(e)[:300]}",
+            "message": f"模型连通测试失败（{elapsed_ms} ms）：{normalized_message}",
             "tested_at": datetime.now().isoformat(timespec="seconds"),
         }
 
@@ -4442,6 +6057,9 @@ SESSION_GUIDANCE = {}
 
 # session_id -> imported database context payload
 SESSION_DB_CONTEXT: Dict[str, Dict[str, Any]] = {}
+
+# session_id -> uploaded file semantic context payload
+SESSION_DATA_PROFILE_CONTEXT: Dict[str, Dict[str, Any]] = {}
 
 @app.post("/api/chat/guidance")
 async def set_guidance(session_id: str = Query(...), guidance: dict = Body(...)):
@@ -4614,7 +6232,7 @@ def get_file_icon(extension):
         (".doc", ".docx"): "📘",
         (".txt",): "📄",
         (".md",): "📝",
-        (".csv", ".xlsx"): "📊",
+        (".csv", ".xlsx", ".xls"): "📊",
         (".json", ".sqlite"): "🗄️",
         (".mp4", ".avi", ".mov"): "🎥",
         (".mp3", ".wav"): "🎵",
@@ -4659,6 +6277,7 @@ def uniquify_path(target: Path) -> Path:
 # API Routes
 @app.post("/api/auth/register")
 async def register(username: str = Form(...), password: str = Form("")):
+    username = canonicalize_username(username)
     print(f"Registering user: {username}")
     # Built-in superuser registration compatibility: allow short password only for superuser.
     if not is_builtin_superuser(username) and len(password) < 8:
@@ -4682,9 +6301,10 @@ async def register(username: str = Form(...), password: str = Form("")):
 
 @app.post("/api/auth/login")
 async def login(username: str = Form(...), password: str = Form("")):
+    username = canonicalize_username(username)
     print(f"Login attempt: {username}")
     if is_builtin_superuser(username):
-        if not verify_builtin_superuser_password(password):
+        if not verify_builtin_superuser_password(username, password):
             raise HTTPException(status_code=401, detail="Invalid username or password")
 
         # Ensure superuser exists in the DB for foreign key constraints
@@ -4695,7 +6315,7 @@ async def login(username: str = Form(...), password: str = Form("")):
             ensure_builtin_superuser(cursor)
             conn.commit()
             conn.close()
-            return {"username": BUILTIN_SUPERUSER_USERNAME, "is_superuser": True}
+            return {"username": username, "is_superuser": True}
         except Exception as e:
             print(f"Superuser login error: {e}")
             traceback.print_exc()
@@ -4747,6 +6367,7 @@ JWT_EXPIRATION_HOURS = int(os.getenv("DEEPANALYZE_JWT_EXPIRATION_HOURS", "168"))
 
 
 def create_jwt_token(username: str) -> str:
+    username = canonicalize_username(username) or username
     now = int(time_module.time())
     payload = {"sub": username, "iat": now, "exp": now + JWT_EXPIRATION_HOURS * 3600}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
@@ -4764,13 +6385,61 @@ def get_current_user_from_token(request: Request) -> str | None:
     if auth_header.startswith("Bearer "):
         payload = decode_jwt_token(auth_header[7:])
         if payload:
-            return payload.get("sub")
+            return canonicalize_username(payload.get("sub")) or payload.get("sub")
     api_key = request.headers.get("X-API-Key", "")
     if api_key:
         payload = decode_jwt_token(api_key)
         if payload:
-            return payload.get("sub")
+            return canonicalize_username(payload.get("sub")) or payload.get("sub")
     return None
+
+
+def _get_request_client_ip(request: Optional[Request]) -> str:
+    if request is None:
+        return ""
+    forwarded_for = str(request.headers.get("X-Forwarded-For", "") or "").split(",")[0].strip()
+    if forwarded_for:
+        return forwarded_for
+    client = getattr(request, "client", None)
+    return str(getattr(client, "host", "") or "")
+
+
+def record_login_event(
+    username: Optional[str],
+    request: Optional[Request],
+    success: bool,
+    note: str = "",
+) -> None:
+    resolved_username = canonicalize_username(username) or str(username or "").strip() or "unknown"
+    user_agent = str(request.headers.get("User-Agent", "") or "") if request is not None else ""
+    client_ip = _get_request_client_ip(request)
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO user_login_events (
+                username,
+                success,
+                client_ip,
+                user_agent,
+                auth_source,
+                note
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                resolved_username,
+                1 if success else 0,
+                client_ip,
+                user_agent,
+                "web",
+                note,
+            ),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
 
 
 @app.post("/v1/auth/register")
@@ -4779,7 +6448,7 @@ async def v1_register(request: Request):
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
-    username = body.get("username", "").strip()
+    username = canonicalize_username(body.get("username", ""))
     password = body.get("password", "")
     if not username or len(username) < 3:
         raise HTTPException(status_code=400, detail="Username must be at least 3 characters")
@@ -4809,11 +6478,12 @@ async def v1_login(request: Request):
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
-    username = body.get("username", "").strip()
+    username = canonicalize_username(body.get("username", ""))
     password = body.get("password", "")
 
     if is_builtin_superuser(username):
-        if not verify_builtin_superuser_password(password):
+        if not verify_builtin_superuser_password(username, password):
+            record_login_event(username, request, False, note="invalid_builtin_password")
             raise HTTPException(status_code=401, detail="Invalid username or password")
 
         conn = sqlite3.connect(DB_PATH)
@@ -4823,11 +6493,12 @@ async def v1_login(request: Request):
         conn.commit()
         conn.close()
 
-        token = create_jwt_token(BUILTIN_SUPERUSER_USERNAME)
+        token = create_jwt_token(username)
+        record_login_event(username, request, True, note="builtin_login")
         return {
             "access_token": token,
             "token_type": "bearer",
-            "username": BUILTIN_SUPERUSER_USERNAME,
+            "username": username,
             "is_superuser": True,
         }
 
@@ -4839,14 +6510,17 @@ async def v1_login(request: Request):
     conn.close()
 
     if not row:
+        record_login_event(username, request, False, note="user_not_found")
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
     stored_hash = row["password_hash"]
     if stored_hash and stored_hash != hash_password(""):
         if hash_password(password) != stored_hash:
+            record_login_event(username, request, False, note="invalid_password")
             raise HTTPException(status_code=401, detail="Invalid username or password")
 
     token = create_jwt_token(username)
+    record_login_event(username, request, True, note="password_login")
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -4909,14 +6583,14 @@ async def v1_list_users():
     ensure_builtin_superuser(cursor)
     conn.commit()
     cursor.execute("SELECT username FROM users ORDER BY username")
-    users = [row["username"] for row in cursor.fetchall()]
+    users = sorted({canonicalize_username(row["username"]) for row in cursor.fetchall() if canonicalize_username(row["username"])})
     conn.close()
     return {"users": users}
 
 
 @app.get("/v1/auth/me")
 async def v1_get_me(request: Request):
-    username = get_current_user_from_token(request)
+    username = canonicalize_username(get_current_user_from_token(request))
     if not username:
         raise HTTPException(status_code=401, detail="Authentication required")
     conn = sqlite3.connect(DB_PATH)
@@ -4931,6 +6605,165 @@ async def v1_get_me(request: Request):
         "username": username,
         "created_at": 0,
         "is_superuser": is_builtin_superuser(username),
+    }
+
+
+def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    ensure_builtin_superuser(cursor)
+    conn.commit()
+
+    cursor.execute("SELECT username FROM users ORDER BY username")
+    usernames = {canonicalize_username(row["username"]) for row in cursor.fetchall() if canonicalize_username(row["username"])}
+    usernames.update(BUILTIN_SUPERUSER_USERNAMES)
+
+    cursor.execute(
+        """
+        SELECT username, success, login_at, client_ip, user_agent
+        FROM user_login_events
+        ORDER BY login_at DESC, id DESC
+        """
+    )
+    login_events = cursor.fetchall()
+
+    cursor.execute(
+        """
+        SELECT username, COUNT(*) AS project_count, MAX(created_at) AS last_project_at
+        FROM projects
+        GROUP BY username
+        """
+    )
+    project_stats = {
+        canonicalize_username(row["username"]): {
+            "project_count": int(row["project_count"] or 0),
+            "last_project_at": str(row["last_project_at"] or ""),
+        }
+        for row in cursor.fetchall()
+        if canonicalize_username(row["username"])
+    }
+    conn.close()
+
+    activity_map: Dict[str, Dict[str, Any]] = {}
+    for username in sorted(usernames):
+        analysis_history_index = _normalize_analysis_history_index(username)
+        runs = analysis_history_index.get("runs") if isinstance(analysis_history_index, dict) else []
+        runs = runs if isinstance(runs, list) else []
+        last_analysis_at = ""
+        if runs:
+            latest_run = runs[0] if isinstance(runs[0], dict) else {}
+            last_analysis_at = str(latest_run.get("updated_at") or latest_run.get("started_at") or "")
+        activity_map[username] = {
+            "username": username,
+            "is_superuser": is_builtin_superuser(username),
+            "successful_login_count": 0,
+            "failed_login_count": 0,
+            "last_login_at": "",
+            "last_attempt_at": "",
+            "last_ip": "",
+            "last_user_agent": "",
+            "project_count": int(project_stats.get(username, {}).get("project_count") or 0),
+            "last_project_at": str(project_stats.get(username, {}).get("last_project_at") or ""),
+            "analysis_run_count": len(runs),
+            "last_analysis_at": last_analysis_at,
+            "recent_activity_at": "",
+        }
+
+    for event in login_events:
+        username = canonicalize_username(event["username"])
+        if not username:
+            continue
+        record = activity_map.setdefault(
+            username,
+            {
+                "username": username,
+                "is_superuser": is_builtin_superuser(username),
+                "successful_login_count": 0,
+                "failed_login_count": 0,
+                "last_login_at": "",
+                "last_attempt_at": "",
+                "last_ip": "",
+                "last_user_agent": "",
+                "project_count": 0,
+                "last_project_at": "",
+                "analysis_run_count": 0,
+                "last_analysis_at": "",
+                "recent_activity_at": "",
+            },
+        )
+        event_time = str(event["login_at"] or "")
+        event_dt = _parse_analysis_history_timestamp(event_time)
+        last_attempt_dt = _parse_analysis_history_timestamp(record["last_attempt_at"])
+        if event_dt and (last_attempt_dt is None or event_dt > last_attempt_dt):
+            record["last_attempt_at"] = event_time
+        if int(event["success"] or 0) == 1:
+            record["successful_login_count"] += 1
+            last_login_dt = _parse_analysis_history_timestamp(record["last_login_at"])
+            if event_dt and (last_login_dt is None or event_dt > last_login_dt):
+                record["last_login_at"] = event_time
+                record["last_ip"] = str(event["client_ip"] or "")
+                record["last_user_agent"] = str(event["user_agent"] or "")
+        else:
+            record["failed_login_count"] += 1
+
+    now = datetime.now()
+    records: List[Dict[str, Any]] = []
+    total_successful_logins = 0
+    total_failed_logins = 0
+    active_users_last_7_days = 0
+    for record in activity_map.values():
+        total_successful_logins += int(record["successful_login_count"] or 0)
+        total_failed_logins += int(record["failed_login_count"] or 0)
+        recent_candidates = [
+            record.get("last_login_at"),
+            record.get("last_attempt_at"),
+            record.get("last_project_at"),
+            record.get("last_analysis_at"),
+        ]
+        recent_timestamps = [
+            parsed
+            for parsed in (_parse_analysis_history_timestamp(candidate) for candidate in recent_candidates)
+            if parsed is not None
+        ]
+        latest_activity = max(recent_timestamps) if recent_timestamps else None
+        if latest_activity and latest_activity >= now - timedelta(days=7):
+            active_users_last_7_days += 1
+        record["last_login_at"] = _safe_iso_ts(record.get("last_login_at"))
+        record["last_attempt_at"] = _safe_iso_ts(record.get("last_attempt_at"))
+        record["last_project_at"] = _safe_iso_ts(record.get("last_project_at"))
+        record["last_analysis_at"] = _safe_iso_ts(record.get("last_analysis_at"))
+        record["recent_activity_at"] = latest_activity.isoformat(timespec="seconds") if latest_activity else ""
+        records.append(record)
+
+    records.sort(
+        key=lambda item: (
+            _parse_analysis_history_timestamp(item.get("recent_activity_at")) or datetime.min,
+            item.get("username") or "",
+        ),
+        reverse=True,
+    )
+    summary = {
+        "total_users": len(records),
+        "active_users_last_7_days": active_users_last_7_days,
+        "total_successful_logins": total_successful_logins,
+        "total_failed_logins": total_failed_logins,
+    }
+    return records, summary
+
+
+@app.get("/v1/admin/login-activity")
+async def v1_get_login_activity(request: Request):
+    requester = canonicalize_username(get_current_user_from_token(request))
+    if not requester:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if not is_builtin_superuser(requester):
+        raise HTTPException(status_code=403, detail="仅超级管理员可查看登录管理")
+    records, summary = _build_user_login_activity_records()
+    return {
+        "requester": requester,
+        "records": records,
+        "summary": summary,
     }
 
 
@@ -4949,6 +6782,8 @@ async def get_workspace_files(session_id: str = Query("default"), username: str 
     files = []
     for file_path in Path(workspace_dir).iterdir():
         if file_path.is_file():
+            if _should_hide_workspace_entry(file_path):
+                continue
             if file_path.name in generated_files:
                 continue
             stat = file_path.stat()
@@ -4975,6 +6810,7 @@ async def get_workspace_files(session_id: str = Query("default"), username: str 
                             ".doc",
                             ".docx",
                             ".csv",
+                            ".xls",
                             ".xlsx",
                         ]
                         else None
@@ -4991,6 +6827,15 @@ def _rel_path(path: Path, root: Path) -> str:
         return rel.as_posix()
     except Exception:
         return path.name
+
+
+def _should_hide_workspace_entry(path: Path) -> bool:
+    name = path.name
+    if not name or name.startswith(".") or name == ".encoding_map.json":
+        return True
+    if path.is_file() and path.parent.name == "generated":
+        return name == "markdown2pdf" or name.startswith("markdown2pdf_modified")
+    return False
 
 
 def build_tree(path: Path, root: Optional[Path] = None) -> dict:
@@ -5012,7 +6857,7 @@ def build_tree(path: Path, root: Optional[Path] = None) -> dict:
             return (is_generated or is_converted, not is_dir, p.name.lower())
 
         for child in sorted(path.iterdir(), key=sort_key):
-            if child.name.startswith("."):
+            if _should_hide_workspace_entry(child):
                 continue
             children.append(build_tree(child, root))
         node["children"] = children
@@ -5415,6 +7260,9 @@ async def clear_workspace(session_id: str = Query("default"), username: str = Qu
     if os.path.exists(workspace_dir):
         shutil.rmtree(workspace_dir)
     os.makedirs(workspace_dir, exist_ok=True)
+    SESSION_GUIDANCE.pop(session_id, None)
+    SESSION_DB_CONTEXT.pop(session_id, None)
+    SESSION_DATA_PROFILE_CONTEXT.pop(session_id, None)
     return {"message": "Workspace cleared successfully"}
 
 
@@ -6003,7 +7851,7 @@ def get_system_prompt_with_fonts() -> str:
 3. **自动记录**：系统会自动捕获并记录新错误的解决方案。
 
 **超级用户管理功能**：
-- 超级用户 `rainforgrain` 可以进行备份与恢复。
+- 超级用户 `rfg` 与 `yuanmugui` 可以进行备份与恢复。
 - 备份：将所有知识点导出为 JSON 文件。
 - 恢复：可选择"追加"或"覆盖"方式。
 
@@ -6648,6 +8496,52 @@ def bot_stream(
             latest_user_query = str(msg.get("content", "") or "")
             break
 
+    loaded_session_db_context = build_loaded_session_database_context(
+        loaded_db_context=loaded_db_context,
+        user_query=latest_user_query,
+        analysis_language=analysis_language,
+    )
+    loaded_data_profile_context = str(
+        (SESSION_DATA_PROFILE_CONTEXT.get(session_id, {}) or {}).get("context_text") or ""
+    ).strip()
+    effective_kb_settings = _load_effective_user_kb_settings(username, raw=True)
+    external_knowledge_context = ""
+    external_knowledge_used_connectors: List[str] = []
+    external_knowledge_errors: List[str] = []
+    if latest_user_query and bool(effective_kb_settings.get("knowledge_base_enabled", True)) and bool(effective_kb_settings.get("providers_enabled", True)):
+        knowledge_context_started_ts = time_module.time()
+        history_recorder.log(
+            stage="knowledge",
+            event="external_knowledge_context_started",
+            status="running",
+            message="external connector context assembly started",
+            details={
+                "query_preview": _truncate_history_text(latest_user_query, 240),
+                "enabled_connector_count": len([
+                    item for item in effective_kb_settings.get("connectors", [])
+                    if isinstance(item, dict) and bool(item.get("enabled"))
+                ]),
+            },
+        )
+        external_knowledge_context, external_knowledge_used_connectors, external_knowledge_errors = build_external_kb_runtime_context(
+            effective_kb_settings,
+            latest_user_query,
+            analysis_language,
+        )
+        history_recorder.log(
+            stage="knowledge",
+            event="external_knowledge_context_prepared",
+            status="running",
+            message="external connector context prepared",
+            details={
+                "used_connectors": external_knowledge_used_connectors,
+                "error_count": len(external_knowledge_errors),
+                "errors": external_knowledge_errors[:5],
+                "context_chars": len(external_knowledge_context or ""),
+                "duration_ms": int((time_module.time() - knowledge_context_started_ts) * 1000),
+            },
+        )
+
     database_context_started_ts = None
     if active_sources:
         database_context_started_ts = time_module.time()
@@ -6667,6 +8561,10 @@ def bot_stream(
 
     db_kb_context = ""
     data_dictionary_context = ""
+    if loaded_session_db_context:
+        database_data_context = (
+            f"{database_data_context}\n\n" if database_data_context else ""
+        ) + loaded_session_db_context
     if active_sources:
         db_kb_context = build_database_knowledge_context(
             username=username,
@@ -6689,7 +8587,7 @@ def bot_stream(
                 f"{database_data_context}\n\n" if database_data_context else ""
             ) + data_dictionary_context
     if database_data_context:
-        database_data_context = trim_text_for_budget(database_data_context, max_chars=2800)
+        database_data_context = trim_text_for_budget(database_data_context, max_chars=4200)
     if database_context_started_ts is not None:
         history_recorder.log(
             stage="database",
@@ -6702,6 +8600,7 @@ def bot_stream(
                 "loaded_table_count": loaded_db_table_count,
                 "loaded_column_count": loaded_db_column_count,
                 "context_chars": len(database_data_context or ""),
+                "has_loaded_session_context": bool(loaded_session_db_context),
                 "has_knowledge_context": bool(db_kb_context),
                 "has_data_dictionary_context": bool(data_dictionary_context),
                 "duration_ms": int((time_module.time() - database_context_started_ts) * 1000),
@@ -6858,23 +8757,9 @@ def bot_stream(
     # 创建 generated 子文件夹用于存放代码生成的文件
     GENERATED_DIR = os.path.join(WORKSPACE_DIR, "generated")
     os.makedirs(GENERATED_DIR, exist_ok=True)
-    # 记录本轮开始前已有的报告文件，便于判断当前轮是否真正产出新报告
-    preexisting_report_files: Dict[str, set[str]] = {
-        "md": set(),
-        "pdf": set(),
-        "docx": set(),
-        "pptx": set(),
-    }
-    try:
-        generated_dir_path = Path(GENERATED_DIR)
-        for existing in generated_dir_path.iterdir():
-            if not existing.is_file():
-                continue
-            ext = existing.suffix.lower().lstrip(".")
-            if ext in preexisting_report_files:
-                preexisting_report_files[ext].add(existing.name)
-    except Exception:
-        pass
+    # 记录本轮开始前已有的报告快照，避免同名文件被覆盖后仍被误判为“未生成”
+    generated_dir_path = Path(GENERATED_DIR)
+    preexisting_report_snapshot = _collect_generated_report_snapshot(generated_dir_path)
     # 创建 converted 子文件夹用于存放 UTF-8 转换后的文件
     CONVERTED_DIR = os.path.join(WORKSPACE_DIR, "converted")
     os.makedirs(CONVERTED_DIR, exist_ok=True)
@@ -6909,11 +8794,15 @@ def bot_stream(
         data_sections: List[str] = []
         if file_info:
             data_sections.append(file_info)
+        if loaded_data_profile_context:
+            data_sections.append(loaded_data_profile_context)
         if database_data_context:
             data_sections.append(database_data_context)
+        if external_knowledge_context:
+            data_sections.append(external_knowledge_context)
 
         if data_sections:
-            merged_data_sections = trim_text_for_budget("\n\n".join(data_sections), max_chars=3800)
+            merged_data_sections = trim_text_for_budget("\n\n".join(data_sections), max_chars=5200)
             messages[-1][
                 "content"
             ] = f"# Instruction\n{user_message}\n\n# Data\n{merged_data_sections}"
@@ -6928,7 +8817,10 @@ def bot_stream(
                 "user_message_preview": _truncate_history_text(user_message, 600),
                 "file_info_chars": len(file_info or ""),
                 "merged_data_chars": len((messages[-1].get("content") or "")),
+                "has_uploaded_data_profile_context": bool(loaded_data_profile_context),
                 "has_database_context": bool(database_data_context),
+                "has_external_knowledge_context": bool(external_knowledge_context),
+                "external_knowledge_connectors": external_knowledge_used_connectors,
             },
         )
     # print("111",messages)
@@ -7545,27 +9437,19 @@ def bot_stream(
         requested_report_types = [
             str(item).strip().lower()
             for item in (report_types or ["pdf"])
-            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx"}
+            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx", "xlsx"}
         ]
         if not requested_report_types:
             requested_report_types = ["pdf"]
 
         has_final_answer = re.search(r"</answer>", assistant_reply, re.IGNORECASE) is not None
         if has_final_answer:
-            current_report_files: Dict[str, set[str]] = {
-                "md": set(),
-                "pdf": set(),
-                "docx": set(),
-                "pptx": set(),
-            }
             generated_dir_path = Path(GENERATED_DIR)
-            if generated_dir_path.exists():
-                for current_file in generated_dir_path.iterdir():
-                    if not current_file.is_file():
-                        continue
-                    ext = current_file.suffix.lower().lstrip(".")
-                    if ext in current_report_files:
-                        current_report_files[ext].add(current_file.name)
+            current_report_snapshot = _collect_generated_report_snapshot(generated_dir_path)
+            produced_report_files = {
+                ext: _produced_report_names(current_report_snapshot, preexisting_report_snapshot, ext)
+                for ext in current_report_snapshot.keys()
+            }
 
             report_history = [
                 msg for msg in messages
@@ -7577,7 +9461,7 @@ def bot_stream(
             md_text = _extract_sections_from_messages(report_history, analysis_language=analysis_language)
             best_generated_report_md = _select_best_generated_report_markdown(
                 generated_dir_path,
-                preexisting_report_files.get("md", set()),
+                preexisting_report_snapshot.get("md", {}),
             )
             if best_generated_report_md is not None:
                 try:
@@ -7600,7 +9484,7 @@ def bot_stream(
             if generated_image_names:
                 md_text = _inject_images_into_report_text(md_text, generated_image_names)
 
-            new_pdf_files = sorted(current_report_files.get("pdf", set()) - preexisting_report_files.get("pdf", set()))
+            new_pdf_files = produced_report_files.get("pdf", [])
             if "pdf" in requested_report_types and new_pdf_files and md_text:
                 new_pdf_paths = [
                     generated_dir_path / name
@@ -7624,7 +9508,7 @@ def bot_stream(
 
             missing_types = [
                 ext for ext in requested_report_types
-                if not (current_report_files.get(ext, set()) - preexisting_report_files.get(ext, set()))
+                if not produced_report_files.get(ext)
             ]
 
             if missing_types:
@@ -7668,6 +9552,13 @@ def bot_stream(
                             auto_generated_paths.append(pptx_path)
                     except Exception as pptx_error:
                         print(f"Auto report fallback pptx generation failed: {pptx_error}")
+                if "xlsx" in missing_types:
+                    try:
+                        xlsx_path = _save_xlsx(md_text, base_name, GENERATED_DIR)
+                        if xlsx_path:
+                            auto_generated_paths.append(xlsx_path)
+                    except Exception as xlsx_error:
+                        print(f"Auto report fallback xlsx generation failed: {xlsx_error}")
 
                 if auto_generated_paths:
                     lines = ["<File>"]
@@ -7725,12 +9616,12 @@ def bot_stream(
                 if not current_file.is_file():
                     continue
                 ext = current_file.suffix.lower().lstrip(".")
-                if ext in {"md", "pdf", "docx", "pptx"}:
+                if ext in {"md", "pdf", "docx", "pptx", "xlsx"}:
                     delivered_report_types.add(ext)
         requested_set = {
             str(item).strip().lower()
             for item in (requested_report_types or [])
-            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx"}
+            if str(item).strip().lower() in {"md", "pdf", "docx", "pptx", "xlsx"}
         }
         if requested_set and requested_set.issubset(delivered_report_types):
             history_final_status = "completed"
@@ -8127,6 +10018,11 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
             continue
         if any(re.search(pattern, content, re.IGNORECASE) for pattern in skip_patterns):
             continue
+        content = re.split(
+            r"\n\s*(?:本轮已选择数据库数据源|用户已选择以下数据源|用户选择了以下分析任务|【风调雨顺\s*-\s*过程指导/Side Task】)\b",
+            content,
+            maxsplit=1,
+        )[0]
         content = _clean_cover_fragment(content)
         if content in {"继续", "请继续", "好的", "确认", "开始", "执行", "继续分析", "按此执行"}:
             continue
@@ -8149,20 +10045,22 @@ def _build_report_cover_note(messages: list[dict], analysis_language: str = "zh-
         return note
 
     goal = _summarize_report_goal_text(latest_user_goal) or "分析目标和要求"
-    note_lines = [f"本报告围绕用户提出的{goal}，基于{source_summary}开展分析。"]
+    indent = "　　"
+    item_indent = f"{indent}{indent}"
+    note_lines = [f"{indent}本报告围绕用户提出的{goal}，基于{source_summary}开展分析。"]
     if task_summary:
-        note_lines.append("分析开始后，用户选择了 TaskTree 的以下任务：")
+        note_lines.append(f"{indent}分析开始后，用户选择了 TaskTree 的以下任务：")
         display_tasks = selected_tasks[:8]
         for idx, item in enumerate(display_tasks, start=1):
             cleaned_item = _clean_cover_fragment(item, max_len=140)
             if cleaned_item:
                 suffix = "。" if idx == len(display_tasks) else "；"
-                note_lines.append(f"{idx}. {cleaned_item}{suffix}")
+                note_lines.append(f"{item_indent}{idx}. {cleaned_item}{suffix}")
     else:
-        note_lines.append("分析开始后，用户未在 TaskTree 中单独限定任务范围，报告按本轮主要分析目标组织。")
+        note_lines.append(f"{indent}分析开始后，用户未在 TaskTree 中单独限定任务范围，报告按本轮主要分析目标组织。")
     if guidance_summary:
-        note_lines.append(f"观雨分析过程中，用户增加了{guidance_summary}等分析需求。")
-    note_lines.append("分析报告如下：")
+        note_lines.append(f"{indent}观雨分析过程中，用户增加了{guidance_summary}等分析需求。")
+    note_lines.append(f"{indent}分析报告如下：")
     return "\n".join(note_lines)
 
 
@@ -8175,11 +10073,39 @@ def _extract_markdown_heading_title(md_text: str) -> str:
     return title.strip()
 
 
+def _strip_instruction_data_wrapper(text: str) -> str:
+    content = str(text or "")
+    if not content:
+        return ""
+    instruction_match = re.search(
+        r"#\s*Instruction\s*(.*?)(?:\n\s*#\s*Data\b|$)",
+        content,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if instruction_match:
+        content = instruction_match.group(1)
+    content = re.sub(r"^\s*#\s*Instruction\s*", "", content, flags=re.IGNORECASE)
+    content = re.sub(r"\n\s*#\s*Data[\s\S]*$", "", content, flags=re.IGNORECASE)
+    return content.strip()
+
+
 def _summarize_report_goal_text(goal: str) -> str:
-    normalized = str(goal or "").strip()
+    normalized = _strip_instruction_data_wrapper(goal)
+    normalized = re.sub(r"^(?:instruction|任务|需求)\s*", "", normalized, flags=re.IGNORECASE)
     normalized = re.sub(r"^(?:请|请你|请帮我|帮我|麻烦|请协助)\s*", "", normalized)
     normalized = re.sub(r"^(?:分析|请分析|研究|评估|比较|对比)\s*", "", normalized)
     normalized = re.sub(r"(?:并)?(?:请给我|给我|并给我|输出|生成|形成|整理|给出).{0,12}(?:报告|分析|研判)$", "", normalized)
+    normalized = re.sub(
+        r"进口商品分布[、，,/和及]+(?:进口)?时间(?:分布|变化|趋势|特点)?",
+        "进口商品及时间特点",
+        normalized,
+    )
+    normalized = re.sub(
+        r"商品分布[、，,/和及]+(?:进口|出口)?时间(?:分布|变化|趋势|特点)?",
+        "商品及时间特点",
+        normalized,
+    )
+    normalized = re.sub(r"分布[、，,/和及]+时间", "分布及时间特点", normalized)
     normalized = re.sub(r"\s+", "", normalized).strip("，。；：、 ")
     normalized = re.sub(r"并$", "", normalized).strip("，。；：、 ")
     return normalized
@@ -8197,6 +10123,7 @@ def _extract_latest_report_goal(messages: list[dict]) -> str:
             continue
         if any(re.search(pattern, content, re.IGNORECASE) for pattern in skip_patterns):
             continue
+        content = _strip_instruction_data_wrapper(content)
         content = re.sub(r"<[^>]+>", " ", content)
         content = re.sub(r"[`*_#>\[\]()]", " ", content)
         content = re.sub(r"\s+", " ", content).strip(" ：:，,。\n\t")
@@ -8271,6 +10198,7 @@ def _normalize_final_report_markdown(report_text: str, messages: list[dict], ana
         r"^\*{0,2}\s*报告生成时间[:：].*$",
         r"^\*{0,2}\s*分析工具[:：].*$",
         r"^\*{0,2}\s*海关分析系统[:：].*$",
+        r"^\*{0,2}\s*观雨\s*听风\s*知天下\s*\*{0,2}$",
     ]
     cleaned_lines: list[str] = []
     for line in lines:
@@ -8305,8 +10233,8 @@ def _normalize_final_report_markdown(report_text: str, messages: list[dict], ana
         cleaned_lines.pop()
     cleaned_lines.extend([
         "",
-        "**海关分析系统：观雨听风知天下**",
-        f"报告生成时间：{_format_report_generation_date()}",
+        "**观雨 听风 知天下**",
+        f"**报告生成时间：{_format_report_generation_date()}**",
     ])
     return "\n".join(cleaned_lines).strip()
 
@@ -8335,9 +10263,49 @@ def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str, cover_note
             pass
 
 
+def _report_file_fingerprint(path: Path) -> str:
+    try:
+        stat = path.stat()
+        return f"{stat.st_mtime_ns}:{stat.st_size}"
+    except Exception:
+        return ""
+
+
+def _collect_generated_report_snapshot(generated_dir_path: Path) -> Dict[str, Dict[str, str]]:
+    snapshot: Dict[str, Dict[str, str]] = {
+        "md": {},
+        "pdf": {},
+        "docx": {},
+        "pptx": {},
+    }
+    if not generated_dir_path.exists():
+        return snapshot
+
+    for current_file in generated_dir_path.iterdir():
+        if not current_file.is_file():
+            continue
+        ext = current_file.suffix.lower().lstrip(".")
+        if ext not in snapshot:
+            continue
+        snapshot[ext][current_file.name] = _report_file_fingerprint(current_file)
+    return snapshot
+
+
+def _produced_report_names(
+    current_snapshot: Dict[str, Dict[str, str]],
+    preexisting_snapshot: Dict[str, Dict[str, str]],
+    ext: str,
+) -> List[str]:
+    return sorted(
+        name
+        for name, fingerprint in current_snapshot.get(ext, {}).items()
+        if preexisting_snapshot.get(ext, {}).get(name) != fingerprint
+    )
+
+
 def _select_best_generated_report_markdown(
     generated_dir_path: Path,
-    preexisting_md_files: set[str],
+    preexisting_md_snapshot: Dict[str, str],
 ) -> Optional[Path]:
     if not generated_dir_path.exists():
         return None
@@ -8345,7 +10313,7 @@ def _select_best_generated_report_markdown(
     md_candidates = [
         path
         for path in generated_dir_path.glob("*.md")
-        if path.is_file() and path.name not in preexisting_md_files
+        if path.is_file() and preexisting_md_snapshot.get(path.name) != _report_file_fingerprint(path)
     ]
     if not md_candidates:
         return None
@@ -8825,6 +10793,77 @@ def _save_md(md_text: str, base_name: str, workspace_dir: str) -> Path:
     with open(md_path, "w", encoding="utf-8") as f:
         f.write(md_text)
     return md_path
+
+
+def _save_xlsx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
+    Path(workspace_dir).mkdir(parents=True, exist_ok=True)
+    xlsx_path = uniquify_path(Path(workspace_dir) / f"{base_name}.xlsx")
+
+    try:
+        normalized_text = str(md_text or "").replace("\r\n", "\n")
+        sections: List[Dict[str, Any]] = []
+        current_title = "报告内容"
+        current_lines: List[str] = []
+
+        for raw_line in normalized_text.split("\n"):
+            line = raw_line.rstrip()
+            if re.match(r"^#{1,6}\s+", line):
+                if current_lines:
+                    sections.append(
+                        {
+                            "section": current_title,
+                            "content": "\n".join(current_lines).strip(),
+                        }
+                    )
+                    current_lines = []
+                current_title = re.sub(r"^#{1,6}\s+", "", line).strip() or "报告内容"
+                continue
+            current_lines.append(line)
+
+        if current_lines or not sections:
+            sections.append(
+                {
+                    "section": current_title,
+                    "content": "\n".join(current_lines).strip() or normalized_text.strip(),
+                }
+            )
+
+        rows: List[Dict[str, Any]] = []
+        for section in sections:
+            section_name = str(section.get("section") or "报告内容").strip() or "报告内容"
+            content = str(section.get("content") or "").strip()
+            if not content:
+                rows.append({"章节": section_name, "内容": ""})
+                continue
+            for block in re.split(r"\n\s*\n", content):
+                clean_block = block.strip()
+                if not clean_block:
+                    continue
+                rows.append(
+                    {
+                        "章节": section_name,
+                        "内容": re.sub(r"^[-*]\s+", "", clean_block, flags=re.MULTILINE),
+                    }
+                )
+
+        if not rows:
+            rows.append({"章节": "报告内容", "内容": normalized_text.strip()})
+
+        df = pd.DataFrame(rows, columns=["章节", "内容"])
+        with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
+            df.to_excel(writer, sheet_name="报告", index=False)
+            worksheet = writer.sheets.get("报告")
+            if worksheet is not None:
+                worksheet.column_dimensions["A"].width = 24
+                worksheet.column_dimensions["B"].width = 120
+                for row in worksheet.iter_rows(min_row=2):
+                    for cell in row:
+                        cell.alignment = cell.alignment.copy(wrap_text=True, vertical="top")
+        return xlsx_path
+    except Exception as exc:
+        print(f"XLSX 生成失败: {exc}")
+        traceback.print_exc()
+        return None
 
 
 def _get_available_fonts() -> dict:
@@ -9452,6 +11491,7 @@ async def export_report(body: dict = Body(...)):
         docx_path = _save_docx(md_text, base_name, export_dir) if "docx" in report_types else None
         pdf_path = _save_pdf(md_text, base_name, export_dir, cover_note=cover_note) if "pdf" in report_types else None
         pptx_path = _save_pptx(md_text, base_name, export_dir) if "pptx" in report_types else None
+        xlsx_path = _save_xlsx(md_text, base_name, export_dir) if "xlsx" in report_types else None
 
         result = {
             "message": "exported",
@@ -9460,11 +11500,13 @@ async def export_report(body: dict = Body(...)):
             "pdf": pdf_path.name if pdf_path else None,
             "docx": docx_path.name if docx_path else None,
             "pptx": pptx_path.name if pptx_path else None,
+            "xlsx": xlsx_path.name if xlsx_path else None,
             "download_urls": {
                 "md": build_download_url(f"{username}/{session_id}/generated/{md_path.name}"),
                 "pdf": build_download_url(f"{username}/{session_id}/generated/{pdf_path.name}") if pdf_path else None,
                 "docx": build_download_url(f"{username}/{session_id}/generated/{docx_path.name}") if docx_path else None,
                 "pptx": build_download_url(f"{username}/{session_id}/generated/{pptx_path.name}") if pptx_path else None,
+                "xlsx": build_download_url(f"{username}/{session_id}/generated/{xlsx_path.name}") if xlsx_path else None,
             },
         }
         return JSONResponse(result)
@@ -9591,7 +11633,7 @@ def _write_project_export_archive(archive_path: str, project_row: Dict[str, Any]
     manifest = {
         "kind": "deepanalyze_project_export",
         "format_version": 1,
-        "exported_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+        "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "project": {
             "id": project_id,
             "name": str(project_row.get("name", "") or ""),
@@ -10374,6 +12416,29 @@ def normalize_db_type(db_type: Optional[str]) -> str:
     return resolved
 
 
+def build_db_context_cache_key(db_type: Optional[str], config: Optional[dict]) -> str:
+    normalized_type = normalize_db_type(db_type)
+    config = config or {}
+
+    payload: Dict[str, Any] = {
+        "db_type": normalized_type,
+        "database": str(config.get("database", "") or "").strip(),
+    }
+
+    if normalized_type == "sqlite":
+        payload["database_path"] = str(config.get("database", "") or "").strip()
+    else:
+        payload.update(
+            {
+                "host": str(config.get("host", "localhost") or "localhost").strip() or "localhost",
+                "port": str(config.get("port", "") or "").strip(),
+                "user": str(config.get("user", "") or "").strip(),
+            }
+        )
+
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False)
+
+
 def build_db_url(db_type: str, config: dict) -> str:
     """构建 SQLAlchemy 连接字符串（使用 URL.create，避免特殊字符导致解析错误）"""
     db_type = normalize_db_type(db_type)
@@ -10880,6 +12945,192 @@ def build_database_knowledge_context(
     if len(context_text) > max_chars:
         context_text = context_text[: max_chars - 1] + "…"
     return context_text
+
+
+_SESSION_CONTEXT_PRIORITY_COLUMNS = {
+    "hscode",
+    "hscode10",
+    "hscode8",
+    "commoditycode",
+    "goodsname",
+    "productname",
+    "companyname",
+    "enterprisecode",
+    "declarationdate",
+    "importdate",
+    "exportdate",
+    "origincountry",
+    "destinationcountry",
+    "quantity",
+    "amount",
+    "price",
+    "taxamount",
+    "trademode",
+}
+
+
+def _normalize_context_identifier(value: Any) -> str:
+    return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", str(value or "").lower())
+
+
+def _tokenize_context_query(value: Any) -> List[str]:
+    tokens: List[str] = []
+    seen: set[str] = set()
+    for raw in re.findall(r"[a-zA-Z0-9_\u4e00-\u9fff]{2,}", str(value or "").lower()):
+        token = _normalize_context_identifier(raw)
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        tokens.append(token)
+    return tokens
+
+
+def _score_context_blob(blob: str, query_tokens: List[str]) -> int:
+    if not query_tokens:
+        return 1
+    normalized_blob = _normalize_context_identifier(blob)
+    score = 0
+    for token in query_tokens:
+        if token and token in normalized_blob:
+            score += 3 if len(token) >= 4 else 1
+    return score
+
+
+def build_loaded_session_database_context(
+    loaded_db_context: Dict[str, Any],
+    user_query: str,
+    analysis_language: str = "zh-CN",
+    max_tables: int = 6,
+    max_columns_per_table: int = 12,
+    max_chars: int = 2400,
+) -> str:
+    """将用户显式加载到 session 的数据库快照转为字段级事实上下文。"""
+    if not isinstance(loaded_db_context, dict) or not loaded_db_context:
+        return ""
+
+    tables = loaded_db_context.get("tables")
+    relationships = loaded_db_context.get("relationships")
+    context_text = str(loaded_db_context.get("context_text", "") or "").strip()
+
+    if not isinstance(tables, list) or not tables:
+        return trim_text_for_budget(context_text, max_chars=max_chars) if context_text else ""
+
+    query_tokens = _tokenize_context_query(user_query)
+
+    def column_score(column: Dict[str, Any]) -> int:
+        name = str(column.get("name", "") or "")
+        definition = str(column.get("definition", "") or "")
+        col_type = str(column.get("type", "") or "")
+        normalized_name = _normalize_context_identifier(name)
+        score = _score_context_blob(f"{name} {definition} {col_type}", query_tokens)
+        if normalized_name in _SESSION_CONTEXT_PRIORITY_COLUMNS:
+            score += 6
+        return score or (2 if normalized_name in _SESSION_CONTEXT_PRIORITY_COLUMNS else 0)
+
+    def table_score(table_item: Dict[str, Any]) -> int:
+        table_name = str(table_item.get("name", "") or "")
+        table_comment = str(table_item.get("table_comment", "") or "")
+        columns = table_item.get("columns", []) or []
+        score = _score_context_blob(f"{table_name} {table_comment}", query_tokens)
+        for column in columns:
+            if isinstance(column, dict):
+                score += min(column_score(column), 6)
+        return score or 1
+
+    ranked_tables = sorted(
+        [item for item in tables if isinstance(item, dict)],
+        key=lambda item: (table_score(item), int(item.get("row_count") or 0)),
+        reverse=True,
+    )
+    if not ranked_tables:
+        return trim_text_for_budget(context_text, max_chars=max_chars) if context_text else ""
+
+    selected_tables = ranked_tables[:max_tables]
+    selected_table_names = {
+        str(item.get("name", "") or "").strip()
+        for item in selected_tables
+        if isinstance(item, dict)
+    }
+    selected_table_names_lower = {name.lower() for name in selected_table_names if name}
+
+    lines: List[str] = []
+    if normalize_analysis_language(analysis_language) == "en":
+        lines.append("Explicit database snapshot loaded in the current session:")
+        lines.append(
+            f"- Source: {str(loaded_db_context.get('source_label', '') or '').strip() or 'database'} "
+            f"(tables={int(loaded_db_context.get('table_count', 0) or 0)}, "
+            f"columns={int(loaded_db_context.get('column_count', 0) or 0)}, "
+            f"relationships={int(loaded_db_context.get('relationship_count', 0) or 0)})"
+        )
+    else:
+        lines.append("当前会话已显式加载的数据库结构事实：")
+        lines.append(
+            f"- 数据源: {str(loaded_db_context.get('source_label', '') or '').strip() or 'database'} "
+            f"(表{int(loaded_db_context.get('table_count', 0) or 0)}张, "
+            f"字段{int(loaded_db_context.get('column_count', 0) or 0)}个, "
+            f"关系{int(loaded_db_context.get('relationship_count', 0) or 0)}条)"
+        )
+
+    for table in selected_tables:
+        table_name = str(table.get("name", "") or "")
+        table_comment = _shorten_text(table.get("table_comment", ""), max_len=80)
+        row_count = table.get("row_count")
+        if normalize_analysis_language(analysis_language) == "en":
+            table_line = f"- Table: {table_name}, rows={row_count if row_count is not None else 'unknown'}"
+        else:
+            table_line = f"- 表: {table_name}, 行数={row_count if row_count is not None else '未知'}"
+        if table_comment:
+            table_line += f", 说明={table_comment}"
+        lines.append(table_line)
+
+        columns = [item for item in (table.get("columns", []) or []) if isinstance(item, dict)]
+        ranked_columns = sorted(
+            columns,
+            key=lambda item: (
+                column_score(item),
+                int(item.get("null_count") is None),
+            ),
+            reverse=True,
+        )
+        chosen_columns = ranked_columns[:max_columns_per_table]
+        if chosen_columns:
+            lines.append("  key facts:" if normalize_analysis_language(analysis_language) == "en" else "  关键字段事实:")
+        for column in chosen_columns:
+            col_name = str(column.get("name", "") or "")
+            col_type = str(column.get("type", "") or "")
+            col_definition = _shorten_text(column.get("definition", ""), max_len=60)
+            entry = f"    - {col_name}({col_type or '-'})"
+            if col_definition:
+                entry += f": {col_definition}"
+            lines.append(entry)
+
+    if isinstance(relationships, list) and relationships:
+        rendered_relationships: List[str] = []
+        seen_relationships: set[str] = set()
+        for relationship in [item for item in relationships if isinstance(item, dict)]:
+            source_table = str(relationship.get("source_table", "") or "").strip()
+            target_table = str(relationship.get("target_table", "") or "").strip()
+            if not source_table or not target_table:
+                continue
+            if selected_table_names_lower and source_table.lower() not in selected_table_names_lower and target_table.lower() not in selected_table_names_lower:
+                continue
+            source_columns = ",".join(str(col or "") for col in relationship.get("source_columns", []) or []) or "?"
+            target_columns = ",".join(str(col or "") for col in relationship.get("target_columns", []) or []) or "?"
+            rendered = f"{source_table}.{source_columns} -> {target_table}.{target_columns}"
+            if rendered in seen_relationships:
+                continue
+            seen_relationships.add(rendered)
+            rendered_relationships.append(rendered)
+            if len(rendered_relationships) >= 8:
+                break
+
+        if rendered_relationships:
+            lines.append("- Key relationships:" if normalize_analysis_language(analysis_language) == "en" else "- 关键关联:")
+            for item in rendered_relationships:
+                lines.append(f"  - {item}")
+
+    context = "\n".join(lines).strip()
+    return trim_text_for_budget(context, max_chars=max_chars)
 
 
 def _normalize_source_labels(raw_source_labels: Any) -> List[str]:
@@ -11865,6 +14116,117 @@ def _collect_workspace_file_profiles(session_id: str, username: str) -> List[Dic
     return profiles
 
 
+def _build_uploaded_file_analysis_context(
+    file_profiles: List[Dict[str, Any]],
+    db_graphs: List[Dict[str, Any]],
+    analysis_language: str = "zh-CN",
+    max_files: int = 8,
+    max_columns_per_file: int = 12,
+    max_chars: int = 2600,
+) -> str:
+    if not isinstance(file_profiles, list) or not file_profiles:
+        return ""
+
+    db_lookup: Dict[str, List[Dict[str, str]]] = {}
+    for graph in db_graphs or []:
+        if not isinstance(graph, dict):
+            continue
+        source_label = str(graph.get("source_label", "") or "").strip() or str(graph.get("db_type", "") or "database")
+        for table in graph.get("tables", []) or []:
+            if not isinstance(table, dict):
+                continue
+            table_name = str(table.get("display_name") or table.get("name") or "").strip()
+            for column in table.get("columns", []) or []:
+                if not isinstance(column, dict):
+                    continue
+                column_name = str(column.get("name", "") or "").strip()
+                normalized = _normalize_context_identifier(column_name)
+                if not normalized:
+                    continue
+                db_lookup.setdefault(normalized, []).append(
+                    {
+                        "source_label": source_label,
+                        "table": table_name,
+                        "column": column_name,
+                        "definition": _shorten_text(column.get("definition", ""), max_len=40),
+                    }
+                )
+
+    lines: List[str] = []
+    lines.append("Uploaded file semantic context for this session:" if normalize_analysis_language(analysis_language) == "en" else "当前会话的上传文件语义上下文：")
+
+    profiled_files = 0
+    linked_fields = 0
+    for profile in file_profiles[:max_files]:
+        if not isinstance(profile, dict):
+            continue
+        path_text = str(profile.get("path") or profile.get("name") or "file").strip()
+        status = str(profile.get("status") or "listed").strip()
+        if normalize_analysis_language(analysis_language) == "en":
+            lines.append(
+                f"- File: {path_text} (status={status}, sampled_rows={profile.get('row_count_sampled') if profile.get('row_count_sampled') is not None else '-'}, columns={profile.get('column_count') or len(profile.get('columns', []) or [])})"
+            )
+        else:
+            lines.append(
+                f"- 文件: {path_text} (状态={status}, 采样行数={profile.get('row_count_sampled') if profile.get('row_count_sampled') is not None else '-'}, 字段数={profile.get('column_count') or len(profile.get('columns', []) or [])})"
+            )
+
+        columns = [item for item in (profile.get("columns", []) or []) if isinstance(item, dict)]
+        if not columns:
+            if profile.get("error"):
+                lines.append(f"  - 画像说明: {str(profile.get('error') or '').strip()[:160]}")
+            continue
+
+        profiled_files += 1
+        for column in columns[:max_columns_per_file]:
+            column_name = str(column.get("name", "") or "").strip()
+            normalized = _normalize_context_identifier(column_name)
+            column_type = str(column.get("dtype", "") or "").strip()
+            sample_values = ", ".join(str(item or "") for item in (column.get("sample_values", []) or [])[:3])
+            column_line = (
+                f"  - 字段: {column_name}({column_type or '-'})，非空样本={column.get('non_null_sampled')}, 示例={sample_values or '-'}"
+                if normalize_analysis_language(analysis_language) != "en"
+                else f"  - Column: {column_name}({column_type or '-'}) non_null_sample={column.get('non_null_sampled')}, examples={sample_values or '-'}"
+            )
+
+            matched_targets = []
+            seen_targets: set[str] = set()
+            for target in db_lookup.get(normalized, []):
+                target_key = f"{target['source_label']}|{target['table']}|{target['column']}"
+                if target_key in seen_targets:
+                    continue
+                seen_targets.add(target_key)
+                matched_targets.append(target)
+                if len(matched_targets) >= 2:
+                    break
+
+            if matched_targets:
+                linked_fields += 1
+                rendered_targets = []
+                for target in matched_targets:
+                    rendered = f"{target['source_label']}::{target['table']}.{target['column']}"
+                    if target["definition"]:
+                        rendered += f"({target['definition']})"
+                    rendered_targets.append(rendered)
+                if normalize_analysis_language(analysis_language) == "en":
+                    column_line += f"; probable DB mapping: {'; '.join(rendered_targets)}"
+                else:
+                    column_line += f"；可能映射到数据库字段: {'；'.join(rendered_targets)}"
+
+            lines.append(column_line)
+
+    if normalize_analysis_language(analysis_language) == "en":
+        lines.append(
+            f"- Summary: profiled_files={profiled_files}, matched_file_fields={linked_fields}, database_sources={len(db_graphs or [])}"
+        )
+    else:
+        lines.append(
+            f"- 汇总: 已画像文件{profiled_files}个，命中数据库关联候选字段{linked_fields}个，关联数据库来源{len(db_graphs or [])}个"
+        )
+
+    return trim_text_for_budget("\n".join(lines).strip(), max_chars=max_chars)
+
+
 def _build_data_profile_skill_markdown(
     username: str,
     session_id: str,
@@ -12011,12 +14373,44 @@ async def load_db_context_into_session(body: dict = Body(...)):
         session_id = str(body.get("session_id", "default") or "default")
         username = str(body.get("username", "default") or "default")
 
-        snapshot, kb_entry = _sync_database_knowledge_source(username, db_type, config)
-        context_text = snapshot.get("context_text", "")
-
         workspace_dir = get_session_workspace(session_id, username)
         generated_dir = Path(workspace_dir) / "generated"
         generated_dir.mkdir(parents=True, exist_ok=True)
+
+        source_fingerprint = build_db_context_cache_key(db_type, config)
+        existing_context = SESSION_DB_CONTEXT.get(session_id, {}) if isinstance(SESSION_DB_CONTEXT.get(session_id, {}), dict) else {}
+        existing_context_text = str(existing_context.get("context_text", "") or "").strip()
+        existing_snapshot_file = str(existing_context.get("snapshot_file", "") or "").strip()
+        existing_snapshot_path = generated_dir / existing_snapshot_file if existing_snapshot_file else None
+        existing_snapshot_exists = bool(existing_snapshot_path and existing_snapshot_path.exists())
+
+        if (
+            existing_context.get("source_fingerprint") == source_fingerprint
+            and existing_context_text
+            and (not existing_snapshot_file or existing_snapshot_exists)
+        ):
+            existing_snapshot_url = str(existing_context.get("snapshot_url", "") or "").strip()
+            if not existing_snapshot_url and existing_snapshot_file:
+                existing_snapshot_url = build_download_url(f"{username}/{session_id}/generated/{existing_snapshot_file}")
+
+            loaded_at = str(existing_context.get("loaded_at", "") or "").strip() or datetime.now().isoformat(timespec="seconds")
+            return {
+                "success": True,
+                "already_loaded": True,
+                "message": "当前数据库上下文已生成，无需重复导入",
+                "source_label": existing_context.get("source_label", ""),
+                "table_count": existing_context.get("table_count", 0),
+                "column_count": existing_context.get("column_count", 0),
+                "relationship_count": existing_context.get("relationship_count", 0),
+                "context_length": len(existing_context_text),
+                "snapshot_file": existing_snapshot_file or None,
+                "snapshot_url": existing_snapshot_url or None,
+                "knowledge_summary": existing_context.get("knowledge_summary", ""),
+                "loaded_at": loaded_at,
+            }
+
+        snapshot, kb_entry = _sync_database_knowledge_source(username, db_type, config)
+        context_text = snapshot.get("context_text", "")
 
         safe_db_name = re.sub(r"[^A-Za-z0-9_-]+", "_", str(snapshot.get("database") or "database")).strip("_") or "database"
         base_name = f"Database_Context_{safe_db_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
@@ -12034,10 +14428,13 @@ async def load_db_context_into_session(body: dict = Body(...)):
             "table_count": snapshot.get("table_count", 0),
             "column_count": snapshot.get("column_count", 0),
             "relationship_count": snapshot.get("relationship_count", 0),
+            "tables": snapshot.get("tables", []),
+            "relationships": snapshot.get("relationships", []),
             "loaded_at": loaded_at,
             "snapshot_file": Path(md_path).name if md_path else "",
             "snapshot_url": file_url or "",
             "knowledge_summary": kb_entry.get("summary", ""),
+            "source_fingerprint": source_fingerprint,
         }
 
         return {
@@ -12073,7 +14470,7 @@ async def load_db_schema_graph(body: dict = Body(...)):
 
 @app.post("/api/data/profile-report")
 async def create_data_profile_report(body: dict = Body(...)):
-    """生成当前数据库与 workspace 文件的数据探查 SKILL 文档，并刷新数据库知识库。"""
+    """生成上传文件语义上下文与数据库关联概览，并刷新数据库知识库。"""
     try:
         session_id = str(body.get("session_id", "default") or "default")
         username = str(body.get("username", "default") or "default")
@@ -12134,6 +14531,8 @@ async def create_data_profile_report(body: dict = Body(...)):
                 "table_count": primary_snapshot.get("table_count", 0),
                 "column_count": primary_snapshot.get("column_count", 0),
                 "relationship_count": primary_snapshot.get("relationship_count", 0),
+                "tables": primary_snapshot.get("tables", []),
+                "relationships": primary_snapshot.get("relationships", []),
                 "loaded_at": datetime.now().isoformat(timespec="seconds"),
                 "snapshot_file": "",
                 "snapshot_url": "",
@@ -12141,6 +14540,25 @@ async def create_data_profile_report(body: dict = Body(...)):
             }
 
         file_profiles = _collect_workspace_file_profiles(session_id, username)
+        profiled_files = [item for item in file_profiles if isinstance(item, dict) and (item.get("columns") or item.get("status") == "profiled")]
+        if not profiled_files:
+            return {
+                "success": False,
+                "message": "请先上传可画像的数据文件，再生成上传数据语义上下文。",
+            }
+
+        session_data_context = _build_uploaded_file_analysis_context(
+            file_profiles=file_profiles,
+            db_graphs=db_graphs,
+            analysis_language="zh-CN",
+        )
+        SESSION_DATA_PROFILE_CONTEXT[session_id] = {
+            "context_text": session_data_context,
+            "file_count": len(file_profiles),
+            "database_source_count": len(db_graphs),
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+        }
+
         markdown = _build_data_profile_skill_markdown(username, session_id, db_graphs, file_profiles)
 
         workspace_dir = get_session_workspace(session_id, username)
@@ -12154,13 +14572,14 @@ async def create_data_profile_report(body: dict = Body(...)):
             return {
                 "success": True,
                 "skipped": True,
-                "message": f"{knowledge_sync_summary}，沿用已有数据探查报告：{latest_report.name}。",
+                "message": f"{knowledge_sync_summary}，已刷新上传数据语义上下文，并沿用已有文档：{latest_report.name}。",
                 "filename": latest_report.name,
                 "file_url": build_download_url(f"{username}/{session_id}/generated/{latest_report.name}"),
                 "database_source_count": len(db_graphs),
                 "file_count": len(file_profiles),
                 "knowledge_summaries": refreshed_knowledge_sources,
-                "summary": f"{knowledge_sync_summary}；已存在数据探查报告：{latest_report.name}",
+                "context_summary": _shorten_text(session_data_context, max_len=220),
+                "summary": f"{knowledge_sync_summary}；已刷新 {len(file_profiles)} 个上传文件的语义上下文，并沿用已有文档：{latest_report.name}",
             }
         base_name = f"Data_Exploration_SKILL_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         md_path = _save_md(markdown, base_name, str(generated_dir))
@@ -12168,13 +14587,14 @@ async def create_data_profile_report(body: dict = Body(...)):
 
         return {
             "success": True,
-            "message": f"{knowledge_sync_summary}，数据探查 SKILL 文档已生成",
+            "message": f"{knowledge_sync_summary}，上传数据语义上下文与关联文档已生成",
             "filename": Path(md_path).name,
             "file_url": file_url,
             "database_source_count": len(db_graphs),
             "file_count": len(file_profiles),
             "knowledge_summaries": refreshed_knowledge_sources,
-            "summary": f"{knowledge_sync_summary}；已整理 {len(db_graphs)} 个数据库来源、{len(file_profiles)} 个工作区文件",
+            "context_summary": _shorten_text(session_data_context, max_len=220),
+            "summary": f"{knowledge_sync_summary}；已整理 {len(file_profiles)} 个上传文件，并为 {len(db_graphs)} 个数据库来源生成关联线索",
         }
     except Exception as e:
         print(f"Data Profile Report Error: {e}")
@@ -12360,17 +14780,39 @@ async def update_kb_settings(body: dict = Body(...)):
 @app.post("/api/kb/test")
 async def test_kb_settings(body: dict = Body(...)):
     try:
-        provider = body.get("provider", "all")
+        provider = str(body.get("provider", "all") or "all").strip().lower()
+        username = str(body.get("username") or "default").strip() or "default"
         payload_settings = body.get("settings")
-        current = load_kb_settings(raw=True)
+        current = _load_effective_user_kb_settings(username, raw=True)
         merged = normalize_kb_settings_input(payload_settings, current) if isinstance(payload_settings, dict) else current
 
-        providers = ["onyx", "dify"] if provider == "all" else [provider]
+        available_providers = [
+            connector_id
+            for connector_id in KB_CONNECTOR_ORDER
+            if bool(_get_kb_connector(merged, connector_id).get("enabled"))
+        ]
+        if provider == "all":
+            providers = available_providers or ["onyx", "dify"]
+        else:
+            providers = [provider]
         results = []
         for item in providers:
-            if item not in {"onyx", "dify"}:
+            if item not in KB_CONNECTOR_TEMPLATES:
                 return {"success": False, "message": f"Unsupported provider: {item}"}
             results.append(run_kb_provider_test(item, merged))
+
+        for result in results:
+            if result.get("success"):
+                try:
+                    discovery = discover_kb_connector_resources(result["provider"], merged)
+                    if discovery.get("fields") or discovery.get("message"):
+                        result["discovery"] = discovery
+                except Exception as discovery_error:
+                    result["discovery"] = {
+                        "provider": result["provider"],
+                        "fields": {},
+                        "message": f"资源发现失败：{normalize_http_error(discovery_error)}",
+                    }
 
         for result in results:
             merged.setdefault("test_status", {})[result["provider"]] = {
@@ -12395,40 +14837,363 @@ async def test_kb_settings(body: dict = Body(...)):
         return {"success": False, "message": str(e)}
 
 
+@app.post("/api/kb/discover")
+async def discover_kb_settings(body: dict = Body(...)):
+    try:
+        provider = str(body.get("provider", "all") or "all").strip().lower()
+        username = str(body.get("username") or "default").strip() or "default"
+        payload_settings = body.get("settings")
+        current = _load_effective_user_kb_settings(username, raw=True)
+        merged = normalize_kb_settings_input(payload_settings, current) if isinstance(payload_settings, dict) else current
+
+        providers = KB_CONNECTOR_ORDER if provider == "all" else [provider]
+        discoveries = []
+        for item in providers:
+            if item not in KB_CONNECTOR_TEMPLATES:
+                return {"success": False, "message": f"Unsupported provider: {item}"}
+            try:
+                discoveries.append(discover_kb_connector_resources(item, merged))
+            except Exception as error:
+                discoveries.append(
+                    {
+                        "provider": item,
+                        "fields": {},
+                        "message": f"资源发现失败：{normalize_http_error(error)}",
+                    }
+                )
+
+        return {
+            "success": True,
+            "provider": provider,
+            "discoveries": discoveries,
+            "settings": build_kb_settings_response(merged),
+        }
+    except Exception as e:
+        print(f"Discover KB settings error: {e}")
+        return {"success": False, "message": str(e)}
+
+
 # ========== 用户本地配置持久化 API ==========
+
+MODEL_PROVIDER_ROLE_KEYS = ("analysis", "vector", "parsing")
+
+
+def _empty_model_provider_store() -> Dict[str, Any]:
+    return {
+        "providers": [],
+        "selected_id": "",
+        "roles": {
+            role: {"providers": [], "selected_id": ""}
+            for role in MODEL_PROVIDER_ROLE_KEYS
+        },
+    }
+
+
+def _normalize_model_provider_store(data: Any) -> Dict[str, Any]:
+    incoming = data if isinstance(data, dict) else {}
+    normalized = _empty_model_provider_store()
+    legacy_providers = incoming.get("providers", [])
+    if not isinstance(legacy_providers, list):
+        legacy_providers = []
+    legacy_selected_id = str(incoming.get("selected_id", "") or "").strip()
+    incoming_roles = incoming.get("roles", {}) if isinstance(incoming.get("roles", {}), dict) else {}
+
+    for role in MODEL_PROVIDER_ROLE_KEYS:
+        role_payload = incoming_roles.get(role, {}) if isinstance(incoming_roles.get(role), dict) else {}
+        role_providers = role_payload.get("providers", legacy_providers if role == "analysis" else [])
+        if not isinstance(role_providers, list):
+            role_providers = []
+        role_selected_id = str(
+            role_payload.get("selected_id", legacy_selected_id if role == "analysis" else "") or ""
+        ).strip()
+        if not role_selected_id and role_providers:
+            first = role_providers[0] if isinstance(role_providers[0], dict) else {}
+            role_selected_id = str(first.get("id", "") or "").strip()
+        normalized["roles"][role] = {
+            "providers": deepcopy(role_providers),
+            "selected_id": role_selected_id,
+        }
+
+    normalized["providers"] = deepcopy(normalized["roles"]["analysis"]["providers"])
+    normalized["selected_id"] = str(normalized["roles"]["analysis"].get("selected_id", "") or "").strip()
+
+    for key, value in incoming.items():
+        if key not in normalized:
+            normalized[key] = value
+
+    return normalized
+
+
+def _apply_model_provider_role_update(store: Dict[str, Any], role: str, payload: Dict[str, Any]) -> None:
+    role_key = role if role in MODEL_PROVIDER_ROLE_KEYS else "analysis"
+    current_role = store.get("roles", {}).get(role_key, {}) if isinstance(store.get("roles"), dict) else {}
+    providers = payload.get("providers", current_role.get("providers", []))
+    if not isinstance(providers, list):
+        providers = []
+    selected_id = str(payload.get("selected_id", current_role.get("selected_id", "")) or "").strip()
+    if not selected_id and providers:
+        first = providers[0] if isinstance(providers[0], dict) else {}
+        selected_id = str(first.get("id", "") or "").strip()
+    store["roles"][role_key] = {
+        "providers": deepcopy(providers),
+        "selected_id": selected_id,
+    }
+    store["providers"] = deepcopy(store["roles"]["analysis"]["providers"])
+    store["selected_id"] = str(store["roles"]["analysis"].get("selected_id", "") or "").strip()
+
+
+def _resolve_saved_model_provider(username: str, preferred_role: str = "analysis") -> Tuple[Dict[str, Any], str]:
+    store = _normalize_model_provider_store(
+        _load_user_config(username, "model_providers.json", {"providers": []})
+    )
+    target_roles: List[str] = []
+    for role in [preferred_role, "analysis"]:
+        role_key = role if role in MODEL_PROVIDER_ROLE_KEYS else "analysis"
+        if role_key not in target_roles:
+            target_roles.append(role_key)
+
+    roles_payload = store.get("roles", {}) if isinstance(store.get("roles"), dict) else {}
+    for role_key in target_roles:
+        role_state = roles_payload.get(role_key, {}) if isinstance(roles_payload.get(role_key), dict) else {}
+        providers = role_state.get("providers", []) if isinstance(role_state.get("providers"), list) else []
+        selected_id = str(role_state.get("selected_id", "") or "").strip()
+        if selected_id:
+            for provider in providers:
+                if isinstance(provider, dict) and str(provider.get("id", "") or "").strip() == selected_id:
+                    return deepcopy(provider), role_key
+        for provider in providers:
+            if isinstance(provider, dict):
+                return deepcopy(provider), role_key
+
+    return {}, "default"
+
+
+def _normalize_role_provider_map(payload: Any) -> Dict[str, Dict[str, Any]]:
+    normalized: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(payload, dict):
+        return normalized
+    for role in MODEL_PROVIDER_ROLE_KEYS:
+        provider = payload.get(role)
+        if isinstance(provider, dict):
+            normalized[role] = deepcopy(provider)
+    return normalized
+
+
+def _model_looks_embedding_only(provider: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(provider, dict):
+        return False
+    text = " ".join(
+        str(provider.get(key) or "")
+        for key in ("model", "label", "description")
+    ).lower()
+    if not text.strip():
+        return False
+    return any(token in text for token in ("embedding", "text-embedding", "bge", "multilingual-e5", " e5", "gte"))
+
+
+CONFIG_SNAPSHOT_STORE_FILE = "config_snapshots.json"
+CONFIG_SNAPSHOT_MAX_COUNT = 20
+
+def _load_config_snapshots(username: str) -> Dict[str, Any]:
+    data = _load_user_config(username, CONFIG_SNAPSHOT_STORE_FILE, {"snapshots": []})
+    snapshots = data.get("snapshots", []) if isinstance(data, dict) else []
+    if not isinstance(snapshots, list):
+        snapshots = []
+    return {"snapshots": snapshots}
+
+def _save_config_snapshots(username: str, data: Dict[str, Any]) -> str:
+    payload = {"snapshots": data.get("snapshots", []) if isinstance(data, dict) else []}
+    return _save_user_config(username, CONFIG_SNAPSHOT_STORE_FILE, payload)
+
+def _config_snapshot_summary(entry: Dict[str, Any]) -> Dict[str, Any]:
+    files = entry.get("files", {}) if isinstance(entry.get("files"), dict) else {}
+    return {
+        "id": str(entry.get("id", "") or "").strip(),
+        "name": str(entry.get("name", "") or "").strip(),
+        "created_at": str(entry.get("created_at", "") or "").strip(),
+        "updated_at": str(entry.get("updated_at", "") or "").strip(),
+        "file_count": len(files),
+        "paths": sorted(files.keys()),
+    }
+
+def _collect_config_snapshot_files(username: str, ui_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    config_dir = Path(_get_user_config_dir(username))
+    files: Dict[str, Any] = {}
+    for child in config_dir.iterdir():
+        if child.name == CONFIG_SNAPSHOT_STORE_FILE:
+            continue
+        if child.is_file() and child.suffix.lower() == ".json":
+            files[child.name] = _load_json_file(str(child), {})
+
+    case_finding_config_path = config_dir / "case_finding" / "config.json"
+    if case_finding_config_path.exists():
+        files["case_finding/config.json"] = _load_json_file(str(case_finding_config_path), {})
+
+    normalized_ui_state = ui_state if isinstance(ui_state, dict) else {}
+    if isinstance(normalized_ui_state.get("models"), dict):
+        files["model_providers.json"] = normalized_ui_state.get("models")
+
+    database_state = normalized_ui_state.get("database") if isinstance(normalized_ui_state.get("database"), dict) else {}
+    saved_connections = database_state.get("saved_connections") if isinstance(database_state, dict) else []
+    if isinstance(saved_connections, list):
+        files["database_connections.json"] = {
+            "connections": saved_connections,
+        }
+
+    knowledge_state = normalized_ui_state.get("knowledge") if isinstance(normalized_ui_state.get("knowledge"), dict) else {}
+    persisted_knowledge = knowledge_state.get("persisted_settings") if isinstance(knowledge_state, dict) else None
+    if isinstance(persisted_knowledge, dict):
+        files["knowledge_settings.json"] = persisted_knowledge
+
+    analysis_history_state = normalized_ui_state.get("analysis_history")
+    if isinstance(analysis_history_state, dict):
+        files["analysis_history_settings.json"] = analysis_history_state
+
+    return files
+
+def _restore_config_snapshot_files(username: str, files: Dict[str, Any]) -> List[str]:
+    base_dir = Path(_get_user_config_dir(username)).resolve()
+    restored_paths: List[str] = []
+    for relative_path, payload in (files or {}).items():
+        normalized_relative = str(relative_path or "").strip().lstrip("/")
+        if not normalized_relative:
+            continue
+        destination = (base_dir / normalized_relative).resolve()
+        if base_dir != destination and base_dir not in destination.parents:
+            continue
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+        restored_paths.append(normalized_relative)
+    return restored_paths
+
+@app.get("/api/config/snapshots")
+async def list_user_config_snapshots(username: str = Query("default")):
+    data = _load_config_snapshots(username)
+    snapshots = [
+        _config_snapshot_summary(entry)
+        for entry in data.get("snapshots", [])
+        if isinstance(entry, dict)
+    ]
+    snapshots.sort(key=lambda item: item.get("updated_at") or item.get("created_at") or "", reverse=True)
+    return {"success": True, "snapshots": snapshots}
+
+@app.post("/api/config/snapshots")
+async def save_user_config_snapshot(body: dict = Body(...)):
+    username = body.get("username", "default")
+    ui_state = body.get("ui_state") if isinstance(body.get("ui_state"), dict) else {}
+    data = _load_config_snapshots(username)
+    snapshots = [entry for entry in data.get("snapshots", []) if isinstance(entry, dict)]
+    now = datetime.now().isoformat(timespec="seconds")
+    snapshot_name = str(body.get("name", "") or "").strip() or f"配置快照 {now.replace('T', ' ')}"
+    snapshot_id = str(body.get("id", "") or "").strip() or f"snapshot_{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    files = _collect_config_snapshot_files(username, ui_state)
+    entry = {
+        "id": snapshot_id,
+        "name": snapshot_name,
+        "created_at": now,
+        "updated_at": now,
+        "files": files,
+        "ui_state": ui_state,
+    }
+    snapshots = [item for item in snapshots if str(item.get("id", "") or "").strip() != snapshot_id]
+    snapshots.insert(0, entry)
+    if len(snapshots) > CONFIG_SNAPSHOT_MAX_COUNT:
+        snapshots = snapshots[:CONFIG_SNAPSHOT_MAX_COUNT]
+    _save_config_snapshots(username, {"snapshots": snapshots})
+    return {
+        "success": True,
+        "snapshot": _config_snapshot_summary(entry),
+        "message": "配置快照已保存",
+    }
+
+@app.post("/api/config/snapshots/{snapshot_id}/load")
+async def load_user_config_snapshot(snapshot_id: str, body: Optional[dict] = Body(default=None)):
+    username = body.get("username", "default") if isinstance(body, dict) else "default"
+    data = _load_config_snapshots(username)
+    snapshots = [entry for entry in data.get("snapshots", []) if isinstance(entry, dict)]
+    target = next(
+        (entry for entry in snapshots if str(entry.get("id", "") or "").strip() == str(snapshot_id or "").strip()),
+        None,
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="配置快照不存在")
+    restored_paths = _restore_config_snapshot_files(username, target.get("files", {}))
+    return {
+        "success": True,
+        "snapshot": _config_snapshot_summary(target),
+        "ui_state": target.get("ui_state", {}),
+        "restored_paths": restored_paths,
+        "message": "配置快照已加载",
+    }
+
+
+@app.delete("/api/config/snapshots/{snapshot_id}")
+async def delete_user_config_snapshot(snapshot_id: str, body: Optional[dict] = Body(default=None)):
+    username = body.get("username", "default") if isinstance(body, dict) else "default"
+    data = _load_config_snapshots(username)
+    snapshots = [entry for entry in data.get("snapshots", []) if isinstance(entry, dict)]
+    remaining = [
+        entry
+        for entry in snapshots
+        if str(entry.get("id", "") or "").strip() != str(snapshot_id or "").strip()
+    ]
+    if len(remaining) == len(snapshots):
+        raise HTTPException(status_code=404, detail="配置快照不存在")
+    _save_config_snapshots(username, {"snapshots": remaining})
+    return {
+        "success": True,
+        "snapshot_id": str(snapshot_id or "").strip(),
+        "message": "配置快照已删除",
+    }
 
 @app.get("/api/config/models")
 async def get_user_model_configs(username: str = Query("default")):
     """获取用户保存的模型提供商配置列表"""
-    data = _load_user_config(username, "model_providers.json", {"providers": []})
-    providers = data.get("providers", [])
-    selected_id = str(data.get("selected_id", "") or "").strip()
-    if not selected_id and isinstance(providers, list) and providers:
-        first = providers[0] if isinstance(providers[0], dict) else {}
-        selected_id = str(first.get("id", "") or "").strip()
-    return {"success": True, "providers": providers, "selected_id": selected_id}
+    data = _normalize_model_provider_store(
+        _load_user_config(username, "model_providers.json", {"providers": []})
+    )
+    return {
+        "success": True,
+        "providers": data.get("providers", []),
+        "selected_id": str(data.get("selected_id", "") or "").strip(),
+        "roles": data.get("roles", {}),
+        "server_default_provider": {
+            "base_url": API_BASE,
+            "model": MODEL_PATH,
+            "provider_type": DEFAULT_PROVIDER_TYPE,
+            "has_api_key": bool(DEFAULT_PROVIDER_API_KEY),
+        },
+    }
 
 
 @app.post("/api/config/models")
 async def save_user_model_config(body: dict = Body(...)):
     """保存用户的模型提供商配置"""
     username = body.get("username", "default")
-    providers = body.get("providers", [])
-    selected_id = str(body.get("selected_id", "") or "").strip()
-    existing = _load_user_config(username, "model_providers.json", {"providers": []})
-    existing["providers"] = providers
-    if not selected_id and isinstance(providers, list) and providers:
-        first = providers[0] if isinstance(providers[0], dict) else {}
-        selected_id = str(first.get("id", "") or "").strip()
-    if selected_id:
-        existing["selected_id"] = selected_id
-    elif not providers:
-        existing["selected_id"] = ""
+    existing = _normalize_model_provider_store(
+        _load_user_config(username, "model_providers.json", {"providers": []})
+    )
+    incoming_roles = body.get("roles", {}) if isinstance(body.get("roles"), dict) else {}
+    if incoming_roles:
+        for role in MODEL_PROVIDER_ROLE_KEYS:
+            if isinstance(incoming_roles.get(role), dict):
+                _apply_model_provider_role_update(existing, role, incoming_roles[role])
+    else:
+        _apply_model_provider_role_update(
+            existing,
+            "analysis",
+            {
+                "providers": body.get("providers", []),
+                "selected_id": body.get("selected_id", ""),
+            },
+        )
     path = _save_user_config(username, "model_providers.json", existing)
     return {
         "success": True,
         "path": path,
         "selected_id": str(existing.get("selected_id", "") or ""),
+        "roles": existing.get("roles", {}),
         "message": "模型配置已保存到本地",
     }
 
@@ -12438,10 +15203,28 @@ async def delete_user_model_config(body: dict = Body(...)):
     """删除用户保存的某个模型配置"""
     username = body.get("username", "default")
     provider_id = body.get("id", "")
-    data = _load_user_config(username, "model_providers.json", {"providers": []})
-    data["providers"] = [p for p in data["providers"] if p.get("id") != provider_id]
+    role = str(body.get("role", "") or "").strip()
+    data = _normalize_model_provider_store(
+        _load_user_config(username, "model_providers.json", {"providers": []})
+    )
+    target_roles = [role] if role in MODEL_PROVIDER_ROLE_KEYS else list(MODEL_PROVIDER_ROLE_KEYS)
+    for role_key in target_roles:
+        providers = data.get("roles", {}).get(role_key, {}).get("providers", [])
+        if not isinstance(providers, list):
+            providers = []
+        next_providers = [p for p in providers if isinstance(p, dict) and p.get("id") != provider_id]
+        next_selected_id = str(data.get("roles", {}).get(role_key, {}).get("selected_id", "") or "").strip()
+        if next_selected_id == provider_id:
+            first = next_providers[0] if next_providers and isinstance(next_providers[0], dict) else {}
+            next_selected_id = str(first.get("id", "") or "").strip()
+        data["roles"][role_key] = {
+            "providers": next_providers,
+            "selected_id": next_selected_id,
+        }
+    data["providers"] = deepcopy(data["roles"]["analysis"]["providers"])
+    data["selected_id"] = str(data["roles"]["analysis"].get("selected_id", "") or "").strip()
     _save_user_config(username, "model_providers.json", data)
-    return {"success": True, "message": "已删除"}
+    return {"success": True, "roles": data.get("roles", {}), "message": "已删除"}
 
 
 @app.get("/api/config/databases")
@@ -12484,10 +15267,7 @@ async def delete_user_db_config(body: dict = Body(...)):
 @app.get("/api/config/knowledge")
 async def get_user_knowledge_settings(username: str = Query("default")):
     """获取用户的知识库设置（与 DB settings 合并）"""
-    global_settings = load_kb_settings(raw=False)
-    user_settings = _load_user_config(username, "knowledge_settings.json", {})
-    merged = {**global_settings, **user_settings}
-    return {"success": True, "settings": merged}
+    return {"success": True, "settings": _load_effective_user_kb_settings(username, raw=False)}
 
 
 @app.get("/api/config/marketplace")
@@ -12669,9 +15449,15 @@ async def register_marketplace_skill(body: dict = Body(...)):
 async def save_user_knowledge_settings(body: dict = Body(...)):
     """保存用户的知识库设置"""
     username = body.get("username", "default")
-    settings = body.get("settings", {})
-    _save_user_config(username, "knowledge_settings.json", settings)
-    return {"success": True, "message": "知识库配置已保存到本地"}
+    settings = body.get("settings", {}) if isinstance(body.get("settings"), dict) else {}
+    current = _load_effective_user_kb_settings(username, raw=True)
+    normalized = normalize_kb_settings_input(settings, current) if settings else current
+    _save_user_config(username, "knowledge_settings.json", normalized)
+    return {
+        "success": True,
+        "settings": build_kb_settings_response(normalized),
+        "message": "知识库配置已保存到本地",
+    }
 
 
 @app.get("/api/config/data-dictionary")
@@ -12932,8 +15718,21 @@ async def get_case_finding_overview(username: str = Query("default")):
 
 
 @app.get("/api/case-finding/items")
-async def list_case_finding_items(username: str = Query("default"), limit: int = Query(30, ge=1, le=100)):
-    return {"success": True, "items": case_finding_service.list_items(username, limit=limit)}
+async def list_case_finding_items(
+    username: str = Query("default"),
+    limit: int = Query(30, ge=1, le=100),
+    q: str = Query(""),
+):
+    return {"success": True, "items": case_finding_service.list_items(username, limit=limit, query=q)}
+
+
+@app.get("/api/case-finding/items/{item_id}")
+async def get_case_finding_item_detail(item_id: str, username: str = Query("default")):
+    try:
+        item = case_finding_service.get_item_detail(username, item_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="未找到案件详情")
+    return {"success": True, "item": item}
 
 
 @app.get("/api/case-finding/tasks")
@@ -12941,11 +15740,315 @@ async def list_case_finding_tasks(username: str = Query("default"), limit: int =
     return {"success": True, "tasks": case_finding_service.list_tasks(username, limit=limit)}
 
 
+def _resolve_case_finding_connector(config: Dict[str, Any], connector_id: str) -> Dict[str, Any]:
+    for connector in config.get("source_connectors", []):
+        if isinstance(connector, dict) and str(connector.get("id") or "").strip() == connector_id:
+            return connector
+    return {}
+
+
+def _extract_case_finding_connector_token(request: Request, body: Optional[dict]) -> str:
+    if isinstance(body, dict):
+        body_token = str(body.get("connector_token") or body.get("shared_token") or "").strip()
+        if body_token:
+            return body_token
+    header_token = str(
+        request.headers.get("x-casefinding-token")
+        or request.headers.get("x-case-finding-token")
+        or ""
+    ).strip()
+    if header_token:
+        return header_token
+    authorization = str(request.headers.get("authorization") or "").strip()
+    if authorization.lower().startswith("bearer "):
+        return authorization.split(" ", 1)[1].strip()
+    return ""
+
+
+@app.post("/api/case-finding/manual-analyze")
+async def manual_analyze_case_finding_item(body: dict = Body(...)):
+    username = str(body.get("username", "default") or "default").strip() or "default"
+    content = str(body.get("content") or body.get("text") or "").strip()
+    selected_database_sources = body.get("selected_database_sources") if isinstance(body.get("selected_database_sources"), list) else []
+    if not content:
+        raise HTTPException(status_code=400, detail="请输入案件内容后再提交")
+    if len(content) > 10000:
+        raise HTTPException(status_code=400, detail="案件内容最多支持 10000 字")
+
+    case_config = case_finding_service.get_config(username)
+    source_context = case_finding_service.build_source_context(
+        username,
+        selected_database_sources=selected_database_sources,
+        seed_payload={"content": content},
+    )
+    provided_model = body.get("model_provider") if isinstance(body.get("model_provider"), dict) else None
+    role_providers = _normalize_role_provider_map(body.get("role_providers"))
+    if provided_model and "analysis" not in role_providers:
+        role_providers["analysis"] = deepcopy(provided_model)
+
+    try:
+        configured_targets = [
+            str(item.get("label") or item.get("id") or "").strip()
+            for item in case_config.get("analysis_targets", [])
+            if isinstance(item, dict) and str(item.get("label") or item.get("id") or "").strip()
+        ]
+        grounded_hint_lines: List[str] = []
+        schema_lines = source_context.get("schema_lines") if isinstance(source_context.get("schema_lines"), list) else []
+        if schema_lines:
+            grounded_hint_lines.append("当前已连接数据源字段与含义：")
+            grounded_hint_lines.extend(f"- {line}" for line in schema_lines[:4])
+        target_hints = source_context.get("target_hints") if isinstance(source_context.get("target_hints"), list) else []
+        if target_hints:
+            grounded_hint_lines.append("分析方向必须仅从以下可直接落地的目标中选择：")
+            grounded_hint_lines.extend(
+                f"- {str((hint or {}).get('reason') or '').strip()}"
+                for hint in target_hints[:5]
+                if str((hint or {}).get("reason") or "").strip()
+            )
+        grounded_hint_text = "\n".join(grounded_hint_lines).strip()
+        prompt = (
+            "请将下面的案件文本解析为后续数据分析可直接使用的结构化案件要素。\n"
+            "你必须只输出一个 JSON 对象，不要输出代码块、解释或其他文字。\n"
+            "JSON 字段要求：\n"
+            "title: string，案件标题或线索主题；\n"
+            "summary: string，100-180字内的摘要；\n"
+            "severity: integer，1-100 风险强度；\n"
+            "analysis_focus: string，概括最值得优先核查的问题；\n"
+            "analysis_targets: string[]，建议优先分析方向；\n"
+            "dimensions: string[]，可用于数据分析的维度、筛查要素或切片角度；\n"
+            "behavior_features: string[]，可反映行为模式的特征；\n"
+            "risk_signals: string[]，可直接作为风险提示的信号；\n"
+            "keywords: string[]，用于检索或聚类的关键词；\n"
+            "recommended_actions: string[]，建议下一步动作；\n"
+            "entities: object，可包含 enterprise, commodity, hs_code, origin, port, declaration_no, supplier, importer。\n"
+            f"系统当前优先方向：{'、'.join(configured_targets[:8]) if configured_targets else '价格异常、归类、证件、原产地、企业关系'}。\n"
+            f"{grounded_hint_text}\n" if grounded_hint_text else ""
+            "如果原文没有明确字段，请基于语义合理提炼，但不要编造具体编号、网址或事实。\n\n"
+            f"案件原文：\n{content}"
+        )
+        candidate_roles = ["analysis", "parsing", "vector"]
+
+        def _run_manual_analysis_attempts(active_role_providers: Dict[str, Dict[str, Any]]):
+            seen_signatures = set()
+            local_attempt_notes: List[str] = []
+            local_raw_result = ""
+            local_normalized_provider: Dict[str, Any] = {}
+            local_llm_model = ""
+            local_provider_role = "analysis"
+            saw_retryable_error = False
+
+            for role_name in candidate_roles:
+                candidate_attempts: List[Tuple[Dict[str, Any], str]] = []
+                provided_candidate = active_role_providers.get(role_name)
+                if isinstance(provided_candidate, dict) and provided_candidate:
+                    candidate_attempts.append((deepcopy(provided_candidate), "request"))
+
+                saved_candidate, resolved_role = _resolve_saved_model_provider(username, role_name)
+                if resolved_role != "default" and isinstance(saved_candidate, dict) and saved_candidate:
+                    candidate_attempts.append((deepcopy(saved_candidate), "saved"))
+
+                if not candidate_attempts:
+                    local_attempt_notes.append(f"{role_name}: 未配置模型")
+                    continue
+
+                for candidate_provider, candidate_source in candidate_attempts:
+                    normalized_candidate = normalize_model_provider_config(candidate_provider)
+                    signature = json.dumps(normalized_candidate, ensure_ascii=False, sort_keys=True)
+                    if signature in seen_signatures:
+                        continue
+                    seen_signatures.add(signature)
+
+                    note_prefix = role_name if candidate_source == "request" else f"{role_name}(saved)"
+
+                    if role_name == "vector" and _model_looks_embedding_only(normalized_candidate):
+                        local_attempt_notes.append(f"{note_prefix}: 当前模型为 embedding-only，跳过 chat 解析")
+                        continue
+
+                    try:
+                        llm_client, local_llm_model, local_normalized_provider = get_runtime_llm(normalized_candidate)
+                        response = _create_chat_completion_with_retry(
+                            llm_client,
+                            {
+                                "model": local_llm_model,
+                                "messages": [
+                                    {
+                                        "role": "system",
+                                        "content": "你是海关案件语义解析助手，负责将自由文本整理成结构化案件要素，便于后续数据分析与以案找案。",
+                                    },
+                                    {"role": "user", "content": prompt},
+                                ],
+                                "temperature": 0.2,
+                                "max_tokens": 1800,
+                                "response_format": {"type": "json_object"},
+                            },
+                        )
+                        try:
+                            local_raw_result = str(response.choices[0].message.content or "").strip()
+                        except Exception:
+                            local_raw_result = ""
+
+                        if local_raw_result:
+                            try:
+                                parsed_preview = _coerce_manual_analysis_payload(
+                                    _extract_json_object_from_llm_output(local_raw_result)
+                                )
+                            except ValueError:
+                                parsed_preview = {}
+
+                            if not parsed_preview:
+                                try:
+                                    repaired_preview = _repair_manual_analysis_json_output(
+                                        llm_client,
+                                        local_llm_model,
+                                        local_raw_result,
+                                    )
+                                    local_raw_result = json.dumps(
+                                        _coerce_manual_analysis_payload(repaired_preview),
+                                        ensure_ascii=False,
+                                    )
+                                except Exception as repair_exc:
+                                    local_attempt_notes.append(f"{note_prefix}(repair): {normalize_http_error(repair_exc)[:180]}")
+
+                        local_provider_role = role_name
+                        break
+                    except Exception as exc:
+                        if _is_retryable_llm_exception(exc):
+                            saw_retryable_error = True
+                        local_attempt_notes.append(f"{note_prefix}: {normalize_http_error(exc)[:180]}")
+                        local_raw_result = ""
+
+                if local_raw_result:
+                    break
+
+            return (
+                local_raw_result,
+                local_normalized_provider,
+                local_llm_model,
+                local_provider_role,
+                local_attempt_notes,
+                saw_retryable_error,
+            )
+
+        raw_result, normalized_provider, llm_model, provider_role, attempt_notes, saw_retryable_error = _run_manual_analysis_attempts(role_providers)
+        if not raw_result and role_providers:
+            saved_only_result, saved_only_provider, saved_only_model, saved_only_role, saved_only_notes, saved_only_retryable = _run_manual_analysis_attempts({})
+            if saved_only_result:
+                raw_result = saved_only_result
+                normalized_provider = saved_only_provider
+                llm_model = saved_only_model
+                provider_role = saved_only_role
+            else:
+                attempt_notes.extend(f"saved-only: {note}" for note in saved_only_notes)
+                saw_retryable_error = saw_retryable_error or saved_only_retryable
+
+        if not raw_result and saw_retryable_error:
+            time_module.sleep(0.6)
+            retry_result, retry_provider, retry_model, retry_role, retry_notes, _ = _run_manual_analysis_attempts({})
+            if retry_result:
+                raw_result = retry_result
+                normalized_provider = retry_provider
+                llm_model = retry_model
+                provider_role = retry_role
+            else:
+                attempt_notes.extend(f"retry: {note}" for note in retry_notes)
+
+        if not raw_result:
+            joined_notes = "；".join(attempt_notes[:5]) or "未找到可用于结构化解析的模型"
+            raise HTTPException(status_code=502, detail=f"手动案件解析失败：{joined_notes}")
+
+        try:
+            parsed = _coerce_manual_analysis_payload(_extract_json_object_from_llm_output(raw_result))
+        except ValueError:
+            parsed = {}
+
+        analysis = case_finding_service.normalize_manual_analysis(content, parsed)
+        analysis = case_finding_service.ground_analysis_with_source_context(analysis, case_config, source_context)
+        feature_text = case_finding_service.render_manual_feature_summary(analysis)
+        analysis_prompt = case_finding_service.build_manual_analysis_prompt(analysis, case_config, source_context=source_context)
+        analysis["source_context"] = source_context
+        analysis["feature_text"] = feature_text
+        analysis["analysis_prompt"] = analysis_prompt
+        fallback_used = provider_role != "analysis"
+        role_label = {
+            "vector": "向量",
+            "parsing": "解析",
+            "analysis": "分析",
+        }.get(provider_role, provider_role)
+        return {
+            "success": True,
+            "analysis": analysis,
+            "feature_text": feature_text,
+            "analysis_prompt": analysis_prompt,
+            "provider": normalized_provider.get("label") or normalized_provider.get("providerType") or "model",
+            "model": normalized_provider.get("model") or llm_model,
+            "used_role": provider_role,
+            "used_role_label": role_label,
+            "fallback_used": fallback_used,
+            "message": (
+                f"案件内容已解析为案件要素及行为特征（已自动使用{role_label}模型）"
+                if fallback_used else
+                "案件内容已解析为案件要素及行为特征"
+            ),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"手动案件解析失败：{normalize_http_error(exc)}")
+
+
 @app.post("/api/case-finding/ingest")
-async def ingest_case_finding_item(body: dict = Body(...)):
+async def ingest_case_finding_item(request: Request, body: dict = Body(...)):
     username = body.get("username", "default")
+    source_id = str(body.get("source_id") or body.get("connector_id") or "").strip()
+    if source_id:
+        config = case_finding_service.get_config(username)
+        connector = _resolve_case_finding_connector(config, source_id)
+        if connector and str(connector.get("type") or "") == "webhook":
+            shared_token = str(connector.get("shared_token") or "").strip()
+            auth_mode = str(connector.get("auth_mode") or "").strip().lower()
+            if auth_mode == "shared_token" and shared_token:
+                provided_token = _extract_case_finding_connector_token(request, body)
+                if provided_token != shared_token:
+                    raise HTTPException(status_code=401, detail="案件推送令牌无效")
     try:
         result = case_finding_service.ingest(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/connectors/{connector_id}/preview")
+async def preview_case_finding_connector(connector_id: str, body: Optional[dict] = Body(default=None)):
+    username = body.get("username", "default") if isinstance(body, dict) else "default"
+    connector_override = body.get("connector") if isinstance(body, dict) and isinstance(body.get("connector"), dict) else None
+    try:
+        result = case_finding_service.preview_connector(
+            username,
+            connector_id,
+            connector_override=connector_override,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="未找到指定的案件连接器")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/connectors/{connector_id}/run")
+async def run_case_finding_connector(connector_id: str, body: Optional[dict] = Body(default=None)):
+    username = body.get("username", "default") if isinstance(body, dict) else "default"
+    selected_database_sources = body.get("selected_database_sources") if isinstance(body, dict) and isinstance(body.get("selected_database_sources"), list) else []
+    try:
+        result = case_finding_service.run_connector(
+            username,
+            connector_id,
+            selected_database_sources=selected_database_sources,
+            trigger="manual",
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="未找到指定的案件连接器")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"success": True, **result}

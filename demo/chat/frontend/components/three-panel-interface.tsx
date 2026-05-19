@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { API_URLS, API_CONFIG, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, type ModelProviderConfig, type StartupMode } from "@/lib/config";
+import { API_URLS, API_CONFIG, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, type ModelConfigRole, type ModelProviderConfig, type ModelProviderRoleState, type ModelProviderRoles, type StartupMode } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -69,6 +69,7 @@ import {
   PanelRightOpen,
   Square,
   Code2,
+  Workflow,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { setToastPlacementScope, useToast } from "@/hooks/use-toast";
@@ -77,6 +78,7 @@ import { useDatabase, normalizeDbType as normalizeDbTypeForRequest, getDefaultPo
 import { useProjects } from "@/hooks/useProjects";
 import { useKnowledgeBase } from "@/hooks/useKnowledgeBase";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { isSuperUserUsername } from "@/lib/userRoles";
 import { AgentIntroDialog } from "@/components/dialogs/AgentIntroDialog";
 import { SideGuidanceDialog } from "@/components/dialogs/SideGuidanceDialog";
 import { TaskTreeDialog, type TaskTreeNode, parseTaskTreeContent } from "@/components/dialogs/TaskTreeDialog";
@@ -90,7 +92,13 @@ import { DatabaseDialog } from "@/components/dialogs/DatabaseDialog";
 import { YutuPanel } from "@/components/dialogs/YutuPanel";
 import { SimpleSettingsDialog } from "@/components/dialogs/SimpleSettingsDialog";
 import { KnowledgeSettingsDialog } from "@/components/dialogs/KnowledgeSettingsDialog";
-import { SystemSettingsDialog, type SystemSettingsTab } from "@/components/dialogs/SystemSettingsDialog";
+import {
+  SystemSettingsDialog,
+  type KnowledgeConnectorConfig,
+  type KnowledgeConnectorDiscoveryMap,
+  type SystemSettingsTab,
+} from "@/components/dialogs/SystemSettingsDialog";
+import { CaseFindingSettingsPanel } from "@/components/dialogs/CaseFindingSettingsPanel";
 import { type DataDictionaryKnowledgeEntry } from "@/components/dialogs/DataDictionarySettingsPanel";
 import {
   type MarketplaceCatalog,
@@ -180,6 +188,17 @@ function normalizeReportDisplayMarkdown(content: string): string {
   for (const [pattern, replacement] of REPORT_HEADING_ALIASES) {
     normalized = normalized.replace(pattern, replacement);
   }
+
+  normalized = normalized
+    .split("\n")
+    .flatMap((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith(">") && /\s+(?=>)/.test(trimmed)) {
+        return trimmed.split(/\s+(?=>)/g);
+      }
+      return [line];
+    })
+    .join("\n");
 
   const lines = normalized.split("\n");
   const formattedLines: string[] = [];
@@ -410,6 +429,7 @@ const OUTPUT_REPORT_EXTENSIONS = new Set([
   "docx",
   "ppt",
   "pptx",
+  "xlsx",
 ]);
 
 const OUTPUT_CHART_EXTENSIONS = new Set([
@@ -438,7 +458,7 @@ const OUTPUT_DATA_EXTENSIONS = new Set([
 const OUTPUT_CATEGORY_META = {
   reports: {
     label: "报告",
-    hint: "MD / PDF / Word / PPT",
+    hint: "MD / PDF / Word / PPT / XLSX",
     empty: "当前还没有分析报告文件。",
     icon: FileText,
     tone: "border-amber-300/70 bg-amber-50/90 text-amber-700 shadow-[0_12px_24px_rgba(245,158,11,0.14)] dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100",
@@ -483,7 +503,10 @@ const REPORT_TYPE_OPTIONS = [
   { value: "pdf", label: "PDF" },
   { value: "docx", label: "Word" },
   { value: "pptx", label: "PPT" },
+  { value: "xlsx", label: "Excel" },
 ] as const;
+
+const DEFAULT_REPORT_TYPES = ["md", "pdf"] as const;
 
 const REPORT_TYPE_SET = new Set<string>(REPORT_TYPE_OPTIONS.map((item) => item.value));
 
@@ -551,6 +574,7 @@ const createClientId = () =>
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const MODEL_PROVIDER_STORE_KEY = "modelProviderStore";
+const MODEL_PROVIDER_ROLES_STORE_KEY = "modelProviderRolesStore";
 const ANALYSIS_LANGUAGE_STORE_KEY = "analysisLanguage";
 const LEGACY_DB_SETTINGS_STORE_KEY = "systemDbSettings";
 const LEFT_PANEL_DOCKED_STORE_KEY = "leftPanelDocked";
@@ -568,6 +592,85 @@ const getUserDbSettingsStorageKey = (username?: string | null) => {
 const getUserDataSourceSelectionStorageKey = (username?: string | null) => {
   const normalized = String(username || "default").trim() || "default";
   return `dataSourceSelection:${normalized}`;
+};
+
+const createEmptyModelProviderRoleState = (): ModelProviderRoleState => ({
+  providers: [],
+  selectedId: "",
+});
+
+const createEmptyModelProviderRoles = (): ModelProviderRoles => ({
+  analysis: createEmptyModelProviderRoleState(),
+  vector: createEmptyModelProviderRoleState(),
+  parsing: createEmptyModelProviderRoleState(),
+});
+
+const normalizeModelProviderRoles = (
+  raw: unknown,
+  startupMode: StartupMode = STARTUP_MODE,
+  legacyProviders?: Array<Partial<ModelProviderConfig>>,
+  legacySelectedId?: string
+): ModelProviderRoles => {
+  const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const incomingRoles =
+    source.roles && typeof source.roles === "object"
+      ? (source.roles as Record<string, unknown>)
+      : {};
+  const normalized = createEmptyModelProviderRoles();
+
+  MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+    const roleSource =
+      incomingRoles[id] && typeof incomingRoles[id] === "object"
+        ? (incomingRoles[id] as Record<string, unknown>)
+        : {};
+    const fallbackProviders =
+      id === "analysis"
+        ? Array.isArray(source.providers)
+          ? (source.providers as Array<Partial<ModelProviderConfig>>)
+          : Array.isArray(legacyProviders)
+            ? legacyProviders
+            : []
+        : [];
+    const providersInput = Array.isArray(roleSource.providers)
+      ? (roleSource.providers as Array<Partial<ModelProviderConfig>>)
+      : fallbackProviders;
+    const library = buildModelProviderLibrary(providersInput, startupMode);
+    const selectedId =
+      typeof roleSource.selectedId === "string"
+        ? roleSource.selectedId
+        : typeof roleSource.selected_id === "string"
+          ? roleSource.selected_id
+          : id === "analysis"
+            ? typeof source.selectedId === "string"
+              ? source.selectedId
+              : typeof source.selected_id === "string"
+                ? source.selected_id
+                : legacySelectedId || ""
+            : "";
+    const ordered = orderModelProviders(library, selectedId);
+    normalized[id] = {
+      providers: ordered,
+      selectedId: ordered[0]?.id || selectedId || "",
+    };
+  });
+
+  return normalized;
+};
+
+const resolveModelRoleState = (
+  roleState?: Partial<ModelProviderRoleState> | null,
+  startupMode: StartupMode = STARTUP_MODE
+) => {
+  const providers = Array.isArray(roleState?.providers) ? roleState?.providers : [];
+  const library = buildModelProviderLibrary(providers, startupMode);
+  const ordered = orderModelProviders(library, roleState?.selectedId);
+  const config = ordered[0] || sanitizeModelProviderForStartupMode(undefined, startupMode);
+  return {
+    config,
+    library,
+    ordered,
+    headersInput: stringifyModelHeaders(config.headers),
+  };
 };
 
 const sanitizeDbSourceToken = (value: unknown) =>
@@ -746,12 +849,13 @@ const sanitizeModelProviderForStartupMode = (
 };
 
 const buildModelProviderLibrary = (
-  providers: Array<Partial<ModelProviderConfig>>
+  providers: Array<Partial<ModelProviderConfig>>,
+  startupMode: StartupMode = STARTUP_MODE
 ): Record<string, ModelProviderConfig> => {
   const library: Record<string, ModelProviderConfig> = {};
   providers.forEach((item) => {
     if (!item || typeof item !== "object") return;
-    const normalized = sanitizeModelProviderForStartupMode(item);
+    const normalized = sanitizeModelProviderForStartupMode(item, startupMode);
     if (!normalized.id) return;
     library[normalized.id] = normalized;
   });
@@ -771,6 +875,12 @@ const orderModelProviders = (
 
   return [selected, ...providers.filter((item) => item.id !== selectedId)];
 };
+
+const normalizeComparableUrl = (value?: string | null) =>
+  String(value || "")
+    .trim()
+    .replace(/\/+$/, "")
+    .toLowerCase();
 
 type CodeBlockViewProps = {
   language: string;
@@ -957,6 +1067,58 @@ type StructuredSectionType =
   | "File"
   | "TaskTree"
   | "DataDictionary";
+
+type StepSectionConfig = {
+  icon: string;
+  color: string;
+};
+
+type DisplayStepSection = {
+  sectionKey: string;
+  label: string;
+  config: StepSectionConfig;
+  isComplete: boolean;
+  source: "message" | "runtime";
+  targetSectionKey?: string;
+};
+
+type RuntimeProgressMilestone = {
+  sectionKey: string;
+  stage: string;
+  label: string;
+  summary: string;
+  status: string;
+  config: StepSectionConfig;
+  isComplete: boolean;
+};
+
+const RUNTIME_EVENT_NOISE_MARKERS = [
+  "stream_progress",
+  "chunk",
+  "token",
+  "heartbeat",
+  "prompt_preview",
+  "prompt_snapshot",
+];
+
+const RUNTIME_STAGE_CONFIG: Record<string, { label: string; config: StepSectionConfig }> = {
+  session: { label: "会话启动", config: { icon: "◎", color: "bg-slate-500" } },
+  round: { label: "轮次推进", config: { icon: "↻", color: "bg-slate-500" } },
+  prompt: { label: "提示装配", config: { icon: "✳", color: "bg-indigo-500" } },
+  planner: { label: "任务规划", config: { icon: "◫", color: "bg-cyan-500" } },
+  guidance: { label: "过程指导", config: { icon: "☰", color: "bg-cyan-500" } },
+  knowledge: { label: "知识注入", config: { icon: "⚑", color: "bg-cyan-500" } },
+  database: { label: "数据库处理", config: { icon: "▣", color: "bg-blue-500" } },
+  sql: { label: "SQL取数", config: { icon: "◪", color: "bg-blue-500" } },
+  llm: { label: "模型推理", config: { icon: "🧠", color: "bg-cyan-500" } },
+  code: { label: "代码执行", config: { icon: "💻", color: "bg-gray-500" } },
+  r: { label: "R分析", config: { icon: "◬", color: "bg-orange-500" } },
+  artifact: { label: "产物整理", config: { icon: "⬚", color: "bg-violet-500" } },
+  report: { label: "报告整理", config: { icon: "▤", color: "bg-violet-500" } },
+  recovery: { label: "恢复兜底", config: { icon: "↺", color: "bg-amber-500" } },
+  export: { label: "结果导出", config: { icon: "⇪", color: "bg-violet-500" } },
+  answer: { label: "结论输出", config: { icon: "✅", color: "bg-blue-900" } },
+};
 
 type MarketplaceExecutionSummary = {
   invocationType: "tool" | "skill" | "unknown";
@@ -1295,7 +1457,12 @@ export function ThreePanelInterface() {
   const [messages, setMessages] = useState<Message[]>([
     createWelcomeMessage("welcome-1"),
   ]);
+  const composerMinHeight = 120;
+  const composerDefaultHeight = 144;
+  const composerMaxHeightRatio = 0.7;
   const [inputValue, setInputValue] = useState("");
+  const [composerHeight, setComposerHeight] = useState(composerDefaultHeight);
+  const [composerHeightMode, setComposerHeightMode] = useState<"auto" | "manual">("auto");
   const [isComposerCollapsed, setIsComposerCollapsed] = useState(false);
   const [historyInputs, setHistoryInputs] = useState<string[]>([]);
   const [isTyping, setIsTyping] = useState(false);
@@ -1342,18 +1509,70 @@ export function ThreePanelInterface() {
 
   // 数据库连接相关状态
   const [showSystemSettings, setShowSystemSettings] = useState(false);
+  const [showCaseFindingWorkbench, setShowCaseFindingWorkbench] = useState(false);
   const [showDatabaseRelationshipDialog, setShowDatabaseRelationshipDialog] = useState(false);
   const [systemSettingsTab, setSystemSettingsTab] = useState<SystemSettingsTab>("model");
   const [modelProviderConfig, setModelProviderConfig] = useState<ModelProviderConfig>(
     cloneModelProviderConfig()
   );
   const [modelProviderLibrary, setModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
+  const [vectorModelProviderConfig, setVectorModelProviderConfig] = useState<ModelProviderConfig>(
+    cloneModelProviderConfig()
+  );
+  const [vectorModelProviderLibrary, setVectorModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
+  const [parsingModelProviderConfig, setParsingModelProviderConfig] = useState<ModelProviderConfig>(
+    cloneModelProviderConfig()
+  );
+  const [parsingModelProviderLibrary, setParsingModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
+  const [serverDefaultProviderState, setServerDefaultProviderState] = useState<{
+    baseUrl: string;
+    hasApiKey: boolean;
+  }>({
+    baseUrl: API_CONFIG.AI_API_BASE_URL,
+    hasApiKey: false,
+  });
   const [modelHeadersInput, setModelHeadersInput] = useState("");
   const [showRawModelHeaders, setShowRawModelHeaders] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [isFetchingModelList, setIsFetchingModelList] = useState(false);
   const [isTestingModelConnection, setIsTestingModelConnection] = useState(false);
   const [modelTestStatus, setModelTestStatus] = useState<{
+    status: string;
+    message: string;
+    testedAt: string | null;
+    latencyMs?: number | null;
+    responseExcerpt?: string;
+  }>({
+    status: "never_tested",
+    message: "尚未获取模型列表",
+    testedAt: null,
+    latencyMs: null,
+    responseExcerpt: "",
+  });
+  const [vectorModelHeadersInput, setVectorModelHeadersInput] = useState("");
+  const [showRawVectorModelHeaders, setShowRawVectorModelHeaders] = useState(false);
+  const [vectorAvailableModels, setVectorAvailableModels] = useState<string[]>([]);
+  const [isFetchingVectorModelList, setIsFetchingVectorModelList] = useState(false);
+  const [isTestingVectorModelConnection, setIsTestingVectorModelConnection] = useState(false);
+  const [vectorModelTestStatus, setVectorModelTestStatus] = useState<{
+    status: string;
+    message: string;
+    testedAt: string | null;
+    latencyMs?: number | null;
+    responseExcerpt?: string;
+  }>({
+    status: "never_tested",
+    message: "尚未获取模型列表",
+    testedAt: null,
+    latencyMs: null,
+    responseExcerpt: "",
+  });
+  const [parsingModelHeadersInput, setParsingModelHeadersInput] = useState("");
+  const [showRawParsingModelHeaders, setShowRawParsingModelHeaders] = useState(false);
+  const [parsingAvailableModels, setParsingAvailableModels] = useState<string[]>([]);
+  const [isFetchingParsingModelList, setIsFetchingParsingModelList] = useState(false);
+  const [isTestingParsingModelConnection, setIsTestingParsingModelConnection] = useState(false);
+  const [parsingModelTestStatus, setParsingModelTestStatus] = useState<{
     status: string;
     message: string;
     testedAt: string | null;
@@ -1444,6 +1663,19 @@ export function ThreePanelInterface() {
   const [runtimeAnalysisRun, setRuntimeAnalysisRun] = useState<AnalysisHistoryRunSummary | null>(null);
   const [runtimeAnalysisEvents, setRuntimeAnalysisEvents] = useState<AnalysisHistoryEvent[]>([]);
   const [isLoadingRuntimeAnalysisTrace, setIsLoadingRuntimeAnalysisTrace] = useState(false);
+  const [configSnapshots, setConfigSnapshots] = useState<Array<{
+    id: string;
+    name: string;
+    created_at: string;
+    updated_at: string;
+    file_count: number;
+    paths: string[];
+  }>>([]);
+  const [isLoadingConfigSnapshots, setIsLoadingConfigSnapshots] = useState(false);
+  const [isSavingConfigSnapshot, setIsSavingConfigSnapshot] = useState(false);
+  const [loadingConfigSnapshotId, setLoadingConfigSnapshotId] = useState<string | null>(null);
+  const [deletingConfigSnapshotId, setDeletingConfigSnapshotId] = useState<string | null>(null);
+  const [caseFindingConfigReloadToken, setCaseFindingConfigReloadToken] = useState(0);
 
   const workspaceDataSourceFiles = useMemo(() => {
     return workspaceFiles.filter((file) => {
@@ -1478,16 +1710,47 @@ export function ThreePanelInterface() {
     return savedDbConnections.filter((item) => selectedIdSet.has(item.id));
   }, [effectiveSelectedDbSourceIds, savedDbConnections]);
 
+  const casePushAnalysisPrinciples = useMemo(() => {
+    return [
+      analysisMode === "interactive"
+        ? "按分步确认方式推进，在关键分叉点先交代下一步要验证什么。"
+        : "按全流程智能体方式推进，但每一步都要说明目的、输入和输出。",
+      analysisStrategy ? `当前策略倾向：${analysisStrategy}；请保持与该策略一致的聚焦路径。` : "",
+      selfCorrectionEnabled ? "遇到矛盾、异常或空结果时，先自检并修正查询或假设，再继续推进。" : "",
+      shortTestEnabled ? "关键假设先用小样本、短时间窗或窄条件做快速验证，再扩展全量。" : "",
+      taskDecompositionEnabled ? "复杂目标拆成主体识别、行为建模、候选召回、证据验证、风险扩展等子任务逐步完成。" : "",
+      explainabilityEnabled ? "输出需要包含判断依据、命中字段、阈值、对比逻辑与证据链，避免黑箱结论。" : "",
+      efficientProcessingEnabled ? "优先复用中间结果，避免重复检索；能并行的召回和对比尽量并行。" : "",
+      deadLoopDetectionEnabled ? "若多轮检索没有新增证据，要主动切换字段、时间窗或分析路径，避免陷入重复尝试。" : "",
+    ].filter(Boolean);
+  }, [
+    analysisMode,
+    analysisStrategy,
+    deadLoopDetectionEnabled,
+    efficientProcessingEnabled,
+    explainabilityEnabled,
+    selfCorrectionEnabled,
+    shortTestEnabled,
+    taskDecompositionEnabled,
+  ]);
+
   const hasSelectedDataSource = selectedDatabaseSources.length > 0 || hasWorkspaceDataSource;
+  const hasReusableDbConfig = useMemo(() => {
+    if (savedDbConnections.length > 0) {
+      return true;
+    }
+    return Boolean(String(dbConfig.database || "").trim());
+  }, [dbConfig.database, savedDbConnections.length]);
   const hasKnowledgeSeed = useMemo(() => {
-    return workspaceDataSourceFiles.length > 0 || dataDictionaryEntries.length > 0 || Boolean(String(dbKnowledgeSummary || "").trim());
-  }, [dataDictionaryEntries.length, dbKnowledgeSummary, workspaceDataSourceFiles.length]);
-  const canUseKnowledgeCard = isDbTested || hasKnowledgeSeed;
+    return workspaceDataSourceFiles.length > 0;
+  }, [workspaceDataSourceFiles.length]);
+  const isDbReady = isDbTested || hasReusableDbConfig;
+  const canUseKnowledgeCard = hasKnowledgeSeed;
   const knowledgeCardTitle = canUseKnowledgeCard
-    ? "生成数据探查 SKILL 文档"
-    : savedDbConnections.length > 0 || String(dbConfig.database || "").trim()
-      ? "请先在系统设置中测试数据库连接，或先上传数据文件/数据知识"
-      : "请先上传数据文件/数据知识，或先配置并测试数据库连接";
+    ? (isDbReady
+        ? "生成上传文件语义上下文，并尝试与已选数据库字段建立映射"
+        : "生成上传文件语义上下文；如已连接数据库会自动补充字段映射")
+    : "请先上传数据文件；如已连接数据库，生成时会自动补充字段关联";
 
   const isModelProviderConfigured = useMemo(() => {
     const normalized = normalizeModelProviderEntry(modelProviderConfig);
@@ -1504,11 +1767,14 @@ export function ThreePanelInterface() {
     const providerType = String(normalized.providerType || "").toLowerCase();
     const requiresApiKey =
       !normalized.isLocal && !["deepanalyze", "ollama"].includes(providerType);
-    if (requiresApiKey && !String(normalized.apiKey || "").trim()) {
+    const isServerManagedRemoteProvider =
+      normalizeComparableUrl(baseUrl) === normalizeComparableUrl(serverDefaultProviderState.baseUrl) &&
+      serverDefaultProviderState.hasApiKey;
+    if (requiresApiKey && !String(normalized.apiKey || "").trim() && !isServerManagedRemoteProvider) {
       return false;
     }
     return true;
-  }, [isCpuOnlyStartupMode, modelProviderConfig]);
+  }, [isCpuOnlyStartupMode, modelProviderConfig, serverDefaultProviderState]);
 
   useEffect(() => {
     if (!isCpuOnlyStartupMode) {
@@ -1525,6 +1791,38 @@ export function ThreePanelInterface() {
     setModelHeadersInput(stringifyModelHeaders(fallback.headers));
     setAvailableModels([]);
   }, [isCpuOnlyStartupMode, modelProviderConfig, startupMode]);
+
+  useEffect(() => {
+    if (!isCpuOnlyStartupMode) {
+      return;
+    }
+
+    const normalized = normalizeModelProviderEntry(vectorModelProviderConfig);
+    if (!isLocalModelProvider(normalized)) {
+      return;
+    }
+
+    const fallback = sanitizeModelProviderForStartupMode(normalized, startupMode);
+    setVectorModelProviderConfig(fallback);
+    setVectorModelHeadersInput(stringifyModelHeaders(fallback.headers));
+    setVectorAvailableModels([]);
+  }, [isCpuOnlyStartupMode, startupMode, vectorModelProviderConfig]);
+
+  useEffect(() => {
+    if (!isCpuOnlyStartupMode) {
+      return;
+    }
+
+    const normalized = normalizeModelProviderEntry(parsingModelProviderConfig);
+    if (!isLocalModelProvider(normalized)) {
+      return;
+    }
+
+    const fallback = sanitizeModelProviderForStartupMode(normalized, startupMode);
+    setParsingModelProviderConfig(fallback);
+    setParsingModelHeadersInput(stringifyModelHeaders(fallback.headers));
+    setParsingAvailableModels([]);
+  }, [isCpuOnlyStartupMode, parsingModelProviderConfig, startupMode]);
 
   const blockLocalModelInCpuMode = useCallback(
     (config: ModelProviderConfig) => {
@@ -1575,9 +1873,9 @@ export function ThreePanelInterface() {
   const [taskTreeData, setTaskTreeData] = useState<TaskTreeNode[] | null>(null);
   const [selectedTasks, setSelectedTasks] = useState<Set<string>>(new Set());
   // 报告类型选择状态
-  const [reportTypes, setReportTypes] = useState<string[]>(["pdf"]);
+  const [reportTypes, setReportTypes] = useState<string[]>(() => [...DEFAULT_REPORT_TYPES]);
   const [showReportTypePicker, setShowReportTypePicker] = useState(false);
-  const [pendingReportTypes, setPendingReportTypes] = useState<string[]>(["pdf"]);
+  const [pendingReportTypes, setPendingReportTypes] = useState<string[]>(() => [...DEFAULT_REPORT_TYPES]);
   // 分析语言选择状态
   const [analysisLanguage, setAnalysisLanguage] = useState<AnalysisLanguage>("zh-CN");
   const [showLanguagePicker, setShowLanguagePicker] = useState(false);
@@ -1605,6 +1903,268 @@ export function ThreePanelInterface() {
     deleteRecord: handleDeleteYutuRecord,
     organizeNotes: organizeYutuNotes,
   } = useKnowledgeBase({ currentUser });
+  const createDefaultKnowledgeConnectors = (): KnowledgeConnectorConfig[] => ([
+    {
+      id: "ragflow",
+      type: "ragflow",
+      label: "RagFlow",
+      description: "RagFlow HTTP API",
+      enabled: false,
+      base_url: "http://localhost:9380",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/api/health",
+      query_path: "/api/v1/retrieval",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "fastgpt",
+      type: "fastgpt",
+      label: "FastGPT",
+      description: "FastGPT 知识库检索接口",
+      enabled: false,
+      base_url: "http://localhost:3001",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/api/system/version",
+      query_path: "/api/core/dataset/searchTest",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "flowise",
+      type: "flowise",
+      label: "Flowise",
+      description: "Flowise Chatflow / Prediction API",
+      enabled: false,
+      base_url: "http://localhost:3001",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/api/v1/ping",
+      query_path: "/api/v1/prediction",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "qdrant",
+      type: "qdrant",
+      label: "Qdrant",
+      description: "Qdrant 向量库",
+      enabled: false,
+      base_url: "http://localhost:6333",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/collections",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "milvus",
+      type: "milvus",
+      label: "Milvus",
+      description: "Milvus / Zilliz 向量库",
+      enabled: false,
+      base_url: "",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/healthz",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "localhost",
+      port: "19530",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "weaviate",
+      type: "weaviate",
+      label: "Weaviate",
+      description: "Weaviate 向量检索接口",
+      enabled: false,
+      base_url: "http://localhost:8080",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/v1/meta",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "pgvector",
+      type: "pgvector",
+      label: "pgvector",
+      description: "PostgreSQL + pgvector",
+      enabled: false,
+      base_url: "",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "localhost",
+      port: "5432",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "elasticsearch",
+      type: "elasticsearch",
+      label: "Elasticsearch",
+      description: "Elasticsearch / OpenSearch",
+      enabled: false,
+      base_url: "http://localhost:9200",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/_cluster/health",
+      query_path: "",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "generic_http",
+      type: "generic_http",
+      label: "Generic HTTP",
+      description: "通用 HTTP 检索/知识服务",
+      enabled: false,
+      base_url: "http://localhost:8088",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/health",
+      query_path: "/query",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+    {
+      id: "mcp",
+      type: "mcp",
+      label: "MCP Connector",
+      description: "MCP HTTP / SSE / stdio 连接器",
+      enabled: false,
+      base_url: "http://localhost:8081",
+      api_key: "",
+      has_api_key: false,
+      search_path: "",
+      health_path: "/health",
+      query_path: "/mcp",
+      workflow_id: "",
+      dataset_id: "",
+      resource_mode: "workflow",
+      host: "",
+      port: "",
+      database: "",
+      username: "",
+      password: "",
+      has_password: false,
+      collection_name: "",
+      index_name: "",
+      transport: "http",
+      notes: "",
+    },
+  ]);
   const [showKnowledgeSettings, setShowKnowledgeSettings] = useState(false); // 知识库设置弹窗
   const [knowledgePreferredView, setKnowledgePreferredView] = useState<"html" | "table">("html");
   const [showKnowledgeHints, setShowKnowledgeHints] = useState(true);
@@ -1612,8 +2172,9 @@ export function ThreePanelInterface() {
   const [knowledgeSettingsLoaded, setKnowledgeSettingsLoaded] = useState(false);
   const [isLoadingKnowledgeConfig, setIsLoadingKnowledgeConfig] = useState(false);
   const [isSavingKnowledgeConfig, setIsSavingKnowledgeConfig] = useState(false);
-  const [knowledgeTestTarget, setKnowledgeTestTarget] = useState<"onyx" | "dify" | "all" | null>(null);
+  const [knowledgeTestTarget, setKnowledgeTestTarget] = useState<string | null>(null);
   const [knowledgeTestResults, setKnowledgeTestResults] = useState<Record<string, { status: string; message: string; tested_at: string | null }>>({});
+  const [knowledgeConnectorDiscovery, setKnowledgeConnectorDiscovery] = useState<KnowledgeConnectorDiscoveryMap>({});
   const [onyxConfig, setOnyxConfig] = useState({
     enabled: false,
     base_url: "http://localhost:3000",
@@ -1623,51 +2184,232 @@ export function ThreePanelInterface() {
   });
   const [difyConfig, setDifyConfig] = useState({
     enabled: false,
-    base_url: "http://localhost:5000",
+    base_url: "http://localhost/v1",
     api_key: "",
+    resource_mode: "auto" as "auto" | "workflow" | "dataset",
     workflow_id: "",
+    dataset_id: "",
     has_api_key: false,
   });
+  const [knowledgeConnectors, setKnowledgeConnectors] = useState<KnowledgeConnectorConfig[]>(createDefaultKnowledgeConnectors());
 
   useEffect(() => {
     const isSystemSurfaceOpen =
-      showSystemSettings || showSettingsDialog || showDatabaseDialog || showKnowledgeSettings;
+      showSystemSettings || showCaseFindingWorkbench || showSettingsDialog || showDatabaseDialog || showKnowledgeSettings;
     setToastPlacementScope(isSystemSurfaceOpen ? "system" : "user");
 
     return () => setToastPlacementScope("user");
-  }, [showSystemSettings, showSettingsDialog, showDatabaseDialog, showKnowledgeSettings]);
+  }, [showSystemSettings, showCaseFindingWorkbench, showSettingsDialog, showDatabaseDialog, showKnowledgeSettings]);
 
-  const applyModelPreset = (presetId: string) => {
-    const nextConfig = modelProviderLibrary[presetId]
-      ? cloneModelProviderConfig(modelProviderLibrary[presetId])
-      : sanitizeModelProviderForStartupMode(
-        MODEL_PROVIDER_PRESETS.find((item) => item.id === presetId) || MODEL_PROVIDER_PRESETS[0]
-      );
-
-    setModelProviderConfig(nextConfig);
-    setModelHeadersInput(stringifyModelHeaders(nextConfig.headers));
+  const getModelRoleLabel = (role: ModelConfigRole) => {
+    return MODEL_CONFIG_ROLE_OPTIONS.find((item) => item.id === role)?.label || "模型";
   };
 
-  const handleFetchModelList = async () => {
-    if (blockLocalModelInCpuMode(modelProviderConfig)) {
+  const getModelRoleConfig = (role: ModelConfigRole) => {
+    switch (role) {
+      case "vector":
+        return vectorModelProviderConfig;
+      case "parsing":
+        return parsingModelProviderConfig;
+      case "analysis":
+      default:
+        return modelProviderConfig;
+    }
+  };
+
+  const getModelRoleLibrary = (role: ModelConfigRole) => {
+    switch (role) {
+      case "vector":
+        return vectorModelProviderLibrary;
+      case "parsing":
+        return parsingModelProviderLibrary;
+      case "analysis":
+      default:
+        return modelProviderLibrary;
+    }
+  };
+
+  const setModelProviderConfigByRole = (
+    role: ModelConfigRole,
+    value: React.SetStateAction<ModelProviderConfig>
+  ) => {
+    switch (role) {
+      case "vector":
+        setVectorModelProviderConfig(value);
+        break;
+      case "parsing":
+        setParsingModelProviderConfig(value);
+        break;
+      case "analysis":
+      default:
+        setModelProviderConfig(value);
+        break;
+    }
+  };
+
+  const setModelProviderLibraryByRole = (
+    role: ModelConfigRole,
+    value: React.SetStateAction<Record<string, ModelProviderConfig>>
+  ) => {
+    switch (role) {
+      case "vector":
+        setVectorModelProviderLibrary(value);
+        break;
+      case "parsing":
+        setParsingModelProviderLibrary(value);
+        break;
+      case "analysis":
+      default:
+        setModelProviderLibrary(value);
+        break;
+    }
+  };
+
+  const setModelHeadersInputByRole = (role: ModelConfigRole, value: string) => {
+    switch (role) {
+      case "vector":
+        setVectorModelHeadersInput(value);
+        break;
+      case "parsing":
+        setParsingModelHeadersInput(value);
+        break;
+      case "analysis":
+      default:
+        setModelHeadersInput(value);
+        break;
+    }
+  };
+
+  const setShowRawModelHeadersByRole = (role: ModelConfigRole, value: boolean) => {
+    switch (role) {
+      case "vector":
+        setShowRawVectorModelHeaders(value);
+        break;
+      case "parsing":
+        setShowRawParsingModelHeaders(value);
+        break;
+      case "analysis":
+      default:
+        setShowRawModelHeaders(value);
+        break;
+    }
+  };
+
+  const setAvailableModelsByRole = (
+    role: ModelConfigRole,
+    value: React.SetStateAction<string[]>
+  ) => {
+    switch (role) {
+      case "vector":
+        setVectorAvailableModels(value);
+        break;
+      case "parsing":
+        setParsingAvailableModels(value);
+        break;
+      case "analysis":
+      default:
+        setAvailableModels(value);
+        break;
+    }
+  };
+
+  const setIsFetchingModelListByRole = (role: ModelConfigRole, value: boolean) => {
+    switch (role) {
+      case "vector":
+        setIsFetchingVectorModelList(value);
+        break;
+      case "parsing":
+        setIsFetchingParsingModelList(value);
+        break;
+      case "analysis":
+      default:
+        setIsFetchingModelList(value);
+        break;
+    }
+  };
+
+  const setIsTestingModelConnectionByRole = (role: ModelConfigRole, value: boolean) => {
+    switch (role) {
+      case "vector":
+        setIsTestingVectorModelConnection(value);
+        break;
+      case "parsing":
+        setIsTestingParsingModelConnection(value);
+        break;
+      case "analysis":
+      default:
+        setIsTestingModelConnection(value);
+        break;
+    }
+  };
+
+  const setModelTestStatusByRole = (
+    role: ModelConfigRole,
+    value: React.SetStateAction<{
+      status: string;
+      message: string;
+      testedAt: string | null;
+      latencyMs?: number | null;
+      responseExcerpt?: string;
+    }>
+  ) => {
+    switch (role) {
+      case "vector":
+        setVectorModelTestStatus(value);
+        break;
+      case "parsing":
+        setParsingModelTestStatus(value);
+        break;
+      case "analysis":
+      default:
+        setModelTestStatus(value);
+        break;
+    }
+  };
+
+  const getModelRolePersistence = (role: ModelConfigRole) => {
+    const normalizedCurrent = normalizeModelProviderEntry(getModelRoleConfig(role));
+    const nextLibrary = {
+      ...getModelRoleLibrary(role),
+      [normalizedCurrent.id]: normalizedCurrent,
+    };
+    const providers = orderModelProviders(nextLibrary, normalizedCurrent.id);
+    return { normalizedCurrent, nextLibrary, providers };
+  };
+
+  const applyModelPresetForRole = (role: ModelConfigRole, presetId: string) => {
+    const library = getModelRoleLibrary(role);
+    const nextConfig = library[presetId]
+      ? cloneModelProviderConfig(library[presetId])
+      : sanitizeModelProviderForStartupMode(
+          MODEL_PROVIDER_PRESETS.find((item) => item.id === presetId) || MODEL_PROVIDER_PRESETS[0]
+        );
+
+    setModelProviderConfigByRole(role, nextConfig);
+    setModelHeadersInputByRole(role, stringifyModelHeaders(nextConfig.headers));
+  };
+
+  const handleFetchModelListForRole = async (role: ModelConfigRole) => {
+    const currentConfig = getModelRoleConfig(role);
+    if (blockLocalModelInCpuMode(currentConfig)) {
       return;
     }
 
-    setIsFetchingModelList(true);
+    setIsFetchingModelListByRole(role, true);
     try {
       const response = await fetch(API_URLS.MODEL_LIST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: modelProviderConfig }),
+        body: JSON.stringify({ config: currentConfig }),
       });
       const data = await response.json();
       if (data.success) {
         const models = Array.isArray(data.models) ? data.models.filter(Boolean) : [];
-        setAvailableModels(models);
+        setAvailableModelsByRole(role, models);
         if (data.selected_model && !models.includes(data.selected_model)) {
-          setAvailableModels((prev) => [data.selected_model, ...prev]);
+          setAvailableModelsByRole(role, (prev) => [data.selected_model, ...prev]);
         }
-        setModelTestStatus({
+        setModelTestStatusByRole(role, {
           status: "success",
           message: data.message || "模型列表获取成功",
           testedAt: data.tested_at || new Date().toISOString(),
@@ -1675,41 +2417,42 @@ export function ThreePanelInterface() {
           responseExcerpt: "",
         });
         if (data.selected_model) {
-          setModelProviderConfig((prev) => ({ ...prev, model: data.selected_model }));
+          setModelProviderConfigByRole(role, (prev) => ({ ...prev, model: data.selected_model }));
         }
-        toast({ description: data.message || "模型列表获取成功", placement: "system" });
+        toast({ description: `${getModelRoleLabel(role)}${data.message || "模型列表获取成功"}`, placement: "system" });
       } else {
-        setModelTestStatus({
+        setModelTestStatusByRole(role, {
           status: "failed",
           message: data.message || "模型列表获取失败",
           testedAt: new Date().toISOString(),
           latencyMs: null,
           responseExcerpt: "",
         });
-        toast({ description: data.message || "模型列表获取失败", variant: "destructive", placement: "system" });
+        toast({ description: `${getModelRoleLabel(role)}${data.message || "模型列表获取失败"}`, variant: "destructive", placement: "system" });
       }
     } catch (error) {
       console.error("Fetch model list error:", error);
-      setModelTestStatus({
+      setModelTestStatusByRole(role, {
         status: "failed",
         message: "模型列表请求失败",
         testedAt: new Date().toISOString(),
         latencyMs: null,
         responseExcerpt: "",
       });
-      toast({ description: "模型列表请求失败", variant: "destructive", placement: "system" });
+      toast({ description: `${getModelRoleLabel(role)}模型列表请求失败`, variant: "destructive", placement: "system" });
     } finally {
-      setIsFetchingModelList(false);
+      setIsFetchingModelListByRole(role, false);
     }
   };
 
-  const handleTestModelConnection = async () => {
-    if (blockLocalModelInCpuMode(modelProviderConfig)) {
+  const handleTestModelConnectionForRole = async (role: ModelConfigRole) => {
+    const currentConfig = getModelRoleConfig(role);
+    if (blockLocalModelInCpuMode(currentConfig)) {
       return;
     }
 
-    setIsTestingModelConnection(true);
-    setModelTestStatus((prev) => ({
+    setIsTestingModelConnectionByRole(role, true);
+    setModelTestStatusByRole(role, (prev) => ({
       ...prev,
       status: "testing",
       message: "正在进行模型连通测试...",
@@ -1720,13 +2463,13 @@ export function ThreePanelInterface() {
       const response = await fetch(API_URLS.MODEL_TEST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: modelProviderConfig }),
+        body: JSON.stringify({ config: currentConfig, role }),
       });
       const data = await response.json();
       const latencyMs = typeof data.latency_ms === "number" ? data.latency_ms : null;
       const nextStatus = data.success ? "success" : "failed";
       const message = data.message || (data.success ? "模型连通测试成功" : "模型连通测试失败");
-      setModelTestStatus({
+      setModelTestStatusByRole(role, {
         status: nextStatus,
         message,
         testedAt: data.tested_at || new Date().toISOString(),
@@ -1738,42 +2481,35 @@ export function ThreePanelInterface() {
           ? message
           : `${message}，响应时间 ${latencyMs} ms`;
       toast({
-        description: toastMessage,
+        description: `${getModelRoleLabel(role)}${toastMessage}`,
         variant: data.success ? "default" : "destructive",
         placement: "system",
       });
     } catch (error) {
       console.error("Model connection test error:", error);
-      setModelTestStatus({
+      setModelTestStatusByRole(role, {
         status: "failed",
         message: "模型连通测试请求失败",
         testedAt: new Date().toISOString(),
         latencyMs: null,
         responseExcerpt: "",
       });
-      toast({ description: "模型连通测试请求失败", variant: "destructive", placement: "system" });
+      toast({ description: `${getModelRoleLabel(role)}模型连通测试请求失败`, variant: "destructive", placement: "system" });
     } finally {
-      setIsTestingModelConnection(false);
+      setIsTestingModelConnectionByRole(role, false);
     }
   };
 
-  const handleSaveModelConfig = async () => {
-    // 同时保存到 localStorage（快速恢复）和后端（永久持久化）
-    const normalizedCurrent = normalizeModelProviderEntry(modelProviderConfig);
+  const handleSaveModelConfigForRole = async (role: ModelConfigRole) => {
+    const { normalizedCurrent, nextLibrary, providers } = getModelRolePersistence(role);
     if (blockLocalModelInCpuMode(normalizedCurrent)) {
       return;
     }
 
-    const nextLibrary = {
-      ...modelProviderLibrary,
-      [normalizedCurrent.id]: normalizedCurrent,
-    };
-    const providers = orderModelProviders(nextLibrary, normalizedCurrent.id);
+    setModelProviderLibraryByRole(role, nextLibrary);
+    setModelProviderConfigByRole(role, normalizedCurrent);
 
-    setModelProviderLibrary(nextLibrary);
-    setModelProviderConfig(normalizedCurrent);
-
-    if (typeof window !== "undefined") {
+    if (role === "analysis" && typeof window !== "undefined") {
       localStorage.setItem("modelProviderConfig", JSON.stringify(normalizedCurrent));
       localStorage.setItem(
         MODEL_PROVIDER_STORE_KEY,
@@ -1783,6 +2519,7 @@ export function ThreePanelInterface() {
         })
       );
     }
+
     try {
       await fetch(
         `${API_URLS.CONFIG_MODELS_SAVE}?username=${currentUser || "default"}`,
@@ -1791,15 +2528,53 @@ export function ThreePanelInterface() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             username: currentUser || "default",
-            selected_id: normalizedCurrent.id,
-            providers,
+            roles: {
+              [role]: {
+                selected_id: normalizedCurrent.id,
+                providers,
+              },
+            },
           }),
         }
       );
-      toast({ description: `当前分析模型已设置为 ${normalizedCurrent.model} 并保存到本地`, placement: "system" });
+      toast({ description: `当前${getModelRoleLabel(role)}已设置为 ${normalizedCurrent.model} 并保存到本地`, placement: "system" });
     } catch {
-      toast({ description: `当前分析模型已设置为 ${normalizedCurrent.model}（仅浏览器保存）`, placement: "system" });
+      toast({ description: `当前${getModelRoleLabel(role)}已设置为 ${normalizedCurrent.model}（仅浏览器保存）`, placement: "system" });
     }
+  };
+
+  const applyModelPreset = (presetId: string) => {
+    applyModelPresetForRole("analysis", presetId);
+  };
+
+  const handleFetchModelList = async () => {
+    await handleFetchModelListForRole("analysis");
+  };
+
+  const handleTestModelConnection = async () => {
+    await handleTestModelConnectionForRole("analysis");
+  };
+
+  const handleSaveModelConfig = async () => {
+    await handleSaveModelConfigForRole("analysis");
+  };
+
+  const applyModelRoleStateToFrontend = (
+    role: ModelConfigRole,
+    roleState?: Partial<ModelProviderRoleState> | null
+  ) => {
+    const resolved = resolveModelRoleState(roleState, startupMode);
+    setModelProviderLibraryByRole(role, resolved.library);
+    setModelProviderConfigByRole(role, resolved.config);
+    setModelHeadersInputByRole(role, resolved.headersInput);
+    setAvailableModelsByRole(role, []);
+    setModelTestStatusByRole(role, {
+      status: "never_tested",
+      message: "模型配置已恢复，请重新获取模型名称",
+      testedAt: null,
+      latencyMs: null,
+      responseExcerpt: "",
+    });
   };
 
   const handleSaveDatabaseConfig = useCallback(async (options?: { silent?: boolean }) => {
@@ -2005,7 +2780,7 @@ export function ThreePanelInterface() {
       return;
     }
 
-    const allowDatabaseSources = Boolean(isDbTested);
+    const allowDatabaseSources = Boolean(isDbReady);
     const selectedIdSet = allowDatabaseSources ? new Set(effectiveSelectedDbSourceIds) : new Set<string>();
     const databaseSourcesForReport = allowDatabaseSources
       ? savedDbConnections
@@ -2023,8 +2798,8 @@ export function ThreePanelInterface() {
       fallbackPayload = buildDbRequestPayload();
     }
 
-    if (!databaseSourcesForReport.length && !fallbackPayload && !hasKnowledgeSeed) {
-      toast({ description: "请先连接数据库或上传数据文件后再生成数据探查报告", variant: "destructive" });
+    if (!hasKnowledgeSeed) {
+      toast({ description: "请先上传数据文件，再生成上传数据语义上下文", variant: "destructive" });
       return;
     }
 
@@ -2048,12 +2823,12 @@ export function ThreePanelInterface() {
 
       await refreshWorkspace();
       if (payload?.skipped && payload?.filename) {
-        toast({ description: `已生成数据探查报告：${payload.filename}，无需重复生成。` });
+        toast({ description: `已刷新上传数据语义上下文：${payload.filename}` });
         return;
       }
-      toast({ description: payload.summary || payload.message || "数据探查 SKILL 文档已生成" });
+      toast({ description: payload.summary || payload.message || "上传数据语义上下文已生成" });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "数据探查报告生成失败";
+      const message = error instanceof Error ? error.message : "上传数据语义上下文生成失败";
       toast({ description: message, variant: "destructive" });
     } finally {
       setIsGeneratingDataProfileReport(false);
@@ -2069,7 +2844,7 @@ export function ThreePanelInterface() {
     sessionId,
     toast,
     hasKnowledgeSeed,
-    isDbTested,
+    isDbReady,
   ]);
 
   const loadAnalysisHistoryDetail = useCallback(async (runId: string, options?: { silent?: boolean }) => {
@@ -2686,7 +3461,7 @@ export function ThreePanelInterface() {
     void loadRuntimeAnalysisTrace({ silent: true });
     const timer = window.setInterval(() => {
       void loadRuntimeAnalysisTrace({ silent: true });
-    }, 1500);
+    }, 800);
     return () => window.clearInterval(timer);
   }, [isAnalyzing, loadRuntimeAnalysisTrace, runtimeAnalysisRun?.status]);
 
@@ -2706,6 +3481,9 @@ export function ThreePanelInterface() {
   useEffect(() => {
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
+    setSelectedAnalysisHistoryRun(null);
+    setAnalysisHistoryEvents([]);
+    setHasAnalysisCompleted(false);
   }, [sessionId]);
 
   // 智能体介绍面板状态
@@ -2738,6 +3516,12 @@ export function ThreePanelInterface() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerResizeStateRef = useRef({
+    active: false,
+    startY: 0,
+    startHeight: composerDefaultHeight,
+  });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [contextPos, setContextPos] = useState<{ x: number; y: number } | null>(
     null
@@ -2945,7 +3729,7 @@ export function ThreePanelInterface() {
   };
 
   const initYutu = async () => {
-    if (currentUser !== "rainforgrain") {
+    if (!isSuperUserUsername(currentUser)) {
       toast({ description: "只有超级用户可以初始化", variant: "destructive" });
       return false;
     }
@@ -3195,8 +3979,64 @@ ${analysisContent}
     loadRegisteredUsers();
   };
 
+  const normalizeKnowledgeConnectorDiscovery = (value: unknown): KnowledgeConnectorDiscoveryMap => {
+    if (!value || typeof value !== "object") {
+      return {};
+    }
+    const normalized: KnowledgeConnectorDiscoveryMap = {};
+    Object.entries(value as Record<string, unknown>).forEach(([provider, rawConfig]) => {
+      if (!rawConfig || typeof rawConfig !== "object") {
+        return;
+      }
+      const source = rawConfig as Record<string, unknown>;
+      const rawFields = source.fields && typeof source.fields === "object"
+        ? (source.fields as Record<string, unknown>)
+        : {};
+      const fields = Object.fromEntries(
+        Object.entries(rawFields).flatMap(([fieldName, rawField]) => {
+          if (!rawField || typeof rawField !== "object") {
+            return [];
+          }
+          const fieldSource = rawField as Record<string, unknown>;
+          const options = Array.isArray(fieldSource.options)
+            ? fieldSource.options
+                .map((option) => {
+                  if (!option || typeof option !== "object") {
+                    return null;
+                  }
+                  const optionSource = option as Record<string, unknown>;
+                  const optionValue = String(optionSource.value || "").trim();
+                  if (!optionValue) {
+                    return null;
+                  }
+                  return {
+                    value: optionValue,
+                    label: String(optionSource.label || optionValue),
+                    description: typeof optionSource.description === "string" ? optionSource.description : undefined,
+                  };
+                })
+                .filter((option): option is NonNullable<typeof option> => Boolean(option))
+            : [];
+          return [[fieldName, {
+            label: String(fieldSource.label || fieldName),
+            options,
+            placeholder: typeof fieldSource.placeholder === "string" ? fieldSource.placeholder : undefined,
+            allow_manual_input: Boolean(fieldSource.allow_manual_input),
+          }]];
+        })
+      );
+      normalized[provider] = {
+        provider: typeof source.provider === "string" ? source.provider : provider,
+        fields,
+        message: typeof source.message === "string" ? source.message : undefined,
+      };
+    });
+    return normalized;
+  };
+
 
   const applyKnowledgeSettings = (settings: any) => {
+    const defaultConnectors = createDefaultKnowledgeConnectors();
     setKnowledgeBaseEnabled(Boolean(settings?.knowledge_base_enabled));
     setExternalKnowledgeEnabled(Boolean(settings?.providers_enabled));
     const internalPreferences = settings?.internal_preferences || {};
@@ -3218,11 +4058,30 @@ ${analysisContent}
     const nextDify = settings?.dify || {};
     setDifyConfig({
       enabled: Boolean(nextDify.enabled),
-      base_url: nextDify.base_url || "http://localhost:5000",
+      base_url: nextDify.base_url || "http://localhost/v1",
       api_key: "",
+      resource_mode: nextDify.resource_mode === "workflow" || nextDify.resource_mode === "dataset" ? nextDify.resource_mode : "auto",
       workflow_id: nextDify.workflow_id || "",
+      dataset_id: nextDify.dataset_id || "",
       has_api_key: Boolean(nextDify.has_api_key),
     });
+
+    const connectorMap = new Map(
+      (Array.isArray(settings?.connectors) ? settings.connectors : [])
+        .filter((item: any) => item && item.id && item.id !== "onyx" && item.id !== "dify")
+        .map((item: any) => [item.id, item]),
+    );
+    setKnowledgeConnectors(defaultConnectors.map((connector) => {
+      const loaded = (connectorMap.get(connector.id) || {}) as Partial<KnowledgeConnectorConfig>;
+      return {
+        ...connector,
+        ...loaded,
+        api_key: "",
+        has_api_key: Boolean(loaded.has_api_key),
+        password: "",
+        has_password: Boolean(loaded.has_password),
+      };
+    }));
 
     setKnowledgeTestResults(settings?.test_status || {});
     setKnowledgeSettingsLoaded(true);
@@ -3231,10 +4090,14 @@ ${analysisContent}
   const loadKnowledgeConfig = useCallback(async (options?: { silent?: boolean }) => {
     setIsLoadingKnowledgeConfig(true);
     try {
-      const response = await fetch(API_URLS.KB_SETTINGS_GET);
+      const endpoint = currentUser
+        ? `${API_URLS.CONFIG_KNOWLEDGE_GET}?username=${encodeURIComponent(currentUser)}`
+        : API_URLS.KB_SETTINGS_GET;
+      const response = await fetch(endpoint);
       const data = await response.json();
       if (data.success) {
         applyKnowledgeSettings(data.settings || {});
+        setKnowledgeConnectorDiscovery({});
       } else {
         if (!options?.silent) {
           toast({ description: `知识库配置加载失败: ${data.message || "未知错误"}`, variant: "destructive" });
@@ -3248,29 +4111,441 @@ ${analysisContent}
     } finally {
       setIsLoadingKnowledgeConfig(false);
     }
+  }, [currentUser, toast]);
+
+  const buildKnowledgeSettingsPayload = () => {
+    const onyxApiKey = onyxConfig.api_key || (onyxConfig.has_api_key ? "••••••••" : "");
+    const difyApiKey = difyConfig.api_key || (difyConfig.has_api_key ? "••••••••" : "");
+    const serializedConnectors = [
+      {
+        id: "onyx",
+        type: "onyx",
+        label: "Onyx",
+        description: "Onyx 检索接口",
+        enabled: onyxConfig.enabled,
+        base_url: onyxConfig.base_url,
+        api_key: onyxApiKey,
+        search_path: onyxConfig.search_path,
+        health_path: "/api/health",
+        query_path: "",
+        workflow_id: "",
+        dataset_id: "",
+        resource_mode: "workflow",
+        host: "",
+        port: "",
+        database: "",
+        username: "",
+        password: "",
+        collection_name: "",
+        index_name: "",
+        transport: "http",
+        notes: "",
+      },
+      {
+        id: "dify",
+        type: "dify",
+        label: "Dify",
+        description: "Dify Workflow / Dataset",
+        enabled: difyConfig.enabled,
+        base_url: difyConfig.base_url,
+        api_key: difyApiKey,
+        search_path: "",
+        health_path: "",
+        query_path: "",
+        workflow_id: difyConfig.workflow_id,
+        dataset_id: difyConfig.dataset_id,
+        resource_mode: difyConfig.resource_mode,
+        host: "",
+        port: "",
+        database: "",
+        username: "",
+        password: "",
+        collection_name: "",
+        index_name: "",
+        transport: "http",
+        notes: "",
+      },
+      ...knowledgeConnectors.map((connector) => ({
+        ...connector,
+        api_key: connector.api_key || (connector.has_api_key ? "••••••••" : ""),
+        password: connector.password || (connector.has_password ? "••••••••" : ""),
+      })),
+    ];
+
+    return {
+      knowledge_base_enabled: knowledgeBaseEnabled,
+      providers_enabled: externalKnowledgeEnabled,
+      internal_preferences: {
+        preferred_view: knowledgePreferredView,
+        show_hints: showKnowledgeHints,
+        auto_open_yutu_after_analysis: autoOpenYutuAfterAnalysis,
+      },
+      onyx: {
+        enabled: onyxConfig.enabled,
+        base_url: onyxConfig.base_url,
+        api_key: onyxApiKey,
+        search_path: onyxConfig.search_path,
+      },
+      dify: {
+        enabled: difyConfig.enabled,
+        base_url: difyConfig.base_url,
+        api_key: difyApiKey,
+        resource_mode: difyConfig.resource_mode,
+        workflow_id: difyConfig.workflow_id,
+        dataset_id: difyConfig.dataset_id,
+      },
+      connectors: serializedConnectors,
+    };
+  };
+
+  const loadConfigSnapshots = useCallback(async () => {
+    if (!currentUser) {
+      setConfigSnapshots([]);
+      return;
+    }
+    setIsLoadingConfigSnapshots(true);
+    try {
+      const response = await fetch(`${API_URLS.CONFIG_SNAPSHOTS_GET}?username=${encodeURIComponent(currentUser)}`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.detail || data?.message || "配置快照列表加载失败");
+      }
+      setConfigSnapshots(Array.isArray(data?.snapshots) ? data.snapshots : []);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "配置快照列表加载失败";
+      toast({ description: message, variant: "destructive", placement: "system" });
+    } finally {
+      setIsLoadingConfigSnapshots(false);
+    }
+  }, [currentUser, toast]);
+
+  useEffect(() => {
+    if (
+      showSystemSettings &&
+      systemSettingsTab === "loginActivity" &&
+      currentUser &&
+      isSuperUserUsername(currentUser)
+    ) {
+      void loadConfigSnapshots();
+    }
+  }, [currentUser, loadConfigSnapshots, showSystemSettings, systemSettingsTab]);
+
+  const buildConfigSnapshotUiState = useCallback(() => {
+    const buildRolePayload = (role: ModelConfigRole) => {
+      const { normalizedCurrent, providers } = getModelRolePersistence(role);
+      return {
+        selected_id: normalizedCurrent.id,
+        providers,
+      };
+    };
+
+    return {
+      models: {
+        roles: {
+          analysis: buildRolePayload("analysis"),
+          vector: buildRolePayload("vector"),
+          parsing: buildRolePayload("parsing"),
+        },
+      },
+      database: {
+        db_type: dbType,
+        db_config: dbConfig,
+        saved_connections: savedDbConnections,
+        selected_ids: selectedDbSourceIds,
+      },
+      knowledge: {
+        preferred_view: knowledgePreferredView,
+        show_hints: showKnowledgeHints,
+        auto_open_yutu_after_analysis: autoOpenYutuAfterAnalysis,
+        persisted_settings: buildKnowledgeSettingsPayload(),
+      },
+      analysis_history: analysisHistorySettings,
+    };
+  }, [
+    analysisHistorySettings,
+    autoOpenYutuAfterAnalysis,
+    dbConfig,
+    dbType,
+    knowledgePreferredView,
+    savedDbConnections,
+    selectedDbSourceIds,
+    showKnowledgeHints,
+  ]);
+
+  const handleSaveConfigSnapshot = useCallback(async (name?: string) => {
+    if (!currentUser) {
+      toast({ description: "请先登录后再保存配置快照", variant: "destructive", placement: "system" });
+      return;
+    }
+    setIsSavingConfigSnapshot(true);
+    try {
+      const response = await fetch(API_URLS.CONFIG_SNAPSHOTS_SAVE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: currentUser,
+          name: String(name || "").trim(),
+          ui_state: buildConfigSnapshotUiState(),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.detail || data?.message || "配置快照保存失败");
+      }
+      toast({ description: data?.message || "配置快照已保存", placement: "system" });
+      await loadConfigSnapshots();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "配置快照保存失败";
+      toast({ description: message, variant: "destructive", placement: "system" });
+    } finally {
+      setIsSavingConfigSnapshot(false);
+    }
+  }, [buildConfigSnapshotUiState, currentUser, loadConfigSnapshots, toast]);
+
+  const handleLoadConfigSnapshot = useCallback(async (snapshotId: string) => {
+    if (!currentUser) {
+      toast({ description: "请先登录后再加载配置快照", variant: "destructive", placement: "system" });
+      return;
+    }
+    setLoadingConfigSnapshotId(snapshotId);
+    try {
+      const response = await fetch(`${API_URLS.CONFIG_SNAPSHOTS_SAVE}/${encodeURIComponent(snapshotId)}/load`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.detail || data?.message || "配置快照加载失败");
+      }
+
+      const uiState = data?.ui_state && typeof data.ui_state === "object" ? data.ui_state : {};
+      const normalizedRoles = normalizeModelProviderRoles(uiState.models, startupMode);
+      MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+        applyModelRoleStateToFrontend(id, normalizedRoles[id]);
+      });
+
+      const databaseState = uiState.database && typeof uiState.database === "object" ? uiState.database : {};
+      if (typeof databaseState.db_type === "string") {
+        handleDbTypeChange(databaseState.db_type);
+      }
+      if (databaseState.db_config && typeof databaseState.db_config === "object") {
+        setDbConfig((prev) => ({
+          ...prev,
+          ...(databaseState.db_config as typeof prev),
+        }));
+      }
+      if (Array.isArray(databaseState.saved_connections)) {
+        setSavedDbConnections(databaseState.saved_connections);
+      }
+      if (Array.isArray(databaseState.selected_ids)) {
+        setSelectedDbSourceIds(databaseState.selected_ids);
+        setDataSourceSelection((prev) => ({
+          ...prev,
+          selectedDbSourceIds: databaseState.selected_ids,
+        }));
+        setSourceSelectionExplicit(true);
+      }
+
+      const knowledgeState = uiState.knowledge && typeof uiState.knowledge === "object" ? uiState.knowledge : {};
+      if (typeof knowledgeState.preferred_view === "string") {
+        setKnowledgePreferredView(knowledgeState.preferred_view === "table" ? "table" : "html");
+      }
+      if (typeof knowledgeState.show_hints === "boolean") {
+        setShowKnowledgeHints(knowledgeState.show_hints);
+      }
+      if (typeof knowledgeState.auto_open_yutu_after_analysis === "boolean") {
+        setAutoOpenYutuAfterAnalysis(knowledgeState.auto_open_yutu_after_analysis);
+      }
+      if (knowledgeState.persisted_settings && typeof knowledgeState.persisted_settings === "object") {
+        applyKnowledgeSettings(knowledgeState.persisted_settings);
+      } else {
+        await loadKnowledgeConfig({ silent: true });
+      }
+
+      if (uiState.analysis_history && typeof uiState.analysis_history === "object") {
+        setAnalysisHistorySettings({
+          ...DEFAULT_ANALYSIS_HISTORY_SETTINGS,
+          ...uiState.analysis_history,
+        });
+      }
+
+      setKnowledgeConnectorDiscovery({});
+      setCaseFindingConfigReloadToken((value) => value + 1);
+      toast({ description: data?.message || "配置快照已加载", placement: "system" });
+      await loadConfigSnapshots();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "配置快照加载失败";
+      toast({ description: message, variant: "destructive", placement: "system" });
+    } finally {
+      setLoadingConfigSnapshotId(null);
+    }
+  }, [
+    applyModelRoleStateToFrontend,
+    currentUser,
+    handleDbTypeChange,
+    loadConfigSnapshots,
+    loadKnowledgeConfig,
+    setDbConfig,
+    startupMode,
+    toast,
+  ]);
+
+  const handleDeleteConfigSnapshot = useCallback(async (snapshotId: string) => {
+    if (!currentUser) {
+      toast({ description: "请先登录后再删除配置快照", variant: "destructive", placement: "system" });
+      return;
+    }
+    setDeletingConfigSnapshotId(snapshotId);
+    try {
+      const response = await fetch(`${API_URLS.CONFIG_SNAPSHOTS_DELETE}/${encodeURIComponent(snapshotId)}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: currentUser }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.detail || data?.message || "配置快照删除失败");
+      }
+      toast({ description: data?.message || "配置快照已删除", placement: "system" });
+      await loadConfigSnapshots();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "配置快照删除失败";
+      toast({ description: message, variant: "destructive", placement: "system" });
+    } finally {
+      setDeletingConfigSnapshotId(null);
+    }
+  }, [currentUser, loadConfigSnapshots, toast]);
+
+  const handleApplyManualCaseAnalysis = useCallback((analysisPrompt: string) => {
+    const nextPrompt = String(analysisPrompt || "").trim();
+    if (!nextPrompt) {
+      return;
+    }
+    setComposerHeightMode("auto");
+    setInputValue(nextPrompt);
+    setIsComposerCollapsed(false);
+    setShowSystemSettings(false);
+    setShowCaseFindingWorkbench(false);
+    toast({ description: "已将案件要素转入分析输入框", placement: "system" });
   }, [toast]);
 
-  const buildKnowledgeSettingsPayload = () => ({
-    knowledge_base_enabled: knowledgeBaseEnabled,
-    providers_enabled: externalKnowledgeEnabled,
-    internal_preferences: {
-      preferred_view: knowledgePreferredView,
-      show_hints: showKnowledgeHints,
-      auto_open_yutu_after_analysis: autoOpenYutuAfterAnalysis,
-    },
-    onyx: {
-      enabled: onyxConfig.enabled,
-      base_url: onyxConfig.base_url,
-      api_key: onyxConfig.api_key || (onyxConfig.has_api_key ? "••••••••" : ""),
-      search_path: onyxConfig.search_path,
-    },
-    dify: {
-      enabled: difyConfig.enabled,
-      base_url: difyConfig.base_url,
-      api_key: difyConfig.api_key || (difyConfig.has_api_key ? "••••••••" : ""),
-      workflow_id: difyConfig.workflow_id,
-    },
-  });
+  const getComposerMaxHeight = useCallback(() => {
+    if (typeof window === "undefined") {
+      return composerDefaultHeight;
+    }
+    const paneHeight = messagesContainerRef.current?.parentElement?.clientHeight || window.innerHeight;
+    return Math.max(composerMinHeight, Math.floor(paneHeight * composerMaxHeightRatio));
+  }, [composerDefaultHeight, composerMaxHeightRatio, composerMinHeight]);
+
+  const syncComposerHeightToContent = useCallback(() => {
+    if (isComposerCollapsed || composerHeightMode !== "auto") {
+      return;
+    }
+    const textarea = composerTextareaRef.current;
+    if (!textarea) {
+      return;
+    }
+    const nextHeight = Math.min(
+      Math.max(textarea.scrollHeight, composerMinHeight),
+      getComposerMaxHeight(),
+    );
+    setComposerHeight((current) => (Math.abs(current - nextHeight) <= 1 ? current : nextHeight));
+  }, [composerHeightMode, composerMinHeight, getComposerMaxHeight, isComposerCollapsed]);
+
+  const handleComposerInputChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInputValue(event.target.value);
+    if (composerHeightMode !== "auto") {
+      return;
+    }
+    const nextHeight = Math.min(
+      Math.max(event.currentTarget.scrollHeight, composerMinHeight),
+      getComposerMaxHeight(),
+    );
+    setComposerHeight((current) => (Math.abs(current - nextHeight) <= 1 ? current : nextHeight));
+  }, [composerHeightMode, composerMinHeight, getComposerMaxHeight]);
+
+  const handleComposerPaste = useCallback(() => {
+    setComposerHeightMode("auto");
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      syncComposerHeightToContent();
+    });
+  }, [syncComposerHeightToContent]);
+
+  const handleComposerResizeMove = useCallback((event: MouseEvent) => {
+    const resizeState = composerResizeStateRef.current;
+    if (!resizeState.active) {
+      return;
+    }
+    const delta = resizeState.startY - event.clientY;
+    const nextHeight = Math.min(
+      Math.max(resizeState.startHeight + delta, composerMinHeight),
+      getComposerMaxHeight(),
+    );
+    setComposerHeight(nextHeight);
+  }, [composerMinHeight, getComposerMaxHeight]);
+
+  const stopComposerResize = useCallback(() => {
+    composerResizeStateRef.current.active = false;
+    window.removeEventListener("mousemove", handleComposerResizeMove);
+    window.removeEventListener("mouseup", stopComposerResize);
+  }, [handleComposerResizeMove]);
+
+  const startComposerResize = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    setComposerHeightMode("manual");
+    composerResizeStateRef.current = {
+      active: true,
+      startY: event.clientY,
+      startHeight: composerHeight,
+    };
+    window.addEventListener("mousemove", handleComposerResizeMove);
+    window.addEventListener("mouseup", stopComposerResize);
+  }, [composerHeight, handleComposerResizeMove, stopComposerResize]);
+
+  const restoreComposerAutoHeight = useCallback(() => {
+    setComposerHeightMode("auto");
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      syncComposerHeightToContent();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [inputValue, syncComposerHeightToContent]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const pane = messagesContainerRef.current?.parentElement;
+    if (!pane || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      const maxHeight = getComposerMaxHeight();
+      setComposerHeight((current) => Math.min(Math.max(current, composerMinHeight), maxHeight));
+      window.requestAnimationFrame(() => {
+        syncComposerHeightToContent();
+      });
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [composerMinHeight, getComposerMaxHeight, syncComposerHeightToContent]);
+
+  useEffect(() => () => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.removeEventListener("mousemove", handleComposerResizeMove);
+    window.removeEventListener("mouseup", stopComposerResize);
+  }, [handleComposerResizeMove, stopComposerResize]);
 
   const handleSaveKnowledgeConfig = async () => {
     setIsSavingKnowledgeConfig(true);
@@ -3319,31 +4594,74 @@ ${analysisContent}
     }
   };
 
-  const handleTestKnowledgeProvider = async (provider: "onyx" | "dify" | "all") => {
+  const handleTestKnowledgeProvider = async (provider: string) => {
     setKnowledgeTestTarget(provider);
+    setKnowledgeConnectorDiscovery((prev) => {
+      if (provider === "all") {
+        return {};
+      }
+      if (!(provider in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[provider];
+      return next;
+    });
     try {
       const response = await fetch(API_URLS.KB_TEST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, settings: buildKnowledgeSettingsPayload() }),
+        body: JSON.stringify({
+          provider,
+          username: currentUser || "default",
+          settings: buildKnowledgeSettingsPayload(),
+        }),
       });
       const data = await response.json();
       if (Array.isArray(data.results)) {
         const nextResults: Record<string, { status: string; message: string; tested_at: string | null }> = {};
+        const nextDiscovery: KnowledgeConnectorDiscoveryMap = {};
         data.results.forEach((item: any) => {
           nextResults[item.provider] = {
             status: item.status,
             message: item.message,
             tested_at: item.tested_at || null,
           };
+          if (item.discovery && typeof item.discovery === "object") {
+            Object.assign(nextDiscovery, normalizeKnowledgeConnectorDiscovery({ [item.provider]: item.discovery }));
+          }
         });
         setKnowledgeTestResults((prev) => ({ ...prev, ...nextResults }));
+        setKnowledgeConnectorDiscovery((prev) => ({
+          ...prev,
+          ...nextDiscovery,
+        }));
+      } else if (data.discovery && typeof data.discovery === "object") {
+        setKnowledgeConnectorDiscovery((prev) => ({
+          ...prev,
+          ...normalizeKnowledgeConnectorDiscovery({ [provider]: data.discovery }),
+        }));
       }
       if (data.settings) {
         applyKnowledgeSettings(data.settings);
       }
       if (data.success) {
-        toast({ description: provider === "all" ? "知识服务测试通过" : `${provider === "onyx" ? "Onyx" : "Dify"} 测试通过` });
+        const providerLabels: Record<string, string> = {
+          all: "知识服务",
+          onyx: "Onyx",
+          dify: "Dify",
+          ragflow: "RagFlow",
+          fastgpt: "FastGPT",
+          flowise: "Flowise",
+          qdrant: "Qdrant",
+          milvus: "Milvus",
+          weaviate: "Weaviate",
+          pgvector: "pgvector",
+          elasticsearch: "Elasticsearch",
+          generic_http: "Generic HTTP",
+          mcp: "MCP Connector",
+        };
+        toast({ description: provider === "all" ? "知识服务测试通过" : `${providerLabels[provider] || provider} 测试通过` });
       } else {
         const errorMessage = data.message || data.results?.find((item: any) => !item.success)?.message || "测试失败";
         toast({ description: errorMessage, variant: "destructive" });
@@ -3648,6 +4966,11 @@ ${analysisContent}
     setManualLocks({});
     setProjectName("");
     setSideGuidanceHistory([]);
+    setSelectedAnalysisHistoryRun(null);
+    setAnalysisHistoryEvents([]);
+    setRuntimeAnalysisRun(null);
+    setRuntimeAnalysisEvents([]);
+    setHasAnalysisCompleted(false);
     setShowTaskTreeDialog(false);
     setTaskTreeData(null);
     setSelectedTasks(new Set());
@@ -3737,30 +5060,71 @@ ${analysisContent}
       setIsRightPanelDocked(savedRightDockedState === "true");
     }
 
-    let hasLoadedModelProvider = false;
-    const savedModelProviderStore = localStorage.getItem(MODEL_PROVIDER_STORE_KEY);
-    if (savedModelProviderStore) {
-      try {
-        const parsedStore = JSON.parse(savedModelProviderStore);
-        const providers = Array.isArray(parsedStore?.providers)
-          ? parsedStore.providers
-          : [];
-        if (providers.length > 0) {
-          const library = buildModelProviderLibrary(providers);
-          const selectedId =
-            typeof parsedStore?.selectedId === "string"
-              ? parsedStore.selectedId
-              : providers[0]?.id;
+    const applyLoadedRoleState = (role: ModelConfigRole, roleState?: Partial<ModelProviderRoleState> | null) => {
+      const resolved = resolveModelRoleState(roleState, startupMode);
+      if (role === "analysis") {
+        setModelProviderLibrary(resolved.library);
+        setModelProviderConfig(resolved.config);
+        setModelHeadersInput(resolved.headersInput);
+        return;
+      }
+      if (role === "vector") {
+        setVectorModelProviderLibrary(resolved.library);
+        setVectorModelProviderConfig(resolved.config);
+        setVectorModelHeadersInput(resolved.headersInput);
+        return;
+      }
+      setParsingModelProviderLibrary(resolved.library);
+      setParsingModelProviderConfig(resolved.config);
+      setParsingModelHeadersInput(resolved.headersInput);
+    };
 
-          const ordered = orderModelProviders(library, selectedId);
-          const selected = ordered[0] || sanitizeModelProviderForStartupMode();
-          setModelProviderLibrary(library);
-          setModelProviderConfig(selected);
-          setModelHeadersInput(stringifyModelHeaders(selected.headers));
-          hasLoadedModelProvider = true;
-        }
+    let hasLoadedModelProvider = false;
+    const savedModelRoleStore = localStorage.getItem(MODEL_PROVIDER_ROLES_STORE_KEY);
+    if (savedModelRoleStore) {
+      try {
+        const parsedRoles = JSON.parse(savedModelRoleStore);
+        const normalizedRoles = normalizeModelProviderRoles(parsedRoles, startupMode);
+        MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+          applyLoadedRoleState(id, normalizedRoles[id]);
+        });
+        hasLoadedModelProvider = true;
       } catch {
-        // ignore invalid store cache
+        // ignore invalid role store cache
+      }
+    }
+
+    if (!hasLoadedModelProvider) {
+      const savedModelProviderStore = localStorage.getItem(MODEL_PROVIDER_STORE_KEY);
+      if (savedModelProviderStore) {
+        try {
+          const parsedStore = JSON.parse(savedModelProviderStore);
+          const providers = Array.isArray(parsedStore?.providers)
+            ? parsedStore.providers
+            : [];
+          if (providers.length > 0) {
+            const normalizedRoles = normalizeModelProviderRoles(
+              {
+                roles: {
+                  analysis: {
+                    providers,
+                    selectedId:
+                      typeof parsedStore?.selectedId === "string"
+                        ? parsedStore.selectedId
+                        : providers[0]?.id,
+                  },
+                },
+              },
+              startupMode
+            );
+            MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+              applyLoadedRoleState(id, normalizedRoles[id]);
+            });
+            hasLoadedModelProvider = true;
+          }
+        } catch {
+          // ignore invalid store cache
+        }
       }
     }
 
@@ -3769,10 +5133,11 @@ ${analysisContent}
       if (savedModelProvider) {
         try {
           const parsed = JSON.parse(savedModelProvider);
-          const nextConfig = sanitizeModelProviderForStartupMode(parsed);
-          setModelProviderLibrary({ [nextConfig.id]: nextConfig });
-          setModelProviderConfig(nextConfig);
-          setModelHeadersInput(stringifyModelHeaders(nextConfig.headers));
+          const nextConfig = sanitizeModelProviderForStartupMode(parsed, startupMode);
+          applyLoadedRoleState("analysis", {
+            providers: [nextConfig],
+            selectedId: nextConfig.id,
+          });
           hasLoadedModelProvider = true;
         } catch {
           // ignore invalid legacy cache
@@ -3781,10 +5146,12 @@ ${analysisContent}
     }
 
     if (!hasLoadedModelProvider) {
-      const fallback = sanitizeModelProviderForStartupMode();
-      setModelProviderLibrary({ [fallback.id]: fallback });
-      setModelProviderConfig(fallback);
-      setModelHeadersInput(stringifyModelHeaders(fallback.headers));
+      applyLoadedRoleState("analysis", null);
+    }
+
+    if (!savedModelRoleStore) {
+      applyLoadedRoleState("vector", null);
+      applyLoadedRoleState("parsing", null);
     }
 
     if (!isLoggedIn) {
@@ -3808,33 +5175,65 @@ ${analysisContent}
         );
         if (modelRes.ok) {
           const modelData = await modelRes.json();
-          const providers = Array.isArray(modelData?.providers)
-            ? modelData.providers
-            : [];
-          if (providers.length > 0) {
-            const library = buildModelProviderLibrary(providers);
-            const selectedId =
-              typeof modelData?.selected_id === "string"
-                ? modelData.selected_id
-                : providers[0]?.id;
-            const ordered = orderModelProviders(library, selectedId);
-            const nextConfig = ordered[0] || sanitizeModelProviderForStartupMode();
-
-            setModelProviderLibrary(library);
-            setModelProviderConfig(nextConfig);
-            setModelHeadersInput(stringifyModelHeaders(nextConfig.headers));
-
-            if (typeof window !== "undefined") {
-              localStorage.setItem("modelProviderConfig", JSON.stringify(nextConfig));
-              localStorage.setItem(
-                MODEL_PROVIDER_STORE_KEY,
-                JSON.stringify({
-                  selectedId: nextConfig.id,
-                  providers: ordered,
-                })
-              );
+          const serverDefaultProvider = modelData?.server_default_provider;
+          setServerDefaultProviderState({
+            baseUrl:
+              typeof serverDefaultProvider?.base_url === "string" && serverDefaultProvider.base_url.trim()
+                ? serverDefaultProvider.base_url
+                : API_CONFIG.AI_API_BASE_URL,
+            hasApiKey: Boolean(serverDefaultProvider?.has_api_key),
+          });
+          const normalizedRoles = normalizeModelProviderRoles(modelData, startupMode);
+          MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+            const resolved = resolveModelRoleState(normalizedRoles[id], startupMode);
+            if (id === "analysis") {
+              setModelProviderLibrary(resolved.library);
+              setModelProviderConfig(resolved.config);
+              setModelHeadersInput(resolved.headersInput);
+            } else if (id === "vector") {
+              setVectorModelProviderLibrary(resolved.library);
+              setVectorModelProviderConfig(resolved.config);
+              setVectorModelHeadersInput(resolved.headersInput);
+            } else {
+              setParsingModelProviderLibrary(resolved.library);
+              setParsingModelProviderConfig(resolved.config);
+              setParsingModelHeadersInput(resolved.headersInput);
             }
+          });
+
+          if (typeof window !== "undefined") {
+            const analysisResolved = resolveModelRoleState(normalizedRoles.analysis, startupMode);
+            localStorage.setItem("modelProviderConfig", JSON.stringify(analysisResolved.config));
+            localStorage.setItem(
+              MODEL_PROVIDER_STORE_KEY,
+              JSON.stringify({
+                selectedId: analysisResolved.config.id,
+                providers: analysisResolved.ordered,
+              })
+            );
+            localStorage.setItem(
+              MODEL_PROVIDER_ROLES_STORE_KEY,
+              JSON.stringify({
+                roles: Object.fromEntries(
+                  MODEL_CONFIG_ROLE_OPTIONS.map(({ id }) => {
+                    const resolved = resolveModelRoleState(normalizedRoles[id], startupMode);
+                    return [
+                      id,
+                      {
+                        selectedId: resolved.config.id,
+                        providers: resolved.ordered,
+                      },
+                    ];
+                  })
+                ),
+              })
+            );
           }
+        } else {
+          setServerDefaultProviderState({
+            baseUrl: API_CONFIG.AI_API_BASE_URL,
+            hasApiKey: false,
+          });
         }
 
         // 2. 加载数据库配置与数据源选择状态
@@ -4084,6 +5483,46 @@ ${analysisContent}
   }, [modelProviderConfig, modelProviderLibrary]);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const buildRolePayload = (
+      config: ModelProviderConfig,
+      library: Record<string, ModelProviderConfig>
+    ) => {
+      const normalizedCurrent = normalizeModelProviderEntry(config);
+      const providers = orderModelProviders(
+        {
+          ...library,
+          [normalizedCurrent.id]: normalizedCurrent,
+        },
+        normalizedCurrent.id
+      );
+      return {
+        selectedId: normalizedCurrent.id,
+        providers,
+      };
+    };
+
+    localStorage.setItem(
+      MODEL_PROVIDER_ROLES_STORE_KEY,
+      JSON.stringify({
+        roles: {
+          analysis: buildRolePayload(modelProviderConfig, modelProviderLibrary),
+          vector: buildRolePayload(vectorModelProviderConfig, vectorModelProviderLibrary),
+          parsing: buildRolePayload(parsingModelProviderConfig, parsingModelProviderLibrary),
+        },
+      })
+    );
+  }, [
+    modelProviderConfig,
+    modelProviderLibrary,
+    parsingModelProviderConfig,
+    parsingModelProviderLibrary,
+    vectorModelProviderConfig,
+    vectorModelProviderLibrary,
+  ]);
+
+  useEffect(() => {
     setAvailableModels([]);
     setModelTestStatus({
       status: "never_tested",
@@ -4095,6 +5534,34 @@ ${analysisContent}
     modelProviderConfig.baseUrl,
     modelProviderConfig.apiKey,
     modelProviderConfig.headers,
+  ]);
+
+  useEffect(() => {
+    setVectorAvailableModels([]);
+    setVectorModelTestStatus({
+      status: "never_tested",
+      message: "模型配置已变更，请重新获取模型名称",
+      testedAt: null,
+    });
+  }, [
+    vectorModelProviderConfig.providerType,
+    vectorModelProviderConfig.baseUrl,
+    vectorModelProviderConfig.apiKey,
+    vectorModelProviderConfig.headers,
+  ]);
+
+  useEffect(() => {
+    setParsingAvailableModels([]);
+    setParsingModelTestStatus({
+      status: "never_tested",
+      message: "模型配置已变更，请重新获取模型名称",
+      testedAt: null,
+    });
+  }, [
+    parsingModelProviderConfig.providerType,
+    parsingModelProviderConfig.baseUrl,
+    parsingModelProviderConfig.apiKey,
+    parsingModelProviderConfig.headers,
   ]);
 
   useEffect(() => {
@@ -4429,7 +5896,7 @@ ${analysisContent}
 
   const normalizeToLocalFileUrl = (rawUrl: string): string => {
     const base =
-      (API_CONFIG as any).FILE_SERVER_BASE || "http://localhost:8100";
+      (API_CONFIG as any).FILE_SERVER_BASE || "/workspace-files";
     const safeBase = base.replace(/\/$/, "");
     const parsedBase = (() => {
       try {
@@ -4521,7 +5988,7 @@ ${analysisContent}
     try {
       const u = new URL(url);
       const base = new URL(
-        ((API_CONFIG as any).FILE_SERVER_BASE || "http://localhost:8100").replace(/\/$/, "") + "/",
+        ((API_CONFIG as any).FILE_SERVER_BASE || "/workspace-files").replace(/\/$/, "") + "/",
         typeof window !== "undefined" ? window.location.origin : "http://localhost"
       );
       const basePath = base.pathname.replace(/\/$/, "");
@@ -4978,7 +6445,7 @@ ${analysisContent}
       Understand: { icon: "🧠", color: "bg-cyan-500" },
       Code: { icon: "💻", color: "bg-gray-500" },
       Execute: { icon: "⚡", color: "bg-orange-500" },
-      Answer: { icon: "✅", color: "bg-green-500" },
+      Answer: { icon: "✅", color: "bg-blue-900" },
       File: { icon: "📎", color: "bg-purple-500" },
       TaskTree: { icon: "🌲", color: "bg-amber-500" },
       DataDictionary: { icon: "📚", color: "bg-amber-500" },
@@ -5019,6 +6486,80 @@ ${analysisContent}
     }));
   };
 
+  const runtimeProgressMilestones = useMemo<RuntimeProgressMilestone[]>(() => {
+    const active = isAnalyzing || runtimeAnalysisRun?.status === "running";
+    const orderedEvents = [...runtimeAnalysisEvents].sort(
+      (left, right) => left.sequence - right.sequence
+    );
+    const visibleEvents = orderedEvents.filter((event) => {
+      const markerText = `${event.stage || ""} ${event.event || ""}`.toLowerCase();
+      return !RUNTIME_EVENT_NOISE_MARKERS.some((marker) => markerText.includes(marker));
+    });
+
+    const milestones: RuntimeProgressMilestone[] = [];
+
+    visibleEvents.forEach((event) => {
+      const stage = String(event.stage || "session").trim().toLowerCase() || "session";
+      const stageConfig =
+        RUNTIME_STAGE_CONFIG[stage] || {
+          label: event.stage || "运行阶段",
+          config: { icon: "•", color: "bg-slate-500" },
+        };
+      const status = String(event.status || "running").trim().toLowerCase() || "running";
+      const summary =
+        String(event.message || "").trim() ||
+        `${stageConfig.label}${status === "completed" ? "已完成" : "进行中"}`;
+      const previous = milestones[milestones.length - 1];
+
+      if (previous && previous.stage === stage) {
+        previous.summary = summary;
+        previous.status = status;
+        return;
+      }
+
+      milestones.push({
+        sectionKey: `runtime-${stage}-${milestones.length}`,
+        stage,
+        label: stageConfig.label,
+        summary,
+        status,
+        config: stageConfig.config,
+        isComplete: false,
+      });
+    });
+
+    if (milestones.length === 0 && (active || runtimeAnalysisRun)) {
+      const stage =
+        String(runtimeAnalysisRun?.last_stage || "session").trim().toLowerCase() || "session";
+      const stageConfig =
+        RUNTIME_STAGE_CONFIG[stage] || {
+          label: runtimeAnalysisRun?.last_stage || "会话启动",
+          config: { icon: "◎", color: "bg-slate-500" },
+        };
+      milestones.push({
+        sectionKey: `runtime-${stage}-0`,
+        stage,
+        label: stageConfig.label,
+        summary:
+          String(runtimeAnalysisRun?.last_message || "").trim() ||
+          (active ? "分析任务已启动，正在准备执行路径。" : `${stageConfig.label}已完成`),
+        status: String(runtimeAnalysisRun?.status || (active ? "running" : "completed"))
+          .trim()
+          .toLowerCase(),
+        config: stageConfig.config,
+        isComplete: !active,
+      });
+    }
+
+    milestones.forEach((milestone, index) => {
+      const hasNext = index < milestones.length - 1;
+      const runFinished = runtimeAnalysisRun?.status && runtimeAnalysisRun.status !== "running";
+      milestone.isComplete = hasNext || Boolean(runFinished && index === milestones.length - 1);
+    });
+
+    return milestones;
+  }, [isAnalyzing, runtimeAnalysisEvents, runtimeAnalysisRun]);
+
   const analysisStepSections = useMemo(() => {
     let lastAiMsgIndex = -1;
     let lastAiMsg: Message | null = null;
@@ -5035,17 +6576,68 @@ ${analysisContent}
     return extractSections(lastAiMsg.content, lastAiMsgIndex);
   }, [messages]);
 
+  const displayStepSections = useMemo<DisplayStepSection[]>(() => {
+    const shouldPreferRuntimeSteps =
+      runtimeProgressMilestones.length > 0 &&
+      ((isAnalyzing || runtimeAnalysisRun?.status === "running") ||
+        analysisStepSections.length === 0);
+
+    if (shouldPreferRuntimeSteps) {
+      return runtimeProgressMilestones.map((milestone) => ({
+        sectionKey: milestone.sectionKey,
+        label: milestone.label,
+        config: milestone.config,
+        isComplete: milestone.isComplete,
+        source: "runtime",
+      }));
+    }
+
+    return analysisStepSections.map((section) => ({
+      sectionKey: section.sectionKey,
+      label: section.type,
+      config: section.config,
+      isComplete: section.isComplete,
+      source: "message",
+      targetSectionKey: section.sectionKey,
+    }));
+  }, [analysisStepSections, isAnalyzing, runtimeAnalysisRun?.status, runtimeProgressMilestones]);
+
   useEffect(() => {
-    if (!analysisStepSections.length) return;
-    const currentSection = analysisStepSections.find((section) => !section.isComplete) || analysisStepSections[analysisStepSections.length - 1];
+    if (!displayStepSections.length) return;
+    if (displayStepSections[0]?.source === "runtime") {
+      const currentRuntimeSection =
+        displayStepSections.find((section) => !section.isComplete) ||
+        displayStepSections[displayStepSections.length - 1];
+      if (!currentRuntimeSection) return;
+      setActiveSection((prev) => {
+        const stillVisible = displayStepSections.some(
+          (section) => section.sectionKey === prev
+        );
+        if (!stillVisible) return currentRuntimeSection.sectionKey;
+        if (isAnalyzing || runtimeAnalysisRun?.status === "running") {
+          return currentRuntimeSection.sectionKey;
+        }
+        return prev || currentRuntimeSection.sectionKey;
+      });
+      return;
+    }
+    const completedAnswerSection =
+      hasAnalysisCompleted
+        ? [...displayStepSections].reverse().find((section) => section.label === "Answer" && section.isComplete)
+        : null;
+    const currentSection =
+      completedAnswerSection ||
+      displayStepSections.find((section) => !section.isComplete) ||
+      displayStepSections[displayStepSections.length - 1];
     if (!currentSection) return;
     setActiveSection((prev) => {
-      const stillVisible = analysisStepSections.some((section) => section.sectionKey === prev);
+      const stillVisible = displayStepSections.some((section) => section.sectionKey === prev);
       if (!stillVisible) return currentSection.sectionKey;
       if (isTyping) return currentSection.sectionKey;
+      if (completedAnswerSection) return currentSection.sectionKey;
       return prev || currentSection.sectionKey;
     });
-  }, [analysisStepSections, isTyping]);
+  }, [displayStepSections, hasAnalysisCompleted, isAnalyzing, isTyping, runtimeAnalysisRun?.status]);
 
   // 滚动到指定步骤
   const scrollToSection = (sectionKey: string) => {
@@ -5135,7 +6727,7 @@ ${analysisContent}
         rect.bottom > containerRect.top
       ) {
         closestDistance = distance;
-        closestSection = section.getAttribute("data-section-key") || "";
+        closestSection = (section as HTMLElement).dataset.sectionKey || "";
       }
     });
 
@@ -5163,7 +6755,7 @@ ${analysisContent}
       });
     };
 
-    onScroll(); // 初始化
+    onScroll();
     container.addEventListener("scroll", onScroll);
     return () => {
       container.removeEventListener("scroll", onScroll);
@@ -5220,7 +6812,7 @@ ${analysisContent}
         Answer: {
           icon: "✅",
           color:
-            "bg-green-50 border-green-200 dark:bg-green-950/30 dark:border-green-800",
+            "bg-blue-100 border-blue-300 dark:bg-blue-950/45 dark:border-blue-700",
         },
         File: {
           icon: "📎",
@@ -5419,7 +7011,7 @@ ${analysisContent}
       Answer: {
         icon: "✅",
         color:
-          "bg-green-50 border-green-200 dark:bg-green-950/30 dark:border-green-800",
+          "bg-blue-100 border-blue-300 dark:bg-blue-950/45 dark:border-blue-700",
       },
       File: {
         icon: "📎",
@@ -6215,35 +7807,20 @@ ${analysisContent}
         }
       };
 
-      // 启动平滑动画循环
-      const loop = () => {
-        const pending = aiPendingContentRef.current;
-        const displayed = aiDisplayedContentRef.current;
-
-        if (displayed !== pending) {
-          const diff = pending.length - displayed.length;
-          // 若 pending 比 displayed 短（理论不应发生），或差异极小，则直接同步
-          if (diff < 0) {
-            aiDisplayedContentRef.current = pending;
-            flushAiMessage(pending);
-          } else {
-            // 自适应速度：
-            // 如果落后很多（网络卡顿后突然涌入），则步进大一些以快速追赶
-            // 如果落后很少，则步进小，实现打字机效果
-            // min=1 保证不卡死，max 限制瞬时渲染量
-            // Math.ceil(diff / 10) 意味着每帧追赶 10% 的差距 -> 渐进式平滑
-            const step = Math.max(1, Math.ceil(diff / 5));
-
-            const next = pending.slice(0, displayed.length + step);
-            aiDisplayedContentRef.current = next;
-            flushAiMessage(next);
-
-
-          }
+      const scheduleFlushAiMessage = () => {
+        if (streamRafRef.current !== null) {
+          return;
         }
-        streamRafRef.current = requestAnimationFrame(loop);
+        streamRafRef.current = requestAnimationFrame(() => {
+          streamRafRef.current = null;
+          const pending = aiPendingContentRef.current;
+          if (aiDisplayedContentRef.current === pending) {
+            return;
+          }
+          aiDisplayedContentRef.current = pending;
+          flushAiMessage(pending);
+        });
       };
-      streamRafRef.current = requestAnimationFrame(loop);
 
       let buffer = "";
 
@@ -6267,8 +7844,8 @@ ${analysisContent}
 
             if (deltaContent) {
               accumulatedMessage += deltaContent;
-              // 仅更新 pending，不直接刷新 UI
               aiPendingContentRef.current = accumulatedMessage;
+              scheduleFlushAiMessage();
             }
           } catch (e) {
             console.warn("JSON parse error for line:", trimmed, e);
@@ -6283,6 +7860,7 @@ ${analysisContent}
           if (deltaContent) {
             accumulatedMessage += deltaContent;
             aiPendingContentRef.current = accumulatedMessage;
+            scheduleFlushAiMessage();
           }
         } catch (e) { }
       }
@@ -6294,6 +7872,7 @@ ${analysisContent}
         streamRafRef.current = null;
       }
       // 强制同步最后状态
+      aiDisplayedContentRef.current = accumulatedMessage;
       flushAiMessage(accumulatedMessage);
       autoCollapseForContent(accumulatedMessage, aiMessageIndex);
 
@@ -6705,9 +8284,9 @@ ${analysisContent}
                           )}
                         </div>
                         <div className="min-w-0 transition-transform duration-200 group-hover:translate-x-0.5">
-                          <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-amber-200/70">Knowledge</div>
-                          <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-amber-50">数据知识</div>
-                          <div className="mt-1 text-[10px] text-amber-100/70">{canUseKnowledgeCard ? "可进入" : "待数据或连通校验"}</div>
+                          <div className="text-[10px] font-medium uppercase tracking-[0.24em] text-amber-200/70">Context</div>
+                          <div className="mt-1 text-sm font-semibold tracking-[0.02em] text-amber-50">文件语义</div>
+                          <div className="mt-1 text-[10px] text-amber-100/70">{canUseKnowledgeCard ? (isDbReady ? "文件与库关联已就绪" : "可生成文件语义") : "待上传数据文件"}</div>
                         </div>
                       </div>
                     </button>
@@ -6718,9 +8297,9 @@ ${analysisContent}
                         setShowDatabaseRelationshipDialog(true);
                         void handleLoadSchemaGraph();
                       }}
-                      disabled={isLoadingSchemaGraph || !isDbTested}
+                      disabled={isLoadingSchemaGraph || !isDbReady}
                       className="group relative h-20 w-full overflow-hidden rounded-lg border border-emerald-300/60 bg-[linear-gradient(135deg,rgba(8,27,30,1),rgba(5,88,91,0.92)_52%,rgba(15,23,42,1))] text-left text-emerald-50 shadow-[0_10px_26px_rgba(5,150,105,0.16)] transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-[0_18px_34px_rgba(16,185,129,0.18)] active:translate-y-[1px] active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200/70 disabled:cursor-not-allowed disabled:opacity-70"
-                      title={isDbTested ? "展示数据库表关系与数据脉络" : "请先在系统设置中测试数据库连接"}
+                      title={isDbReady ? "展示数据库表关系与数据脉络" : "请先在系统设置中配置数据库连接"}
                     >
                       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(52,211,153,0.18),transparent_38%),linear-gradient(90deg,rgba(16,185,129,0.14)_1px,transparent_1px),linear-gradient(0deg,rgba(52,211,153,0.08)_1px,transparent_1px)] bg-[size:auto,18px_18px,18px_18px]" />
                       <div className="absolute inset-0 opacity-0 transition-opacity duration-200 group-hover:opacity-100 bg-[radial-gradient(circle_at_center,rgba(52,211,153,0.12),transparent_52%)]" />
@@ -7068,7 +8647,7 @@ ${analysisContent}
                       onClick={() => isLoggedIn ? setShowSaveDialog(true) : setShowAuthModal(true)}
                     >
                       <Save className="h-3 w-3" />
-                      保存快照
+                      保存
                     </Button>
                     <Button
                       variant="outline"
@@ -7077,7 +8656,7 @@ ${analysisContent}
                       onClick={() => isLoggedIn ? setShowProjectManager(true) : setShowAuthModal(true)}
                     >
                       <FolderOpen className="h-3 w-3" />
-                      项目中心
+                      打开
                     </Button>
                     {/* 报告类型选择 */}
                     <Popover
@@ -7097,7 +8676,7 @@ ${analysisContent}
                           className="h-7 text-[11px] px-2 gap-1 border-green-200 text-green-600 hover:bg-green-50 dark:border-green-900 dark:text-green-400"
                         >
                           <FileText className="h-3 w-3" />
-                          报告类型
+                          生成
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent
@@ -7204,6 +8783,15 @@ ${analysisContent}
                         </div>
                       </PopoverContent>
                     </Popover>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-[11px] px-2 gap-1 border-cyan-200 text-cyan-600 hover:bg-cyan-50 dark:border-cyan-900 dark:text-cyan-400"
+                      onClick={() => isLoggedIn ? setShowCaseFindingWorkbench(true) : setShowAuthModal(true)}
+                    >
+                      <Workflow className="h-3 w-3" />
+                      飓风行动
+                    </Button>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
@@ -7222,7 +8810,7 @@ ${analysisContent}
                       <AlertDialogHeader>
                         <AlertDialogTitle>开启全新分析？</AlertDialogTitle>
                         <AlertDialogDescription>
-                          将清空当前所有聊天历史与工作区数据，开始一个全新的分析流程。
+                          将清空当前聊天、工作区文件、运行轨迹以及本会话缓存上下文，但保留已保存的模型与数据库配置。
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
@@ -7257,7 +8845,7 @@ ${analysisContent}
 
               {/* Step Navigator - Top Horizontal */}
               {(() => {
-                const allSections = analysisStepSections;
+                const allSections = displayStepSections;
 
                 if (allSections.length === 0) return null;
                 const hasRunningStep = isTyping || allSections.some((section) => !section.isComplete);
@@ -7298,9 +8886,11 @@ ${analysisContent}
                           >
                             {/* 步骤节点 */}
                             <button
-                              onClick={() =>
-                                scrollToSection(section.sectionKey)
-                              }
+                              onClick={() => {
+                                if (section.targetSectionKey) {
+                                  scrollToSection(section.targetSectionKey);
+                                }
+                              }}
                               className={`group relative flex flex-col items-center gap-1.5 px-2 py-1.5 rounded-lg transition-all duration-300 ${isActive
                                 ? "scale-105"
                                 : "hover:scale-102 hover:bg-gray-50 dark:hover:bg-gray-900/50"
@@ -7355,11 +8945,13 @@ ${analysisContent}
                                 className={`text-[11px] font-semibold whitespace-nowrap transition-all duration-300 ${isActive
                                   ? "text-red-600 dark:text-red-300 scale-105"
                                   : isCompleted
-                                    ? "text-green-600 dark:text-green-400"
+                                    ? section.label === "Answer"
+                                      ? "text-blue-900 dark:text-blue-300"
+                                      : "text-green-600 dark:text-green-400"
                                     : "text-gray-500 dark:text-gray-400 group-hover:text-gray-700 dark:group-hover:text-gray-300"
                                   }`}
                               >
-                                {section.type}
+                                {section.label}
                               </div>
 
                               {/* 序号 */}
@@ -7367,7 +8959,9 @@ ${analysisContent}
                                 className={`absolute top-0 left-0 w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold transition-all duration-300 ${isActive
                                   ? "bg-red-500 text-white shadow-sm"
                                   : isCompleted
-                                    ? "bg-green-500 text-white"
+                                    ? section.label === "Answer"
+                                      ? "bg-blue-900 text-blue-50"
+                                      : "bg-green-500 text-white"
                                     : "bg-gray-300 dark:bg-gray-600 text-gray-600 dark:text-gray-300"
                                   }`}
                               >
@@ -7444,6 +9038,7 @@ ${analysisContent}
                               variant="ghost"
                               size="sm"
                               onClick={() => {
+                                setComposerHeightMode("auto");
                                 setInputValue(hist);
                                 setIsComposerCollapsed(false);
                               }}
@@ -7471,9 +9066,33 @@ ${analysisContent}
                   ) : (
                     <>
                       <div className="relative">
+                        <div className="mb-2 flex items-center justify-between gap-3 px-1">
+                          <button
+                            type="button"
+                            onMouseDown={startComposerResize}
+                            onDoubleClick={restoreComposerAutoHeight}
+                            className="group flex flex-1 items-center justify-center py-1"
+                            title="拖拽调高或缩小输入框；双击恢复自适应高度"
+                          >
+                            <span className="h-1.5 w-16 rounded-full bg-gray-200 transition-colors group-hover:bg-emerald-300 dark:bg-gray-700 dark:group-hover:bg-emerald-700" />
+                          </button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={restoreComposerAutoHeight}
+                            className="h-7 px-2 text-[11px] text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-200"
+                          >
+                            {composerHeightMode === "manual" ? "恢复自适应" : "自适应中"}
+                          </Button>
+                        </div>
                         <Textarea
+                          ref={composerTextareaRef}
                           value={inputValue}
-                          onChange={(e) => setInputValue(e.target.value)}
+                          onChange={handleComposerInputChange}
+                          onPaste={handleComposerPaste}
+                          aria-label="分析指令输入框"
+                          title="分析指令输入框"
                           placeholder="在此输入分析指令或提问..."
                           onKeyDown={(e) => {
                             if (e.key === "Enter" && !e.shiftKey) {
@@ -7482,7 +9101,8 @@ ${analysisContent}
                             }
                           }}
                           rows={6}
-                          className="min-h-[120px] resize-none border-gray-200 bg-white rounded-lg focus-visible:ring-1 dark:border-gray-700 dark:bg-black"
+                          style={{ height: `${composerHeight}px`, maxHeight: `${getComposerMaxHeight()}px` }}
+                          className="min-h-[120px] resize-none overflow-y-auto rounded-lg border-gray-200 bg-white focus-visible:ring-1 dark:border-gray-700 dark:bg-black"
                         />
                       </div>
 
@@ -7497,7 +9117,10 @@ ${analysisContent}
                                     key={idx}
                                     variant="ghost"
                                     size="sm"
-                                    onClick={() => setInputValue(hist)}
+                                    onClick={() => {
+                                      setComposerHeightMode("auto");
+                                      setInputValue(hist);
+                                    }}
                                     className="h-6 shrink-0 rounded-full bg-gray-100 px-2 text-[10px] text-gray-600 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"
                                   >
                                     {idx + 1}
@@ -7564,7 +9187,7 @@ ${analysisContent}
                           <Button
                             variant="ghost"
                             size="sm"
-                            title="收起输入框"
+                            title="收起到底边"
                             className={composerToggleButtonClass}
                             onClick={() => setIsComposerCollapsed(true)}
                           >
@@ -8041,7 +9664,8 @@ ${analysisContent}
             ) : previewType === "pdf" ? (
               <iframe
                 src={previewContent}
-                title={previewTitle || "文件预览"}
+                title={previewTitle?.trim() || "文件预览"}
+                aria-label={previewTitle?.trim() || "文件预览"}
                 className="w-full h-full"
               />
             ) : previewType === "text" ? (
@@ -8070,6 +9694,27 @@ ${analysisContent}
                         automaticLayout: true,
                       }}
                     />
+                  </div>
+                </div>
+              </div>
+            ) : previewType === "binary" ? (
+              <div className="h-full flex items-center justify-center p-6">
+                <div className="max-w-md text-center">
+                  <div className="text-sm text-gray-600 dark:text-gray-300">
+                    当前文件类型不适合直接文本预览。
+                  </div>
+                  <div className="mt-2 text-xs text-gray-500">
+                    请下载文件，或在系统关联程序中打开查看。
+                  </div>
+                  <div className="mt-4">
+                    <a
+                      className="inline-flex items-center rounded-md bg-gray-900 px-3 py-2 text-sm text-white hover:bg-gray-700 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-gray-300"
+                      href={previewDownloadUrl || previewContent}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      下载/打开文件
+                    </a>
                   </div>
                 </div>
               </div>
@@ -8434,26 +10079,76 @@ ${analysisContent}
         onSubmit={handleSendGuidance}
       />
 
+      <Dialog open={showCaseFindingWorkbench} onOpenChange={setShowCaseFindingWorkbench}>
+        <DialogContent className="dialog-page-like max-w-none w-auto h-auto p-0 overflow-hidden flex flex-col">
+          <DialogHeader className="shrink-0 border-b border-slate-200/80 bg-white/90 px-6 py-4 backdrop-blur dark:border-slate-800 dark:bg-gray-950/90">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Workflow className="h-4 w-4 text-cyan-600" />
+              飓风行动
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              独立案件筛查工作台，用于远端筛案、人工录案、导入落地与本地核查推进。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-hidden px-6 py-4">
+            <CaseFindingSettingsPanel
+              currentUser={currentUser}
+              reloadToken={caseFindingConfigReloadToken}
+              manualAnalyzeModelConfigs={{
+                analysis: modelProviderConfig,
+                vector: vectorModelProviderConfig,
+                parsing: parsingModelProviderConfig,
+              }}
+              selectedDatabaseSources={selectedDatabaseSources}
+              analysisPrinciples={casePushAnalysisPrinciples}
+              onApplyManualCaseAnalysis={handleApplyManualCaseAnalysis}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <SystemSettingsDialog
         open={showSystemSettings}
         onOpenChange={setShowSystemSettings}
         startupMode={startupMode}
         systemSettingsTab={systemSettingsTab}
         setSystemSettingsTab={setSystemSettingsTab}
-        modelProviderConfig={modelProviderConfig}
-        setModelProviderConfig={setModelProviderConfig}
-        applyModelPreset={applyModelPreset}
-        showRawModelHeaders={showRawModelHeaders}
-        setShowRawModelHeaders={setShowRawModelHeaders}
-        modelHeadersInput={modelHeadersInput}
-        setModelHeadersInput={setModelHeadersInput}
-        handleFetchModelList={handleFetchModelList}
-        isFetchingModelList={isFetchingModelList}
-        handleTestModelConnection={handleTestModelConnection}
-        isTestingModelConnection={isTestingModelConnection}
-        handleSaveModelConfig={handleSaveModelConfig}
-        modelTestStatus={modelTestStatus}
-        availableModels={availableModels}
+        modelRoleStates={{
+          analysis: {
+            config: modelProviderConfig,
+            showRawModelHeaders,
+            modelHeadersInput,
+            availableModels,
+            isFetchingModelList,
+            isTestingModelConnection,
+            modelTestStatus,
+          },
+          vector: {
+            config: vectorModelProviderConfig,
+            showRawModelHeaders: showRawVectorModelHeaders,
+            modelHeadersInput: vectorModelHeadersInput,
+            availableModels: vectorAvailableModels,
+            isFetchingModelList: isFetchingVectorModelList,
+            isTestingModelConnection: isTestingVectorModelConnection,
+            modelTestStatus: vectorModelTestStatus,
+          },
+          parsing: {
+            config: parsingModelProviderConfig,
+            showRawModelHeaders: showRawParsingModelHeaders,
+            modelHeadersInput: parsingModelHeadersInput,
+            availableModels: parsingAvailableModels,
+            isFetchingModelList: isFetchingParsingModelList,
+            isTestingModelConnection: isTestingParsingModelConnection,
+            modelTestStatus: parsingModelTestStatus,
+          },
+        }}
+        setModelProviderConfigByRole={setModelProviderConfigByRole}
+        applyModelPresetForRole={applyModelPresetForRole}
+        setShowRawModelHeadersByRole={setShowRawModelHeadersByRole}
+        setModelHeadersInputByRole={setModelHeadersInputByRole}
+        handleFetchModelListForRole={handleFetchModelListForRole}
+        handleTestModelConnectionForRole={handleTestModelConnectionForRole}
+        handleSaveModelConfigForRole={handleSaveModelConfigForRole}
         dbType={dbType}
         handleDbTypeChange={handleDbTypeChange}
         dbConfig={dbConfig}
@@ -8470,7 +10165,7 @@ ${analysisContent}
         handleFetchDatabaseNames={handleFetchDatabaseNames}
         handleTestConnection={handleTestConnection}
         isTestingDb={isTestingDb}
-        isDbTested={isDbTested}
+        isDbTested={isDbReady}
         dbPrompt={dbPrompt}
         setDbPrompt={setDbPrompt}
         handleGenerateSql={handleGenerateSql}
@@ -8511,6 +10206,15 @@ ${analysisContent}
         handleSelectAnalysisHistoryRun={handleSelectAnalysisHistoryRun}
         handleSaveAnalysisHistorySettings={handleSaveAnalysisHistorySettings}
         handleDeleteAnalysisHistorySessions={handleDeleteAnalysisHistorySessions}
+        configSnapshots={configSnapshots}
+        isLoadingConfigSnapshots={isLoadingConfigSnapshots}
+        isSavingConfigSnapshot={isSavingConfigSnapshot}
+        loadingConfigSnapshotId={loadingConfigSnapshotId}
+        deletingConfigSnapshotId={deletingConfigSnapshotId}
+        handleRefreshConfigSnapshots={() => void loadConfigSnapshots()}
+        handleSaveConfigSnapshot={handleSaveConfigSnapshot}
+        handleLoadConfigSnapshot={handleLoadConfigSnapshot}
+        handleDeleteConfigSnapshot={handleDeleteConfigSnapshot}
         dataDictionaryEntries={dataDictionaryEntries}
         dataDictionaryTotal={dataDictionaryTotal}
         isLoadingDataDictionary={isLoadingDataDictionary}
@@ -8539,6 +10243,9 @@ ${analysisContent}
         setOnyxConfig={setOnyxConfig}
         difyConfig={difyConfig}
         setDifyConfig={setDifyConfig}
+        knowledgeConnectors={knowledgeConnectors}
+        setKnowledgeConnectors={setKnowledgeConnectors}
+        knowledgeConnectorDiscovery={knowledgeConnectorDiscovery}
         knowledgeTestResults={knowledgeTestResults}
         handleTestKnowledgeProvider={handleTestKnowledgeProvider}
         knowledgeTestTarget={knowledgeTestTarget}
@@ -8581,7 +10288,7 @@ ${analysisContent}
         onFetchDatabaseNames={handleFetchDatabaseNames}
         onTestConnection={handleTestConnection}
         isTestingDb={isTestingDb}
-        isDbTested={isDbTested}
+        isDbTested={isDbReady}
         dbPrompt={dbPrompt}
         setDbPrompt={setDbPrompt}
         onGenerateSql={handleGenerateSql}

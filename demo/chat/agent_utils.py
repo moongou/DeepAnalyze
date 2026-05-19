@@ -1,7 +1,7 @@
 import os
 import re
 import pandas as pd
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # Try to import established utils
@@ -25,6 +25,15 @@ except (ImportError, ValueError):
         from font_allowlist import get_allowed_font_manifest
     except ImportError:
         get_allowed_font_manifest = None
+
+try:
+    from .markdown2pdf import MarkdownPdf, Section
+except (ImportError, ValueError):
+    try:
+        from markdown2pdf import MarkdownPdf, Section
+    except ImportError:
+        MarkdownPdf = None
+        Section = None
 
 def get_fonts_dir():
     """Find fonts directory dynamically."""
@@ -130,6 +139,10 @@ def _sanitize_report_filename(title, fallback_stem="analysis_report"):
     safe_title = re.sub(r"[\\/:*?\"<>|]+", "_", str(title or "")).strip()
     safe_title = re.sub(r"\s+", "", safe_title)
     return safe_title or fallback_stem
+
+
+def _timestamped_report_filename(title, fallback_stem="analysis_report"):
+    return f"{datetime.now().strftime('%Y%m%d%H%M')}{_sanitize_report_filename(title, fallback_stem)}"
 
 
 def _append_report_section(sections, title, *values, charts=None):
@@ -346,7 +359,7 @@ def _prepare_report_args(md_text=None, output_path=None, title="分析报告", d
     resolved_output_path = output_path or output_filename
     if not resolved_output_path:
         default_ext = Path(default_filename).suffix or ".pdf"
-        resolved_output_path = f"{_sanitize_report_filename(title, Path(default_filename).stem)}{default_ext}"
+        resolved_output_path = f"{_timestamped_report_filename(title, Path(default_filename).stem)}{default_ext}"
     if output_dir and not os.path.isabs(resolved_output_path):
         resolved_output_path = os.path.join(output_dir, resolved_output_path)
 
@@ -402,6 +415,46 @@ def generate_report_pdf(md_text=None, output_path=None, title="分析报告", **
 
     pdf.output(output_path)
     return True
+
+
+def markdown2pdf(markdown=None, output_path=None, *args, **kwargs):
+    """Compatibility wrapper for legacy generated code that imports markdown2pdf from agent_utils."""
+    source_path = kwargs.pop("path", None) or kwargs.pop("input_path", None) or kwargs.pop("input", None)
+    resolved_output = output_path or kwargs.pop("output", None) or kwargs.pop("destination", None)
+    title = kwargs.pop("title", "分析报告")
+    report_content = kwargs.pop("report_content", None)
+
+    if args:
+        if source_path is None:
+            source_path = args[0]
+        elif resolved_output is None:
+            resolved_output = args[0]
+    if len(args) > 1 and resolved_output is None:
+        resolved_output = args[1]
+
+    markdown_text = markdown
+    if report_content is not None and markdown_text is None:
+        markdown_text = report_content
+
+    if markdown_text is None and source_path:
+        source_file = Path(str(source_path)).expanduser()
+        if not source_file.exists():
+            raise FileNotFoundError(f"markdown2pdf input not found: {source_file}")
+        markdown_text = source_file.read_text(encoding="utf-8")
+        if resolved_output is None:
+            resolved_output = str(source_file.with_suffix(".pdf"))
+
+    if markdown_text is None:
+        raise ValueError("markdown2pdf requires markdown/report_content or a source path")
+
+    if resolved_output is None:
+        safe_title = _sanitize_report_filename(title, "analysis_report")
+        resolved_output = f"{safe_title}.pdf"
+
+    success = generate_report_pdf(markdown_text, resolved_output, title=title, **kwargs)
+    if not success:
+        raise RuntimeError(f"markdown2pdf failed to generate PDF: {resolved_output}")
+    return resolved_output
 
 
 def generate_report_docx(md_text=None, output_path=None, title="分析报告", **kwargs):

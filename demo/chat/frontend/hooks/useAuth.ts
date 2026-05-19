@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { API_URLS } from "@/lib/config";
+import { AUTH_TOKEN_STORAGE_KEY } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
 
 interface UseAuthOptions {
@@ -25,23 +26,10 @@ export function useAuth({ onWorkspaceRefresh, clearMessages, setSessionId }: Use
   const [authPassword, setAuthPassword] = useState("");
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
-  const { data: registeredUsersData } = useQuery({
-    queryKey: ["registered-users"],
-    queryFn: async () => {
-      const res = await fetch(API_URLS.USERS_LIST);
-      if (!res.ok) throw new Error("Failed to load users");
-      const data = await res.json();
-      return data.users || [];
-    },
-    staleTime: 60 * 1000,
-    enabled: showAuthModal,
-  });
-  const registeredUsers = Array.isArray(registeredUsersData)
-    ? registeredUsersData.slice(0, 5)
-    : [];
+  const registeredUsers: string[] = [];
 
   const loadRegisteredUsers = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["registered-users"] });
+    queryClient.removeQueries({ queryKey: ["registered-users"] });
   }, [queryClient]);
 
   const authMutation = useMutation({
@@ -74,6 +62,9 @@ export function useAuth({ onWorkspaceRefresh, clearMessages, setSessionId }: Use
     },
     onSuccess: async (data) => {
       if (isLoginMode) {
+        if (typeof window !== "undefined") {
+          localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, String(data.access_token || ""));
+        }
         setCurrentUser(data.username);
         setIsLoggedIn(true);
         setShowAuthModal(false);
@@ -112,6 +103,7 @@ export function useAuth({ onWorkspaceRefresh, clearMessages, setSessionId }: Use
     setIsLoggedIn(false);
     setAuthUsername("");
     setAuthPassword("");
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
     clearMessages();
     setShowLogoutConfirm(false);
     setShowAuthModal(true);

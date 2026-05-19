@@ -21,7 +21,7 @@ interface AuthDialogProps {
 export function AuthDialog({
   open, onOpenChange, isLoggedIn, isLoginMode,
   authUsername, setAuthUsername, authPassword, setAuthPassword,
-  registeredUsers, onAuth, onToggleMode,
+  registeredUsers: _registeredUsers, onAuth, onToggleMode,
 }: AuthDialogProps) {
   return (
     <Dialog open={open} onOpenChange={(open) => {
@@ -38,29 +38,6 @@ export function AuthDialog({
           </div>
         </DialogHeader>
         <div className="space-y-4 py-4">
-          {/* 已注册用户快捷选择 */}
-          {registeredUsers.length > 0 && (
-            <div className="space-y-2">
-              <label className="text-sm font-medium text-gray-500 dark:text-gray-400">
-                {isLoginMode ? "已注册用户（点击快速登录）" : "已注册用户"}
-              </label>
-              <div className="flex flex-wrap gap-2 max-h-[100px] overflow-y-auto">
-                {registeredUsers.map((u) => (
-                  <button
-                    key={u}
-                    onClick={() => setAuthUsername(u)}
-                    className={`px-3 py-1.5 text-xs rounded-full border transition-colors ${
-                      authUsername === u
-                        ? "bg-blue-100 border-blue-400 text-blue-700 dark:bg-blue-900 dark:border-blue-600 dark:text-blue-200"
-                        : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-blue-50 hover:border-blue-200 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-blue-900/30"
-                    }`}
-                  >
-                    {u}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           <div className="space-y-2">
             <label className="text-sm font-medium">用户名</label>
             <Input

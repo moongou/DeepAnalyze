@@ -28,7 +28,10 @@ matplotlib
 seaborn
 scikit-learn
 numpy
+xlrd
 openpyxl
+pyxlsb
+odfpy
 statsmodels
 plotly
 xlsxwriter
@@ -44,6 +47,7 @@ sqlalchemy
 pymysql
 psycopg2-binary
 pymssql
+pymongo
 
 # --- Graph Analysis ---
 networkx
