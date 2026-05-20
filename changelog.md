@@ -1,5 +1,29 @@
 # Changelog
 
+## v2.0.12 - 2026-05-21
+
+### Added (v2.0.12)
+
+- Added MaxCompute/ODPS as the primary database backend with comprehensive PyODPS integration: includes native ODPS client builder, schema context snapshot generation (with 300-table limit), ChartDB-compatible schema graph export, and SQL execution with full-table scan hints.
+- Added Aliyun RDS/PolarDB/ADS as transparent database type aliases for seamless MySQL/PostgreSQL/SQL Server connectivity through existing SQLAlchemy endpoints.
+- Added optional ClickHouse and MongoDB database support with PyODPS-style non-SQLAlchemy integration paths, including dedicated connection builders and type guards.
+- Added automatic Table of Contents (TOC) generation for DOCX and PDF reports: DOCX TOC includes hierarchical indentation by heading level, PDF TOC includes color-coded heading levels (dark/medium/light blue) placed after cover page.
+- Added `add_table_of_contents` parameter (default=True) to `generate_docx()` and `generate_pdf()` functions for flexible TOC control.
+- Added comprehensive TABLE_OF_CONTENTS_GUIDE.md documentation covering API usage, implementation details, performance metrics, and integration points.
+
+### Changed (v2.0.12)
+
+- Changed database type normalization to support 30+ alias entries mapping regional/variant provider names (odps, mc, maxcompute, clickhouse, mongodb) to 8 canonical database types.
+- Changed database connection form in SystemSettingsDialog and DatabaseDialog to show MaxCompute-specific field labels (Endpoint URL, Project Name, Access Key ID/Secret) with port field hidden for ODPS type.
+- Changed backend database context loading to use PyODPS-native paths for MaxCompute schema enumeration instead of attempting SQLAlchemy mapping.
+- Changed TOC extraction to support both `headingN` and `hN` markdown block type formats for improved compatibility across report generation pipelines.
+
+### Fixed (v2.0.12)
+
+- Fixed database type resolution in case_finding_service.py to align with expanded `_normalize_db_type()` logic in backend.py, ensuring Aliyun aliases and MaxCompute variants resolve consistently across the platform.
+- Fixed form validation for MaxCompute connections by disabling "刷新数据库列表" button for ODPS/MaxCompute type (data-source discovery not supported on remote projection).
+- Fixed TOC generation edge case where markdown blocks with no headings would skip TOC insertion gracefully instead of raising errors.
+
 ## v2.0.11 - 2026-05-19
 
 ### Added (v2.0.11)
