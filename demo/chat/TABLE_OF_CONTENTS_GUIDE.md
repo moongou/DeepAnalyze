@@ -8,14 +8,17 @@
 
 1. **DOCX 目录**
    - 自动在文档顶部插入"目  录"页
-   - 按标题级别生成多级目录条目
-   - 支持标题缩进表示层级关系
+    - 插入 Word/WPS 可更新的真实 TOC 字段
+    - 支持 h1-h5 标题自动生成多级目录
    - 目录后自动分页
+    - 文档打开后可右键目录并选择“更新域/更新目录”以显示页码
 
 2. **PDF 目录**
    - 在封面之后插入目录页
    - 按标题级别生成彩色分层目录（h1: 深蓝, h2: 中蓝, h3: 浅蓝）
    - 支持多级标题缩进显示
+    - 目录条目可点击跳转到正文标题
+    - PDF 阅读器侧边栏自动生成标题书签/大纲
    - 自动分页，目录后开始主要内容
 
 3. **向后兼容**
@@ -100,9 +103,9 @@ Markdown 中的各级标题被自动识别和提取：
 
 | 标题级别 | DOCX 表现 | PDF 表现 |
 |---------|---------|---------|
-| h1 | 标题1 样式，无缩进 | 深蓝色，无缩进 |
-| h2 | 标题2 样式，缩进18pt | 中蓝色，缩进28pt |
-| h3+ | 标题3+ 样式，缩进36pt | 浅蓝色，缩进56pt |
+| h1 | Word TOC 1 / 标题1 | 深蓝色，无缩进，一级书签 |
+| h2 | Word TOC 2 / 标题2 | 中蓝色，缩进28pt，二级书签 |
+| h3+ | Word TOC 3+ / 标题3+ | 浅蓝色，缩进56pt，分级书签 |
 
 ## 实现细节
 
@@ -115,9 +118,9 @@ def _extract_headings_from_blocks(blocks: list) -> list:
     # 也支持 h1, h2, ... h6 格式
 
 def _generate_docx_toc(doc: Document, headings: list, font_name: Optional[str] = None) -> None:
-    """在文档顶部插入目录，支持多级缩进"""
+    """在文档顶部插入 Word/WPS TOC 字段"""
     # 1. 插入"目  录"标题
-    # 2. 逐条添加目录项（带缩进）
+    # 2. 插入 TOC \\o "1-5" \\h \\z \\u 字段
     # 3. 插入分页符
 
 def generate_docx(..., add_table_of_contents: bool = True) -> bool:
@@ -137,7 +140,7 @@ def _extract_headings_for_toc(blocks: List[Dict[str, Any]]) -> List[Dict[str, An
 def _build_pdf_toc_story(headings: List[Dict[str, Any]], title_font: str = "SimHei") -> List:
     """为 PDF 构建目录段落列表"""
     # 1. 创建目录标题（16pt，深蓝色，居中）
-    # 2. 添加各级标题条目（按级别调整字体大小和颜色）
+    # 2. 添加带锚点链接的各级标题条目
     # 3. 添加分页符
 
 def generate_pdf(..., add_table_of_contents: bool = True) -> bool:
@@ -236,12 +239,12 @@ A: 可以。目录提取逻辑已支持 h1-h6，只需在 `_build_pdf_toc_story(
 
 ### Q: 是否支持生成页码？
 
-A: 当前实现不包含页码功能。可通过扩展 `_build_pdf_toc_story()` 添加（需要两遍渲染来计算页码）。
+A: DOCX 使用真实 TOC 字段，打开后可由 Word/WPS 更新页码。PDF 当前优先提供可点击跳转和侧边栏书签；自动页码需要两遍渲染，暂未启用。
 
 ## 未来改进
 
 1. **自动页码**: 运行两遍 PDF 生成以自动计算页码
-2. **超链接**: 使 DOCX/PDF 中的目录条目成为可点击的超链接
+2. **PDF 自动页码**: 在现有跳转和书签基础上增加两遍渲染页码
 3. **目录字体定制**: 通过参数允许用户自定义目录字体和样式
 4. **更深层级支持**: 自动检测最大标题深度并适配样式
 5. **国际化**: 支持多语言目录标题（"Table of Contents", "Tabla de contenidos" 等）
@@ -263,3 +266,9 @@ A: 当前实现不包含页码功能。可通过扩展 `_build_pdf_toc_story()` 
 - ✓ 支持多级标题层级
 - ✓ 向后兼容现有代码
 - ✓ 完整的单元测试和验证脚本
+
+### v1.1.0 (2026-05-21)
+
+- ✨ DOCX 目录改为真实 TOC 字段，支持 Word/WPS 更新页码
+- ✨ PDF 目录条目支持点击跳转
+- ✨ PDF 侧边栏自动生成正文标题书签/大纲

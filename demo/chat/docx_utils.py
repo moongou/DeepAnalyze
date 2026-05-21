@@ -12,10 +12,11 @@ import re
 import traceback
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from urllib.parse import unquote, urlparse
 from docx import Document
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -500,8 +501,32 @@ def _extract_headings_from_blocks(blocks: list) -> list:
     return headings
 
 
+def _append_docx_toc_field(paragraph, levels: str = "1-5") -> None:
+    run = paragraph.add_run()
+    fld_char_begin = OxmlElement("w:fldChar")
+    fld_char_begin.set(qn("w:fldCharType"), "begin")
+    run._r.append(fld_char_begin)
+
+    instr_text = OxmlElement("w:instrText")
+    instr_text.set(qn("xml:space"), "preserve")
+    instr_text.text = f'TOC \\o "{levels}" \\h \\z \\u'
+    run._r.append(instr_text)
+
+    fld_char_separate = OxmlElement("w:fldChar")
+    fld_char_separate.set(qn("w:fldCharType"), "separate")
+    run._r.append(fld_char_separate)
+
+    placeholder = paragraph.add_run("右键更新目录以显示页码")
+    placeholder.italic = True
+    placeholder.font.size = Pt(10)
+
+    fld_char_end = OxmlElement("w:fldChar")
+    fld_char_end.set(qn("w:fldCharType"), "end")
+    paragraph.add_run()._r.append(fld_char_end)
+
+
 def _generate_docx_toc(doc: Document, headings: list, font_name: Optional[str] = None) -> None:
-    """在 DOCX 文档顶部生成目录（Table of Contents）"""
+    """在 DOCX 文档顶部生成可更新目录（Table of Contents）"""
     if not headings:
         return
     
@@ -515,21 +540,12 @@ def _generate_docx_toc(doc: Document, headings: list, font_name: Optional[str] =
         toc_title_run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
     toc_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     
-    # 添加目录条目
-    for heading in headings:
-        level = heading["level"]
-        text = heading["text"]
-        # 缩进基于标题级别
-        indent_level = max(0, level - 1) if level > 1 else 0
-        
-        toc_entry = doc.add_paragraph(text)
-        toc_entry.style = f"Heading {level}" if level <= 9 else "Heading 9"
-        toc_entry.paragraph_format.left_indent = Pt(18 * indent_level)
-        
-        for run in toc_entry.runs:
-            if font_name:
-                run.font.name = font_name
-                run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+    toc_field = doc.add_paragraph()
+    _append_docx_toc_field(toc_field, levels="1-5")
+    for run in toc_field.runs:
+        if font_name:
+            run.font.name = font_name
+            run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
     
     # 在目录后插入分页
     doc.add_page_break()

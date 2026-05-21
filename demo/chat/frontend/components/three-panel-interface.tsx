@@ -375,6 +375,8 @@ interface SavedDatabaseConnection {
     user?: string;
     password?: string;
     database: string;
+    properties?: string;
+    region?: string;
   };
 }
 
@@ -721,6 +723,8 @@ const normalizeSavedDbConnections = (connections: unknown): SavedDatabaseConnect
       user: String(sourceConfig.user || "").trim(),
       password: String(sourceConfig.password || ""),
       database: String(sourceConfig.database || "").trim(),
+      properties: String(sourceConfig.properties || sourceConfig.jdbc_properties || "").trim(),
+      region: String(sourceConfig.region || sourceConfig.region_id || "").trim(),
     };
 
     if (!normalizedConfig.database) {
@@ -2586,6 +2590,8 @@ export function ThreePanelInterface() {
       user: (dbConfig.user || "").trim(),
       password: dbConfig.password || "",
       database: (dbConfig.database || "").trim(),
+      properties: (dbConfig.properties || "").trim(),
+      region: (dbConfig.region || "").trim(),
     };
     const connectionId = buildDatabaseConnectionId(
       normalizedType,
@@ -2688,6 +2694,8 @@ export function ThreePanelInterface() {
       user: target.config.user || "",
       password: target.config.password || "",
       database: target.config.database || "",
+      properties: target.config.properties || "",
+      region: target.config.region || "",
     }));
 
     setSelectedDbSourceIds((prev) => {
@@ -5260,6 +5268,8 @@ ${analysisContent}
             user: "root",
             password: "",
             database: "",
+            properties: "",
+            region: "",
           });
         };
 

@@ -39,6 +39,22 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+class OutlineDocTemplate(SimpleDocTemplate):
+    """SimpleDocTemplate with PDF outline/bookmark support for heading flowables."""
+
+    def afterFlowable(self, flowable):  # type: ignore[override]
+        anchor = getattr(flowable, "_bookmark_name", "")
+        if not anchor:
+            return
+        title = str(getattr(flowable, "_bookmark_title", "") or anchor)
+        level = max(0, int(getattr(flowable, "_bookmark_level", 1) or 1) - 1)
+        try:
+            self.canv.bookmarkPage(anchor)
+            self.canv.addOutlineEntry(title, anchor, level=level, closed=False)
+        except Exception as exc:
+            logger.debug("PDF 书签写入失败: %s", exc)
+
 # ==================== 字体配置 ====================
 FONTS_DIR = get_fonts_dir_path()
 
@@ -718,6 +734,32 @@ def _extract_headings_for_toc(blocks: List[Dict[str, Any]]) -> List[Dict[str, An
     return headings
 
 
+def _prepare_toc_entries(headings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    counters = [0, 0, 0, 0, 0, 0]
+    used_anchors: Dict[str, int] = {}
+    entries: List[Dict[str, Any]] = []
+    for index, heading in enumerate(headings):
+        level = min(max(int(heading.get("level") or 1), 1), 6)
+        counters[level - 1] += 1
+        for pos in range(level, len(counters)):
+            counters[pos] = 0
+        number = ".".join(str(item) for item in counters[:level] if item)
+        text = str(heading.get("text") or "").strip()
+        anchor_seed = re.sub(r"[^A-Za-z0-9_\-]+", "_", text).strip("_") or f"heading_{index + 1}"
+        anchor_base = f"toc_{level}_{anchor_seed[:48]}"
+        anchor_count = used_anchors.get(anchor_base, 0) + 1
+        used_anchors[anchor_base] = anchor_count
+        anchor = anchor_base if anchor_count == 1 else f"{anchor_base}_{anchor_count}"
+        entries.append({
+            **heading,
+            "level": level,
+            "text": text,
+            "number": number,
+            "anchor": anchor,
+        })
+    return entries
+
+
 def _build_pdf_toc_story(headings: List[Dict[str, Any]], title_font: str = "SimHei") -> List:
     """为 PDF 构建目录段落列表"""
     if not headings:
@@ -743,6 +785,8 @@ def _build_pdf_toc_story(headings: List[Dict[str, Any]], title_font: str = "SimH
     for heading in headings:
         level = heading["level"]
         text = heading["text"]
+        number = str(heading.get("number") or "").strip()
+        anchor = str(heading.get("anchor") or "").strip()
         
         # 根据标题级别设置缩进和字体大小
         if level == 1:
@@ -768,7 +812,12 @@ def _build_pdf_toc_story(headings: List[Dict[str, Any]], title_font: str = "SimH
             spaceAfter=6,
             fontName=title_font,
         )
-        toc_story.append(Paragraph(xml_escape(text), toc_style))
+        label = f"{number} {text}" if number else text
+        if anchor:
+            label = f'<a href="#{xml_escape(anchor)}">{xml_escape(label)}</a>'
+        else:
+            label = xml_escape(label)
+        toc_story.append(Paragraph(label, toc_style))
     
     # 目录后分页
     toc_story.append(PageBreak())
@@ -812,7 +861,7 @@ def generate_pdf(
         title_font = _resolve_font_for_role("title")
 
         # 初始化 PDF 文档
-        doc = SimpleDocTemplate(
+        doc = OutlineDocTemplate(
             output_path,
             pagesize=A4,
             rightMargin=50,
@@ -966,12 +1015,28 @@ def generate_pdf(
             story.append(Spacer(1, 4))
         story.append(PageBreak())
 
+        toc_entries: List[Dict[str, Any]] = []
+        toc_entry_index = 0
         # 如果需要，生成并添加目录
         if add_table_of_contents:
-            headings = _extract_headings_for_toc(blocks)
-            if headings:
-                toc_story = _build_pdf_toc_story(headings, title_font)
+            toc_entries = _prepare_toc_entries(_extract_headings_for_toc(blocks))
+            if toc_entries:
+                toc_story = _build_pdf_toc_story(toc_entries, title_font)
                 story.extend(toc_story)
+
+        def _append_heading(content_text: str, level: int, style) -> None:
+            nonlocal toc_entry_index
+            entry = toc_entries[toc_entry_index] if toc_entry_index < len(toc_entries) else None
+            toc_entry_index += 1
+            display_text = clean_inline_markdown(content_text)
+            if entry and entry.get("number"):
+                display_text = f"{entry.get('number')} {display_text}"
+            para = Paragraph(display_text, style)
+            if entry and entry.get("anchor"):
+                setattr(para, "_bookmark_name", entry.get("anchor"))
+                setattr(para, "_bookmark_title", str(entry.get("text") or content_text))
+                setattr(para, "_bookmark_level", level)
+            story.append(para)
 
         def _draw_page(canvas, pdf_doc):
             canvas.saveState()
@@ -1013,18 +1078,24 @@ def generate_pdf(
 
             if block_type == "heading1":
                 style = get_chinese_style("heading1")
-                story.append(Paragraph(clean_inline_markdown(content), style))
+                _append_heading(content, 1, style)
                 story.append(Spacer(1, 12))
 
             elif block_type == "heading2":
                 style = get_chinese_style("heading2")
-                story.append(Paragraph(clean_inline_markdown(content), style))
+                _append_heading(content, 2, style)
                 story.append(Spacer(1, 8))
 
             elif block_type == "heading3":
                 style = get_chinese_style("heading3")
-                story.append(Paragraph(clean_inline_markdown(content), style))
+                _append_heading(content, 3, style)
                 story.append(Spacer(1, 6))
+
+            elif block_type in {"heading4", "heading5", "heading6"}:
+                level = int(block_type.replace("heading", "") or "4")
+                style = get_chinese_style("normal")
+                _append_heading(content, level, style)
+                story.append(Spacer(1, 5))
 
             elif block_type == "image":
                 try:

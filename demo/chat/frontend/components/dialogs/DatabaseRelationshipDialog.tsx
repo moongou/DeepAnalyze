@@ -20,6 +20,9 @@ interface SchemaTable {
   name: string;
   display_name?: string;
   row_count?: number | null;
+  business_domain?: string;
+  table_kind?: string;
+  importance_score?: number;
   columns: SchemaColumn[];
 }
 
@@ -36,9 +39,24 @@ interface SchemaRelationship {
 interface SchemaGraph {
   source_label?: string;
   db_type?: string;
+  protocol_type?: string;
   database?: string;
   generated_at?: string;
   summary?: string;
+  large_graph?: boolean;
+  truncated?: boolean;
+  total_table_count?: number;
+  render_limit_hint?: number;
+  metadata_strategy?: string;
+  domain_groups?: Array<{
+    domain: string;
+    table_count: number;
+    column_count?: number;
+    fact_count?: number;
+    dimension_count?: number;
+    temporary_count?: number;
+    core_tables?: Array<{ name: string; importance_score?: number; table_kind?: string }>;
+  }>;
   tables: SchemaTable[];
   relationships: SchemaRelationship[];
 }
@@ -56,6 +74,7 @@ const CARD_HEIGHT = 196;
 const HORIZONTAL_GAP = 96;
 const VERTICAL_GAP = 78;
 const CANVAS_PADDING = 44;
+const DEFAULT_LARGE_GRAPH_RENDER_LIMIT = 120;
 
 type LayoutMode = "relationship" | "schema" | "grid";
 
@@ -64,6 +83,38 @@ const LAYOUT_MODES: Array<{ id: LayoutMode; label: string }> = [
   { id: "schema", label: "按 Schema" },
   { id: "grid", label: "网格平铺" },
 ];
+
+function createSearchMatcher(query: string) {
+  const normalizedQuery = query.trim();
+  if (!normalizedQuery) {
+    return () => true;
+  }
+  let regex: RegExp | null = null;
+  if (normalizedQuery.startsWith("/") && normalizedQuery.lastIndexOf("/") > 0) {
+    const lastSlash = normalizedQuery.lastIndexOf("/");
+    const pattern = normalizedQuery.slice(1, lastSlash);
+    const flags = normalizedQuery.slice(lastSlash + 1) || "i";
+    try {
+      regex = new RegExp(pattern, flags.includes("i") ? flags : `${flags}i`);
+    } catch {
+      regex = null;
+    }
+  }
+  const lowerNeedle = normalizedQuery.toLowerCase();
+  const fuzzyChars = lowerNeedle.replace(/\s+/g, "").split("");
+  return (text: string) => {
+    const haystack = text.toLowerCase();
+    if (regex?.test(text)) return true;
+    if (haystack.includes(lowerNeedle)) return true;
+    let cursor = 0;
+    for (const char of fuzzyChars) {
+      cursor = haystack.indexOf(char, cursor);
+      if (cursor < 0) return false;
+      cursor += 1;
+    }
+    return fuzzyChars.length > 1;
+  };
+}
 
 function buildBaseTablePositions(
   tables: SchemaTable[],
@@ -148,18 +199,22 @@ export function DatabaseRelationshipDialog({
     originY: number;
   } | null>(null);
 
-  const filteredTables = useMemo(() => {
+  const allFilteredTables = useMemo(() => {
     const tables = graph?.tables || [];
-    const normalizedQuery = query.trim().toLowerCase();
-    if (!normalizedQuery) {
+    const matches = createSearchMatcher(query);
+    if (!query.trim()) {
       return tables;
     }
     return tables.filter((table) => {
-      const tableText = `${table.display_name || table.name} ${table.schema || ""}`.toLowerCase();
-      const columnText = (table.columns || []).map((column) => column.name).join(" ").toLowerCase();
-      return tableText.includes(normalizedQuery) || columnText.includes(normalizedQuery);
+      const tableText = `${table.display_name || table.name} ${table.schema || ""} ${table.business_domain || ""} ${table.table_kind || ""}`;
+      const columnText = (table.columns || []).map((column) => `${column.name} ${column.definition || ""}`).join(" ");
+      return matches(`${tableText} ${columnText}`);
     });
   }, [graph?.tables, query]);
+
+  const renderLimit = Number(graph?.render_limit_hint || (graph?.large_graph ? DEFAULT_LARGE_GRAPH_RENDER_LIMIT : 0)) || Number.MAX_SAFE_INTEGER;
+  const filteredTables = useMemo(() => allFilteredTables.slice(0, renderLimit), [allFilteredTables, renderLimit]);
+  const hiddenFilteredCount = Math.max(0, allFilteredTables.length - filteredTables.length);
 
   const filteredTableIds = useMemo(
     () => new Set(filteredTables.map((table) => table.id)),
@@ -290,8 +345,9 @@ export function DatabaseRelationshipDialog({
                   <Database className="h-3.5 w-3.5 text-cyan-600" />
                   {graph?.source_label || "未加载数据库"}
                 </span>
-                <span>表 {filteredTables.length}/{graph?.tables?.length || 0}</span>
+                <span>表 {filteredTables.length}/{graph?.total_table_count || graph?.tables?.length || 0}</span>
                 <span>关系 {visibleRelationships.length}/{graph?.relationships?.length || 0}</span>
+                {graph?.large_graph ? <span className="text-amber-600">大库分层模式</span> : null}
                 <span className="text-slate-400">拖动卡片可手工重排</span>
               </div>
               <div className="flex items-center gap-3 flex-wrap justify-end">
@@ -316,12 +372,35 @@ export function DatabaseRelationshipDialog({
                   <Input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    placeholder="搜索表名或字段"
+                    placeholder="搜索表名/字段/业务域，支持 /正则/i"
                     className="h-9 pl-8 text-xs bg-white dark:bg-gray-950"
                   />
                 </div>
               </div>
             </div>
+
+            {graph?.domain_groups?.length ? (
+              <div className="border-b border-gray-200 bg-slate-50 px-5 py-3 dark:border-gray-800 dark:bg-gray-950">
+                <div className="mb-2 flex items-center justify-between gap-3 text-xs text-slate-500">
+                  <span>业务域概览：按 schema、前缀和表名关键词自动聚合</span>
+                  {hiddenFilteredCount > 0 ? <span>另有 {hiddenFilteredCount} 张匹配表未渲染，可继续缩小搜索</span> : null}
+                </div>
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 xl:grid-cols-6">
+                  {graph.domain_groups.slice(0, 12).map((group) => (
+                    <button
+                      key={group.domain}
+                      type="button"
+                      onClick={() => setQuery(group.domain)}
+                      className="rounded-md border border-slate-200 bg-white p-2 text-left text-xs hover:border-cyan-300 dark:border-slate-800 dark:bg-gray-900 dark:hover:border-cyan-700"
+                    >
+                      <div className="truncate font-medium text-slate-800 dark:text-slate-100">{group.domain}</div>
+                      <div className="mt-1 text-slate-500">表 {group.table_count} · 字段 {group.column_count || 0}</div>
+                      <div className="mt-1 text-[10px] text-slate-400">事实 {group.fact_count || 0} / 维度 {group.dimension_count || 0} / 临时 {group.temporary_count || 0}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div className="flex-1 min-h-0 overflow-auto p-4">
               {loading ? (
@@ -410,7 +489,7 @@ export function DatabaseRelationshipDialog({
                             <Grip className="h-3.5 w-3.5 shrink-0 text-cyan-200/80" />
                           </div>
                           <div className="text-[10px] text-cyan-200 mt-0.5 truncate">
-                            {table.schema || "default"} | rows: {table.row_count ?? "unknown"} | {layoutMode === "relationship" ? "关系优先" : layoutMode === "schema" ? "Schema" : "网格"}
+                            {table.business_domain || table.schema || "general"} | {table.table_kind || "table"} | rows: {table.row_count ?? "unknown"}
                           </div>
                         </div>
                         <div className="p-3 space-y-1.5">

@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.0.14 - 2026-05-21
+
+### Added (v2.0.14)
+
+- Added provider-preserving database connection support for GBase 8a, Aliyun RDS, PolarDB, AnalyticDB/ADS, DataWorks, and extended MaxCompute/ODPS connection properties in the demo chat stack.
+- Added DataWorks OpenAPI integration scaffolding for connection testing, project context snapshots, and future lineage-backed schema graph enrichment.
+- Added large-database data-lineage metadata, including business-domain grouping, table-kind classification, importance scoring, render limits, and frontend domain filtering/search.
+- Added private/intranet deployment, offline dependency, MaxCompute/DataWorks methodology, and intellectual-property guidance in `docs/DATABASE_CONNECTIVITY_PRIVATE_DEPLOYMENT_GUIDE.md`.
+
+### Changed (v2.0.14)
+
+- Changed MaxCompute/ODPS SQL execution and runtime prompting to enforce SQL-first extraction, support async `run_sql()` workflows, and prefer Python/R only after SQL has reduced result sets.
+- Changed DOCX table-of-contents generation from manual directory rows to a Word/WPS-updatable TOC field and changed PDF exports to include clickable TOC links plus reader-side outline bookmarks.
+- Changed database configuration dialogs and saved connection handling to preserve provider identity, region/endpoint fields, and multiline connection/JDBC properties.
+- Changed login/introduction intellectual-property copy to use an author-and-maintainer notice while preserving the authorization phone number.
+
+### Fixed (v2.0.14)
+
+- Fixed cross-layer database type normalization gaps between the main demo chat backend, case-finding service, frontend hooks, and saved connection restore paths.
+- Fixed large schema graph behavior so production-scale databases are summarized and filtered instead of forcing all nodes and row counts into a single render pass.
+
 ## v2.0.13 - 2026-05-21
 
 ### Added (v2.0.13)
