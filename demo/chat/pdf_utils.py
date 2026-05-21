@@ -692,6 +692,91 @@ def _resolve_report_asset_path(asset_ref: str, output_path: str) -> Optional[str
     return None
 
 
+def _extract_headings_for_toc(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """从内容块中提取标题及其层级，用于生成 PDF 目录（支持 PDF 块格式）"""
+    headings: List[Dict[str, Any]] = []
+    for block in blocks:
+        block_type = block.get("type", "")
+        # 识别各级标题（h1 -> h6 或 heading1 -> heading6）
+        if block_type.startswith("heading") or (block_type.startswith("h") and block_type[1:2].isdigit()):
+            # 提取级别：heading1/h1 -> 1, heading2/h2 -> 2, etc.
+            level = 1
+            if block_type.startswith("heading"):
+                level = int(block_type.replace("heading", "") or "1")
+            elif block_type.startswith("h"):
+                try:
+                    level = int(block_type[1])
+                except ValueError:
+                    level = 1
+            
+            content = block.get("content", "")
+            if content:
+                headings.append({
+                    "level": level,
+                    "text": content,
+                })
+    return headings
+
+
+def _build_pdf_toc_story(headings: List[Dict[str, Any]], title_font: str = "SimHei") -> List:
+    """为 PDF 构建目录段落列表"""
+    if not headings:
+        return []
+    
+    toc_story: List = []
+    
+    # 目录标题
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'CustomTOCTitle',
+        parent=styles['Heading1'],
+        fontSize=16,
+        textColor=colors.HexColor('#1F4E78'),
+        spaceAfter=20,
+        alignment=1,  # center
+        fontName=title_font,
+    )
+    toc_story.append(Paragraph("目  录", title_style))
+    toc_story.append(Spacer(1, 0.3 * 72))
+    
+    # 目录条目（使用缩进和字体大小区分层级）
+    for heading in headings:
+        level = heading["level"]
+        text = heading["text"]
+        
+        # 根据标题级别设置缩进和字体大小
+        if level == 1:
+            indent = 0
+            font_size = 12
+            text_color = colors.HexColor('#1F4E78')
+        elif level == 2:
+            indent = 28
+            font_size = 11
+            text_color = colors.HexColor('#2E5C8A')
+        else:  # level >= 3
+            indent = 56
+            font_size = 10
+            text_color = colors.HexColor('#4E7BA1')
+        
+        # 创建目录条目样式
+        toc_style = ParagraphStyle(
+            f'TOCLevel{level}',
+            parent=styles['Normal'],
+            fontSize=font_size,
+            textColor=text_color,
+            leftIndent=indent,
+            spaceAfter=6,
+            fontName=title_font,
+        )
+        toc_story.append(Paragraph(xml_escape(text), toc_style))
+    
+    # 目录后分页
+    toc_story.append(PageBreak())
+    logger.info(f"已构建 PDF 目录，共 {len(headings)} 个条目")
+    
+    return toc_story
+
+
 def generate_pdf(
     md_text: str,
     output_path: str,
@@ -699,9 +784,10 @@ def generate_pdf(
     author: Optional[str] = None,
     keywords: Optional[List[str]] = None,
     cover_note: Optional[str] = None,
+    add_table_of_contents: bool = True,
 ) -> bool:
     """
-    从 Markdown 文本生成 PDF 文件
+    从 Markdown 文本生成 PDF 文件，包含自动生成的目录
 
     Args:
         md_text: Markdown 格式的文本内容
@@ -709,6 +795,7 @@ def generate_pdf(
         title: PDF 文档标题（可选）
         author: PDF 文档作者（可选）
         keywords: PDF 关键词列表（可选）
+        add_table_of_contents: 是否生成目录（默认 True）
 
     Returns:
         bool: 生成成功返回 True，否则返回 False
@@ -878,6 +965,13 @@ def generate_pdf(
             ))
             story.append(Spacer(1, 4))
         story.append(PageBreak())
+
+        # 如果需要，生成并添加目录
+        if add_table_of_contents:
+            headings = _extract_headings_for_toc(blocks)
+            if headings:
+                toc_story = _build_pdf_toc_story(headings, title_font)
+                story.extend(toc_story)
 
         def _draw_page(canvas, pdf_doc):
             canvas.saveState()

@@ -48,6 +48,8 @@ pymysql
 psycopg2-binary
 pymssql
 pymongo
+pyodps
+clickhouse-connect
 
 # --- Graph Analysis ---
 networkx

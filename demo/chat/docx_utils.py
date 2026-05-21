@@ -474,18 +474,82 @@ def add_block_to_docx(doc: Document, block: dict, font_name: Optional[str] = Non
                     run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), font_name)
 
 
+def _extract_headings_from_blocks(blocks: list) -> list:
+    """从内容块中提取标题及其层级，用于生成 DOCX 目录"""
+    headings: list = []
+    for block in blocks:
+        block_type = block.get("type", "")
+        # 识别各级标题（h1 -> h6 或 heading1 -> heading6）
+        if block_type.startswith("heading") or (block_type.startswith("h") and block_type[1:2].isdigit()):
+            # 提取级别
+            level = 1
+            if block_type.startswith("heading"):
+                level = int(block_type.replace("heading", "") or "1")
+            elif block_type.startswith("h"):
+                try:
+                    level = int(block_type[1])
+                except ValueError:
+                    level = 1
+            
+            content = block.get("content", "")
+            if content:
+                headings.append({
+                    "level": level,
+                    "text": content,
+                })
+    return headings
+
+
+def _generate_docx_toc(doc: Document, headings: list, font_name: Optional[str] = None) -> None:
+    """在 DOCX 文档顶部生成目录（Table of Contents）"""
+    if not headings:
+        return
+    
+    # 插入目录标题
+    toc_title = doc.add_paragraph()
+    toc_title_run = toc_title.add_run("目  录")
+    toc_title_run.font.size = Pt(16)
+    toc_title_run.bold = True
+    if font_name:
+        toc_title_run.font.name = font_name
+        toc_title_run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+    toc_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    
+    # 添加目录条目
+    for heading in headings:
+        level = heading["level"]
+        text = heading["text"]
+        # 缩进基于标题级别
+        indent_level = max(0, level - 1) if level > 1 else 0
+        
+        toc_entry = doc.add_paragraph(text)
+        toc_entry.style = f"Heading {level}" if level <= 9 else "Heading 9"
+        toc_entry.paragraph_format.left_indent = Pt(18 * indent_level)
+        
+        for run in toc_entry.runs:
+            if font_name:
+                run.font.name = font_name
+                run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+    
+    # 在目录后插入分页
+    doc.add_page_break()
+    logger.info(f"已在文档顶部生成目录，共 {len(headings)} 个条目")
+
+
 def generate_docx(
     md_text: str,
     output_path: str,
-    title: Optional[str] = None
+    title: Optional[str] = None,
+    add_table_of_contents: bool = True
 ) -> bool:
     """
-    从 Markdown 文本生成 DOCX 文件
+    从 Markdown 文本生成 DOCX 文件，包含自动生成的目录
 
     Args:
         md_text: Markdown 格式的文本内容
         output_path: 输出 DOCX 文件路径
         title: 文档标题（可选）
+        add_table_of_contents: 是否生成目录（默认 True）
 
     Returns:
         bool: 生成成功返回 True，否则返回 False
@@ -512,7 +576,13 @@ def generate_docx(
         blocks = extract_markdown_blocks(clean_text)
         logger.info(f"提取到 {len(blocks)} 个内容块")
 
-        # 4. 添加内容到文档
+        # 4. 如果需要目录，先提取标题并生成目录
+        if add_table_of_contents:
+            headings = _extract_headings_from_blocks(blocks)
+            if headings:
+                _generate_docx_toc(doc, headings, font_name)
+
+        # 5. 添加内容到文档
         for block in blocks:
             if block["type"] == "image":
                 img_path = block["content"]
@@ -521,10 +591,10 @@ def generate_docx(
                     block["content"] = full_img_path
             add_block_to_docx(doc, block, font_name)
 
-        # 5. 保存文档
+        # 6. 保存文档
         doc.save(output_path)
 
-        # 6. 验证生成结果
+        # 7. 验证生成结果
         if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
             file_size = os.path.getsize(output_path) / 1024
             logger.info(f"DOCX 生成成功: {output_path} ({file_size:.1f} KB)")

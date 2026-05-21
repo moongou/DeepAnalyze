@@ -5252,6 +5252,17 @@ ${analysisContent}
           }
         };
 
+        const resetDbSettings = () => {
+          handleDbTypeChange("mysql");
+          setDbConfig({
+            host: "localhost",
+            port: getDefaultPortForDbType("mysql"),
+            user: "root",
+            password: "",
+            database: "",
+          });
+        };
+
         const restoreDataSourceSelection = (connections: SavedDatabaseConnection[]) => {
           if (typeof window === "undefined") {
             setSelectedDbSourceIds([]);
@@ -5292,6 +5303,18 @@ ${analysisContent}
           setSourceSelectionExplicit(restoredIds.length > 0 || Boolean(storedSelection?.allowFilesOnly));
         };
 
+        const clearLocalDbSettingsCache = () => {
+          if (typeof window === "undefined") {
+            return;
+          }
+
+          const scopedKey = getUserDbSettingsStorageKey(currentUser);
+          const selectionKey = getUserDataSourceSelectionStorageKey(currentUser);
+          localStorage.removeItem(scopedKey);
+          localStorage.removeItem(selectionKey);
+          localStorage.removeItem(LEGACY_DB_SETTINGS_STORE_KEY);
+        };
+
         let dbLoadedFromBackend = false;
         const dbRes = await fetch(
           `${API_URLS.CONFIG_DATABASES_GET}?username=${currentUser}`
@@ -5316,6 +5339,8 @@ ${analysisContent}
                 })
               );
             }
+          } else {
+            clearLocalDbSettingsCache();
           }
         }
 
@@ -5352,10 +5377,12 @@ ${analysisContent}
               restoreDataSourceSelection(fallbackConnection);
             } catch {
               // ignore invalid per-user db settings cache
+              resetDbSettings();
               setSavedDbConnections([]);
               setSelectedDbSourceIds([]);
             }
           } else {
+            resetDbSettings();
             setSavedDbConnections([]);
             setSelectedDbSourceIds([]);
           }

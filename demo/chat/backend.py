@@ -1067,8 +1067,17 @@ def execute_sql_safe(
         return "[SQL Error]: 当前分析未选择可执行 SQL 的数据库数据源"
 
     try:
-        safe_sql_statements = _parse_readonly_sql_statements(sql, allow_multiple=True)
         db_type = normalize_db_type(db_source.get("db_type") or db_source.get("dbType"))
+
+        # MaxCompute 走专用执行路径
+        if db_type == "maxcompute":
+            safe_sql_statements = _parse_readonly_sql_statements(sql, allow_multiple=True)
+            results: List[str] = []
+            for stmt in safe_sql_statements:
+                results.append(_execute_sql_maxcompute(stmt, workspace_dir, db_source, max_rows, max(timeout_sec, 300)))
+            return "\n\n".join(results)
+
+        safe_sql_statements = _parse_readonly_sql_statements(sql, allow_multiple=True)
         config = db_source.get("config") if isinstance(db_source.get("config"), dict) else {}
         source_label = str(db_source.get("label") or db_source.get("id") or db_type)
         engine = build_db_engine(db_type, config)
@@ -12374,6 +12383,7 @@ async def cancel_organize(data: dict, username: str = ""):
 
 # ========== 数据库连接与查询 API ==========
 DB_TYPE_ALIASES = {
+    # ---- 标准关系型 ----
     "postgres": "postgresql",
     "postgresql": "postgresql",
     "mysql": "mysql",
@@ -12381,6 +12391,34 @@ DB_TYPE_ALIASES = {
     "sqlserver": "mssql",
     "sqlite": "sqlite",
     "oracle": "oracle",
+    # ---- 阿里云 RDS / PolarDB（协议与 MySQL/PostgreSQL 兼容，直接复用驱动） ----
+    "rds": "mysql",
+    "rds_mysql": "mysql",
+    "rds_postgresql": "postgresql",
+    "rds_pg": "postgresql",
+    "polardb": "mysql",
+    "polardb_mysql": "mysql",
+    "polardb_pg": "postgresql",
+    "polardb_postgresql": "postgresql",
+    # ---- 阿里云 ADS / AnalyticDB ----
+    "ads": "mysql",
+    "analyticdb": "mysql",
+    "analyticdb_mysql": "mysql",
+    "adb": "mysql",
+    "analyticdb_postgresql": "postgresql",
+    "analyticdb_pg": "postgresql",
+    "adb_pg": "postgresql",
+    # ---- MaxCompute / ODPS ----
+    "maxcompute": "maxcompute",
+    "odps": "maxcompute",
+    "mc": "maxcompute",
+    "aliyun_odps": "maxcompute",
+    # ---- ClickHouse ----
+    "clickhouse": "clickhouse",
+    "ch": "clickhouse",
+    # ---- MongoDB ----
+    "mongodb": "mongodb",
+    "mongo": "mongodb",
 }
 
 DB_DEFAULT_PORTS = {
@@ -12388,6 +12426,9 @@ DB_DEFAULT_PORTS = {
     "postgresql": 5432,
     "mssql": 1433,
     "oracle": 1521,
+    "clickhouse": 8123,
+    "mongodb": 27017,
+    # maxcompute 使用 endpoint URL，无端口概念
 }
 
 DB_DRIVER_NAMES = {
@@ -12395,6 +12436,7 @@ DB_DRIVER_NAMES = {
     "postgresql": "postgresql+psycopg2",
     "mssql": "mssql+pymssql",
     "oracle": "oracle+cx_oracle",
+    "clickhouse": "clickhouse+connect",
 }
 
 DB_DRIVER_PACKAGES = {
@@ -12402,7 +12444,13 @@ DB_DRIVER_PACKAGES = {
     "postgresql": "psycopg2-binary",
     "mssql": "pymssql",
     "oracle": "cx_Oracle",
+    "clickhouse": "clickhouse-connect",
+    "maxcompute": "pyodps",
+    "mongodb": "pymongo",
 }
+
+# 非 SQLAlchemy 的专用驱动类型（不走 build_db_url / build_db_engine）
+_NON_SQLALCHEMY_TYPES = frozenset({"maxcompute", "mongodb"})
 
 
 def normalize_db_type(db_type: Optional[str]) -> str:
@@ -12444,6 +12492,9 @@ def build_db_url(db_type: str, config: dict) -> str:
     db_type = normalize_db_type(db_type)
     config = config or {}
 
+    if db_type in _NON_SQLALCHEMY_TYPES:
+        raise ValueError(f"{db_type} 使用专用驱动，不支持 SQLAlchemy URL")
+
     if db_type == "sqlite":
         database = str(config.get("database", "")).strip()
         if not database:
@@ -12451,6 +12502,9 @@ def build_db_url(db_type: str, config: dict) -> str:
         if database == ":memory:":
             return "sqlite:///:memory:"
         return URL.create(drivername="sqlite", database=database).render_as_string(hide_password=False)
+
+    if db_type not in DB_DRIVER_NAMES:
+        raise ValueError(f"数据库类型 {db_type} 尚不支持 SQLAlchemy 驱动，请安装对应驱动包")
 
     drivername = DB_DRIVER_NAMES[db_type]
     host = str(config.get("host", "localhost") or "localhost").strip() or "localhost"
@@ -12484,6 +12538,8 @@ def build_db_url(db_type: str, config: dict) -> str:
 
 def build_db_engine(db_type: str, config: dict):
     db_type = normalize_db_type(db_type)
+    if db_type in _NON_SQLALCHEMY_TYPES:
+        raise ValueError(f"{db_type} 使用专用驱动（如 pyodps / pymongo），请使用对应连接函数")
     url = build_db_url(db_type, config)
 
     connect_args = {}
@@ -12508,6 +12564,36 @@ def list_accessible_databases(db_type: str, config: dict) -> List[str]:
         if not database:
             raise ValueError("SQLite 模式下请先填写数据库文件路径")
         return [database]
+
+    # MaxCompute：项目即"数据库"，直接返回 project 名称
+    if normalized_type == "maxcompute":
+        odps_client = _build_maxcompute_client(config)
+        project = str(odps_client.project or config.get("database") or "").strip()
+        return [project] if project else []
+
+    # MongoDB：列出所有数据库名称
+    if normalized_type == "mongodb":
+        try:
+            import pymongo  # type: ignore
+        except ImportError:
+            raise ImportError("缺少 MongoDB 驱动，请安装 `pymongo` 后重试")
+        host = str(config.get("host", "localhost") or "localhost").strip()
+        port = int(str(config.get("port", "") or "").strip() or 27017)
+        user = str(config.get("user", "") or "").strip() or None
+        password = config.get("password") or None
+        auth_source = str(config.get("auth_source", "") or "admin").strip()
+        uri = f"mongodb://{host}:{port}/"
+        client_kwargs: Dict[str, Any] = {"serverSelectionTimeoutMS": 5000}
+        if user and password:
+            client_kwargs["username"] = user
+            client_kwargs["password"] = str(password)
+            client_kwargs["authSource"] = auth_source
+        client = pymongo.MongoClient(uri, **client_kwargs)
+        try:
+            names = client.list_database_names()
+            return [n for n in names if n not in ("admin", "config", "local")]
+        finally:
+            client.close()
 
     host = str(config.get("host", "localhost") or "localhost").strip() or "localhost"
     user = str(config.get("user", "") or "").strip() or None
@@ -12638,6 +12724,267 @@ def format_db_error(exc: Exception, db_type: Optional[str]) -> str:
         return "数据库主机名无法解析，请检查主机地址配置"
     return safe_message
 
+
+# ========== MaxCompute / ODPS 专用连接器（引用下方 _escape_md_cell）==========
+
+def _build_maxcompute_client(config: dict):
+    """构建 PyODPS ODPS 客户端。字段映射：host→endpoint, database→project, user→access_id, password→access_key"""
+    try:
+        from odps import ODPS  # type: ignore
+    except ImportError:
+        raise ImportError("缺少 MaxCompute 驱动，请安装 `pyodps` 后重试：pip install pyodps")
+
+    # 支持显式字段名，也兼容通用 host/database/user/password 映射
+    endpoint = str(config.get("endpoint") or config.get("host") or "").strip()
+    project = str(config.get("project") or config.get("database") or "").strip()
+    access_id = str(config.get("access_id") or config.get("user") or "").strip()
+    access_key = str(config.get("access_key") or config.get("password") or "").strip()
+
+    if not endpoint:
+        raise ValueError("MaxCompute 连接需要提供 Endpoint 地址（如 https://service.cn-hangzhou.maxcompute.aliyun.com/api）")
+    if not project:
+        raise ValueError("MaxCompute 连接需要提供 Project 名称")
+    if not access_id:
+        raise ValueError("MaxCompute 连接需要提供 Access Key ID")
+    if not access_key:
+        raise ValueError("MaxCompute 连接需要提供 Access Key Secret")
+
+    return ODPS(access_id, access_key, project, endpoint=endpoint)
+
+
+_ODPS_MAX_TABLES = 300  # 单次上下文/关系图最多枚举的表数量
+
+
+def _build_maxcompute_context_snapshot(config: dict) -> Dict[str, Any]:
+    """为 MaxCompute Project 构建上下文快照，替代 SQLAlchemy inspect 路径。"""
+    odps_client = _build_maxcompute_client(config)
+    project = str(odps_client.project or config.get("database") or "").strip()
+    endpoint = str(config.get("endpoint") or config.get("host") or "").strip()
+    source_label = f"maxcompute@{project}"
+
+    lines: List[str] = [
+        "# MaxCompute 数据库知识库上下文快照",
+        f"- 数据源: {source_label}",
+        f"- Project: {project}",
+        f"- 导入时间: {datetime.now().isoformat(timespec='seconds')}",
+        "",
+    ]
+
+    table_records: List[Dict[str, Any]] = []
+    total_tables = 0
+    total_columns = 0
+    truncated_tables = False
+
+    try:
+        for odps_table in odps_client.list_tables():
+            if total_tables >= _ODPS_MAX_TABLES:
+                truncated_tables = True
+                break
+            total_tables += 1
+            table_name = str(odps_table.name or "").strip()
+
+            try:
+                table_obj = odps_client.get_table(table_name)
+                schema = table_obj.schema
+                columns = list(schema.columns) if schema else []
+                try:
+                    partition_fields = {str(p.name).strip() for p in (schema.partitions or [])}
+                except Exception:
+                    partition_fields = set()
+            except Exception:
+                columns = []
+                partition_fields = set()
+
+            total_columns += len(columns)
+            table_comment = ""
+            try:
+                table_comment = str(odps_table.comment or "").strip()
+            except Exception:
+                pass
+
+            lines.append(f"## 表: {table_name}")
+            if table_comment:
+                lines.append(f"- 表定义/说明: {table_comment}")
+            lines.append(f"- 字段数量: {len(columns)}")
+
+            table_record: Dict[str, Any] = {
+                "schema": "",
+                "name": table_name,
+                "table_name": table_name,
+                "row_count": None,
+                "column_count": len(columns),
+                "table_comment": table_comment,
+                "columns": [],
+                "relationships": [],
+            }
+
+            if columns:
+                lines.append("| 字段名 | 数据类型 | 可空 | 字段定义/说明 | 分区键 |")
+                lines.append("| --- | --- | --- | --- | --- |")
+                for col in columns:
+                    col_name = str(col.name or "").strip()
+                    col_type = str(col.type or "").strip()
+                    col_comment = _escape_md_cell(col.comment or "")
+                    is_part = "是" if col_name in partition_fields else "-"
+                    lines.append(f"| {_escape_md_cell(col_name)} | {col_type} | 是 | {col_comment} | {is_part} |")
+                    table_record["columns"].append({
+                        "name": col_name,
+                        "type": col_type,
+                        "nullable": True,
+                        "default": "",
+                        "definition": str(col.comment or ""),
+                        "is_pk": False,
+                        "is_partition": col_name in partition_fields,
+                    })
+            lines.append("")
+            table_records.append(table_record)
+    except Exception as list_exc:
+        lines.append(f"- 无法列出全部表: {str(list_exc)}")
+
+    if truncated_tables:
+        lines.append(f"*(已达 {_ODPS_MAX_TABLES} 张表上限，更多表请在 MaxCompute 控制台查看)*\n")
+
+    lines.insert(3, f"- 表数量: {total_tables}{'（已截断）' if truncated_tables else ''}")
+    lines.insert(4, f"- 字段总数: {total_columns}")
+    lines.insert(5, "- 关系总数: 0（MaxCompute 无显式外键）")
+
+    return {
+        "source_label": source_label,
+        "database": project,
+        "table_count": total_tables,
+        "column_count": total_columns,
+        "relationship_count": 0,
+        "tables": table_records,
+        "relationships": [],
+        "summary": f"{source_label} 共 {total_tables} 张表、{total_columns} 个字段",
+        "context_text": "\n".join(lines).strip(),
+    }
+
+
+def _build_maxcompute_schema_graph(config: dict) -> Dict[str, Any]:
+    """为 MaxCompute Project 构建关系图元数据，替代 SQLAlchemy inspect 路径。"""
+    odps_client = _build_maxcompute_client(config)
+    project = str(odps_client.project or config.get("database") or "").strip()
+    source_label = f"maxcompute@{project}"
+
+    tables: List[Dict[str, Any]] = []
+    truncated_tables = False
+
+    try:
+        for odps_table in odps_client.list_tables():
+            if len(tables) >= _ODPS_MAX_TABLES:
+                truncated_tables = True
+                break
+            table_name = str(odps_table.name or "").strip()
+            table_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", table_name).strip("_")
+
+            try:
+                table_obj = odps_client.get_table(table_name)
+                schema = table_obj.schema
+                cols = list(schema.columns)
+                try:
+                    partition_fields = {str(p.name).strip() for p in (schema.partitions or [])}
+                except Exception:
+                    partition_fields = set()
+            except Exception:
+                cols = []
+                partition_fields = set()
+
+            table_columns = []
+            for col in cols:
+                col_name = str(col.name or "").strip()
+                table_columns.append({
+                    "name": col_name,
+                    "type": str(col.type or ""),
+                    "nullable": True,
+                    "default": "",
+                    "definition": str(col.comment or ""),
+                    "is_pk": False,
+                    "is_partition": col_name in partition_fields,
+                })
+
+            tables.append({
+                "id": table_id,
+                "schema": "",
+                "name": table_name,
+                "display_name": table_name,
+                "row_count": None,
+                "columns": table_columns,
+            })
+    except Exception:
+        pass
+
+    return {
+        "source_label": source_label,
+        "db_type": "maxcompute",
+        "database": project,
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "tables": tables,
+        "relationships": [],
+        "truncated": truncated_tables,
+        "summary": f"{source_label} 共 {len(tables)} 张表{'（已截断）' if truncated_tables else ''}",
+    }
+
+
+def _execute_sql_maxcompute(
+    sql: str,
+    workspace_dir: str,
+    db_source: Dict[str, Any],
+    max_rows: int = 50000,
+    timeout_sec: int = 300,
+) -> str:
+    """通过 PyODPS 在 MaxCompute 上执行只读 SQL 并落盘。"""
+    config = db_source.get("config") if isinstance(db_source.get("config"), dict) else {}
+    source_label = str(db_source.get("label") or db_source.get("id") or "maxcompute")
+
+    try:
+        odps_client = _build_maxcompute_client(config)
+        started_at = time_module.time()
+
+        hints = {"odps.sql.allow.fullscan": "true"}
+        instance = odps_client.execute_sql(sql, hints=hints)
+
+        rows: List[tuple] = []
+        columns: List[str] = []
+        truncated = False
+
+        with instance.open_reader(tunnel=True) as reader:
+            if hasattr(reader, "schema") and reader.schema:
+                columns = [col.name for col in reader.schema.columns]
+            for i, record in enumerate(reader):
+                if i >= max_rows:
+                    truncated = True
+                    break
+                rows.append(tuple(record[col] for col in columns) if columns else tuple(record.values.values()))
+
+        elapsed_ms = int((time_module.time() - started_at) * 1000)
+        generated_dir = Path(workspace_dir) / "generated"
+        generated_dir.mkdir(parents=True, exist_ok=True)
+        safe_source = re.sub(r"[^A-Za-z0-9_.-]+", "_", source_label).strip("_") or "maxcompute"
+        output_path = uniquify_path(
+            generated_dir / f"sql_result_{safe_source}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        )
+        pd.DataFrame(rows, columns=columns if columns else None).to_csv(output_path, index=False, encoding="utf-8-sig")
+
+        preview_lines: List[str] = []
+        if columns:
+            preview_lines.append(" | ".join(map(str, columns[:12])))
+            for row in rows[:8]:
+                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:12]))
+        preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
+
+        return (
+            f"[SQL OK] source={source_label}, dialect=maxcompute, rows={len(rows)}, "
+            f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}, "
+            f"sql_notes=none\n"
+            f"[SQL Output] {output_path.name}\n"
+            f"[SQL Preview]\n{preview_text}"
+        )
+    except Exception as exc:
+        return f"[SQL Error]: {str(exc)}"
+
+
+# ========== /End MaxCompute 专用连接器 ==========
 
 def _escape_md_cell(value: Any) -> str:
     text_value = str(value or "").replace("\n", " ").strip()
@@ -13657,6 +14004,11 @@ def build_database_context_snapshot(db_type: str, config: dict) -> Dict[str, Any
     """提取数据库结构快照，用于注入分析上下文。"""
     normalized_type = normalize_db_type(db_type)
     config = config or {}
+
+    # MaxCompute 走专用路径
+    if normalized_type == "maxcompute":
+        return _build_maxcompute_context_snapshot(config)
+
     database_name = str(config.get("database", "") or "").strip()
 
     if normalized_type != "sqlite" and not database_name:
@@ -13894,6 +14246,11 @@ def build_database_schema_graph(db_type: str, config: dict) -> Dict[str, Any]:
     """Build ChartDB-style table/relationship graph metadata from a live database."""
     normalized_type = normalize_db_type(db_type)
     config = config or {}
+
+    # MaxCompute 走专用路径
+    if normalized_type == "maxcompute":
+        return _build_maxcompute_schema_graph(config)
+
     database_name = str(config.get("database", "") or "").strip()
 
     if normalized_type != "sqlite" and not database_name:
@@ -14339,6 +14696,33 @@ async def test_db_connection(body: dict = Body(...)):
     try:
         db_type = body.get("db_type")
         config = body.get("config", {})
+        normalized_type = normalize_db_type(db_type)
+
+        if normalized_type == "maxcompute":
+            odps_client = _build_maxcompute_client(config)
+            project = str(odps_client.project or "").strip()
+            # 简单验证：获取 project 对象（会触发实际的认证请求）
+            odps_client.get_project(project)
+            return {"success": True, "message": f"MaxCompute 连接成功，Project: {project}"}
+
+        if normalized_type == "mongodb":
+            try:
+                import pymongo  # type: ignore
+            except ImportError:
+                raise ImportError("缺少 MongoDB 驱动，请安装 `pymongo`")
+            host = str(config.get("host", "localhost") or "localhost").strip()
+            port = int(str(config.get("port", "") or "").strip() or 27017)
+            user = str(config.get("user", "") or "").strip() or None
+            password = config.get("password") or None
+            client = pymongo.MongoClient(
+                host=host, port=port,
+                username=user, password=str(password) if password else None,
+                serverSelectionTimeoutMS=5000,
+            )
+            client.server_info()
+            client.close()
+            return {"success": True, "message": "MongoDB 连接成功"}
+
         engine = build_db_engine(db_type, config)
         try:
             with engine.connect() as conn:
@@ -14616,26 +15000,50 @@ async def generate_sql(body: dict = Body(...)):
         # 尝试连接数据库，获取真实 schema
         schema_info = ""
         try:
-            from sqlalchemy import inspect
             normalized_type = normalize_db_type(db_type)
-            engine = build_db_engine(normalized_type, config)
-            inspector = inspect(engine)
-            tables = inspector.get_table_names()
-            schema_lines = []
-            for table_name in tables:
-                columns = inspector.get_columns(table_name)
-                col_defs = []
-                for col in columns:
-                    col_type = str(col.get("type", "unknown"))
-                    nullable = "NULL" if col.get("nullable", True) else "NOT NULL"
-                    default = f" DEFAULT {col['default']}" if col.get("default") else ""
-                    col_defs.append(f"  {col['name']} {col_type} {nullable}{default}")
-                pk = inspector.get_pk_constraint(table_name)
-                if pk and pk.get("constrained_columns"):
-                    col_defs.append(f"  PRIMARY KEY ({', '.join(pk['constrained_columns'])})")
-                schema_lines.append(f"CREATE TABLE {table_name} (\n" + ",\n".join(col_defs) + "\n);")
-            schema_info = "\n\n".join(schema_lines)
-            engine.dispose()
+
+            # MaxCompute 专用 schema 获取
+            if normalized_type == "maxcompute":
+                odps_client = _build_maxcompute_client(config)
+                schema_lines: List[str] = []
+                for i, odps_table in enumerate(odps_client.list_tables()):
+                    if i >= 50:
+                        schema_lines.append("-- (更多表已截断，仅展示前 50 张)")
+                        break
+                    table_name = str(odps_table.name or "").strip()
+                    try:
+                        table_obj = odps_client.get_table(table_name)
+                        cols = list(table_obj.schema.columns)
+                        try:
+                            partition_fields = {str(p.name).strip() for p in (table_obj.schema.partitions or [])}
+                        except Exception:
+                            partition_fields = set()
+                    except Exception:
+                        cols = []
+                        partition_fields = set()
+                    col_defs = [f"  {c.name} {c.type}" + (" PARTITION KEY" if str(c.name).strip() in partition_fields else "") for c in cols]
+                    schema_lines.append(f"-- {table_name}\nCREATE TABLE {table_name} (\n" + ",\n".join(col_defs) + "\n);")
+                schema_info = "\n\n".join(schema_lines)
+            else:
+                from sqlalchemy import inspect
+                engine = build_db_engine(normalized_type, config)
+                inspector = inspect(engine)
+                tables = inspector.get_table_names()
+                schema_lines_sql: List[str] = []
+                for table_name in tables:
+                    columns = inspector.get_columns(table_name)
+                    col_defs = []
+                    for col in columns:
+                        col_type = str(col.get("type", "unknown"))
+                        nullable = "NULL" if col.get("nullable", True) else "NOT NULL"
+                        default = f" DEFAULT {col['default']}" if col.get("default") else ""
+                        col_defs.append(f"  {col['name']} {col_type} {nullable}{default}")
+                    pk = inspector.get_pk_constraint(table_name)
+                    if pk and pk.get("constrained_columns"):
+                        col_defs.append(f"  PRIMARY KEY ({', '.join(pk['constrained_columns'])})")
+                    schema_lines_sql.append(f"CREATE TABLE {table_name} (\n" + ",\n".join(col_defs) + "\n);")
+                schema_info = "\n\n".join(schema_lines_sql)
+                engine.dispose()
         except Exception as e:
             print(f"Could not fetch schema from DB: {e}")
             schema_info = "(无法自动获取表结构，请确保连接信息正确)"
@@ -14695,6 +15103,43 @@ async def execute_db_sql(body: dict = Body(...)):
             return {"success": False, "message": "SQL is required"}
 
         safe_sql = _validate_readonly_sql(sql)
+        normalized_type = normalize_db_type(db_type)
+
+        # ---- MaxCompute 专用执行路径 ----
+        if normalized_type == "maxcompute":
+            odps_client = _build_maxcompute_client(config)
+            instance = odps_client.execute_sql(safe_sql, hints={"odps.sql.allow.fullscan": "true"})
+            rows: List[dict] = []
+            columns_mc: List[str] = []
+            truncated_mc = False
+            with instance.open_reader(tunnel=True) as reader:
+                if hasattr(reader, "schema") and reader.schema:
+                    columns_mc = [col.name for col in reader.schema.columns]
+                for i, record in enumerate(reader):
+                    if i >= max_rows + 1:
+                        truncated_mc = True
+                        break
+                    rows.append({col: record[col] for col in columns_mc} if columns_mc else dict(record))
+            if len(rows) > max_rows:
+                truncated_mc = True
+                rows = rows[:max_rows]
+            if preview:
+                return {"success": True, "preview": True, "columns": columns_mc,
+                        "rows": rows, "row_count": len(rows), "truncated": truncated_mc,
+                        "max_rows": max_rows, "message": "MaxCompute SQL 预览成功"}
+            df_mc = pd.DataFrame(rows, columns=columns_mc if columns_mc else None)
+            workspace_dir = get_session_workspace(session_id, username)
+            file_ext = ".csv" if format == "csv" else ".json"
+            filename = f"{dataset_name}{file_ext}"
+            file_path = Path(workspace_dir) / filename
+            if format == "csv":
+                df_mc.to_csv(file_path, index=False, encoding="utf-8-sig")
+            else:
+                df_mc.to_json(file_path, orient="records", force_ascii=False, indent=2)
+            return {"success": True, "message": f"MaxCompute 查询已保存到 {filename}",
+                    "filename": filename, "row_count": len(df_mc), "columns": list(df_mc.columns),
+                    "truncated": truncated_mc}
+
         engine = build_db_engine(db_type, config)
         try:
             with engine.connect() as conn:

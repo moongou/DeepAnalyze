@@ -67,6 +67,9 @@ const DB_TYPES = [
   { id: "postgresql", label: "PostgreSQL", icon: "🐘" },
   { id: "oracle", label: "Oracle", icon: "🏢" },
   { id: "sqlite", label: "SQLite", icon: "📂" },
+  { id: "maxcompute", label: "MaxCompute / ODPS", icon: "☁️" },
+  { id: "clickhouse", label: "ClickHouse", icon: "🖱️" },
+  { id: "mongodb", label: "MongoDB", icon: "🍃" },
 ];
 
 export function DatabaseDialog({
@@ -127,25 +130,46 @@ export function DatabaseDialog({
                       配置连接信息
                     </h3>
                     <div className="grid grid-cols-2 gap-4">
+                      {/* MaxCompute 专用：Endpoint 地址（全宽） */}
+                      {dbType === "maxcompute" ? (
+                        <div className="col-span-2 space-y-1.5">
+                          <Label htmlFor="db-host">Endpoint 地址</Label>
+                          <Input id="db-host"
+                            placeholder="https://service.cn-hangzhou.maxcompute.aliyun.com/api"
+                            value={dbConfig.host}
+                            onChange={(e) => setDbConfig({ ...dbConfig, host: e.target.value })} />
+                        </div>
+                      ) : (
+                        <>
+                          <div className="space-y-1.5">
+                            <Label htmlFor="db-host">主机名 / 地址</Label>
+                            <Input id="db-host" placeholder="localhost" value={dbConfig.host} onChange={(e) => setDbConfig({ ...dbConfig, host: e.target.value })} />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label htmlFor="db-port">端口</Label>
+                            <Input id="db-port" placeholder={getDefaultPort(dbType)} value={dbConfig.port} onChange={(e) => setDbConfig({ ...dbConfig, port: e.target.value })} />
+                          </div>
+                        </>
+                      )}
                       <div className="space-y-1.5">
-                        <Label htmlFor="db-host">主机名 / 地址</Label>
-                        <Input id="db-host" placeholder="localhost" value={dbConfig.host} onChange={(e) => setDbConfig({ ...dbConfig, host: e.target.value })} />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="db-port">端口</Label>
-                        <Input id="db-port" placeholder={getDefaultPort(dbType)} value={dbConfig.port} onChange={(e) => setDbConfig({ ...dbConfig, port: e.target.value })} />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="db-user">用户名</Label>
+                        <Label htmlFor="db-user">
+                          {dbType === "maxcompute" ? "Access Key ID" : "用户名"}
+                        </Label>
                         <Input id="db-user" value={dbConfig.user} onChange={(e) => setDbConfig({ ...dbConfig, user: e.target.value })} />
                       </div>
                       <div className="space-y-1.5">
-                        <Label htmlFor="db-pass">密码</Label>
+                        <Label htmlFor="db-pass">
+                          {dbType === "maxcompute" ? "Access Key Secret" : "密码"}
+                        </Label>
                         <Input id="db-pass" type="password" value={dbConfig.password} onChange={(e) => setDbConfig({ ...dbConfig, password: e.target.value })} />
                       </div>
                       <div className="col-span-2 space-y-1.5">
-                        <Label htmlFor="db-name">{dbType === "sqlite" ? "SQLite 文件绝对路径" : "数据库名称"}</Label>
-                        {dbType !== "sqlite" && availableDatabaseNames.length > 0 ? (
+                        <Label htmlFor="db-name">
+                          {dbType === "sqlite" ? "SQLite 文件绝对路径"
+                            : dbType === "maxcompute" ? "Project 名称"
+                            : "数据库名称"}
+                        </Label>
+                        {dbType !== "sqlite" && dbType !== "maxcompute" && availableDatabaseNames.length > 0 ? (
                           <Select
                             value={dbConfig.database || undefined}
                             onValueChange={(value) => setDbConfig({ ...dbConfig, database: value })}
@@ -162,7 +186,10 @@ export function DatabaseDialog({
                             </SelectContent>
                           </Select>
                         ) : (
-                          <Input id="db-name" value={dbConfig.database} onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
+                          <Input id="db-name"
+                            placeholder={dbType === "maxcompute" ? "your-project-name" : undefined}
+                            value={dbConfig.database}
+                            onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
                         )}
                         {databaseListError ? <div className="text-xs text-amber-600">数据库列表加载失败：{databaseListError}</div> : null}
                       </div>
@@ -177,7 +204,7 @@ export function DatabaseDialog({
                         {isLoadingDbContext ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                         将当前数据库所有信息作为上下文
                       </Button>
-                      <Button variant="outline" size="sm" onClick={onFetchDatabaseNames} disabled={isLoadingDatabaseNames || dbType === "sqlite"}>
+                      <Button variant="outline" size="sm" onClick={onFetchDatabaseNames} disabled={isLoadingDatabaseNames || dbType === "sqlite" || dbType === "maxcompute"}>
                         {isLoadingDatabaseNames ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                         刷新数据库列表
                       </Button>

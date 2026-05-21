@@ -20,19 +20,34 @@ interface UseDatabaseOptions {
   onRefreshWorkspace: () => Promise<void>;
 }
 
-export const normalizeDbType = (type: string) => {
+export const normalizeDbType = (type: string): string => {
   const normalized = (type || "").toLowerCase();
+  // Standard aliases
   if (normalized === "postgres") return "postgresql";
   if (normalized === "sqlserver") return "mssql";
+  // MaxCompute / ODPS
+  if (["odps", "mc", "aliyun_odps"].includes(normalized)) return "maxcompute";
+  // MongoDB
+  if (normalized === "mongo") return "mongodb";
+  // Aliyun RDS / PolarDB / ADS — map to underlying protocol
+  if (["rds", "rds_mysql", "polardb", "polardb_mysql", "ads", "analyticdb",
+       "analyticdb_mysql", "adb"].includes(normalized)) return "mysql";
+  if (["rds_postgresql", "rds_pg", "polardb_pg", "polardb_postgresql",
+       "analyticdb_postgresql", "analyticdb_pg", "adb_pg"].includes(normalized)) return "postgresql";
   return normalized || "mysql";
 };
 
-export const getDefaultPort = (type: string) => {
+export const getDefaultPort = (type: string): string => {
   const map: Record<string, string> = {
     mysql: "3306", postgresql: "5432", mssql: "1433", oracle: "1521",
+    clickhouse: "8123", mongodb: "27017",
+    // maxcompute uses an endpoint URL — no port
   };
   return map[normalizeDbType(type)] || "";
 };
+
+/** MaxCompute/ODPS 类型不使用传统 host/port，而是 endpoint URL */
+export const isOdpsType = (type: string): boolean => normalizeDbType(type) === "maxcompute";
 
 export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRefreshWorkspace }: UseDatabaseOptions) {
   const { toast } = useToast();
@@ -84,13 +99,28 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     const trimmedDatabase = (dbConfig.database || "").trim();
     if (!trimmedDatabase) {
       toast({
-        description: normalizedType === "sqlite" ? "请填写 SQLite 文件路径" : "请填写数据库名称",
+        description: normalizedType === "sqlite" ? "请填写 SQLite 文件路径"
+          : normalizedType === "maxcompute" ? "请填写 MaxCompute Project 名称"
+          : "请填写数据库名称",
         variant: "destructive",
       });
       return null;
     }
     if (normalizedType === "sqlite") {
       return { db_type: normalizedType, config: { database: trimmedDatabase } };
+    }
+    // MaxCompute：host → endpoint，database → project，user → access_id，password → access_key
+    if (normalizedType === "maxcompute") {
+      const endpoint = (dbConfig.host || "").trim();
+      if (!endpoint) {
+        toast({ description: "请填写 MaxCompute Endpoint 地址", variant: "destructive" });
+        return null;
+      }
+      return {
+        db_type: normalizedType,
+        config: { host: endpoint, database: trimmedDatabase,
+                  user: (dbConfig.user || "").trim(), password: dbConfig.password || "" },
+      };
     }
     const host = (dbConfig.host || "").trim() || "localhost";
     const user = (dbConfig.user || "").trim();
@@ -113,6 +143,13 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     const database = (dbConfig.database || "").trim();
 
     if (normalizedType === "sqlite") {
+      setAvailableDatabaseNames(database ? [database] : []);
+      setDatabaseListError("");
+      return;
+    }
+
+    // MaxCompute：project 由用户手动填写，无需远程枚举
+    if (normalizedType === "maxcompute") {
       setAvailableDatabaseNames(database ? [database] : []);
       setDatabaseListError("");
       return;

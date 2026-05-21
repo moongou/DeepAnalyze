@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.0.13 - 2026-05-21
+
+### Added (v2.0.13)
+
+- Added reproducible TOC validation assets and helper scripts under `demo/chat` to verify DOCX/PDF table-of-contents generation behavior in both enabled and disabled modes.
+- Added operational documentation for local Docker image packaging/migration and bundled runtime handoff scripts for local delivery workflow.
+
+### Changed (v2.0.13)
+
+- Changed demo chat backend/database integration paths to finalize MaxCompute/ODPS-centric database normalization, schema/context extraction, and execution branching alongside optional ClickHouse/MongoDB compatibility.
+- Changed report export pipeline internals for DOCX/PDF so heading extraction and TOC assembly behave consistently across markdown block variants.
+- Changed frontend database settings dialogs/hooks to align MaxCompute-specific field semantics and provider normalization behavior with backend handling.
+
+### Fixed (v2.0.13)
+
+- Fixed inconsistent database-type resolution between backend service layers by synchronizing alias/canonical-type behavior.
+- Fixed TOC generation edge handling for reports with sparse or mixed heading structures.
+
 ## v2.0.12 - 2026-05-21
 
 ### Added (v2.0.12)
