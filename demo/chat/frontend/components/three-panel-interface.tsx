@@ -10121,7 +10121,7 @@ ${analysisContent}
           <DialogHeader className="shrink-0 border-b border-slate-200/80 bg-white/90 px-6 py-4 backdrop-blur dark:border-slate-800 dark:bg-gray-950/90">
             <DialogTitle className="flex items-center gap-2 text-base">
               <Workflow className="h-4 w-4 text-cyan-600" />
-              筛案、读案、识案、破案
+              飓风行动工作台
             </DialogTitle>
             <DialogDescription className="sr-only">
               飓风行动工作台，用于远端筛案、人工录案、导入落地与本地核查推进。

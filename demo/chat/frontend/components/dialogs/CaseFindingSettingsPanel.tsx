@@ -50,6 +50,7 @@ const DIRECT_MANUAL_ANALYZE_URL = buildApiUrl(
 );
 
 interface CaseFindingConfig {
+  action_settings_name?: string;
   enabled: boolean;
   automation_mode: string;
   source_connectors: CaseFindingConnector[];
@@ -428,7 +429,7 @@ const CASE_REPORT_FORMAT_OPTIONS = [
 
 const WORKFLOW_STEPS: Array<{ id: WorkflowStepId; title: string; hint: string }> = [
   { id: "source", title: "选择案源", hint: "远端案件池或人工录入" },
-  { id: "screening", title: "筛选查案", hint: "简读、全文、标签与单选多选" },
+  { id: "screening", title: "形成目标任务", hint: "拆解案件并生成可推送 Prompt" },
   { id: "ingest", title: "导入落地", hint: "单案继续或批量入本地" },
   { id: "analysis", title: "核查推进", hint: "相似企业、假设、任务与下游推送" },
 ];
@@ -540,6 +541,25 @@ function normalizeCaseFindingConfig(raw: Partial<CaseFindingConfig> | null | und
         : emptyConfig.outputs.report_formats,
     },
     analysis_targets: Array.isArray(source.analysis_targets) ? source.analysis_targets : emptyConfig.analysis_targets,
+  };
+}
+
+function cloneCaseFindingConfig(source: CaseFindingConfig): CaseFindingConfig {
+  return {
+    ...source,
+    source_connectors: source.source_connectors.map((connector) => ({
+      ...connector,
+      request_params: connector.request_params ? { ...connector.request_params } : undefined,
+      request_body: connector.request_body ? { ...connector.request_body } : undefined,
+      query_fields: connector.query_fields ? [...connector.query_fields] : undefined,
+      display_fields: connector.display_fields ? [...connector.display_fields] : undefined,
+    })),
+    queue: { ...source.queue },
+    outputs: {
+      ...source.outputs,
+      report_formats: [...(source.outputs.report_formats || [])],
+    },
+    analysis_targets: source.analysis_targets.map((target) => ({ ...target })),
   };
 }
 
@@ -1114,6 +1134,10 @@ export function CaseFindingSettingsPanel({
   const [manualAnalysis, setManualAnalysis] = useState<ManualCaseAnalysisResult | null>(null);
   const [manualFeatureText, setManualFeatureText] = useState("");
   const [message, setMessage] = useState("");
+  const [flashNotice, setFlashNotice] = useState<{ id: number; text: string; tone: "info" | "success" | "error" } | null>(null);
+  const [isActionSettingsOpen, setIsActionSettingsOpen] = useState(false);
+  const [actionSettingsDraft, setActionSettingsDraft] = useState<CaseFindingConfig | null>(null);
+  const [actionSettingsName, setActionSettingsName] = useState("");
   const [isReaderDialogOpen, setIsReaderDialogOpen] = useState(false);
   const [readerCase, setReaderCase] = useState<CaseReaderState | null>(null);
   const [remotePreview, setRemotePreview] = useState<RemoteCasePreviewResult | null>(null);
@@ -1135,6 +1159,7 @@ export function CaseFindingSettingsPanel({
   const [promptThemeWeights, setPromptThemeWeights] = useState<PromptThemeWeights>(DEFAULT_PROMPT_THEME_WEIGHTS);
   const [promptPreviewTarget, setPromptPreviewTarget] = useState<PromptPreviewTarget | null>(null);
   const importedFingerprintsRef = useRef<Set<string>>(new Set());
+  const flashTimerRef = useRef<number | null>(null);
   const [copiedConnectorId, setCopiedConnectorId] = useState<string | null>(null);
 
   const enabledConnectorCount = useMemo(
@@ -1175,10 +1200,48 @@ export function CaseFindingSettingsPanel({
     [config.source_connectors],
   );
 
-  const webhookConnector = useMemo(
-    () => config.source_connectors.find((connector) => connector.type === "webhook") || null,
-    [config.source_connectors],
+  const actionSettingsConfig = actionSettingsDraft || config;
+
+  const actionSettingsFetchConnector = useMemo(
+    () => actionSettingsConfig.source_connectors.find((connector) => connector.id === CUSTOMS_CONNECTOR_PRESET.id)
+      || actionSettingsConfig.source_connectors.find((connector) => connector.type === "fetch")
+      || null,
+    [actionSettingsConfig.source_connectors],
   );
+
+  const actionSettingsWebhookConnector = useMemo(
+    () => actionSettingsConfig.source_connectors.find((connector) => connector.type === "webhook") || null,
+    [actionSettingsConfig.source_connectors],
+  );
+
+  const showFlashNotice = (text: string, tone: "info" | "success" | "error" = "info") => {
+    if (typeof window === "undefined") return;
+    if (flashTimerRef.current) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    const id = Date.now();
+    setFlashNotice({ id, text, tone });
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashNotice((current) => (current?.id === id ? null : current));
+      flashTimerRef.current = null;
+    }, 2200);
+  };
+
+  const openActionSettings = () => {
+    setActionSettingsDraft(cloneCaseFindingConfig(config));
+    setActionSettingsName(config.action_settings_name || "");
+    setIsActionSettingsOpen(true);
+  };
+
+  const closeActionSettings = () => {
+    setIsActionSettingsOpen(false);
+    setActionSettingsDraft(null);
+    setActionSettingsName(config.action_settings_name || "");
+  };
+
+  const updateActionSettingsDraft = (updater: (current: CaseFindingConfig) => CaseFindingConfig) => {
+    setActionSettingsDraft((current) => updater(cloneCaseFindingConfig(current || config)));
+  };
 
   const persistConfig = async (nextConfig: CaseFindingConfig) => {
     const response = await fetch(API_URLS.CASE_FINDING_CONFIG, {
@@ -1393,6 +1456,12 @@ export function CaseFindingSettingsPanel({
     }
   }, []);
 
+  useEffect(() => () => {
+    if (flashTimerRef.current && typeof window !== "undefined") {
+      window.clearTimeout(flashTimerRef.current);
+    }
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
@@ -1523,9 +1592,31 @@ export function CaseFindingSettingsPanel({
       const merged = mergePresetConnectors(config.source_connectors);
       const persisted = await persistConfig({ ...config, source_connectors: merged.connectors });
       setConfig(persisted);
-      setMessage("以案找案配置已保存");
+      showFlashNotice("以案找案配置已保存", "success");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "配置保存失败");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const saveActionSettings = async () => {
+    const draft = actionSettingsDraft ? cloneCaseFindingConfig(actionSettingsDraft) : cloneCaseFindingConfig(config);
+    const nextConfig = {
+      ...draft,
+      action_settings_name: actionSettingsName.trim(),
+    };
+    setIsSaving(true);
+    setMessage("");
+    try {
+      const merged = mergePresetConnectors(nextConfig.source_connectors);
+      const persisted = await persistConfig({ ...nextConfig, source_connectors: merged.connectors });
+      setConfig(persisted);
+      setIsActionSettingsOpen(false);
+      setActionSettingsDraft(null);
+      showFlashNotice(actionSettingsName.trim() ? `行动方案“${actionSettingsName.trim()}”已保存` : "行动设置已保存", "success");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "行动设置保存失败");
     } finally {
       setIsSaving(false);
     }
@@ -1646,6 +1737,7 @@ export function CaseFindingSettingsPanel({
       if (payload?.connector && typeof payload.connector === "object") {
         updateConnector(connector.id, payload.connector as Partial<CaseFindingConnector>);
       }
+      const nextItems = Array.isArray(payload?.items) ? payload.items as RemoteCasePreviewItem[] : [];
       setRemotePreview({
         source: String(payload?.source || ""),
         schema_version: String(payload?.schema_version || ""),
@@ -1658,15 +1750,21 @@ export function CaseFindingSettingsPanel({
         display_fields: Array.isArray(payload?.display_fields) ? payload.display_fields : [],
         available_tags: Array.isArray(payload?.available_tags) ? payload.available_tags : [],
         applied_filters: payload?.applied_filters && typeof payload.applied_filters === "object" ? payload.applied_filters : {},
-        items: Array.isArray(payload?.items) ? payload.items as RemoteCasePreviewItem[] : [],
+        items: nextItems,
       });
       setScreeningQuery("");
       setScreeningSelectedOnly(false);
       setScreeningTagFilter("all");
       setSelectedRemoteIds([]);
       setRemoteImportProgress({ completed: 0, total: 0 });
-      setWorkflowStep("screening");
-      setMessage(`已获取 ${Array.isArray(payload?.items) ? payload.items.length : 0} 条远端案件，可继续筛选、查看全文或多选导入`);
+      if (nextItems.length) {
+        setWorkflowStep("source");
+        setMessage("");
+        showFlashNotice(`已获取 ${nextItems.length} 条远端案件`, "success");
+      } else {
+        setWorkflowStep("source");
+        setMessage("没有符合条件的案件。请调整关键词、海关、类别、标签或页码后重新查询。");
+      }
     } catch (error) {
       setRemotePreview(null);
       setSelectedRemoteIds([]);
@@ -1732,7 +1830,8 @@ export function CaseFindingSettingsPanel({
     try {
       await navigator.clipboard.writeText(buildWebhookGuide(connector));
       setCopiedConnectorId(connector.id);
-      setMessage("外部项目推送说明已复制");
+      setMessage("");
+      showFlashNotice("外部项目推送说明已复制", "success");
       window.setTimeout(() => setCopiedConnectorId((current) => (current === connector.id ? null : current)), 1500);
     } catch {
       setMessage("复制失败，请手动复制说明文本");
@@ -1743,6 +1842,15 @@ export function CaseFindingSettingsPanel({
     setConfig((prev) => ({
       ...prev,
       source_connectors: prev.source_connectors.map((connector) =>
+        connector.id === connectorId ? { ...connector, ...patch } : connector,
+      ),
+    }));
+  };
+
+  const updateActionDraftConnector = (connectorId: string, patch: Partial<CaseFindingConnector>) => {
+    updateActionSettingsDraft((current) => ({
+      ...current,
+      source_connectors: current.source_connectors.map((connector) =>
         connector.id === connectorId ? { ...connector, ...patch } : connector,
       ),
     }));
@@ -1772,6 +1880,26 @@ export function CaseFindingSettingsPanel({
     updateConnectorRequestParam(activeFetchConnector.id, key, value);
   };
 
+  const setActionDraftFetchConnectorRequestParam = (key: string, value: string | number | boolean | string[]) => {
+    if (!actionSettingsFetchConnector) return;
+    updateActionSettingsDraft((current) => ({
+      ...current,
+      source_connectors: current.source_connectors.map((connector) => {
+        if (connector.id !== actionSettingsFetchConnector.id) return connector;
+        const currentParams = (connector.request_params && typeof connector.request_params === "object")
+          ? connector.request_params
+          : {};
+        const nextParams: Record<string, string | number | boolean | string[]> = { ...currentParams };
+        if (value === "" || value == null) {
+          delete nextParams[key];
+        } else {
+          nextParams[key] = value;
+        }
+        return { ...connector, request_params: nextParams };
+      }),
+    }));
+  };
+
   const updatePromptThemeWeight = (themeId: PromptThemeKey, value: number) => {
     setPromptThemeWeights((prev) => ({
       ...prev,
@@ -1799,7 +1927,29 @@ export function CaseFindingSettingsPanel({
     }
     onApplyManualCaseAnalysis(normalized);
     setPromptPreviewTarget(null);
-    setMessage(successMessage);
+    setMessage("");
+    showFlashNotice(successMessage, "success");
+  };
+
+  const pushRemoteBatchToNextStep = () => {
+    if (!onApplyManualCaseAnalysis) {
+      setMessage("当前入口未挂载下游回调，暂无法批量推送");
+      return;
+    }
+    if (!selectedRemoteItems.length) {
+      setMessage("请先在选择案源页勾选至少 1 条案件");
+      return;
+    }
+    const prompts = selectedRemoteItems.map((item, index) => {
+      const blueprint = buildPreviewCaseSourceBlueprint(item, {
+        dataSources: selectedDatabaseSourceLabels,
+        analysisPrinciples,
+        promptThemeWeights,
+      });
+      return `# 目标任务 ${index + 1}：${item.title}\n\n${blueprint.promptText}`;
+    });
+    onApplyManualCaseAnalysis(prompts.join("\n\n---\n\n"));
+    showFlashNotice(`已批量推送 ${selectedRemoteItems.length} 个目标任务`, "success");
   };
 
   const toggleRemoteSelection = (itemId: string, forceChecked?: boolean) => {
@@ -1915,7 +2065,11 @@ export function CaseFindingSettingsPanel({
       }
       setWorkflowStep("analysis");
       const skipNote = duplicates.length ? `（跳过 ${duplicates.length} 条重复）` : "";
-      setMessage(`已导入 ${importedCount} 条案件${skipNote}，失败 ${failedCount} 条，新增假设 ${generatedHypotheses} 条、任务 ${generatedTasks} 条`);
+      setMessage("");
+      showFlashNotice(`已导入 ${importedCount} 条案件${skipNote}，失败 ${failedCount} 条`, failedCount ? "info" : "success");
+      if (generatedHypotheses || generatedTasks) {
+        setMessage(`新增假设 ${generatedHypotheses} 条、任务 ${generatedTasks} 条，可在核查推进页继续处理。`);
+      }
     } finally {
       setIsImportingRemoteCases(false);
     }
@@ -1948,6 +2102,42 @@ export function CaseFindingSettingsPanel({
 
   const monitorTasks = tasks.length ? tasks : (overview?.latest_tasks || []);
   const queueSelectableTasks = monitorTasks.filter((task) => ["draft", "failed"].includes(String(task.status || "").toLowerCase()));
+
+  const buildTaskPrompt = (task: CaseFindingTask) => [
+    `# 核查任务：${task.title}`,
+    task.case_title ? `关联案件：${task.case_title}` : "关联案件：未记录",
+    `任务目标：${task.target || "未记录"}`,
+    `执行目标：${task.objective || "未记录"}`,
+    `优先级：${task.priority}`,
+    task.progress_label ? `当前进度：${task.progress_label}` : "",
+    task.result_summary ? `已有结果：${task.result_summary}` : "",
+    "请基于当前已连接数据源继续推进该核查任务，优先输出可执行查询路径、字段抓手、验证阈值、证据表和下一步处置建议。",
+  ].filter(Boolean).join("\n");
+
+  const pushTaskToNextStep = (task: CaseFindingTask) => {
+    if (!onApplyManualCaseAnalysis) {
+      setMessage("当前入口未挂载下游回调，暂无法推送任务");
+      return;
+    }
+    onApplyManualCaseAnalysis(buildTaskPrompt(task));
+    setMessage("");
+    showFlashNotice("已将目标任务推送到下一环节", "success");
+  };
+
+  const pushSelectedTasksToNextStep = () => {
+    if (!onApplyManualCaseAnalysis) {
+      setMessage("当前入口未挂载下游回调，暂无法批量推送任务");
+      return;
+    }
+    const selectedTasks = monitorTasks.filter((task) => selectedTaskIds.includes(task.id));
+    if (!selectedTasks.length) {
+      setMessage("请先勾选至少 1 个目标任务");
+      return;
+    }
+    onApplyManualCaseAnalysis(selectedTasks.map(buildTaskPrompt).join("\n\n---\n\n"));
+    setMessage("");
+    showFlashNotice(`已批量推送 ${selectedTasks.length} 个目标任务`, "success");
+  };
 
   const toggleTaskSelection = (taskId: string, forceChecked?: boolean) => {
     setSelectedTaskIds((prev) => {
@@ -2000,29 +2190,16 @@ export function CaseFindingSettingsPanel({
       if (selectedItemId) {
         void loadItemDetail(selectedItemId, true);
       }
-      setMessage(`已导入 ${succeeded} 个任务到作业队列${failed ? `，失败 ${failed} 个` : ""}`);
+      setMessage("");
+      showFlashNotice(`已推送 ${succeeded} 个任务到作业队列${failed ? `，失败 ${failed} 个` : ""}`, failed ? "info" : "success");
     } finally {
       setIsEnqueueingTasks(false);
     }
   };
 
-  const refreshOverview = () => {
-    void loadOverview();
-  };
-
-  const toggleReportFormat = (formatName: string, checked: boolean) => {
-    setConfig((prev) => {
-      const nextFormats = checked
-        ? Array.from(new Set([...(prev.outputs.report_formats || []), formatName]))
-        : (prev.outputs.report_formats || []).filter((item) => item !== formatName);
-      return {
-        ...prev,
-        outputs: {
-          ...prev.outputs,
-          report_formats: nextFormats.length ? nextFormats : ["md"],
-        },
-      };
-    });
+  const refreshOverview = async () => {
+    await loadOverview();
+    showFlashNotice("工作台状态已刷新", "success");
   };
 
   const applySelectedCaseAsSource = (blueprint?: PromptBlueprint) => {
@@ -2047,29 +2224,163 @@ export function CaseFindingSettingsPanel({
     applySelectedCaseAsSource(promptPreviewBlueprint);
   };
 
+  const activeRemotePromptBlueprint = activeRemoteItem
+    ? buildPreviewCaseSourceBlueprint(activeRemoteItem, {
+        dataSources: selectedDatabaseSourceLabels,
+        analysisPrinciples,
+        promptThemeWeights,
+      })
+    : null;
+
+  const visibleTargetRemoteItems = selectedRemoteItems.length ? selectedRemoteItems : remotePreviewItems;
+
+  const renderWorkflowActions = () => {
+    if (workflowStep === "source") {
+      if (sourceMode === "remote") {
+        return (
+          <>
+            <Button onClick={() => void previewRemoteCases()} disabled={isPreviewingRemote || !activeFetchConnector?.url?.trim()}>
+              {isPreviewingRemote ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Search className="mr-2 h-3.5 w-3.5" />}
+              查询案件
+            </Button>
+            {activeRemoteItem ? (
+              <Button
+                variant="outline"
+                onClick={() => openCaseReader({
+                  title: activeRemoteItem.title,
+                  summary: activeRemoteItem.summary,
+                  content: activeRemoteItem.content || activeRemoteItem.summary,
+                  sourceUrl: activeRemoteItem.source_url,
+                  tags: activeRemoteItem.quick_tags,
+                })}
+              >
+                <Eye className="mr-2 h-3.5 w-3.5" />
+                查看全文
+              </Button>
+            ) : null}
+            <Button variant="outline" onClick={() => setWorkflowStep("screening")} disabled={!remotePreviewItems.length}>
+              形成目标任务
+              <ArrowRight className="ml-2 h-4 w-4" />
+            </Button>
+          </>
+        );
+      }
+      return (
+        <>
+          <Button variant="outline" onClick={() => setIsManualCaseDialogOpen(true)}>
+            <PenSquare className="mr-2 h-3.5 w-3.5" />
+            {manualCaseInput.trim() ? "编辑案情" : "录入案情"}
+          </Button>
+          <Button onClick={analyzeManualCase} disabled={isAnalyzingManualCase || manualCaseInput.trim().length === 0}>
+            {isAnalyzingManualCase ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-2 h-3.5 w-3.5" />}
+            提交解析
+          </Button>
+          <Button variant="outline" onClick={() => setWorkflowStep("screening")} disabled={!manualAnalysis}>
+            形成目标任务
+            <ArrowRight className="ml-2 h-4 w-4" />
+          </Button>
+        </>
+      );
+    }
+
+    if (workflowStep === "screening") {
+      return (
+        <>
+          {sourceMode === "remote" ? (
+            <Button onClick={pushRemoteBatchToNextStep} disabled={!selectedRemoteItems.length || !onApplyManualCaseAnalysis}>
+              <Send className="mr-2 h-3.5 w-3.5" />
+              批量推送目标任务
+            </Button>
+          ) : manualAnalysis?.analysis_prompt && onApplyManualCaseAnalysis ? (
+            <Button onClick={() => pushPromptToNextStep(manualAnalysis.analysis_prompt || "", "已将人工案情目标任务推送到下一环节")}>
+              <Send className="mr-2 h-3.5 w-3.5" />
+              推送目标任务
+            </Button>
+          ) : null}
+          <Button variant="outline" onClick={() => setWorkflowStep("ingest")} disabled={sourceMode === "remote" ? !selectedRemoteItems.length : !manualAnalysis?.item}>
+            导入落地
+            <ArrowRight className="ml-2 h-4 w-4" />
+          </Button>
+        </>
+      );
+    }
+
+    if (workflowStep === "ingest") {
+      return (
+        <>
+          {sourceMode === "remote" ? (
+            <>
+              <Button onClick={() => void importRemoteCases(selectedRemoteItems)} disabled={isImportingRemoteCases || !selectedRemoteItems.length}>
+                <Inbox className="mr-2 h-3.5 w-3.5" />
+                批量导入本地
+              </Button>
+              <Button variant="outline" onClick={pushRemoteBatchToNextStep} disabled={!selectedRemoteItems.length || !onApplyManualCaseAnalysis}>
+                <Send className="mr-2 h-3.5 w-3.5" />
+                批量推送下一环节
+              </Button>
+            </>
+          ) : (
+            <Button onClick={ingestPayload} disabled={isIngesting || !manualAnalysis?.item}>
+              {isIngesting ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Inbox className="mr-2 h-3.5 w-3.5" />}
+              入库并生成任务
+            </Button>
+          )}
+          <Button variant="outline" onClick={() => setWorkflowStep("analysis")}>
+            核查推进
+            <ArrowRight className="ml-2 h-4 w-4" />
+          </Button>
+        </>
+      );
+    }
+
+    return (
+      <>
+        <Button variant="outline" onClick={pushSelectedTasksToNextStep} disabled={!selectedTaskIds.length || !onApplyManualCaseAnalysis}>
+          <Send className="mr-2 h-3.5 w-3.5" />
+          批量推送目标任务
+        </Button>
+        <Button onClick={() => void enqueueTasks(selectedTaskIds)} disabled={!selectedTaskIds.length || isEnqueueingTasks}>
+          {isEnqueueingTasks ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <ListChecks className="mr-2 h-3.5 w-3.5" />}
+          批量推送作业队列
+        </Button>
+      </>
+    );
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      {flashNotice ? (
+        <div className="pointer-events-none fixed right-6 top-6 z-[90] animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className={`rounded-2xl border px-4 py-3 text-sm shadow-xl backdrop-blur ${flashNotice.tone === "success" ? "border-emerald-200 bg-emerald-50/95 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/90 dark:text-emerald-100" : flashNotice.tone === "error" ? "border-rose-200 bg-rose-50/95 text-rose-800 dark:border-rose-900 dark:bg-rose-950/90 dark:text-rose-100" : "border-cyan-200 bg-cyan-50/95 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/90 dark:text-cyan-100"}`}>
+            {flashNotice.text}
+          </div>
+        </div>
+      ) : null}
       <div className="shrink-0 px-1 pb-4">
         <div className="overflow-hidden rounded-[28px] border border-slate-200 bg-[radial-gradient(circle_at_top_left,_rgba(8,145,178,0.18),_transparent_34%),radial-gradient(circle_at_top_right,_rgba(245,158,11,0.14),_transparent_28%),linear-gradient(135deg,#ffffff_0%,#f8fafc_48%,#ecfeff_100%)] dark:border-slate-800 dark:bg-[radial-gradient(circle_at_top_left,_rgba(6,182,212,0.22),_transparent_32%),radial-gradient(circle_at_top_right,_rgba(245,158,11,0.12),_transparent_24%),linear-gradient(135deg,#020617_0%,#0f172a_48%,#082f49_100%)]">
           <div className="p-4 sm:p-5">
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
               <div className="max-w-4xl min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-white/80 px-2.5 py-1 dark:border-cyan-900 dark:bg-cyan-950/40">
-                    <Workflow className="h-3.5 w-3.5" />
-                    飓风行动工作台
-                  </span>
+                <div className="flex flex-wrap items-center gap-2 text-cyan-700 dark:text-cyan-300">
+                  <h2 className="flex items-center gap-2 text-2xl font-semibold leading-tight text-slate-950 dark:text-slate-50">
+                    <Workflow className="h-5 w-5 text-cyan-600" />
+                    筛案、读案、识案、破案
+                  </h2>
                   <HintTooltip content="可从远端案件池按标签和字段筛选案件，也可人工录入案情。可单条、批量导入后自动形成面向数据库的核查目标、相似企业候选、待验证假设与任务队列。" />
                 </div>
                 <div className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
-                  从远端筛案、人工录案到本地核查串成一条工作流。顶部步骤卡负责导航，当前页聚焦操作区和结果区，不再重复铺大标题。
+                  围绕案源查询、目标任务形成、线索落地和核查推送，完成案件筛选、阅读、导入与后续分析。
                 </div>
               </div>
               <div className="w-full xl:max-w-[560px] space-y-3">
                 <div className="flex flex-wrap justify-end gap-2">
-                  <Button variant="outline" size="sm" onClick={refreshOverview} disabled={isLoading}>
+                  <Button variant="outline" size="sm" onClick={() => void refreshOverview()} disabled={isLoading}>
                     {isLoading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}
                     刷新
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={openActionSettings}>
+                    <Settings2 className="mr-2 h-3.5 w-3.5" />
+                    行动设置
                   </Button>
                   <Button size="sm" onClick={saveConfig} disabled={isSaving}>
                     {isSaving ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-2 h-3.5 w-3.5" />}
@@ -2132,11 +2443,11 @@ export function CaseFindingSettingsPanel({
                 const isActive = workflowStep === step.id;
                 const isDone = index < workflowIndex;
                 const palette = [
-                  { idle: "border-sky-200 bg-sky-50/70 hover:bg-sky-50", active: "border-sky-400 bg-sky-100 shadow-sm ring-1 ring-sky-300", done: "border-sky-300 bg-sky-50", numIdle: "border-sky-200 bg-white text-sky-700", numActive: "border-sky-400 bg-white text-sky-700", text: "text-sky-900" },
-                  { idle: "border-amber-200 bg-amber-50/70 hover:bg-amber-50", active: "border-amber-400 bg-amber-100 shadow-sm ring-1 ring-amber-300", done: "border-amber-300 bg-amber-50", numIdle: "border-amber-200 bg-white text-amber-700", numActive: "border-amber-400 bg-white text-amber-700", text: "text-amber-900" },
-                  { idle: "border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50", active: "border-emerald-400 bg-emerald-100 shadow-sm ring-1 ring-emerald-300", done: "border-emerald-300 bg-emerald-50", numIdle: "border-emerald-200 bg-white text-emerald-700", numActive: "border-emerald-400 bg-white text-emerald-700", text: "text-emerald-900" },
-                  { idle: "border-violet-200 bg-violet-50/70 hover:bg-violet-50", active: "border-violet-400 bg-violet-100 shadow-sm ring-1 ring-violet-300", done: "border-violet-300 bg-violet-50", numIdle: "border-violet-200 bg-white text-violet-700", numActive: "border-violet-400 bg-white text-violet-700", text: "text-violet-900" },
-                ][index] || { idle: "", active: "", done: "", numIdle: "", numActive: "", text: "" };
+                  { idle: "border-sky-200 bg-sky-50/70 hover:bg-sky-50", active: "border-sky-700 bg-sky-700 text-white shadow-md ring-2 ring-sky-300", done: "border-sky-300 bg-sky-50", numIdle: "border-sky-200 bg-white text-sky-700", numActive: "border-white/70 bg-white text-sky-700", text: "text-sky-900", activeText: "text-white" },
+                  { idle: "border-amber-200 bg-amber-50/70 hover:bg-amber-50", active: "border-amber-700 bg-amber-700 text-white shadow-md ring-2 ring-amber-300", done: "border-amber-300 bg-amber-50", numIdle: "border-amber-200 bg-white text-amber-700", numActive: "border-white/70 bg-white text-amber-700", text: "text-amber-900", activeText: "text-white" },
+                  { idle: "border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50", active: "border-emerald-700 bg-emerald-700 text-white shadow-md ring-2 ring-emerald-300", done: "border-emerald-300 bg-emerald-50", numIdle: "border-emerald-200 bg-white text-emerald-700", numActive: "border-white/70 bg-white text-emerald-700", text: "text-emerald-900", activeText: "text-white" },
+                  { idle: "border-violet-200 bg-violet-50/70 hover:bg-violet-50", active: "border-violet-700 bg-violet-700 text-white shadow-md ring-2 ring-violet-300", done: "border-violet-300 bg-violet-50", numIdle: "border-violet-200 bg-white text-violet-700", numActive: "border-white/70 bg-white text-violet-700", text: "text-violet-900", activeText: "text-white" },
+                ][index] || { idle: "", active: "", done: "", numIdle: "", numActive: "", text: "", activeText: "" };
                 const cardClass = isActive ? palette.active : isDone ? palette.done : palette.idle;
                 const numClass = isActive ? palette.numActive : isDone ? palette.numActive : palette.numIdle;
                 return (
@@ -2153,19 +2464,226 @@ export function CaseFindingSettingsPanel({
                         {isDone ? <CheckCircle2 className="h-3.5 w-3.5" /> : String(index + 1).padStart(2, "0")}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className={`truncate text-sm font-semibold ${palette.text}`}>{step.title}</div>
+                        <div className={`truncate text-sm font-semibold ${isActive ? palette.activeText : palette.text}`}>{step.title}</div>
                       </div>
                       {isActive ? (
-                        <span className="shrink-0 rounded-full bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">当前</span>
+                        <span className="shrink-0 rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-medium text-white">当前</span>
                       ) : null}
                     </div>
                   </button>
                 );
               })}
             </div>
+            <div className="mt-3 flex flex-col gap-3 rounded-2xl border border-white/70 bg-white/85 px-3 py-3 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/70 lg:flex-row lg:items-center lg:justify-between">
+              <div className="min-w-0 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                <span className="font-semibold text-slate-800 dark:text-slate-100">当前步骤：</span>
+                {WORKFLOW_STEPS.find((step) => step.id === workflowStep)?.title || "选择案源"}
+                <span className="mx-2 text-slate-300 dark:text-slate-700">/</span>
+                {WORKFLOW_STEPS.find((step) => step.id === workflowStep)?.hint || ""}
+              </div>
+              <div className="flex flex-wrap gap-2 lg:justify-end">{renderWorkflowActions()}</div>
+            </div>
           </div>
         </div>
       </div>
+
+      <Dialog open={isActionSettingsOpen} onOpenChange={(open) => { if (open) openActionSettings(); else closeActionSettings(); }}>
+        <DialogContent className="flex max-h-[88vh] max-w-5xl flex-col overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Settings2 className="h-4 w-4 text-cyan-600" />
+              行动设置
+            </DialogTitle>
+            <DialogDescription>
+              管理案件接口、外部逐案推送入口、执行策略和交付方式。保存时可填写方案名称；关闭则丢弃本次未保存改动。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <Save className="h-4 w-4 text-cyan-600" />
+                    方案名称
+                  </div>
+                  <Input className="mt-3 h-9" value={actionSettingsName} onChange={(event) => setActionSettingsName(event.target.value)} placeholder="例如：广州低报风险筛案方案" />
+                  <div className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">不填写名称也可以直接保存为当前默认行动设置。</div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <Database className="h-4 w-4 text-cyan-600" />
+                    案件接口地址
+                  </div>
+                  {actionSettingsFetchConnector ? (
+                    <div className="mt-3 space-y-3">
+                      <div>
+                        <Label className="text-xs">远端案件池接口</Label>
+                        <Input className="mt-1 h-9" value={actionSettingsFetchConnector.url || ""} onChange={(event) => updateActionDraftConnector(actionSettingsFetchConnector.id, { url: event.target.value })} placeholder="http://localhost:8012/api/integration/deepanalyze/cases" />
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <Label className="text-xs">默认页大小</Label>
+                          <Input className="mt-1 h-9" type="number" min={1} max={200} value={String(actionSettingsFetchConnector.request_params?.page_size || 20)} onChange={(event) => setActionDraftFetchConnectorRequestParam("page_size", Math.min(200, Math.max(1, Number(event.target.value || 20))))} />
+                        </div>
+                        <div>
+                          <Label className="text-xs">拉取批量</Label>
+                          <Input className="mt-1 h-9" type="number" min={1} max={100} value={String(actionSettingsFetchConnector.batch_size || 10)} onChange={(event) => updateActionDraftConnector(actionSettingsFetchConnector.id, { batch_size: Math.min(100, Math.max(1, Number(event.target.value || 10))) })} />
+                        </div>
+                      </div>
+                      <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
+                        启用该案件池
+                        <Switch checked={Boolean(actionSettingsFetchConnector.enabled)} onCheckedChange={(checked) => updateActionDraftConnector(actionSettingsFetchConnector.id, { enabled: Boolean(checked) })} />
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="mt-3 rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">暂无拉取型连接器。</div>
+                  )}
+                </div>
+
+                {actionSettingsWebhookConnector ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <Webhook className="h-4 w-4 text-cyan-600" />
+                      外部逐案推送入口
+                    </div>
+                    <Input className="mt-3 h-9" value={actionSettingsWebhookConnector.endpoint || "/v1/case-finding/ingest"} readOnly />
+                    <Input className="mt-3 h-9" value={actionSettingsWebhookConnector.shared_token || ""} onChange={(event) => updateActionDraftConnector(actionSettingsWebhookConnector.id, { shared_token: event.target.value })} placeholder="共享令牌，可选但建议配置" />
+                    <div className="mt-3 flex justify-end">
+                      <Button variant="outline" size="sm" onClick={() => void copyConnectorGuide(actionSettingsWebhookConnector)}>
+                        <Copy className="mr-2 h-3.5 w-3.5" />
+                        {copiedConnectorId === actionSettingsWebhookConnector.id ? "已复制说明" : "复制推送说明"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <Workflow className="h-4 w-4 text-cyan-600" />
+                      执行策略
+                    </div>
+                    <div className="flex items-center gap-2 rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                      自动化落地
+                      <Switch checked={actionSettingsConfig.enabled} onCheckedChange={(checked) => updateActionSettingsDraft((current) => ({ ...current, enabled: Boolean(checked) }))} />
+                    </div>
+                  </div>
+                  <div className={`mt-4 grid gap-3 sm:grid-cols-2 ${!actionSettingsConfig.enabled ? "opacity-60" : ""}`}>
+                    <div>
+                      <Label className="text-xs">执行方式</Label>
+                      <Select value={actionSettingsConfig.automation_mode} onValueChange={(value) => updateActionSettingsDraft((current) => ({ ...current, automation_mode: value }))}>
+                        <SelectTrigger className="mt-1 h-9" disabled={!actionSettingsConfig.enabled}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="review_first">人工复核后入队</SelectItem>
+                          <SelectItem value="auto_queue">自动入队</SelectItem>
+                          <SelectItem value="full_auto">自动入队并导出</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs">队列并发</Label>
+                      <Input className="mt-1 h-9" type="number" min={1} max={8} value={actionSettingsConfig.queue.concurrency} disabled={!actionSettingsConfig.enabled} onChange={(event) => updateActionSettingsDraft((current) => ({ ...current, queue: { ...current.queue, concurrency: Math.max(1, Number(event.target.value || 1)) } }))} />
+                    </div>
+                    <div>
+                      <Label className="text-xs">运行输出目录</Label>
+                      <Input className="mt-1 h-9" value={actionSettingsConfig.outputs.output_dir} disabled={!actionSettingsConfig.enabled} onChange={(event) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, output_dir: event.target.value } }))} />
+                    </div>
+                    <div>
+                      <Label className="text-xs">报告保存目录</Label>
+                      <Input className="mt-1 h-9" value={actionSettingsConfig.outputs.delivery_dir} disabled={!actionSettingsConfig.enabled} onChange={(event) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, delivery_dir: event.target.value } }))} />
+                    </div>
+                    <div>
+                      <Label className="text-xs">完成后保存方式</Label>
+                      <Select value={actionSettingsConfig.outputs.save_mode} onValueChange={(value) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, save_mode: value } }))}>
+                        <SelectTrigger className="mt-1 h-9" disabled={!actionSettingsConfig.enabled}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="report_only">仅保存报告</SelectItem>
+                          <SelectItem value="project_only">仅保存完整项目</SelectItem>
+                          <SelectItem value="report_and_project">报告 + 完整项目</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs">交付打包方式</Label>
+                      <Select value={actionSettingsConfig.outputs.package_mode} onValueChange={(value) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, package_mode: value } }))}>
+                        <SelectTrigger className="mt-1 h-9" disabled={!actionSettingsConfig.enabled}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="separate">分别保存</SelectItem>
+                          <SelectItem value="zip">打包为 ZIP</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <Label className="text-xs">完成后清理策略</Label>
+                      <Select value={actionSettingsConfig.outputs.cleanup_mode} onValueChange={(value) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, cleanup_mode: value } }))}>
+                        <SelectTrigger className="mt-1 h-9" disabled={!actionSettingsConfig.enabled}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">不清理</SelectItem>
+                          <SelectItem value="runtime_only">仅清理运行区</SelectItem>
+                          <SelectItem value="runtime_and_workspace_outputs">清理运行区 + 任务单</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid gap-2 text-xs">
+                    <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
+                      自动入队
+                      <Switch checked={actionSettingsConfig.queue.auto_enqueue} disabled={!actionSettingsConfig.enabled} onCheckedChange={(checked) => updateActionSettingsDraft((current) => ({ ...current, queue: { ...current.queue, auto_enqueue: Boolean(checked) } }))} />
+                    </label>
+                    <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
+                      自动输出任务单
+                      <Switch checked={actionSettingsConfig.outputs.auto_export_plan} disabled={!actionSettingsConfig.enabled} onCheckedChange={(checked) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, auto_export_plan: Boolean(checked) } }))} />
+                    </label>
+                    <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
+                      完成后清理当前分析区
+                      <Switch checked={actionSettingsConfig.outputs.clear_analysis_on_completion} disabled={!actionSettingsConfig.enabled} onCheckedChange={(checked) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, clear_analysis_on_completion: Boolean(checked) } }))} />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <FileText className="h-4 w-4 text-cyan-600" />
+                    交付报告类型
+                  </div>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                    {CASE_REPORT_FORMAT_OPTIONS.map((formatOption) => {
+                      const checked = actionSettingsConfig.outputs.report_formats.includes(formatOption.value);
+                      return (
+                        <label key={formatOption.value} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
+                          <span>{formatOption.label}</span>
+                          <Checkbox checked={checked} disabled={!actionSettingsConfig.enabled} onCheckedChange={(nextChecked) => updateActionSettingsDraft((current) => {
+                            const nextFormats = Boolean(nextChecked)
+                              ? Array.from(new Set([...(current.outputs.report_formats || []), formatOption.value]))
+                              : (current.outputs.report_formats || []).filter((item) => item !== formatOption.value);
+                            return { ...current, outputs: { ...current.outputs, report_formats: nextFormats.length ? nextFormats : ["md"] } };
+                          })} />
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-3 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-[11px] leading-5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    当前策略：{saveModeLabel(actionSettingsConfig.outputs.save_mode)}，{packageModeLabel(actionSettingsConfig.outputs.package_mode)}，{cleanupModeLabel(actionSettingsConfig.outputs.cleanup_mode)}。
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="shrink-0 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
+            <Button variant="outline" onClick={closeActionSettings} disabled={isSaving}>不保存关闭</Button>
+            <Button onClick={() => void saveActionSettings()} disabled={isSaving}>
+              {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+              保存行动设置
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={isManualCaseDialogOpen} onOpenChange={setIsManualCaseDialogOpen}>
         <DialogContent className="max-w-3xl">
@@ -2408,13 +2926,11 @@ export function CaseFindingSettingsPanel({
             {workflowStep === "source" ? (
             <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">01</span>
-                    <div className="space-y-1">
-                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">先确定入口渠道，再决定是远端筛案还是人工录案。</div>
-                      <HintTooltip content="先确定进入远端案件池还是人工录案渠道。切换后，下方内容会按渠道完全重排。" />
-                    </div>
+                <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">01</span>
+                  <div className="space-y-1">
+                    <div className="text-sm font-semibold">选择案源</div>
+                    <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">选择远端案件池或人工录案，并在本页完成查询、阅读和勾选。</div>
                   </div>
                 </div>
                 <Badge variant="outline">{sourceMode === "remote" ? "远端渠道" : "人工渠道"}</Badge>
@@ -2423,434 +2939,191 @@ export function CaseFindingSettingsPanel({
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSourceMode("remote");
-                    setWorkflowStep("source");
-                  }}
+                  onClick={() => { setSourceMode("remote"); setWorkflowStep("source"); }}
                   title="按标签、字段、海关和案件类别筛选远端案件。"
-                  className={`rounded-2xl border px-4 py-3 text-left transition ${sourceMode === "remote" ? "border-cyan-300 bg-white shadow-sm dark:border-cyan-800 dark:bg-slate-950/70" : "border-slate-200 bg-white/75 dark:border-slate-800 dark:bg-slate-950/40"}`}
+                  className={`rounded-2xl border px-4 py-3 text-left transition ${sourceMode === "remote" ? "border-cyan-500 bg-cyan-700 text-white shadow-md" : "border-slate-200 bg-white/75 dark:border-slate-800 dark:bg-slate-950/40"}`}
                 >
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <CalendarClock className="h-4 w-4 text-cyan-600" />
+                  <div className={`flex items-center gap-2 text-sm font-semibold ${sourceMode === "remote" ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>
+                    <CalendarClock className="h-4 w-4" />
                     远端案件池
                   </div>
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSourceMode("manual");
-                    setWorkflowStep("source");
-                  }}
+                  onClick={() => { setSourceMode("manual"); setWorkflowStep("source"); }}
                   title="手动粘贴案情原文，生成结构化线索并继续推进。"
-                  className={`rounded-2xl border px-4 py-3 text-left transition ${sourceMode === "manual" ? "border-cyan-300 bg-white shadow-sm dark:border-cyan-800 dark:bg-slate-950/70" : "border-slate-200 bg-white/75 dark:border-slate-800 dark:bg-slate-950/40"}`}
+                  className={`rounded-2xl border px-4 py-3 text-left transition ${sourceMode === "manual" ? "border-cyan-500 bg-cyan-700 text-white shadow-md" : "border-slate-200 bg-white/75 dark:border-slate-800 dark:bg-slate-950/40"}`}
                 >
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <PenSquare className="h-4 w-4 text-cyan-600" />
+                  <div className={`flex items-center gap-2 text-sm font-semibold ${sourceMode === "manual" ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>
+                    <PenSquare className="h-4 w-4" />
                     人工录入案情
                   </div>
                 </button>
               </div>
 
-              <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/50">
-                  {sourceMode === "remote" ? (
-                    activeFetchConnector ? (
-                      <div className="space-y-4">
+              {sourceMode === "remote" ? (
+                activeFetchConnector ? (
+                  <div className="mt-4 space-y-4">
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
+                          <Search className="h-4 w-4 text-cyan-600" />
+                          查询条件
+                        </div>
+                        <div className="max-w-full truncate rounded-full border border-slate-200 px-3 py-1 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400" title={activeFetchConnector.url || ""}>
+                          接口：{activeFetchConnector.url || "请在行动设置中配置"}
+                        </div>
+                      </div>
+                      <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                         <div>
-                          <Label className="text-xs">案件接口地址</Label>
-                          <Input
-                            className="mt-1 h-9"
-                            value={activeFetchConnector.url || ""}
-                            onChange={(event) => updateConnector(activeFetchConnector.id, { url: event.target.value })}
-                            placeholder="http://localhost:8012/api/integration/deepanalyze/cases"
-                          />
+                          <Label className="text-xs">关键词</Label>
+                          <Input className="mt-1 h-9" value={String(activeFetchConnector.request_params?.query || "")} onChange={(event) => setFetchConnectorRequestParam("query", event.target.value)} placeholder="标题、案件号、正文关键词" />
                         </div>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div>
-                            <Label className="text-xs">关键词</Label>
-                            <Input
-                              className="mt-1 h-9"
-                              value={String(activeFetchConnector.request_params?.query || "")}
-                              onChange={(event) => setFetchConnectorRequestParam("query", event.target.value)}
-                              placeholder="标题、案件号、正文关键词"
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">直属海关</Label>
-                            <Input
-                              className="mt-1 h-9"
-                              value={String(activeFetchConnector.request_params?.customs_level1 || "")}
-                              onChange={(event) => setFetchConnectorRequestParam("customs_level1", event.target.value)}
-                              placeholder="例如：广州海关"
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">案件类别</Label>
-                            <Input
-                              className="mt-1 h-9"
-                              value={String(activeFetchConnector.request_params?.case_type || "")}
-                              onChange={(event) => setFetchConnectorRequestParam("case_type", event.target.value)}
-                              placeholder="案件类别"
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">案件性质</Label>
-                            <Input
-                              className="mt-1 h-9"
-                              value={String(activeFetchConnector.request_params?.case_nature || "")}
-                              onChange={(event) => setFetchConnectorRequestParam("case_nature", event.target.value)}
-                              placeholder="案件性质"
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">标签筛选</Label>
-                            <Input
-                              className="mt-1 h-9"
-                              value={selectedRemoteTags.join(",")}
-                              onChange={(event) => setFetchConnectorRequestParam("tags", event.target.value)}
-                              placeholder="如 has_attachment,price_risk"
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">每页条数</Label>
-                            <Input
-                              className="mt-1 h-9"
-                              type="number"
-                              min={1}
-                              max={200}
-                              value={String(activeFetchConnector.request_params?.page_size || 20)}
-                              onChange={(event) => setFetchConnectorRequestParam("page_size", Math.min(200, Math.max(1, Number(event.target.value || 20))))}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">页码</Label>
-                            <Input
-                              className="mt-1 h-9"
-                              type="number"
-                              min={1}
-                              value={String(activeFetchConnector.request_params?.page || remotePreview?.page || 1)}
-                              onChange={(event) => setFetchConnectorRequestParam("page", Math.max(1, Number(event.target.value || 1)))}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-xs">正文模式</Label>
-                            <Select
-                              value={String(activeFetchConnector.request_params?.include_raw_text ?? 1)}
-                              onValueChange={(value) => setFetchConnectorRequestParam("include_raw_text", value)}
-                            >
-                              <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="1">返回正文全文</SelectItem>
-                                <SelectItem value="0">仅返回摘要</SelectItem>
-                              </SelectContent>
-                            </Select>
+                        <div>
+                          <Label className="text-xs">直属海关</Label>
+                          <Input className="mt-1 h-9" value={String(activeFetchConnector.request_params?.customs_level1 || "")} onChange={(event) => setFetchConnectorRequestParam("customs_level1", event.target.value)} placeholder="例如：广州海关" />
+                        </div>
+                        <div>
+                          <Label className="text-xs">案件类别</Label>
+                          <Input className="mt-1 h-9" value={String(activeFetchConnector.request_params?.case_type || "")} onChange={(event) => setFetchConnectorRequestParam("case_type", event.target.value)} placeholder="案件类别" />
+                        </div>
+                        <div>
+                          <Label className="text-xs">案件性质</Label>
+                          <Input className="mt-1 h-9" value={String(activeFetchConnector.request_params?.case_nature || "")} onChange={(event) => setFetchConnectorRequestParam("case_nature", event.target.value)} placeholder="案件性质" />
+                        </div>
+                        <div>
+                          <Label className="text-xs">标签筛选</Label>
+                          <Input className="mt-1 h-9" value={selectedRemoteTags.join(",")} onChange={(event) => setFetchConnectorRequestParam("tags", event.target.value)} placeholder="如 has_attachment,price_risk" />
+                        </div>
+                        <div>
+                          <Label className="text-xs">每页条数</Label>
+                          <Input className="mt-1 h-9" type="number" min={1} max={200} value={String(activeFetchConnector.request_params?.page_size || 20)} onChange={(event) => setFetchConnectorRequestParam("page_size", Math.min(200, Math.max(1, Number(event.target.value || 20))))} />
+                        </div>
+                        <div>
+                          <Label className="text-xs">页码</Label>
+                          <Input className="mt-1 h-9" type="number" min={1} value={String(activeFetchConnector.request_params?.page || remotePreview?.page || 1)} onChange={(event) => setFetchConnectorRequestParam("page", Math.max(1, Number(event.target.value || 1)))} />
+                        </div>
+                        <div>
+                          <Label className="text-xs">正文模式</Label>
+                          <Select value={String(activeFetchConnector.request_params?.include_raw_text ?? 1)} onValueChange={(value) => setFetchConnectorRequestParam("include_raw_text", value)}>
+                            <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="1">返回正文全文</SelectItem>
+                              <SelectItem value="0">仅返回摘要</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {remotePreview ? (
+                      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                          <div>第 {remotePreview.page} 页，共 {remotePreview.total} 条，当前显示 {screeningRemoteItems.length} 条；源 {remotePreview.source || activeFetchConnector.name}</div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button variant={screeningSelectedOnly ? "default" : "outline"} size="sm" onClick={() => setScreeningSelectedOnly((prev) => !prev)}>{screeningSelectedOnly ? "显示全部" : "只看已勾选"}</Button>
+                            <Button variant="outline" size="sm" onClick={() => toggleSelectAllRemoteCases(screeningRemoteItems)} disabled={!screeningRemoteItems.length}>{allScreeningRemoteSelected ? "清空当前筛选" : "全选当前筛选"}</Button>
+                            <Badge variant="outline">已勾选 {selectedRemoteIds.length}</Badge>
                           </div>
                         </div>
-
-                        {remotePreview?.available_tags?.length ? (
-                          <div>
-                            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-                              <Filter className="h-3.5 w-3.5 text-cyan-600" />
-                              当前结果内可点选标签
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              {remotePreview.available_tags.map((tag) => {
-                                const isActive = selectedRemoteTags.includes(tag);
-                                const nextTags = isActive
-                                  ? selectedRemoteTags.filter((value) => value !== tag)
-                                  : [...selectedRemoteTags, tag];
-                                return (
-                                  <button
-                                    key={tag}
-                                    type="button"
-                                    onClick={() => setFetchConnectorRequestParam("tags", nextTags)}
-                                    className={`rounded-full border px-3 py-1 text-[11px] transition ${isActive ? "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200" : "border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"}`}
-                                  >
-                                    {tag}
-                                  </button>
-                                );
-                              })}
-                            </div>
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <div className="relative min-w-[240px] flex-1">
+                            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                            <Input className="h-8 pl-8 text-xs" value={screeningQuery} onChange={(event) => setScreeningQuery(event.target.value)} placeholder="在当前结果中按标题、摘要、案号、海关或标签筛选" />
                           </div>
-                        ) : null}
-
-                        {(remotePreview?.query_fields?.length || remotePreview?.display_fields?.length || activeFetchConnector.query_fields?.length || activeFetchConnector.display_fields?.length) ? (
-                          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs leading-6 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-                            <div>推荐查询字段：{(remotePreview?.query_fields || activeFetchConnector.query_fields || []).join("、") || "-"}</div>
-                            <div className="mt-1">推荐展示字段：{(remotePreview?.display_fields || activeFetchConnector.display_fields || []).join("、") || "-"}</div>
-                          </div>
-                        ) : null}
-
-                        <div className="flex flex-wrap gap-2">
-                          <Button onClick={() => void previewRemoteCases()} disabled={isPreviewingRemote || !activeFetchConnector.url?.trim()}>
-                            {isPreviewingRemote ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Search className="mr-2 h-3.5 w-3.5" />}
-                            查询案件
-                          </Button>
-                          <Button variant="outline" onClick={() => void runConnector(activeFetchConnector)} disabled={runningConnectorId === activeFetchConnector.id || !activeFetchConnector.url?.trim()}>
-                            {runningConnectorId === activeFetchConnector.id ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <PlayCircle className="mr-2 h-3.5 w-3.5" />}
-                            按配置直接拉取
-                          </Button>
-                          <Button variant="outline" onClick={saveConfig} disabled={isSaving}>
-                            <Save className="mr-2 h-3.5 w-3.5" />
-                            保存筛选
-                          </Button>
+                          <Button variant="outline" size="sm" onClick={() => setScreeningTagFilter("all")}>全部标签</Button>
+                          {(remotePreview.available_tags || []).slice(0, 8).map((tag) => (
+                            <button key={`source-filter-${tag}`} type="button" onClick={() => setScreeningTagFilter((current) => current === tag ? "all" : tag)} className={`rounded-full border px-3 py-1 text-[11px] transition ${screeningTagFilter === tag ? "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200" : "border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"}`}>{tag}</button>
+                          ))}
                         </div>
-
-                        {remotePreview ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-                            <div>
-                              当前第 {remotePreview.page} 页，共 {remotePreview.total} 条，源 {remotePreview.source || activeFetchConnector.name}
-                            </div>
-                            <div className="flex gap-2">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  const nextPage = Math.max(1, Number(remotePreview.page || 1) - 1);
-                                  const nextConnector = {
-                                    ...activeFetchConnector,
-                                    request_params: {
-                                      ...(activeFetchConnector.request_params || {}),
-                                      page: nextPage,
-                                    },
-                                  };
-                                  updateConnector(activeFetchConnector.id, { request_params: nextConnector.request_params });
-                                  void previewRemoteCases(nextConnector);
-                                }}
-                                disabled={isPreviewingRemote || Number(remotePreview.page || 1) <= 1}
-                              >
-                                上一页
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  const nextPage = Math.max(1, Number(remotePreview.next_page || Number(remotePreview.page || 1) + 1));
-                                  const nextConnector = {
-                                    ...activeFetchConnector,
-                                    request_params: {
-                                      ...(activeFetchConnector.request_params || {}),
-                                      page: nextPage,
-                                    },
-                                  };
-                                  updateConnector(activeFetchConnector.id, { request_params: nextConnector.request_params });
-                                  void previewRemoteCases(nextConnector);
-                                }}
-                                disabled={isPreviewingRemote || !remotePreview.has_more}
-                              >
-                                下一页
-                              </Button>
-                            </div>
+                        <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(260px,0.78fr)_minmax(0,1.22fr)]">
+                          <div className="max-h-[560px] space-y-2 overflow-y-auto pr-1">
+                            {remotePreviewItems.length === 0 ? (
+                              <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">没有符合条件的案件。请调整查询条件后重新查询。</div>
+                            ) : screeningRemoteItems.length === 0 ? (
+                              <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">当前筛选条件下没有案件，可清空关键词、标签或“只看已勾选”。</div>
+                            ) : screeningRemoteItems.map((item) => {
+                              const isActive = activeRemoteItem?.id === item.id;
+                              const isChecked = selectedRemoteIds.includes(item.id);
+                              return (
+                                <div key={item.id} className={`rounded-2xl border p-3 transition ${isActive ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/30" : "border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950"}`}>
+                                  <div className="flex items-start gap-3">
+                                    <Checkbox checked={isChecked} onCheckedChange={(checked) => toggleRemoteSelection(item.id, Boolean(checked))} />
+                                    <button type="button" onClick={() => setActiveRemoteItemId(item.id)} className="min-w-0 flex-1 text-left">
+                                      <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100" title={item.title}>{item.title}</div>
+                                      <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                        {item.case_type ? <Badge variant="outline">{item.case_type}</Badge> : null}
+                                        {item.case_nature ? <Badge variant="outline">{item.case_nature}</Badge> : null}
+                                        {item.customs_level1 ? <Badge variant="outline">{item.customs_level1}</Badge> : null}
+                                        {item.quick_tags?.slice(0, 3).map((tag) => <Badge key={`${item.id}-${tag}`} variant="outline">{tag}</Badge>)}
+                                      </div>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        ) : null}
+                          <div className="min-h-[360px] rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+                            {activeRemoteItem ? (
+                              <div className="space-y-4">
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                  <div className="min-w-0">
+                                    <div className="text-base font-semibold text-slate-900 dark:text-slate-100">{activeRemoteItem.title}</div>
+                                    <div className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">{activeRemoteItem.summary}</div>
+                                  </div>
+                                  <Badge variant="outline">严重度 {activeRemoteItem.severity}</Badge>
+                                </div>
+                                <div className="flex flex-wrap gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {activeRemoteItem.case_no ? <Badge variant="outline">案件号 {activeRemoteItem.case_no}</Badge> : null}
+                                  {activeRemoteItem.publish_date ? <Badge variant="outline">发布日期 {activeRemoteItem.publish_date}</Badge> : null}
+                                  {activeRemoteItem.source_label ? <Badge variant="outline">{activeRemoteItem.source_label}</Badge> : null}
+                                  {activeRemoteItem.quick_tags?.map((tag) => <Badge key={`detail-${tag}`} variant="outline">{tag}</Badge>)}
+                                </div>
+                                <div>
+                                  <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">案件详情</div>
+                                  <div className="max-h-[360px] overflow-y-auto rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs leading-6 text-slate-700 dark:border-slate-800 dark:bg-gray-950 dark:text-slate-200 whitespace-pre-wrap">{activeRemoteItem.content || activeRemoteItem.summary || "暂无详情。"}</div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex h-full min-h-[320px] items-center justify-center text-sm text-slate-500 dark:text-slate-400">请选择左侧案件查看详情。</div>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     ) : (
-                      <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                        暂未找到可用的拉取型连接器，请先保存或刷新配置。
-                      </div>
-                    )
-                  ) : (
-                    <div className="space-y-4">
-                      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-                              案情录入台
-                              <HintTooltip content="把举报材料、查发纪要、行政处罚案情或历史案件摘要粘贴进去，再进入下一步做结构化提炼。" />
-                            </div>
-                          </div>
-                          <Button variant="outline" size="sm" onClick={() => setIsManualCaseDialogOpen(true)}>
-                            <PenSquare className="mr-2 h-3.5 w-3.5" />
-                            {manualCaseInput.trim() ? "编辑案情" : "录入案情"}
-                          </Button>
-                        </div>
-                        <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-6 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 whitespace-pre-wrap">
-                          {manualCaseInput.trim()
-                            ? `${manualCaseInput.slice(0, 640)}${manualCaseInput.length > 640 ? "\n\n..." : ""}`
-                            : "尚未录入案件原文。点击上方按钮后可粘贴全文并进入结构化解析。"}
-                        </div>
-                        <div className="mt-4 flex flex-wrap gap-2">
-                          <Button onClick={analyzeManualCase} disabled={isAnalyzingManualCase || manualCaseInput.trim().length === 0}>
-                            {isAnalyzingManualCase ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-2 h-3.5 w-3.5" />}
-                            提交解析
-                          </Button>
-                          <Button variant="outline" onClick={() => setIsManualCaseDialogOpen(true)}>
-                            继续编辑
-                          </Button>
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
-                        <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-                          <Target className="h-4 w-4 text-cyan-600" />
-                          解析结果预告
-                        </div>
-                        <div className="mt-3 text-xs leading-6 text-slate-600 dark:text-slate-300">
-                          {manualAnalysis?.analysis_targets?.length
-                            ? `建议优先方向：${manualAnalysis.analysis_targets.join("、")}`
-                            : `当前已连接 ${selectedDatabaseSources.length || 0} 个业务数据源；提交解析后，这里会出现可落地的核查方向与数据字段依据。`}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-4">
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white/80 p-6 text-sm text-slate-500 dark:border-slate-700 dark:bg-gray-950/60 dark:text-slate-400">设置查询条件后，使用上方操作区的“查询案件”获取远端结果。</div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-4 rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">暂未找到可用的拉取型连接器，请先在“行动设置”中配置案件接口地址。</div>
+                )
+              ) : (
+                <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-                          执行策略
-                          <HintTooltip content="总开关控制是否自动落地，执行方式只在开启后生效。关闭后仍可人工筛选、阅读与导入。" />
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
-                        自动化落地
-                        <Switch checked={config.enabled} onCheckedChange={(checked) => setConfig((prev) => ({ ...prev, enabled: Boolean(checked) }))} />
-                      </div>
-                    </div>
-                    {!config.enabled ? (
-                      <div className="mt-3 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                        当前仅保留人工筛选、阅读与导入，不会自动入队或自动导出任务单。
-                      </div>
-                    ) : null}
-                    <div className={`mt-4 grid gap-3 sm:grid-cols-2 ${!config.enabled ? "opacity-60" : ""}`}>
-                      <div>
-                        <Label className="text-xs">执行方式</Label>
-                        <Select value={config.automation_mode} onValueChange={(value) => setConfig((prev) => ({ ...prev, automation_mode: value }))}>
-                          <SelectTrigger className="mt-1 h-9" disabled={!config.enabled}><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="review_first">人工复核后入队</SelectItem>
-                            <SelectItem value="auto_queue">自动入队</SelectItem>
-                            <SelectItem value="full_auto">自动入队并导出</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div>
-                        <Label className="text-xs">队列并发</Label>
-                        <Input className="mt-1 h-9" type="number" min={1} max={8} value={config.queue.concurrency} disabled={!config.enabled} onChange={(event) => setConfig((prev) => ({ ...prev, queue: { ...prev.queue, concurrency: Math.max(1, Number(event.target.value || 1)) } }))} />
-                      </div>
-                      <div>
-                        <Label className="text-xs">运行输出目录</Label>
-                        <Input className="mt-1 h-9" value={config.outputs.output_dir} disabled={!config.enabled} onChange={(event) => setConfig((prev) => ({ ...prev, outputs: { ...prev.outputs, output_dir: event.target.value } }))} />
-                      </div>
-                      <div>
-                        <Label className="text-xs">报告保存目录</Label>
-                        <Input className="mt-1 h-9" value={config.outputs.delivery_dir} disabled={!config.enabled} onChange={(event) => setConfig((prev) => ({ ...prev, outputs: { ...prev.outputs, delivery_dir: event.target.value } }))} />
-                      </div>
-                      <div>
-                        <Label className="text-xs">完成后保存方式</Label>
-                        <Select value={config.outputs.save_mode} onValueChange={(value) => setConfig((prev) => ({ ...prev, outputs: { ...prev.outputs, save_mode: value } }))}>
-                          <SelectTrigger className="mt-1 h-9" disabled={!config.enabled}><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="report_only">仅保存报告</SelectItem>
-                            <SelectItem value="project_only">仅保存完整项目</SelectItem>
-                            <SelectItem value="report_and_project">报告 + 完整项目</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div>
-                        <Label className="text-xs">交付打包方式</Label>
-                        <Select value={config.outputs.package_mode} onValueChange={(value) => setConfig((prev) => ({ ...prev, outputs: { ...prev.outputs, package_mode: value } }))}>
-                          <SelectTrigger className="mt-1 h-9" disabled={!config.enabled}><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="separate">分别保存</SelectItem>
-                            <SelectItem value="zip">打包为 ZIP</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="sm:col-span-2">
-                        <Label className="text-xs">完成后清理策略</Label>
-                        <Select value={config.outputs.cleanup_mode} onValueChange={(value) => setConfig((prev) => ({ ...prev, outputs: { ...prev.outputs, cleanup_mode: value } }))}>
-                          <SelectTrigger className="mt-1 h-9" disabled={!config.enabled}><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="none">不清理</SelectItem>
-                            <SelectItem value="runtime_only">仅清理运行区</SelectItem>
-                            <SelectItem value="runtime_and_workspace_outputs">清理运行区 + 任务单</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="sm:col-span-2 rounded-xl border border-slate-200 px-3 py-3 dark:border-slate-800">
-                        <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
-                          交付报告类型
-                          <HintTooltip content="所有报告文件会按“年月日小时分钟+任务主题”命名。未勾选的格式不会导出。" />
-                        </div>
-                        <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                          {CASE_REPORT_FORMAT_OPTIONS.map((formatOption) => {
-                            const checked = config.outputs.report_formats.includes(formatOption.value);
-                            return (
-                              <label key={formatOption.value} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
-                                <span>{formatOption.label}</span>
-                                <Checkbox checked={checked} disabled={!config.enabled} onCheckedChange={(nextChecked) => toggleReportFormat(formatOption.value, Boolean(nextChecked))} />
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-4 grid gap-2 text-xs">
-                      <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
-                        自动入队
-                        <Switch checked={config.queue.auto_enqueue} disabled={!config.enabled} onCheckedChange={(checked) => setConfig((prev) => ({ ...prev, queue: { ...prev.queue, auto_enqueue: Boolean(checked) } }))} />
-                      </label>
-                      <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
-                        自动输出任务单
-                        <Switch checked={config.outputs.auto_export_plan} disabled={!config.enabled} onCheckedChange={(checked) => setConfig((prev) => ({ ...prev, outputs: { ...prev.outputs, auto_export_plan: Boolean(checked) } }))} />
-                      </label>
-                      <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
-                        完成后清理当前分析区
-                        <Switch checked={config.outputs.clear_analysis_on_completion} disabled={!config.enabled} onCheckedChange={(checked) => setConfig((prev) => ({ ...prev, outputs: { ...prev.outputs, clear_analysis_on_completion: Boolean(checked) } }))} />
-                      </label>
-                    </div>
-                    <div className="mt-3 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-[11px] leading-5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                      当前策略：{saveModeLabel(config.outputs.save_mode)}，{packageModeLabel(config.outputs.package_mode)}，{cleanupModeLabel(config.outputs.cleanup_mode)}。
+                    <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><PenSquare className="h-4 w-4 text-cyan-600" />案情录入台</div>
+                    <div className="mt-3 min-h-[220px] rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-6 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 whitespace-pre-wrap">
+                      {manualCaseInput.trim() ? `${manualCaseInput.slice(0, 1200)}${manualCaseInput.length > 1200 ? "\n\n..." : ""}` : "尚未录入案件原文。点击上方操作区的“录入案情”后可粘贴全文并进入结构化解析。"}
                     </div>
                   </div>
-
-                  {sourceMode === "remote" && webhookConnector ? (
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                      <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-                        <Webhook className="h-4 w-4 text-cyan-600" />
-                        外部逐案推送入口
-                        <HintTooltip content="当外部系统希望逐条把案件推到当前工作台时，可使用共享令牌与固定入口地址。" />
-                      </div>
-                      <Input className="mt-3 h-9" value={webhookConnector.endpoint || "/v1/case-finding/ingest"} readOnly />
-                      <Input className="mt-3 h-9" value={webhookConnector.shared_token || ""} onChange={(event) => updateConnector(webhookConnector.id, { shared_token: event.target.value })} placeholder="共享令牌，可选但建议配置" />
-                      <div className="mt-3 flex justify-end">
-                        <Button variant="outline" size="sm" onClick={() => void copyConnectorGuide(webhookConnector)}>
-                          <Copy className="mr-2 h-3.5 w-3.5" />
-                          {copiedConnectorId === webhookConnector.id ? "已复制说明" : "复制推送说明"}
-                        </Button>
-                      </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                    <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><Target className="h-4 w-4 text-cyan-600" />解析结果预告</div>
+                    <div className="mt-3 text-xs leading-6 text-slate-600 dark:text-slate-300">
+                      {manualAnalysis?.analysis_targets?.length ? `建议优先方向：${manualAnalysis.analysis_targets.join("、")}` : `当前已连接 ${selectedDatabaseSources.length || 0} 个业务数据源；提交解析后，这里会出现可落地的核查方向与数据字段依据。`}
                     </div>
-                  ) : null}
+                  </div>
                 </div>
-              </div>
-
-              <div className="mt-4 flex justify-end">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setWorkflowStep("screening")}
-                  disabled={sourceMode === "remote" ? remotePreviewItems.length === 0 : !manualAnalysis}
-                >
-                  下一步：筛选与阅读
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Button>
-              </div>
+              )}
             </div>
             ) : null}
 
             {workflowStep === "screening" ? (
             <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">02</span>
-                    <div className="space-y-1">
-                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">在这里勾选目标案件、阅读全文，并决定哪些案件进入下一环节。</div>
-                      <HintTooltip content="支持简要阅读、全文弹窗阅读，以及按标签、类别、海关等方式筛出目标案件。" />
-                    </div>
+                <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">02</span>
+                  <div className="space-y-1">
+                    <div className="text-sm font-semibold">形成目标任务</div>
+                    <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">把已选案件拆成可推送的分析目标，右侧展示最终 Prompt。</div>
                   </div>
                 </div>
                 <Badge variant="outline">{sourceMode === "remote" ? `已选 ${selectedRemoteIds.length}` : manualAnalysis ? "已完成解析" : "待解析"}</Badge>
@@ -2859,241 +3132,73 @@ export function CaseFindingSettingsPanel({
               {sourceMode === "remote" ? (
                 remotePreviewItems.length === 0 ? (
                   <div className="mt-4 rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                    先在上一步点击“查询案件”，即可在这里查看列表、勾选案件、阅读全文并进入下一步。
+                    先在“选择案源”页查询并勾选案件，再进入这里形成目标任务。
                   </div>
                 ) : (
-                  <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
-                    <div className="space-y-3">
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            当前页 {remotePreview?.page || 1}，共 {remotePreview?.total || remotePreviewItems.length} 条；当前显示 {screeningRemoteItems.length} 条
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            <Button variant={screeningSelectedOnly ? "default" : "outline"} size="sm" onClick={() => setScreeningSelectedOnly((prev) => !prev)}>
-                              {screeningSelectedOnly ? "显示全部" : "只看已勾选"}
-                            </Button>
-                            <Button variant="outline" size="sm" onClick={() => toggleSelectAllRemoteCases(screeningRemoteItems)} disabled={!screeningRemoteItems.length}>
-                              {allScreeningRemoteSelected ? "清空当前筛选" : "全选当前筛选"}
-                            </Button>
-                            <Badge variant="outline">已勾选 {selectedRemoteIds.length}</Badge>
-                          </div>
-                        </div>
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <div className="relative min-w-[220px] flex-1">
-                            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                            <Input className="h-8 pl-8 text-xs" value={screeningQuery} onChange={(event) => setScreeningQuery(event.target.value)} placeholder="按标题、摘要、案号、海关或标签筛选当前页" />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setScreeningTagFilter("all")}
-                            className={`rounded-full border px-3 py-1 text-[11px] transition ${screeningTagFilter === "all" ? "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200" : "border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"}`}
-                          >
-                            全部标签
-                          </button>
-                          {(remotePreview?.available_tags || []).slice(0, 8).map((tag) => (
-                            <button
-                              key={`screening-${tag}`}
-                              type="button"
-                              onClick={() => setScreeningTagFilter((current) => current === tag ? "all" : tag)}
-                              className={`rounded-full border px-3 py-1 text-[11px] transition ${screeningTagFilter === tag ? "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200" : "border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"}`}
-                            >
-                              {tag}
+                  <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.2fr)]">
+                    <div className="max-h-[580px] space-y-3 overflow-y-auto pr-1">
+                      {visibleTargetRemoteItems.length === 0 ? (
+                        <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">请先在“选择案源”页勾选目标案件。</div>
+                      ) : visibleTargetRemoteItems.map((item) => {
+                        const isActive = activeRemoteItem?.id === item.id;
+                        return (
+                          <div key={`target-${item.id}`} className={`rounded-2xl border p-3 transition ${isActive ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/30" : "border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950"}`}>
+                            <button type="button" onClick={() => setActiveRemoteItemId(item.id)} className="w-full text-left">
+                              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{item.title}</div>
+                              <div className="mt-1 line-clamp-2 text-xs leading-6 text-slate-500 dark:text-slate-400">{item.summary}</div>
                             </button>
-                          ))}
-                        </div>
-                        {selectedRemoteIds.length > 0 ? (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <Button size="sm" onClick={() => void importRemoteCases(selectedRemoteItems)} disabled={isImportingRemoteCases}>
-                              <Inbox className="mr-2 h-3.5 w-3.5" />
-                              直接导入已勾选
-                            </Button>
-                            {activeRemoteItem && onApplyManualCaseAnalysis ? (
-                              <Button size="sm" variant="outline" onClick={() => applyRemoteCaseAsSource(activeRemoteItem)}>
-                                <Send className="mr-2 h-3.5 w-3.5" />
-                                推送当前案情
-                              </Button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                      <div className="max-h-[560px] space-y-3 overflow-y-auto pr-1">
-                        {screeningRemoteItems.length === 0 ? (
-                          <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                            当前筛选条件下没有案件，可清空关键词、标签或“只看已勾选”。
-                          </div>
-                        ) : screeningRemoteItems.map((item) => {
-                          const isActive = activeRemoteItem?.id === item.id;
-                          const isChecked = selectedRemoteIds.includes(item.id);
-                          return (
-                            <div key={item.id} className={`rounded-2xl border p-3 transition ${isActive ? "border-cyan-300 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/30" : "border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950"}`}>
-                              <div className="flex items-start gap-3">
-                                <div className={`mt-0.5 flex items-center gap-2 rounded-xl border px-2 py-1 text-[11px] font-medium transition ${isChecked ? "border-cyan-300 bg-cyan-100 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200" : "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"}`}>
-                                  <Checkbox checked={isChecked} onCheckedChange={(checked) => toggleRemoteSelection(item.id, Boolean(checked))} />
-                                  <button type="button" onClick={() => toggleRemoteSelection(item.id)}>
-                                    {isChecked ? "已勾选" : "勾选此案"}
-                                  </button>
-                                </div>
-                                <button type="button" onClick={() => { setActiveRemoteItemId(item.id); setWorkflowStep("screening"); }} className="min-w-0 flex-1 text-left">
-                                  <div className="flex items-start justify-between gap-3">
-                                    <div className="min-w-0">
-                                      <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100" title={item.title}>{item.title}</div>
-                                      <div className="mt-1 line-clamp-3 text-xs leading-6 text-slate-500 dark:text-slate-400">{item.summary}</div>
-                                    </div>
-                                    <div className="flex flex-col items-end gap-2">
-                                      <Badge variant="outline">严重度 {item.severity}</Badge>
-                                      {isChecked ? <Badge className="bg-cyan-600 text-white hover:bg-cyan-600">已选中</Badge> : null}
-                                    </div>
-                                  </div>
-                                  <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                                    {item.case_type ? <Badge variant="outline">类别 {item.case_type}</Badge> : null}
-                                    {item.case_nature ? <Badge variant="outline">性质 {item.case_nature}</Badge> : null}
-                                    {item.customs_level1 ? <Badge variant="outline">海关 {item.customs_level1}</Badge> : null}
-                                    {item.quick_tags?.slice(0, 3).map((tag) => <Badge key={`${item.id}-${tag}`} variant="outline">{tag}</Badge>)}
-                                    {Number(item.attachment_count || 0) > 0 ? <Badge variant="outline">附件 {item.attachment_count}</Badge> : null}
-                                  </div>
-                                </button>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {item.case_type ? <Badge variant="outline">{item.case_type}</Badge> : null}
+                                {item.customs_level1 ? <Badge variant="outline">{item.customs_level1}</Badge> : null}
+                                <Badge variant="outline">严重度 {item.severity}</Badge>
                               </div>
+                              {onApplyManualCaseAnalysis ? (
+                                <Button size="sm" variant="outline" onClick={() => applyRemoteCaseAsSource(item)}>
+                                  <Send className="mr-2 h-3.5 w-3.5" />
+                                  直接推送下一环节
+                                </Button>
+                              ) : null}
                             </div>
-                          );
-                        })}
-                      </div>
+                          </div>
+                        );
+                      })}
                     </div>
-
-                    <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-                      {activeRemoteItem ? (
+                    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                      {activeRemoteItem && activeRemotePromptBlueprint ? (
                         <div className="space-y-4">
                           <div>
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{activeRemoteItem.title}</div>
-                                <div className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">{activeRemoteItem.summary}</div>
-                              </div>
-                              <Badge variant="outline">{activeRemoteItem.source_label || activeRemoteItem.source_id}</Badge>
-                            </div>
-                            <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                              {activeRemoteItem.case_no ? <Badge variant="outline">案件号 {activeRemoteItem.case_no}</Badge> : null}
-                              {activeRemoteItem.publish_date ? <Badge variant="outline">发布日期 {activeRemoteItem.publish_date}</Badge> : null}
-                              {activeRemoteItem.customs_level2 ? <Badge variant="outline">二级海关 {activeRemoteItem.customs_level2}</Badge> : null}
-                              {activeRemoteItem.quick_tags?.map((tag) => <Badge key={`preview-tag-${tag}`} variant="outline">{tag}</Badge>)}
-                            </div>
+                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{activeRemoteItem.title}</div>
+                            <div className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">{activeRemoteItem.summary}</div>
                           </div>
-
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              size="sm"
-                              onClick={() => openCaseReader({
-                                title: activeRemoteItem.title,
-                                summary: activeRemoteItem.summary,
-                                content: activeRemoteItem.content || activeRemoteItem.summary,
-                                sourceUrl: activeRemoteItem.source_url,
-                                tags: activeRemoteItem.quick_tags,
-                              })}
-                            >
-                              <Eye className="mr-2 h-3.5 w-3.5" />
-                              查看全文
-                            </Button>
-                            <Button size="sm" variant="outline" onClick={() => void importRemoteCases([activeRemoteItem])} disabled={isImportingRemoteCases}>
-                              <Inbox className="mr-2 h-3.5 w-3.5" />
-                              单案导入并继续
-                            </Button>
-                            {onApplyManualCaseAnalysis ? (
-                              <>
-                                <Button size="sm" variant="outline" onClick={() => openPromptPreview({ kind: "remote", item: activeRemoteItem })}>
-                                  <CircleHelp className="mr-2 h-3.5 w-3.5" />
-                                  预览推送 Prompt
-                                </Button>
-                                <Button size="sm" variant="outline" onClick={() => applyRemoteCaseAsSource(activeRemoteItem)}>
-                                  <Send className="mr-2 h-3.5 w-3.5" />
-                                  推送下一环节
-                                </Button>
-                              </>
-                            ) : null}
-                          </div>
-
                           <div className="grid gap-2 sm:grid-cols-2">
-                            {activeRemoteItem.case_type ? (
-                              <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-gray-950">
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400">案件类别</div>
-                                <div className="mt-1 text-xs leading-5 text-slate-700 dark:text-slate-200">{activeRemoteItem.case_type}</div>
+                            {activeRemotePromptBlueprint.thematicCandidates.filter((candidate) => candidate.active).slice(0, 4).map((candidate) => (
+                              <div key={`remote-prompt-${candidate.id}`} className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs dark:border-cyan-900 dark:bg-cyan-950/30">
+                                <div className="font-medium text-cyan-800 dark:text-cyan-200">{candidate.label}</div>
+                                <div className="mt-1 text-cyan-700 dark:text-cyan-300">优先级 {candidate.priorityScore}</div>
                               </div>
-                            ) : null}
-                            {activeRemoteItem.case_nature ? (
-                              <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-gray-950">
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400">案件性质</div>
-                                <div className="mt-1 text-xs leading-5 text-slate-700 dark:text-slate-200">{activeRemoteItem.case_nature}</div>
-                              </div>
-                            ) : null}
-                            {activeRemoteItem.customs_level1 ? (
-                              <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-gray-950">
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400">海关一级</div>
-                                <div className="mt-1 text-xs leading-5 text-slate-700 dark:text-slate-200">{activeRemoteItem.customs_level1}</div>
-                              </div>
-                            ) : null}
-                            {Number(activeRemoteItem.attachment_count || 0) > 0 ? (
-                              <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-gray-950">
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400">附件数量</div>
-                                <div className="mt-1 text-xs leading-5 text-slate-700 dark:text-slate-200">{activeRemoteItem.attachment_count}</div>
-                              </div>
-                            ) : null}
+                            ))}
                           </div>
-
-                          <div>
-                            <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">案情简读</div>
-                            <div className="max-h-[280px] overflow-y-auto rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs leading-6 text-slate-700 dark:border-slate-800 dark:bg-gray-950 dark:text-slate-200 whitespace-pre-wrap">
-                              {activeRemoteItem.content || activeRemoteItem.summary}
-                            </div>
-                          </div>
+                          <Textarea readOnly value={activeRemotePromptBlueprint.promptText} className="min-h-[420px] text-xs leading-6" />
                         </div>
                       ) : (
-                        <div className="flex min-h-[320px] items-center justify-center text-sm text-slate-500 dark:text-slate-400">请选择左侧案件查看详情。</div>
+                        <div className="flex min-h-[360px] items-center justify-center text-sm text-slate-500 dark:text-slate-400">请选择左侧目标案件查看可推送 Prompt。</div>
                       )}
                     </div>
                   </div>
                 )
               ) : (
-                <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,0.94fr)_minmax(0,1.06fr)]">
+                <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
                   <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
                     <div className="text-sm font-medium text-slate-900 dark:text-slate-100">结构化案情摘要</div>
                     <Textarea className="mt-3 min-h-[360px] text-xs leading-6" value={manualFeatureText} readOnly placeholder="提交解析后，这里会展示案件要素、行为特征与风险信号。" />
                   </div>
-                  <div className="space-y-4">
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">建议方向与风险信号</div>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {(manualAnalysis?.analysis_targets || []).map((item) => <Badge key={item} variant="outline">{item}</Badge>)}
-                        {(manualAnalysis?.risk_signals || []).map((item) => <Badge key={item} variant="outline">{item}</Badge>)}
-                        {!(manualAnalysis?.analysis_targets?.length || manualAnalysis?.risk_signals?.length) ? (
-                          <span className="text-xs text-slate-500 dark:text-slate-400">提交解析后，这里会展示重点方向与风险信号。</span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">当前数据源字段依据</div>
-                      <div className="mt-3 space-y-2">
-                        {(manualAnalysis?.source_context?.schema_lines || []).slice(0, 4).map((line) => (
-                          <div key={line} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-6 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">{line}</div>
-                        ))}
-                        {!(manualAnalysis?.source_context?.schema_lines || []).length ? (
-                          <div className="text-xs text-slate-500 dark:text-slate-400">当前未生成数据源字段依据。通常在选定数据库连接后，解析结果会自动带出可落地的目标提示。</div>
-                        ) : null}
-                      </div>
-                    </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">可推送 Prompt</div>
+                    <Textarea className="mt-3 min-h-[420px] text-xs leading-6" value={manualAnalysis?.analysis_prompt || manualFeatureText || ""} readOnly placeholder="提交解析后，这里会展示可推送到下一环节的目标任务 Prompt。" />
                   </div>
                 </div>
               )}
-
-              <div className="mt-4 flex justify-end">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setWorkflowStep("ingest")}
-                  disabled={sourceMode === "remote" ? (!remotePreviewItems.length && !selectedRemoteIds.length) : !manualAnalysis?.item}
-                >
-                  下一步：导入与落地
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Button>
-              </div>
             </div>
             ) : null}
 
@@ -3104,8 +3209,8 @@ export function CaseFindingSettingsPanel({
                   <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">03</span>
                     <div className="space-y-1">
-                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">把筛中的案件落地到本地线索池，或直接推送到下一环节继续分析。</div>
-                      <HintTooltip content="可以单案继续、批量导入到本地，也可以直接把案情推送到下一环节做深入分析。" />
+                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">把已形成的目标任务落到本地线索池，或逐条推送到后续分析。</div>
+                      <HintTooltip content="批量导入和批量推送在顶部操作区完成；每条目标任务也可以直接推送下一环节。" />
                     </div>
                   </div>
                 </div>
@@ -3116,16 +3221,26 @@ export function CaseFindingSettingsPanel({
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
                   {sourceMode === "remote" ? (
                     <div className="space-y-4">
-                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">已选案件</div>
-                      <div className="max-h-[240px] space-y-2 overflow-y-auto pr-1">
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100">目标任务清单</div>
+                      <div className="max-h-[360px] space-y-2 overflow-y-auto pr-1">
                         {selectedRemoteItems.length ? selectedRemoteItems.map((item) => (
                           <div key={`selected-${item.id}`} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-6 text-slate-700 dark:border-slate-800 dark:bg-gray-950 dark:text-slate-200">
-                            <div className="font-medium">{item.title}</div>
-                            <div className="mt-1 text-slate-500 dark:text-slate-400">{item.summary}</div>
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="font-medium">{item.title}</div>
+                                <div className="mt-1 text-slate-500 dark:text-slate-400">{item.summary}</div>
+                              </div>
+                              {onApplyManualCaseAnalysis ? (
+                                <Button size="sm" variant="outline" onClick={() => applyRemoteCaseAsSource(item)}>
+                                  <Send className="mr-2 h-3.5 w-3.5" />
+                                  直接推送下一环节
+                                </Button>
+                              ) : null}
+                            </div>
                           </div>
                         )) : (
                           <div className="rounded-2xl border border-dashed border-slate-300 p-5 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                            先在上一步勾选目标案件，再进入批量导入或单案继续。
+                            先在“选择案源”页勾选目标案件，再进入批量导入或逐条推送。
                           </div>
                         )}
                       </div>
@@ -3140,21 +3255,8 @@ export function CaseFindingSettingsPanel({
                         </div>
                       ) : null}
 
-                      <div className="flex flex-wrap gap-2">
-                        <Button onClick={() => void importRemoteCases(selectedRemoteItems)} disabled={isImportingRemoteCases || !selectedRemoteItems.length}>
-                          <Inbox className="mr-2 h-3.5 w-3.5" />
-                          批量导入本地
-                        </Button>
-                        <Button variant="outline" onClick={() => activeRemoteItem ? void importRemoteCases([activeRemoteItem]) : undefined} disabled={isImportingRemoteCases || !activeRemoteItem}>
-                          <ArrowRight className="mr-2 h-3.5 w-3.5" />
-                          导入当前案件
-                        </Button>
-                        {activeRemoteItem && onApplyManualCaseAnalysis ? (
-                          <Button variant="outline" onClick={() => applyRemoteCaseAsSource(activeRemoteItem)}>
-                            <Send className="mr-2 h-3.5 w-3.5" />
-                            直接推送下一环节
-                          </Button>
-                        ) : null}
+                      <div className="rounded-xl border border-dashed border-slate-300 px-3 py-2 text-[11px] leading-5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                        批量导入本地、批量推送下一环节位于顶部步骤操作区；单条任务可在清单右侧直接推送。
                       </div>
                     </div>
                   ) : (
@@ -3516,7 +3618,7 @@ export function CaseFindingSettingsPanel({
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-gray-950">
-              <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><FileText className="h-4 w-4 text-cyan-600" />任务队列与落地目标</div>
+              <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><FileText className="h-4 w-4 text-cyan-600" />目标任务与作业队列</div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
                   <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">待入队 {overview?.draft_tasks || 0}</span>
@@ -3531,7 +3633,7 @@ export function CaseFindingSettingsPanel({
                   </Button>
                   <Button size="sm" onClick={() => void enqueueTasks(selectedTaskIds)} disabled={!selectedTaskIds.length || isEnqueueingTasks}>
                     {isEnqueueingTasks ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <ListChecks className="mr-2 h-3.5 w-3.5" />}
-                    导入作业队列
+                    推送作业队列
                   </Button>
                 </div>
               </div>
@@ -3560,6 +3662,12 @@ export function CaseFindingSettingsPanel({
                             </div>
                             <div className="flex items-center gap-2">
                               {task.completed_flag ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : null}
+                              {onApplyManualCaseAnalysis ? (
+                                <Button size="sm" variant="outline" onClick={() => pushTaskToNextStep(task)}>
+                                  <Send className="mr-2 h-3.5 w-3.5" />
+                                  直接推送下一环节
+                                </Button>
+                              ) : null}
                               <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusClass(task.status)}`}>{statusLabel(task.status)}</span>
                             </div>
                           </div>

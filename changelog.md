@@ -1,5 +1,35 @@
 # Changelog
 
+## v2.0.16 - 2026-05-21
+
+### Added (v2.0.16)
+
+- Added a dedicated `行动设置` dialog in the `飓风行动` workbench, collecting shared execution policy, remote case API endpoint settings, external single-case push entrypoint configuration, queue concurrency, delivery directories, report formats, save mode, packaging mode, cleanup mode, and automation switches in one public strategy surface.
+- Added named action-setting schemes so operators can save the current `行动设置` with a user-provided方案名称, or close the dialog without persisting draft changes and return directly to the workbench.
+- Added local floating flash notifications for refresh/save/copy/push/import operations, replacing persistent status banners for success feedback such as `以案找案配置已保存` while preserving durable inline messages for errors and empty-result guidance.
+- Added a workflow-level dynamic action bar directly below `01 选择案源 / 02 形成目标任务 / 03 导入落地 / 04 核查推进`, so the available actions change with the active stage instead of being scattered through each content panel.
+- Added per-target `直接推送下一环节` actions for remote target tasks and generated local tasks, plus batch push controls for selected remote targets and selected local task records.
+
+### Changed (v2.0.16)
+
+- Changed the outer `飓风行动` dialog title back to `飓风行动工作台`, and moved `筛案、读案、识案、破案` into the workbench body as the larger primary page signal.
+- Changed the workbench intro copy to focus only on the functional flow: case-source querying, target-task formation, local landing, and downstream verification/push.
+- Changed the active workflow-step visual state to use deeper colored backgrounds, stronger rings, white active text, and a clearer `当前` badge so the selected step is easier to recognize at a glance.
+- Changed `选择案源` into a full-width query-first page: remote API URL is no longer edited inside the source page, query fields use the available width, and the lower area now shows case titles on the left and the selected case details on the right.
+- Changed remote-case checkbox selection to live inside `选择案源`, keeping selection, current-result filtering, selected-only filtering, tag filtering, and case detail reading in the same stage.
+- Changed remote search behavior so an empty query result stays on `选择案源` and shows `没有符合条件的案件`, instead of jumping to the next workflow step with an empty screening surface.
+- Changed `筛选查案` into `形成目标任务`; this stage now presents brief target-case information on the left and the decomposed, push-ready Prompt on the right.
+- Changed `导入落地` so selected target tasks are shown as a clear landing list, while bulk import and bulk downstream push live in the stage action bar and per-item downstream push lives on each target row.
+- Changed `核查推进` task handling so the local task list supports both batch queue push and per-task direct downstream push, making the final workflow stage align with the same single/batch action model.
+
+### Fixed (v2.0.16)
+
+- Fixed the confusing split between source selection and screening by preventing query results and selection actions from being separated across different workflow pages.
+- Fixed persistent success notices that remained in the workbench after refresh/save/copy/push operations, reducing visual clutter during repeated operator workflows.
+- Fixed the overly pale selected-step state that made the active `01/02/03/04` stage difficult to distinguish in dense workbench layouts.
+- Fixed empty remote search results incorrectly advancing the workflow into the next stage even though there was no case to review, select, import, or push.
+- Fixed scattered case actions such as `查看全文`, `推送当前案情`, `直接导入已勾选`, and next-step controls by consolidating primary actions into the workflow action bar and keeping row-level direct push where it belongs.
+
 ## v2.0.15 - 2026-05-21
 
 ### Added (v2.0.15)
