@@ -12,10 +12,11 @@ import re
 import traceback
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from urllib.parse import unquote, urlparse
 from docx import Document
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -474,18 +475,97 @@ def add_block_to_docx(doc: Document, block: dict, font_name: Optional[str] = Non
                     run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), font_name)
 
 
+def _extract_headings_from_blocks(blocks: list) -> list:
+    """从内容块中提取标题及其层级，用于生成 DOCX 目录"""
+    headings: list = []
+    for block in blocks:
+        block_type = block.get("type", "")
+        # 识别各级标题（h1 -> h6 或 heading1 -> heading6）
+        if block_type.startswith("heading") or (block_type.startswith("h") and block_type[1:2].isdigit()):
+            # 提取级别
+            level = 1
+            if block_type.startswith("heading"):
+                level = int(block_type.replace("heading", "") or "1")
+            elif block_type.startswith("h"):
+                try:
+                    level = int(block_type[1])
+                except ValueError:
+                    level = 1
+            
+            content = block.get("content", "")
+            if content:
+                headings.append({
+                    "level": level,
+                    "text": content,
+                })
+    return headings
+
+
+def _append_docx_toc_field(paragraph, levels: str = "1-5") -> None:
+    run = paragraph.add_run()
+    fld_char_begin = OxmlElement("w:fldChar")
+    fld_char_begin.set(qn("w:fldCharType"), "begin")
+    run._r.append(fld_char_begin)
+
+    instr_text = OxmlElement("w:instrText")
+    instr_text.set(qn("xml:space"), "preserve")
+    instr_text.text = f'TOC \\o "{levels}" \\h \\z \\u'
+    run._r.append(instr_text)
+
+    fld_char_separate = OxmlElement("w:fldChar")
+    fld_char_separate.set(qn("w:fldCharType"), "separate")
+    run._r.append(fld_char_separate)
+
+    placeholder = paragraph.add_run("右键更新目录以显示页码")
+    placeholder.italic = True
+    placeholder.font.size = Pt(10)
+
+    fld_char_end = OxmlElement("w:fldChar")
+    fld_char_end.set(qn("w:fldCharType"), "end")
+    paragraph.add_run()._r.append(fld_char_end)
+
+
+def _generate_docx_toc(doc: Document, headings: list, font_name: Optional[str] = None) -> None:
+    """在 DOCX 文档顶部生成可更新目录（Table of Contents）"""
+    if not headings:
+        return
+    
+    # 插入目录标题
+    toc_title = doc.add_paragraph()
+    toc_title_run = toc_title.add_run("目  录")
+    toc_title_run.font.size = Pt(16)
+    toc_title_run.bold = True
+    if font_name:
+        toc_title_run.font.name = font_name
+        toc_title_run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+    toc_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    
+    toc_field = doc.add_paragraph()
+    _append_docx_toc_field(toc_field, levels="1-5")
+    for run in toc_field.runs:
+        if font_name:
+            run.font.name = font_name
+            run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+    
+    # 在目录后插入分页
+    doc.add_page_break()
+    logger.info(f"已在文档顶部生成目录，共 {len(headings)} 个条目")
+
+
 def generate_docx(
     md_text: str,
     output_path: str,
-    title: Optional[str] = None
+    title: Optional[str] = None,
+    add_table_of_contents: bool = True
 ) -> bool:
     """
-    从 Markdown 文本生成 DOCX 文件
+    从 Markdown 文本生成 DOCX 文件，包含自动生成的目录
 
     Args:
         md_text: Markdown 格式的文本内容
         output_path: 输出 DOCX 文件路径
         title: 文档标题（可选）
+        add_table_of_contents: 是否生成目录（默认 True）
 
     Returns:
         bool: 生成成功返回 True，否则返回 False
@@ -512,7 +592,13 @@ def generate_docx(
         blocks = extract_markdown_blocks(clean_text)
         logger.info(f"提取到 {len(blocks)} 个内容块")
 
-        # 4. 添加内容到文档
+        # 4. 如果需要目录，先提取标题并生成目录
+        if add_table_of_contents:
+            headings = _extract_headings_from_blocks(blocks)
+            if headings:
+                _generate_docx_toc(doc, headings, font_name)
+
+        # 5. 添加内容到文档
         for block in blocks:
             if block["type"] == "image":
                 img_path = block["content"]
@@ -521,10 +607,10 @@ def generate_docx(
                     block["content"] = full_img_path
             add_block_to_docx(doc, block, font_name)
 
-        # 5. 保存文档
+        # 6. 保存文档
         doc.save(output_path)
 
-        # 6. 验证生成结果
+        # 7. 验证生成结果
         if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
             file_size = os.path.getsize(output_path) / 1024
             logger.info(f"DOCX 生成成功: {output_path} ({file_size:.1f} KB)")

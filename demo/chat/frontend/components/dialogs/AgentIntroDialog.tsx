@@ -616,6 +616,13 @@ export function AgentIntroDialog({ open, onOpenChange }: AgentIntroDialogProps) 
                         </span>
                       ))}
                     </div>
+                    <div className="mt-6 rounded-[20px] border border-cyan-200/20 bg-black/20 p-4 backdrop-blur">
+                      <div className="text-[11px] uppercase tracking-[0.28em] text-cyan-200/70">知识产权声明</div>
+                      <div className="mt-3 space-y-1 text-sm leading-7 text-slate-100">
+                        <p>作者及维护人。保留所有权利。</p>
+                        <p>授权查询：13928988491</p>
+                      </div>
+                    </div>
                   </div>
 
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">

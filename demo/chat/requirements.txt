@@ -48,6 +48,12 @@ pymysql
 psycopg2-binary
 pymssql
 pymongo
+pyodps
+clickhouse-connect
+JayDeBeApi
+JPype1
+aliyun-python-sdk-core
+aliyun-python-sdk-dataworks-public
 
 # --- Graph Analysis ---
 networkx

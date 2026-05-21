@@ -1,5 +1,102 @@
 # Changelog
 
+## v2.0.15 - 2026-05-21
+
+### Added (v2.0.15)
+
+- Added a built-in `MaxCompute / ODPS Analyst` marketplace skill, registered across the demo catalog, API marketplace service, and workflow runtime so it can be displayed, installed by default, enabled/disabled, and executed like other first-party skills.
+- Added Alibaba Cloud official MaxCompute methodology packaging inside the new ODPS skill, including structured source references plus scenario-aware guidance for SQL pushdown, MCQA interactive fallback, Logview diagnostics, and controlled `ResultSet` / `InstanceTunnel` extraction.
+- Added per-user 14-day `activity_timeline` payload generation in the demo chat backend so login management can display successful logins, failed logins, and analysis runs on the same time axis.
+- Added an interactive grouped bar chart in `登录管理` for the selected user, together with row selection state so operators can inspect one user's recent activity trend directly below the table.
+- Added active database-type green-dot indicators in `系统设置 -> 数据库设置`, driven by the currently selected saved connections so the UI reflects which source families are live even when multiple databases are enabled at once.
+- Added an explicit `多数据库与文件协同规则` guidance block in database settings to explain how multiple saved database sources and uploaded files are combined in the current analysis workflow.
+- Added local screening controls in `飓风行动`, including keyword filtering, selected-only mode, tag quick filters, and bulk selection over the current filtered remote-case result set.
+
+### Changed (v2.0.15)
+
+- Changed marketplace information architecture from the old mixed `Tool Market / Skill Market / Installed` model into a two-level structure: primary `Tools / Skills`, secondary `Available / Installed`, and synchronized the demo E2E page plus Playwright spec to the new labels.
+- Changed default-skill status updates in the demo backend so marketplace enable/disable actions first backfill missing API install state when needed, instead of assuming that demo-side default installation automatically created an API runtime install record.
+- Changed database connection wording from `MaxCompute / ODPS` to `ODPS / MaxCompute` across system settings, the standalone database dialog, and frontend validation messaging; field labels now consistently show `ODPS Endpoint 地址` and `ODPS Project 名称`.
+- Changed analysis-history controls into a denser operator-focused layout by moving the run statistics beside the refresh/save buttons and compressing the six setting cards into a lower-height single-row control strip.
+- Changed the analysis-history detail pane to use a stable always-visible vertical scroll slot, reducing layout jitter when detailed events overflow.
+- Changed the global switch unchecked-state styling to a darker gray track with clearer thumb contrast so disabled/off controls are visually obvious across all settings panels.
+- Changed the `飓风行动` top-level dialog title to `筛案、读案、识案、破案`, while the inner page header now behaves as a workbench description instead of repeating the same title block inside the content area.
+- Changed the `飓风行动` screening flow so selecting a checkbox no longer force-jumps the operator into the next step; screening can now continue in place while selections accumulate.
+- Changed remote case cards in screening to make selection more explicit with `勾选此案 / 已勾选` affordances, filtered bulk actions, and direct import/push actions closer to the list workflow.
+
+### Fixed (v2.0.15)
+
+- Fixed the user-facing `技能状态更新失败` error when disabling or re-enabling `Gov-style PDF Exporter` by registering the skill in the API marketplace catalog, seeding it as a default install, and providing a workflow-runtime builtin so API-side status transitions succeed.
+- Fixed a catalog/runtime mismatch where built-in marketplace skills could exist in the demo chat catalog but not be recognized by the API marketplace layer, leading to broken lifecycle operations for default-installed skills.
+- Fixed the absence of time-series data in login management that previously prevented any meaningful per-user temporal visualization beyond static table aggregates.
+- Fixed analysis-history readability issues caused by overly tall configuration cards and less accessible control placement.
+- Fixed shallow unchecked switch contrast that made `off` states too faint in settings-heavy views.
+- Fixed the `飓风行动` screening usability problem where the lower work area was awkward to operate because multi-select actions immediately redirected the operator away from the screening context.
+- Fixed ODPS connection discoverability by putting the `ODPS` label first, surfacing active-type status dots, and clarifying that DataWorks remains an integration/orchestration path rather than the direct SQL execution target.
+
+## v2.0.14 - 2026-05-21
+
+### Added (v2.0.14)
+
+- Added provider-preserving database connection support for GBase 8a, Aliyun RDS, PolarDB, AnalyticDB/ADS, DataWorks, and extended MaxCompute/ODPS connection properties in the demo chat stack.
+- Added DataWorks OpenAPI integration scaffolding for connection testing, project context snapshots, and future lineage-backed schema graph enrichment.
+- Added large-database data-lineage metadata, including business-domain grouping, table-kind classification, importance scoring, render limits, and frontend domain filtering/search.
+- Added private/intranet deployment, offline dependency, MaxCompute/DataWorks methodology, and intellectual-property guidance in `docs/DATABASE_CONNECTIVITY_PRIVATE_DEPLOYMENT_GUIDE.md`.
+
+### Changed (v2.0.14)
+
+- Changed MaxCompute/ODPS SQL execution and runtime prompting to enforce SQL-first extraction, support async `run_sql()` workflows, and prefer Python/R only after SQL has reduced result sets.
+- Changed DOCX table-of-contents generation from manual directory rows to a Word/WPS-updatable TOC field and changed PDF exports to include clickable TOC links plus reader-side outline bookmarks.
+- Changed database configuration dialogs and saved connection handling to preserve provider identity, region/endpoint fields, and multiline connection/JDBC properties.
+- Changed login/introduction intellectual-property copy to use an author-and-maintainer notice while preserving the authorization phone number.
+
+### Fixed (v2.0.14)
+
+- Fixed cross-layer database type normalization gaps between the main demo chat backend, case-finding service, frontend hooks, and saved connection restore paths.
+- Fixed large schema graph behavior so production-scale databases are summarized and filtered instead of forcing all nodes and row counts into a single render pass.
+
+## v2.0.13 - 2026-05-21
+
+### Added (v2.0.13)
+
+- Added reproducible TOC validation assets and helper scripts under `demo/chat` to verify DOCX/PDF table-of-contents generation behavior in both enabled and disabled modes.
+- Added operational documentation for local Docker image packaging/migration and bundled runtime handoff scripts for local delivery workflow.
+
+### Changed (v2.0.13)
+
+- Changed demo chat backend/database integration paths to finalize MaxCompute/ODPS-centric database normalization, schema/context extraction, and execution branching alongside optional ClickHouse/MongoDB compatibility.
+- Changed report export pipeline internals for DOCX/PDF so heading extraction and TOC assembly behave consistently across markdown block variants.
+- Changed frontend database settings dialogs/hooks to align MaxCompute-specific field semantics and provider normalization behavior with backend handling.
+
+### Fixed (v2.0.13)
+
+- Fixed inconsistent database-type resolution between backend service layers by synchronizing alias/canonical-type behavior.
+- Fixed TOC generation edge handling for reports with sparse or mixed heading structures.
+
+## v2.0.12 - 2026-05-21
+
+### Added (v2.0.12)
+
+- Added MaxCompute/ODPS as the primary database backend with comprehensive PyODPS integration: includes native ODPS client builder, schema context snapshot generation (with 300-table limit), ChartDB-compatible schema graph export, and SQL execution with full-table scan hints.
+- Added Aliyun RDS/PolarDB/ADS as transparent database type aliases for seamless MySQL/PostgreSQL/SQL Server connectivity through existing SQLAlchemy endpoints.
+- Added optional ClickHouse and MongoDB database support with PyODPS-style non-SQLAlchemy integration paths, including dedicated connection builders and type guards.
+- Added automatic Table of Contents (TOC) generation for DOCX and PDF reports: DOCX TOC includes hierarchical indentation by heading level, PDF TOC includes color-coded heading levels (dark/medium/light blue) placed after cover page.
+- Added `add_table_of_contents` parameter (default=True) to `generate_docx()` and `generate_pdf()` functions for flexible TOC control.
+- Added comprehensive TABLE_OF_CONTENTS_GUIDE.md documentation covering API usage, implementation details, performance metrics, and integration points.
+
+### Changed (v2.0.12)
+
+- Changed database type normalization to support 30+ alias entries mapping regional/variant provider names (odps, mc, maxcompute, clickhouse, mongodb) to 8 canonical database types.
+- Changed database connection form in SystemSettingsDialog and DatabaseDialog to show MaxCompute-specific field labels (Endpoint URL, Project Name, Access Key ID/Secret) with port field hidden for ODPS type.
+- Changed backend database context loading to use PyODPS-native paths for MaxCompute schema enumeration instead of attempting SQLAlchemy mapping.
+- Changed TOC extraction to support both `headingN` and `hN` markdown block type formats for improved compatibility across report generation pipelines.
+
+### Fixed (v2.0.12)
+
+- Fixed database type resolution in case_finding_service.py to align with expanded `_normalize_db_type()` logic in backend.py, ensuring Aliyun aliases and MaxCompute variants resolve consistently across the platform.
+- Fixed form validation for MaxCompute connections by disabling "刷新数据库列表" button for ODPS/MaxCompute type (data-source discovery not supported on remote projection).
+- Fixed TOC generation edge case where markdown blocks with no headings would skip TOC insertion gracefully instead of raising errors.
+
 ## v2.0.11 - 2026-05-19
 
 ### Added (v2.0.11)

@@ -1119,6 +1119,9 @@ export function CaseFindingSettingsPanel({
   const [remotePreview, setRemotePreview] = useState<RemoteCasePreviewResult | null>(null);
   const [selectedRemoteIds, setSelectedRemoteIds] = useState<string[]>([]);
   const [activeRemoteItemId, setActiveRemoteItemId] = useState<string | null>(null);
+  const [screeningQuery, setScreeningQuery] = useState("");
+  const [screeningSelectedOnly, setScreeningSelectedOnly] = useState(false);
+  const [screeningTagFilter, setScreeningTagFilter] = useState<string>("all");
   const [remoteImportProgress, setRemoteImportProgress] = useState({ completed: 0, total: 0 });
   const [itemQuery, setItemQuery] = useState("");
   const [searchedItems, setSearchedItems] = useState<CaseFindingItem[]>([]);
@@ -1199,9 +1202,48 @@ export function CaseFindingSettingsPanel({
 
   const remotePreviewItems = useMemo(() => remotePreview?.items || [], [remotePreview]);
 
+  const screeningRemoteItems = useMemo(() => {
+    const keyword = screeningQuery.trim().toLowerCase();
+    return remotePreviewItems.filter((item) => {
+      if (screeningSelectedOnly && !selectedRemoteIds.includes(item.id)) {
+        return false;
+      }
+
+      if (screeningTagFilter !== "all" && !(item.quick_tags || []).includes(screeningTagFilter)) {
+        return false;
+      }
+
+      if (!keyword) {
+        return true;
+      }
+
+      const haystack = [
+        item.title,
+        item.summary,
+        item.content,
+        item.case_no,
+        item.case_type,
+        item.case_nature,
+        item.customs_level1,
+        item.customs_level2,
+        ...(item.quick_tags || []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+
+      return haystack.includes(keyword);
+    });
+  }, [remotePreviewItems, screeningQuery, screeningSelectedOnly, screeningTagFilter, selectedRemoteIds]);
+
+  const allScreeningRemoteSelected = useMemo(
+    () => screeningRemoteItems.length > 0 && screeningRemoteItems.every((item) => selectedRemoteIds.includes(item.id)),
+    [screeningRemoteItems, selectedRemoteIds],
+  );
+
   const activeRemoteItem = useMemo(
-    () => remotePreviewItems.find((item) => item.id === activeRemoteItemId) || remotePreviewItems[0] || null,
-    [activeRemoteItemId, remotePreviewItems],
+    () => screeningRemoteItems.find((item) => item.id === activeRemoteItemId) || screeningRemoteItems[0] || null,
+    [activeRemoteItemId, screeningRemoteItems],
   );
 
   const selectedRemoteItems = useMemo(
@@ -1371,16 +1413,22 @@ export function CaseFindingSettingsPanel({
   }, [promptThemeStorageKey, promptThemeWeights]);
 
   useEffect(() => {
-    if (!remotePreviewItems.length) {
+    if (!screeningRemoteItems.length) {
       setActiveRemoteItemId(null);
       return;
     }
     setActiveRemoteItemId((current) => (
-      current && remotePreviewItems.some((item) => item.id === current)
+      current && screeningRemoteItems.some((item) => item.id === current)
         ? current
-        : remotePreviewItems[0].id
+        : screeningRemoteItems[0].id
     ));
-  }, [remotePreviewItems]);
+  }, [screeningRemoteItems]);
+
+  useEffect(() => {
+    if (screeningTagFilter === "all") return;
+    if ((remotePreview?.available_tags || []).includes(screeningTagFilter)) return;
+    setScreeningTagFilter("all");
+  }, [remotePreview?.available_tags, screeningTagFilter]);
 
   useEffect(() => {
     void loadOverview();
@@ -1612,6 +1660,9 @@ export function CaseFindingSettingsPanel({
         applied_filters: payload?.applied_filters && typeof payload.applied_filters === "object" ? payload.applied_filters : {},
         items: Array.isArray(payload?.items) ? payload.items as RemoteCasePreviewItem[] : [],
       });
+      setScreeningQuery("");
+      setScreeningSelectedOnly(false);
+      setScreeningTagFilter("all");
       setSelectedRemoteIds([]);
       setRemoteImportProgress({ completed: 0, total: 0 });
       setWorkflowStep("screening");
@@ -1760,17 +1811,17 @@ export function CaseFindingSettingsPanel({
       }
       return prev.filter((value) => value !== itemId);
     });
-    setWorkflowStep("ingest");
   };
 
-  const toggleSelectAllRemoteCases = () => {
-    if (!remotePreviewItems.length) return;
-    if (selectedRemoteIds.length === remotePreviewItems.length) {
-      setSelectedRemoteIds([]);
+  const toggleSelectAllRemoteCases = (items: RemoteCasePreviewItem[] = remotePreviewItems) => {
+    if (!items.length) return;
+    const itemIds = items.map((item) => item.id);
+    const everySelected = itemIds.every((itemId) => selectedRemoteIds.includes(itemId));
+    if (everySelected) {
+      setSelectedRemoteIds((prev) => prev.filter((itemId) => !itemIds.includes(itemId)));
       return;
     }
-    setSelectedRemoteIds(remotePreviewItems.map((item) => item.id));
-    setWorkflowStep("ingest");
+    setSelectedRemoteIds((prev) => Array.from(new Set([...prev, ...itemIds])));
   };
 
   const openCaseReader = (payload: CaseReaderState) => {
@@ -2003,15 +2054,15 @@ export function CaseFindingSettingsPanel({
           <div className="p-4 sm:p-5">
             <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
               <div className="max-w-4xl min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.28em] text-cyan-700 dark:text-cyan-300">
-                  <Workflow className="h-4 w-4" />
-                  飓风行动
-                </div>
-                <div className="mt-3 flex items-center gap-2">
-                  <div className="text-2xl font-semibold leading-tight text-slate-900 dark:text-slate-50 sm:text-3xl">
-                    筛案、读案、识案、破案
-                  </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-white/80 px-2.5 py-1 dark:border-cyan-900 dark:bg-cyan-950/40">
+                    <Workflow className="h-3.5 w-3.5" />
+                    飓风行动工作台
+                  </span>
                   <HintTooltip content="可从远端案件池按标签和字段筛选案件，也可人工录入案情。可单条、批量导入后自动形成面向数据库的核查目标、相似企业候选、待验证假设与任务队列。" />
+                </div>
+                <div className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
+                  从远端筛案、人工录案到本地核查串成一条工作流。顶部步骤卡负责导航，当前页聚焦操作区和结果区，不再重复铺大标题。
                 </div>
               </div>
               <div className="w-full xl:max-w-[560px] space-y-3">
@@ -2358,10 +2409,12 @@ export function CaseFindingSettingsPanel({
             <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">01</span>
-                    案源入口
-                    <HintTooltip content="先确定进入远端案件池还是人工录案渠道。切换后，下方内容会按渠道完全重排。" />
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">先确定入口渠道，再决定是远端筛案还是人工录案。</div>
+                      <HintTooltip content="先确定进入远端案件池还是人工录案渠道。切换后，下方内容会按渠道完全重排。" />
+                    </div>
                   </div>
                 </div>
                 <Badge variant="outline">{sourceMode === "remote" ? "远端渠道" : "人工渠道"}</Badge>
@@ -2792,10 +2845,12 @@ export function CaseFindingSettingsPanel({
             <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">02</span>
-                    筛选与阅读案情
-                    <HintTooltip content="支持简要阅读、全文弹窗阅读，以及按标签、类别、海关等方式筛出目标案件。" />
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">在这里勾选目标案件、阅读全文，并决定哪些案件进入下一环节。</div>
+                      <HintTooltip content="支持简要阅读、全文弹窗阅读，以及按标签、类别、海关等方式筛出目标案件。" />
+                    </div>
                   </div>
                 </div>
                 <Badge variant="outline">{sourceMode === "remote" ? `已选 ${selectedRemoteIds.length}` : manualAnalysis ? "已完成解析" : "待解析"}</Badge>
@@ -2809,32 +2864,86 @@ export function CaseFindingSettingsPanel({
                 ) : (
                   <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
                     <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-                        <div>
-                          当前页 {remotePreview?.page || 1}，共 {remotePreview?.total || remotePreviewItems.length} 条
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            当前页 {remotePreview?.page || 1}，共 {remotePreview?.total || remotePreviewItems.length} 条；当前显示 {screeningRemoteItems.length} 条
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button variant={screeningSelectedOnly ? "default" : "outline"} size="sm" onClick={() => setScreeningSelectedOnly((prev) => !prev)}>
+                              {screeningSelectedOnly ? "显示全部" : "只看已勾选"}
+                            </Button>
+                            <Button variant="outline" size="sm" onClick={() => toggleSelectAllRemoteCases(screeningRemoteItems)} disabled={!screeningRemoteItems.length}>
+                              {allScreeningRemoteSelected ? "清空当前筛选" : "全选当前筛选"}
+                            </Button>
+                            <Badge variant="outline">已勾选 {selectedRemoteIds.length}</Badge>
+                          </div>
                         </div>
-                        <div className="flex gap-2">
-                          <Button variant="outline" size="sm" onClick={toggleSelectAllRemoteCases}>
-                            {selectedRemoteIds.length === remotePreviewItems.length ? "清空勾选" : "全选当前页"}
-                          </Button>
-                          <Badge variant="outline">已勾选 {selectedRemoteIds.length}</Badge>
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <div className="relative min-w-[220px] flex-1">
+                            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                            <Input className="h-8 pl-8 text-xs" value={screeningQuery} onChange={(event) => setScreeningQuery(event.target.value)} placeholder="按标题、摘要、案号、海关或标签筛选当前页" />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setScreeningTagFilter("all")}
+                            className={`rounded-full border px-3 py-1 text-[11px] transition ${screeningTagFilter === "all" ? "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200" : "border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"}`}
+                          >
+                            全部标签
+                          </button>
+                          {(remotePreview?.available_tags || []).slice(0, 8).map((tag) => (
+                            <button
+                              key={`screening-${tag}`}
+                              type="button"
+                              onClick={() => setScreeningTagFilter((current) => current === tag ? "all" : tag)}
+                              className={`rounded-full border px-3 py-1 text-[11px] transition ${screeningTagFilter === tag ? "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200" : "border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"}`}
+                            >
+                              {tag}
+                            </button>
+                          ))}
                         </div>
+                        {selectedRemoteIds.length > 0 ? (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Button size="sm" onClick={() => void importRemoteCases(selectedRemoteItems)} disabled={isImportingRemoteCases}>
+                              <Inbox className="mr-2 h-3.5 w-3.5" />
+                              直接导入已勾选
+                            </Button>
+                            {activeRemoteItem && onApplyManualCaseAnalysis ? (
+                              <Button size="sm" variant="outline" onClick={() => applyRemoteCaseAsSource(activeRemoteItem)}>
+                                <Send className="mr-2 h-3.5 w-3.5" />
+                                推送当前案情
+                              </Button>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
                       <div className="max-h-[560px] space-y-3 overflow-y-auto pr-1">
-                        {remotePreviewItems.map((item) => {
+                        {screeningRemoteItems.length === 0 ? (
+                          <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                            当前筛选条件下没有案件，可清空关键词、标签或“只看已勾选”。
+                          </div>
+                        ) : screeningRemoteItems.map((item) => {
                           const isActive = activeRemoteItem?.id === item.id;
                           const isChecked = selectedRemoteIds.includes(item.id);
                           return (
                             <div key={item.id} className={`rounded-2xl border p-3 transition ${isActive ? "border-cyan-300 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/30" : "border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950"}`}>
                               <div className="flex items-start gap-3">
-                                <Checkbox checked={isChecked} onCheckedChange={(checked) => toggleRemoteSelection(item.id, Boolean(checked))} className="mt-1" />
+                                <div className={`mt-0.5 flex items-center gap-2 rounded-xl border px-2 py-1 text-[11px] font-medium transition ${isChecked ? "border-cyan-300 bg-cyan-100 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200" : "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"}`}>
+                                  <Checkbox checked={isChecked} onCheckedChange={(checked) => toggleRemoteSelection(item.id, Boolean(checked))} />
+                                  <button type="button" onClick={() => toggleRemoteSelection(item.id)}>
+                                    {isChecked ? "已勾选" : "勾选此案"}
+                                  </button>
+                                </div>
                                 <button type="button" onClick={() => { setActiveRemoteItemId(item.id); setWorkflowStep("screening"); }} className="min-w-0 flex-1 text-left">
                                   <div className="flex items-start justify-between gap-3">
                                     <div className="min-w-0">
                                       <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100" title={item.title}>{item.title}</div>
                                       <div className="mt-1 line-clamp-3 text-xs leading-6 text-slate-500 dark:text-slate-400">{item.summary}</div>
                                     </div>
-                                    <Badge variant="outline">严重度 {item.severity}</Badge>
+                                    <div className="flex flex-col items-end gap-2">
+                                      <Badge variant="outline">严重度 {item.severity}</Badge>
+                                      {isChecked ? <Badge className="bg-cyan-600 text-white hover:bg-cyan-600">已选中</Badge> : null}
+                                    </div>
                                   </div>
                                   <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                                     {item.case_type ? <Badge variant="outline">类别 {item.case_type}</Badge> : null}
@@ -2992,10 +3101,12 @@ export function CaseFindingSettingsPanel({
             <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">03</span>
-                    导入本地并落地目标
-                    <HintTooltip content="可以单案继续、批量导入到本地，也可以直接把案情推送到下一环节做深入分析。" />
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">把筛中的案件落地到本地线索池，或直接推送到下一环节继续分析。</div>
+                      <HintTooltip content="可以单案继续、批量导入到本地，也可以直接把案情推送到下一环节做深入分析。" />
+                    </div>
                   </div>
                 </div>
                 <Badge variant="outline">{sourceMode === "remote" ? `${selectedRemoteItems.length} 条待导入` : manualAnalysis?.item ? "可入库" : "待解析"}</Badge>
@@ -3109,10 +3220,12 @@ export function CaseFindingSettingsPanel({
             <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">04</span>
-                    本地核查与下一环节
-                    <HintTooltip content="导入成功后，案件会进入本地线索池；这里可继续阅读全文、查看相似企业、核查字段依据，并把案件文本推送到后续分析流程。" />
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">在本地线索池继续核查、查相似企业，并把结论推到后续分析流程。</div>
+                      <HintTooltip content="导入成功后，案件会进入本地线索池；这里可继续阅读全文、查看相似企业、核查字段依据，并把案件文本推送到后续分析流程。" />
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">

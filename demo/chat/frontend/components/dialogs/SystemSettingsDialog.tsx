@@ -51,6 +51,8 @@ interface DbConfig {
   user: string;
   password: string;
   database: string;
+  properties?: string;
+  region?: string;
 }
 
 interface SavedDatabaseConnection {
@@ -63,6 +65,8 @@ interface SavedDatabaseConnection {
     user?: string;
     password?: string;
     database: string;
+    properties?: string;
+    region?: string;
   };
 }
 
@@ -290,11 +294,35 @@ interface SystemSettingsDialogProps {
 
 const DB_TYPES = [
   { id: "mysql", label: "MySQL", icon: "🐬" },
+  { id: "gbase", label: "GBase 8a", icon: "🧱" },
+  { id: "rds_mysql", label: "阿里云 RDS MySQL", icon: "☁️" },
+  { id: "rds_postgresql", label: "阿里云 RDS PostgreSQL", icon: "☁️" },
+  { id: "polardb_mysql", label: "PolarDB MySQL", icon: "💠" },
+  { id: "polardb_postgresql", label: "PolarDB PostgreSQL", icon: "💠" },
+  { id: "analyticdb_mysql", label: "AnalyticDB MySQL / ADS", icon: "📊" },
+  { id: "analyticdb_postgresql", label: "AnalyticDB PostgreSQL / ADS", icon: "📊" },
   { id: "mssql", label: "SQL Server", icon: "🪟" },
   { id: "postgresql", label: "PostgreSQL", icon: "🐘" },
   { id: "oracle", label: "Oracle", icon: "🏢" },
   { id: "sqlite", label: "SQLite", icon: "📂" },
+  { id: "maxcompute", label: "ODPS / MaxCompute", icon: "☁️" },
+  { id: "dataworks", label: "DataWorks API", icon: "🧭" },
+  { id: "clickhouse", label: "ClickHouse", icon: "🖱️" },
+  { id: "mongodb", label: "MongoDB", icon: "🍃" },
 ];
+
+const ENDPOINT_STYLE_DB_TYPES = new Set(["maxcompute", "dataworks"]);
+const JDBC_PROPERTY_DB_TYPES = new Set(["gbase", "rds_mysql", "rds_postgresql", "polardb_mysql", "polardb_postgresql", "analyticdb_mysql", "analyticdb_postgresql", "clickhouse", "mongodb"]);
+
+const getDbHostLabel = (type: string) => type === "maxcompute" ? "ODPS Endpoint 地址" : type === "dataworks" ? "Region ID" : "主机名 / 地址";
+const getDbHostPlaceholder = (type: string) => type === "maxcompute"
+  ? "https://service.cn-hangzhou.maxcompute.aliyun.com/api"
+  : type === "dataworks"
+    ? "cn-hangzhou"
+    : "localhost";
+const getDbUserLabel = (type: string) => ENDPOINT_STYLE_DB_TYPES.has(type) ? "Access Key ID" : "用户名";
+const getDbPasswordLabel = (type: string) => ENDPOINT_STYLE_DB_TYPES.has(type) ? "Access Key Secret" : "密码";
+const getDbNameLabel = (type: string) => type === "sqlite" ? "SQLite 文件绝对路径" : type === "maxcompute" ? "ODPS Project 名称" : type === "dataworks" ? "DataWorks Project 名称 / ID" : "数据库名称";
 
 const KB_CONNECTORS_WITH_BASE_URL = new Set(["ragflow", "fastgpt", "flowise", "qdrant", "weaviate", "elasticsearch", "generic_http", "mcp", "milvus"]);
 const KB_CONNECTORS_WITH_API_KEY = new Set(["ragflow", "fastgpt", "flowise", "qdrant", "weaviate", "elasticsearch", "generic_http", "mcp", "milvus"]);
@@ -547,6 +575,20 @@ export function SystemSettingsDialog({
   }, [savedDbConnections]);
 
   const selectedDbSourceIdSet = useMemo(() => new Set(selectedDbSourceIds), [selectedDbSourceIds]);
+  const activeSavedDbTypeSet = useMemo(() => {
+    const typeSet = new Set<string>();
+    savedDbConnections.forEach((connection) => {
+      if (selectedDbSourceIdSet.has(connection.id)) {
+        typeSet.add(connection.dbType);
+      }
+    });
+    return typeSet;
+  }, [savedDbConnections, selectedDbSourceIdSet]);
+  const activeSavedDbTypeLabels = useMemo(() => {
+    return Array.from(activeSavedDbTypeSet)
+      .map((type) => dbTypeMeta[type]?.label || type)
+      .sort((left, right) => left.localeCompare(right, "zh-CN"));
+  }, [activeSavedDbTypeSet, dbTypeMeta]);
 
   const isGroupExpanded = (groupType: string) => {
     if (expandedDbGroups[groupType] !== undefined) {
@@ -928,6 +970,7 @@ export function SystemSettingsDialog({
                           <div key={item.id} className="flex items-center space-x-2 p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
                             <RadioGroupItem value={item.id} id={`system-${item.id}`} />
                             <Label htmlFor={`system-${item.id}`} className="flex-1 cursor-pointer flex items-center gap-2">
+                              <span className={`h-2.5 w-2.5 rounded-full ${activeSavedDbTypeSet.has(item.id) ? "bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.18)]" : "bg-transparent border border-transparent"}`} />
                               <span>{item.icon}</span>
                               <span>{item.label}</span>
                             </Label>
@@ -948,25 +991,42 @@ export function SystemSettingsDialog({
                             配置连接信息
                           </h3>
                           <div className="grid grid-cols-2 gap-4">
+                            {/* MaxCompute/DataWorks 使用 Endpoint 或 Region，不使用传统端口 */}
+                            {ENDPOINT_STYLE_DB_TYPES.has(dbType) ? (
+                              <div className="col-span-2 space-y-1.5">
+                                <Label htmlFor="system-db-host">{getDbHostLabel(dbType)}</Label>
+                                <Input id="system-db-host"
+                                  placeholder={getDbHostPlaceholder(dbType)}
+                                  value={dbConfig.host}
+                                  onChange={(e) => setDbConfig({ ...dbConfig, host: e.target.value })} />
+                              </div>
+                            ) : (
+                              <>
+                                <div className="space-y-1.5">
+                                  <Label htmlFor="system-db-host">主机名 / 地址</Label>
+                                  <Input id="system-db-host" placeholder={getDbHostPlaceholder(dbType)} value={dbConfig.host} onChange={(e) => setDbConfig({ ...dbConfig, host: e.target.value })} />
+                                </div>
+                                <div className="space-y-1.5">
+                                  <Label htmlFor="system-db-port">端口</Label>
+                                  <Input id="system-db-port" placeholder={getDefaultPort(dbType)} value={dbConfig.port} onChange={(e) => setDbConfig({ ...dbConfig, port: e.target.value })} />
+                                </div>
+                              </>
+                            )}
                             <div className="space-y-1.5">
-                              <Label htmlFor="system-db-host">主机名 / 地址</Label>
-                              <Input id="system-db-host" placeholder="localhost" value={dbConfig.host} onChange={(e) => setDbConfig({ ...dbConfig, host: e.target.value })} />
-                            </div>
-                            <div className="space-y-1.5">
-                              <Label htmlFor="system-db-port">端口</Label>
-                              <Input id="system-db-port" placeholder={getDefaultPort(dbType)} value={dbConfig.port} onChange={(e) => setDbConfig({ ...dbConfig, port: e.target.value })} />
-                            </div>
-                            <div className="space-y-1.5">
-                              <Label htmlFor="system-db-user">用户名</Label>
+                              <Label htmlFor="system-db-user">
+                                {getDbUserLabel(dbType)}
+                              </Label>
                               <Input id="system-db-user" value={dbConfig.user} onChange={(e) => setDbConfig({ ...dbConfig, user: e.target.value })} />
                             </div>
                             <div className="space-y-1.5">
-                              <Label htmlFor="system-db-pass">密码</Label>
+                              <Label htmlFor="system-db-pass">
+                                {getDbPasswordLabel(dbType)}
+                              </Label>
                               <Input id="system-db-pass" type="password" value={dbConfig.password} onChange={(e) => setDbConfig({ ...dbConfig, password: e.target.value })} />
                             </div>
                             <div className="col-span-2 space-y-1.5">
-                              <Label htmlFor="system-db-name">{dbType === "sqlite" ? "SQLite 文件绝对路径" : "数据库名称"}</Label>
-                              {dbType !== "sqlite" && availableDatabaseNames.length > 0 ? (
+                              <Label htmlFor="system-db-name">{getDbNameLabel(dbType)}</Label>
+                              {dbType !== "sqlite" && !ENDPOINT_STYLE_DB_TYPES.has(dbType) && availableDatabaseNames.length > 0 ? (
                                 <Select
                                   value={dbConfig.database || undefined}
                                   onValueChange={(value) => setDbConfig({ ...dbConfig, database: value })}
@@ -983,10 +1043,25 @@ export function SystemSettingsDialog({
                                   </SelectContent>
                                 </Select>
                               ) : (
-                                <Input id="system-db-name" value={dbConfig.database} onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
+                                <Input id="system-db-name"
+                                  placeholder={dbType === "maxcompute" ? "your-odps-project" : dbType === "dataworks" ? "dataworks-project" : undefined}
+                                  value={dbConfig.database}
+                                  onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
                               )}
                               {databaseListError ? <div className="text-xs text-amber-600">数据库列表加载失败：{databaseListError}</div> : null}
                             </div>
+                            {JDBC_PROPERTY_DB_TYPES.has(dbType) || ENDPOINT_STYLE_DB_TYPES.has(dbType) ? (
+                              <div className="col-span-2 space-y-1.5">
+                                <Label htmlFor="system-db-properties">连接属性（可选）</Label>
+                                <Textarea
+                                  id="system-db-properties"
+                                  placeholder={dbType === "maxcompute" ? "use_instance_tunnel=true\nlimit_instance_tunnel=false\nodps.sql.allow.fullscan=true" : "connectionTimeout=5000\nuseSSL=true\nsslmode=require"}
+                                  className="min-h-[72px] resize-y font-mono text-xs"
+                                  value={dbConfig.properties || ""}
+                                  onChange={(e) => setDbConfig({ ...dbConfig, properties: e.target.value })}
+                                />
+                              </div>
+                            ) : null}
                           </div>
                           <div className="flex gap-2 justify-end">
                             <Button
@@ -998,7 +1073,7 @@ export function SystemSettingsDialog({
                               {isLoadingDbContext ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                               将当前数据库所有信息作为上下文
                             </Button>
-                            <Button variant="outline" size="sm" onClick={handleFetchDatabaseNames} disabled={isLoadingDatabaseNames || dbType === "sqlite"}>
+                            <Button variant="outline" size="sm" onClick={handleFetchDatabaseNames} disabled={isLoadingDatabaseNames || dbType === "sqlite" || ENDPOINT_STYLE_DB_TYPES.has(dbType)}>
                               {isLoadingDatabaseNames ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                               刷新数据库列表
                             </Button>
@@ -1043,6 +1118,7 @@ export function SystemSettingsDialog({
                                       >
                                         <div className="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-100">
                                           {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                                          <span className={`h-2.5 w-2.5 rounded-full ${activeSavedDbTypeSet.has(groupType) ? "bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.18)]" : "bg-transparent border border-transparent"}`} />
                                           <span>{typeInfo.icon}</span>
                                           <span>{typeInfo.label}</span>
                                           <span className="text-xs text-gray-500 dark:text-gray-400">({connections.length})</span>
@@ -1103,6 +1179,13 @@ export function SystemSettingsDialog({
                                           })}
                                         </div>
                                       ) : null}
+
+                                      <div className="rounded-md border border-cyan-200 bg-cyan-50/80 px-3 py-2 text-[11px] leading-5 text-cyan-900 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-100">
+                                        <div className="font-semibold">多数据库与文件协同规则</div>
+                                        <div className="mt-1">
+                                          当前已启用类型：{activeSavedDbTypeLabels.length > 0 ? activeSavedDbTypeLabels.join("、") : "未选择已保存数据源"}。可同时勾选多个数据库并上传数据文件；数据库取数时每段 SQL 只命中一个目标库，请在 SQL 顶部使用 `-- source:` 指定来源；上传文件将继续留在工作区，由 Python/R 与数据库结果联合分析。
+                                        </div>
+                                      </div>
                                     </div>
                                   );
                                 })}

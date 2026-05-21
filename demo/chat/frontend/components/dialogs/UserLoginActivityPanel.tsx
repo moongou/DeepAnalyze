@@ -10,6 +10,14 @@ import { API_URLS } from "@/lib/config";
 import { isSuperUserUsername } from "@/lib/userRoles";
 
 interface LoginActivityRecord {
+  activity_timeline?: Array<{
+    bucket: string;
+    label: string;
+    successful_login_count: number;
+    failed_login_count: number;
+    analysis_run_count: number;
+    total_activity: number;
+  }>;
   username: string;
   is_superuser: boolean;
   successful_login_count: number;
@@ -109,6 +117,7 @@ export function UserLoginActivityPanel({
   const [error, setError] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
   const [snapshotName, setSnapshotName] = useState("");
+  const [selectedUsername, setSelectedUsername] = useState("");
 
   useEffect(() => {
     if (!isSuperUser || !currentUser) {
@@ -185,6 +194,35 @@ export function UserLoginActivityPanel({
     });
     return sorted;
   }, [records, search, sortDirection, sortKey]);
+
+  useEffect(() => {
+    if (filteredRecords.length === 0) {
+      if (selectedUsername) {
+        setSelectedUsername("");
+      }
+      return;
+    }
+    if (!filteredRecords.some((record) => record.username === selectedUsername)) {
+      setSelectedUsername(filteredRecords[0].username);
+    }
+  }, [filteredRecords, selectedUsername]);
+
+  const selectedRecord = useMemo(() => {
+    if (!selectedUsername) {
+      return filteredRecords[0] || null;
+    }
+    return filteredRecords.find((record) => record.username === selectedUsername) || filteredRecords[0] || null;
+  }, [filteredRecords, selectedUsername]);
+
+  const selectedTimeline = selectedRecord?.activity_timeline || [];
+  const timelineMax = useMemo(() => {
+    const values = selectedTimeline.flatMap((item) => [
+      Number(item.successful_login_count || 0),
+      Number(item.failed_login_count || 0),
+      Number(item.analysis_run_count || 0),
+    ]);
+    return Math.max(1, ...values);
+  }, [selectedTimeline]);
 
   const handleSort = (nextKey: SortKey) => {
     if (sortKey === nextKey) {
@@ -309,7 +347,11 @@ export function UserLoginActivityPanel({
               <TableBody>
                 {filteredRecords.length > 0 ? (
                   filteredRecords.map((record) => (
-                    <TableRow key={record.username}>
+                    <TableRow
+                      key={record.username}
+                      className={`cursor-pointer ${selectedRecord?.username === record.username ? "bg-cyan-50/70 dark:bg-cyan-950/20" : ""}`}
+                      onClick={() => setSelectedUsername(record.username)}
+                    >
                       <TableCell className="font-medium">{record.username}</TableCell>
                       <TableCell>
                         <span className={`rounded-full px-2 py-1 text-xs ${record.is_superuser ? "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-200" : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"}`}>
@@ -334,6 +376,60 @@ export function UserLoginActivityPanel({
                 )}
               </TableBody>
             </Table>
+          </div>
+
+          <div className="rounded-lg border bg-slate-50/70 p-4 dark:bg-slate-900/30">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-medium">用户时间使用图</div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">
+                  选中上方某位用户后，查看其近 14 天登录与分析活跃变化。
+                </div>
+              </div>
+              {selectedRecord ? (
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">成功登录 {selectedRecord.successful_login_count}</span>
+                  <span className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">失败尝试 {selectedRecord.failed_login_count}</span>
+                  <span className="rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-300">分析运行 {selectedRecord.analysis_run_count}</span>
+                </div>
+              ) : null}
+            </div>
+
+            {!selectedRecord ? (
+              <div className="mt-4 rounded-lg border border-dashed p-4 text-sm text-gray-500 dark:text-gray-400">暂无可展示的用户活动。</div>
+            ) : (
+              <div className="mt-4 space-y-3">
+                <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{selectedRecord.username}</div>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />成功登录</span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" />失败尝试</span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-cyan-500" />分析运行</span>
+                </div>
+                <div className="rounded-xl border bg-white px-3 py-4 dark:bg-gray-950">
+                  {selectedTimeline.some((item) => Number(item.total_activity || 0) > 0) ? (
+                    <div className="grid grid-cols-14 items-end gap-2">
+                      {selectedTimeline.map((item) => {
+                        const successHeight = Number(item.successful_login_count || 0) > 0 ? Math.max((Number(item.successful_login_count || 0) / timelineMax) * 108, 8) : 0;
+                        const failedHeight = Number(item.failed_login_count || 0) > 0 ? Math.max((Number(item.failed_login_count || 0) / timelineMax) * 108, 8) : 0;
+                        const analysisHeight = Number(item.analysis_run_count || 0) > 0 ? Math.max((Number(item.analysis_run_count || 0) / timelineMax) * 108, 8) : 0;
+                        return (
+                          <div key={item.bucket} className="flex min-w-0 flex-col items-center gap-2">
+                            <div className="flex h-32 w-full items-end justify-center gap-1 rounded-lg bg-[linear-gradient(180deg,rgba(148,163,184,0.10),rgba(148,163,184,0.02))] px-1 py-2 dark:bg-[linear-gradient(180deg,rgba(51,65,85,0.45),rgba(15,23,42,0.16))]" title={`${item.bucket}｜成功 ${item.successful_login_count}｜失败 ${item.failed_login_count}｜分析 ${item.analysis_run_count}`}>
+                              <span className="w-2.5 rounded-sm bg-emerald-500" style={{ height: `${successHeight}px` }} />
+                              <span className="w-2.5 rounded-sm bg-rose-500" style={{ height: `${failedHeight}px` }} />
+                              <span className="w-2.5 rounded-sm bg-cyan-500" style={{ height: `${analysisHeight}px` }} />
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">{item.label}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed p-4 text-center text-sm text-slate-500 dark:text-slate-400">近 14 天暂无登录或分析活跃记录。</div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

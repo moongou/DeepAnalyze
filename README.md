@@ -17,6 +17,7 @@
 >
 > Renmin University of China, Tsinghua University
 
+**Private deployment / data connectivity notice**: for enterprise/private deployments, offline dependency preparation, MaxCompute/DataWorks access, database connector behavior, and the strengthened intellectual-property notice, see [docs/DATABASE_CONNECTIVITY_PRIVATE_DEPLOYMENT_GUIDE.md](docs/DATABASE_CONNECTIVITY_PRIVATE_DEPLOYMENT_GUIDE.md).
 
 **DeepAnalyze** is the first agentic LLM for autonomous data science. It can autonomously complete a wide range of data-centric tasks without human intervention, supporting:
 - 🛠 **Entire data science pipeline**: Automatically perform any data science tasks such as data preparation, analysis, modeling, visualization, and report generation.

@@ -602,12 +602,23 @@ def _safe_float(value: Any) -> float:
 
 def _normalize_db_type(value: Any) -> str:
     text = str(value or "mysql").strip().lower()
-    if text in {"postgres", "postgresql", "psql"}:
+    if text in {"postgres", "postgresql", "psql", "rds_postgresql", "rds_pg", "aliyun_rds_postgresql", "polardb_pg",
+                "polardb_postgresql", "aliyun_polardb_postgresql", "analyticdb_postgresql", "analyticdb_pg", "adb_pg"}:
         return "postgresql"
     if text in {"mssql", "sqlserver", "sql_server"}:
         return "mssql"
     if text in {"sqlite", "sqlite3"}:
         return "sqlite"
+    if text in {"rds", "rds_mysql", "aliyun_rds_mysql", "polardb", "polardb_mysql", "aliyun_polardb_mysql",
+                "ads", "analyticdb", "analyticdb_mysql", "adb", "gbase", "gbase8a", "gbase_8a", "gbase-8a"}:
+        return "mysql"
+    # maxcompute / mongodb 在 case_finding 中不走 SQLAlchemy，直接返回原始值
+    if text in {"maxcompute", "odps", "mc", "aliyun_odps"}:
+        return "maxcompute"
+    if text in {"mongodb", "mongo"}:
+        return "mongodb"
+    if text in {"dataworks", "aliyun_dataworks", "data_works"}:
+        return "dataworks"
     return "mysql"
 
 

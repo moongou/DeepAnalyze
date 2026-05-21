@@ -1,11 +1,15 @@
 const stripTrailingSlash = (value) => value.replace(/\/+$/, "")
 
 const backendTarget = stripTrailingSlash(
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://127.0.0.1:8200"
+  process.env.DEEPANALYZE_INTERNAL_BACKEND_URL
+    || process.env.NEXT_PUBLIC_BACKEND_URL
+    || "http://127.0.0.1:8200"
 )
 
 const fileServerTarget = stripTrailingSlash(
-  process.env.NEXT_PUBLIC_FILE_SERVER_BASE || `${backendTarget}/workspace-files`
+  process.env.DEEPANALYZE_INTERNAL_FILE_SERVER_BASE
+    || process.env.NEXT_PUBLIC_FILE_SERVER_BASE
+    || `${backendTarget}/workspace-files`
 )
 
 /** @type {import('next').NextConfig} */

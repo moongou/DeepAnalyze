@@ -154,6 +154,39 @@ class SkillMarketplaceService:
                 "updated_at": now,
             },
             {
+                "id": "gov-style-pdf-exporter",
+                "name": "Gov-style PDF Exporter",
+                "version": "1.0.0",
+                "publisher": "deepanalyze",
+                "description": "Formal PDF delivery playbook for government-style report layout, section cleanup, and submission-ready packaging.",
+                "runtime": "workflow",
+                "entrypoint": "builtin:gov_style_pdf_exporter",
+                "permissions": [],
+                "tags": ["pdf", "export", "official-style", "report"],
+                "directory": "core",
+                "compatibility": "正式报告导出",
+                "install_commands": {
+                    "agent_auto": "系统默认预装，可直接启用或停用 Gov-style PDF Exporter。",
+                },
+                "requires": [],
+                "benchmark": False,
+                "security_scan": "",
+                "homepage": "",
+                "source": "builtin",
+                "config_schema": {
+                    "delivery_style": "gov-formal-pdf",
+                    "key_rules": [
+                        "封面与副标题规范化",
+                        "图题去重",
+                        "Markdown 清洗",
+                        "正式分析小结收束",
+                    ],
+                },
+                "enabled": True,
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
                 "id": "customs-risk-analysis-skill",
                 "name": "Customs-risk-analysis-skill",
                 "version": "1.0.0",
@@ -177,6 +210,38 @@ class SkillMarketplaceService:
                     "domain": "customs-risk-analysis",
                     "knowledge_sources": [
                         "docs/观雨_海关风险分析智能体_介绍.md",
+                    ],
+                },
+                "enabled": True,
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "id": "maxcompute-odps-analyst",
+                "name": "MaxCompute / ODPS Analyst",
+                "version": "1.0.0",
+                "publisher": "deepanalyze",
+                "description": "Alibaba Cloud MaxCompute / ODPS execution playbook covering SQL pushdown, MCQA fallback, Logview diagnostics, and controlled result extraction.",
+                "runtime": "workflow",
+                "entrypoint": "builtin:maxcompute_odps_analysis_skill",
+                "permissions": ["data.read"],
+                "tags": ["maxcompute", "odps", "mcqa", "pyodps", "sql"],
+                "directory": "core",
+                "compatibility": "阿里云 MaxCompute / ODPS",
+                "install_commands": {
+                    "agent_auto": "系统默认预装，可直接调用 MaxCompute / ODPS Analyst。",
+                },
+                "requires": [],
+                "benchmark": False,
+                "security_scan": "",
+                "homepage": "https://www.alibabacloud.com/help/en/maxcompute",
+                "source": "builtin",
+                "config_schema": {
+                    "domain": "maxcompute-odps-analysis",
+                    "official_sources": [
+                        "https://www.alibabacloud.com/help/en/maxcompute/user-guide/simple-download-example",
+                        "https://www.alibabacloud.com/help/en/maxcompute/user-guide/maxcompute-query-acceleration",
+                        "https://www.alibabacloud.com/help/en/maxcompute/user-guide/data-science-computing-overview",
                     ],
                 },
                 "enabled": True,
@@ -540,7 +605,7 @@ class SkillMarketplaceService:
 
     def _seed_default_installs(self) -> None:
         """Ensure required built-in skills are pre-installed for local runtime use."""
-        default_skill_ids = {"customs-risk-analysis-skill"}
+        default_skill_ids = {"customs-risk-analysis-skill", "gov-style-pdf-exporter", "maxcompute-odps-analyst"}
         now = int(time.time())
 
         with self._lock:

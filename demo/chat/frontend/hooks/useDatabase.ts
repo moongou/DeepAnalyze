@@ -11,6 +11,8 @@ interface DbConfig {
   user: string;
   password: string;
   database: string;
+  properties?: string;
+  region?: string;
 }
 
 interface UseDatabaseOptions {
@@ -20,19 +22,56 @@ interface UseDatabaseOptions {
   onRefreshWorkspace: () => Promise<void>;
 }
 
-export const normalizeDbType = (type: string) => {
+export const normalizeDbType = (type: string): string => {
   const normalized = (type || "").toLowerCase();
+  const supported = new Set([
+    "mysql", "postgresql", "mssql", "oracle", "sqlite",
+    "gbase", "rds_mysql", "rds_postgresql", "polardb_mysql", "polardb_postgresql",
+    "analyticdb_mysql", "analyticdb_postgresql", "maxcompute", "dataworks", "clickhouse", "mongodb",
+  ]);
+  if (supported.has(normalized)) return normalized;
+  // Standard aliases
   if (normalized === "postgres") return "postgresql";
   if (normalized === "sqlserver") return "mssql";
+  if (["gbase8a", "gbase_8a", "gbase-8a"].includes(normalized)) return "gbase";
+  // MaxCompute / ODPS
+  if (["odps", "mc", "aliyun_odps"].includes(normalized)) return "maxcompute";
+  if (["data_works", "aliyun_dataworks"].includes(normalized)) return "dataworks";
+  // MongoDB
+  if (normalized === "mongo") return "mongodb";
+  // Aliyun RDS / PolarDB / ADS — keep provider identity, backend maps to protocol
+  if (["rds", "rds_mysql", "aliyun_rds_mysql"].includes(normalized)) return "rds_mysql";
+  if (["rds_postgresql", "rds_pg", "aliyun_rds_postgresql"].includes(normalized)) return "rds_postgresql";
+  if (["polardb", "polardb_mysql", "aliyun_polardb_mysql"].includes(normalized)) return "polardb_mysql";
+  if (["polardb_pg", "polardb_postgresql", "aliyun_polardb_postgresql"].includes(normalized)) return "polardb_postgresql";
+  if (["ads", "analyticdb", "analyticdb_mysql", "adb"].includes(normalized)) return "analyticdb_mysql";
+  if (["analyticdb_postgresql", "analyticdb_pg", "adb_pg"].includes(normalized)) return "analyticdb_postgresql";
   return normalized || "mysql";
 };
 
-export const getDefaultPort = (type: string) => {
-  const map: Record<string, string> = {
-    mysql: "3306", postgresql: "5432", mssql: "1433", oracle: "1521",
-  };
-  return map[normalizeDbType(type)] || "";
+export const getProtocolDbType = (type: string): string => {
+  const normalized = normalizeDbType(type);
+  if (["gbase", "rds_mysql", "polardb_mysql", "analyticdb_mysql"].includes(normalized)) return "mysql";
+  if (["rds_postgresql", "polardb_postgresql", "analyticdb_postgresql"].includes(normalized)) return "postgresql";
+  return normalized;
 };
+
+export const getDefaultPort = (type: string): string => {
+  const map: Record<string, string> = {
+    mysql: "3306", gbase: "5258", rds_mysql: "3306", rds_postgresql: "5432",
+    polardb_mysql: "3306", polardb_postgresql: "5432",
+    analyticdb_mysql: "3306", analyticdb_postgresql: "5432",
+    postgresql: "5432", mssql: "1433", oracle: "1521",
+    clickhouse: "8123", mongodb: "27017",
+    // maxcompute / dataworks use endpoint or region — no port
+  };
+  return map[normalizeDbType(type)] || map[getProtocolDbType(type)] || "";
+};
+
+/** MaxCompute/ODPS 类型不使用传统 host/port，而是 endpoint URL */
+export const isOdpsType = (type: string): boolean => normalizeDbType(type) === "maxcompute";
+export const isDataWorksType = (type: string): boolean => normalizeDbType(type) === "dataworks";
+export const isEndpointStyleDbType = (type: string): boolean => isOdpsType(type) || isDataWorksType(type);
 
 export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRefreshWorkspace }: UseDatabaseOptions) {
   const { toast } = useToast();
@@ -40,7 +79,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   const [showDialog, setShowDialog] = useState(false);
   const [dbType, setDbType] = useState("mysql");
   const [dbConfig, setDbConfig] = useState<DbConfig>({
-    host: "localhost", port: "3306", user: "root", password: "", database: "",
+    host: "localhost", port: "3306", user: "root", password: "", database: "", properties: "", region: "",
   });
   const [dbPrompt, setDbPrompt] = useState("");
   const [dbGeneratedSql, setDbGeneratedSql] = useState("");
@@ -84,13 +123,43 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     const trimmedDatabase = (dbConfig.database || "").trim();
     if (!trimmedDatabase) {
       toast({
-        description: normalizedType === "sqlite" ? "请填写 SQLite 文件路径" : "请填写数据库名称",
+        description: normalizedType === "sqlite" ? "请填写 SQLite 文件路径"
+          : normalizedType === "maxcompute" ? "请填写 ODPS / MaxCompute Project 名称"
+          : normalizedType === "dataworks" ? "请填写 DataWorks Project 名称或 ID"
+          : "请填写数据库名称",
         variant: "destructive",
       });
       return null;
     }
     if (normalizedType === "sqlite") {
       return { db_type: normalizedType, config: { database: trimmedDatabase } };
+    }
+    // MaxCompute：host → endpoint，database → project，user → access_id，password → access_key
+    if (normalizedType === "maxcompute") {
+      const endpoint = (dbConfig.host || "").trim();
+      if (!endpoint) {
+        toast({ description: "请填写 ODPS Endpoint 地址", variant: "destructive" });
+        return null;
+      }
+      return {
+        db_type: normalizedType,
+        config: { host: endpoint, database: trimmedDatabase,
+                  user: (dbConfig.user || "").trim(), password: dbConfig.password || "",
+                  properties: (dbConfig.properties || "").trim() },
+      };
+    }
+    if (normalizedType === "dataworks") {
+      const region = (dbConfig.host || dbConfig.region || "").trim();
+      if (!region) {
+        toast({ description: "请填写 DataWorks Region ID", variant: "destructive" });
+        return null;
+      }
+      return {
+        db_type: normalizedType,
+        config: { host: region, region, database: trimmedDatabase,
+                  user: (dbConfig.user || "").trim(), password: dbConfig.password || "",
+                  properties: (dbConfig.properties || "").trim() },
+      };
     }
     const host = (dbConfig.host || "").trim() || "localhost";
     const user = (dbConfig.user || "").trim();
@@ -101,7 +170,8 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     }
     return {
       db_type: normalizedType,
-      config: { host, port, user, password: dbConfig.password || "", database: trimmedDatabase },
+      config: { host, port, user, password: dbConfig.password || "", database: trimmedDatabase,
+                properties: (dbConfig.properties || "").trim() },
     };
   }, [dbType, dbConfig, toast]);
 
@@ -113,6 +183,13 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     const database = (dbConfig.database || "").trim();
 
     if (normalizedType === "sqlite") {
+      setAvailableDatabaseNames(database ? [database] : []);
+      setDatabaseListError("");
+      return;
+    }
+
+    // MaxCompute/DataWorks：project 由用户手动填写，无需远程枚举
+    if (normalizedType === "maxcompute" || normalizedType === "dataworks") {
       setAvailableDatabaseNames(database ? [database] : []);
       setDatabaseListError("");
       return;
@@ -144,6 +221,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
             user,
             password: dbConfig.password || "",
             database,
+            properties: (dbConfig.properties || "").trim(),
           },
         }),
       });
@@ -410,6 +488,11 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   useEffect(() => {
     const normalizedType = normalizeDbType(dbType);
     if (normalizedType === "sqlite") {
+      setAvailableDatabaseNames((dbConfig.database || "").trim() ? [(dbConfig.database || "").trim()] : []);
+      setDatabaseListError("");
+      return;
+    }
+    if (normalizedType === "maxcompute" || normalizedType === "dataworks") {
       setAvailableDatabaseNames((dbConfig.database || "").trim() ? [(dbConfig.database || "").trim()] : []);
       setDatabaseListError("");
       return;

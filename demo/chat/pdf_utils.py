@@ -39,6 +39,22 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+class OutlineDocTemplate(SimpleDocTemplate):
+    """SimpleDocTemplate with PDF outline/bookmark support for heading flowables."""
+
+    def afterFlowable(self, flowable):  # type: ignore[override]
+        anchor = getattr(flowable, "_bookmark_name", "")
+        if not anchor:
+            return
+        title = str(getattr(flowable, "_bookmark_title", "") or anchor)
+        level = max(0, int(getattr(flowable, "_bookmark_level", 1) or 1) - 1)
+        try:
+            self.canv.bookmarkPage(anchor)
+            self.canv.addOutlineEntry(title, anchor, level=level, closed=False)
+        except Exception as exc:
+            logger.debug("PDF 书签写入失败: %s", exc)
+
 # ==================== 字体配置 ====================
 FONTS_DIR = get_fonts_dir_path()
 
@@ -692,6 +708,124 @@ def _resolve_report_asset_path(asset_ref: str, output_path: str) -> Optional[str
     return None
 
 
+def _extract_headings_for_toc(blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """从内容块中提取标题及其层级，用于生成 PDF 目录（支持 PDF 块格式）"""
+    headings: List[Dict[str, Any]] = []
+    for block in blocks:
+        block_type = block.get("type", "")
+        # 识别各级标题（h1 -> h6 或 heading1 -> heading6）
+        if block_type.startswith("heading") or (block_type.startswith("h") and block_type[1:2].isdigit()):
+            # 提取级别：heading1/h1 -> 1, heading2/h2 -> 2, etc.
+            level = 1
+            if block_type.startswith("heading"):
+                level = int(block_type.replace("heading", "") or "1")
+            elif block_type.startswith("h"):
+                try:
+                    level = int(block_type[1])
+                except ValueError:
+                    level = 1
+            
+            content = block.get("content", "")
+            if content:
+                headings.append({
+                    "level": level,
+                    "text": content,
+                })
+    return headings
+
+
+def _prepare_toc_entries(headings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    counters = [0, 0, 0, 0, 0, 0]
+    used_anchors: Dict[str, int] = {}
+    entries: List[Dict[str, Any]] = []
+    for index, heading in enumerate(headings):
+        level = min(max(int(heading.get("level") or 1), 1), 6)
+        counters[level - 1] += 1
+        for pos in range(level, len(counters)):
+            counters[pos] = 0
+        number = ".".join(str(item) for item in counters[:level] if item)
+        text = str(heading.get("text") or "").strip()
+        anchor_seed = re.sub(r"[^A-Za-z0-9_\-]+", "_", text).strip("_") or f"heading_{index + 1}"
+        anchor_base = f"toc_{level}_{anchor_seed[:48]}"
+        anchor_count = used_anchors.get(anchor_base, 0) + 1
+        used_anchors[anchor_base] = anchor_count
+        anchor = anchor_base if anchor_count == 1 else f"{anchor_base}_{anchor_count}"
+        entries.append({
+            **heading,
+            "level": level,
+            "text": text,
+            "number": number,
+            "anchor": anchor,
+        })
+    return entries
+
+
+def _build_pdf_toc_story(headings: List[Dict[str, Any]], title_font: str = "SimHei") -> List:
+    """为 PDF 构建目录段落列表"""
+    if not headings:
+        return []
+    
+    toc_story: List = []
+    
+    # 目录标题
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'CustomTOCTitle',
+        parent=styles['Heading1'],
+        fontSize=16,
+        textColor=colors.HexColor('#1F4E78'),
+        spaceAfter=20,
+        alignment=1,  # center
+        fontName=title_font,
+    )
+    toc_story.append(Paragraph("目  录", title_style))
+    toc_story.append(Spacer(1, 0.3 * 72))
+    
+    # 目录条目（使用缩进和字体大小区分层级）
+    for heading in headings:
+        level = heading["level"]
+        text = heading["text"]
+        number = str(heading.get("number") or "").strip()
+        anchor = str(heading.get("anchor") or "").strip()
+        
+        # 根据标题级别设置缩进和字体大小
+        if level == 1:
+            indent = 0
+            font_size = 12
+            text_color = colors.HexColor('#1F4E78')
+        elif level == 2:
+            indent = 28
+            font_size = 11
+            text_color = colors.HexColor('#2E5C8A')
+        else:  # level >= 3
+            indent = 56
+            font_size = 10
+            text_color = colors.HexColor('#4E7BA1')
+        
+        # 创建目录条目样式
+        toc_style = ParagraphStyle(
+            f'TOCLevel{level}',
+            parent=styles['Normal'],
+            fontSize=font_size,
+            textColor=text_color,
+            leftIndent=indent,
+            spaceAfter=6,
+            fontName=title_font,
+        )
+        label = f"{number} {text}" if number else text
+        if anchor:
+            label = f'<a href="#{xml_escape(anchor)}">{xml_escape(label)}</a>'
+        else:
+            label = xml_escape(label)
+        toc_story.append(Paragraph(label, toc_style))
+    
+    # 目录后分页
+    toc_story.append(PageBreak())
+    logger.info(f"已构建 PDF 目录，共 {len(headings)} 个条目")
+    
+    return toc_story
+
+
 def generate_pdf(
     md_text: str,
     output_path: str,
@@ -699,9 +833,10 @@ def generate_pdf(
     author: Optional[str] = None,
     keywords: Optional[List[str]] = None,
     cover_note: Optional[str] = None,
+    add_table_of_contents: bool = True,
 ) -> bool:
     """
-    从 Markdown 文本生成 PDF 文件
+    从 Markdown 文本生成 PDF 文件，包含自动生成的目录
 
     Args:
         md_text: Markdown 格式的文本内容
@@ -709,6 +844,7 @@ def generate_pdf(
         title: PDF 文档标题（可选）
         author: PDF 文档作者（可选）
         keywords: PDF 关键词列表（可选）
+        add_table_of_contents: 是否生成目录（默认 True）
 
     Returns:
         bool: 生成成功返回 True，否则返回 False
@@ -725,7 +861,7 @@ def generate_pdf(
         title_font = _resolve_font_for_role("title")
 
         # 初始化 PDF 文档
-        doc = SimpleDocTemplate(
+        doc = OutlineDocTemplate(
             output_path,
             pagesize=A4,
             rightMargin=50,
@@ -879,6 +1015,29 @@ def generate_pdf(
             story.append(Spacer(1, 4))
         story.append(PageBreak())
 
+        toc_entries: List[Dict[str, Any]] = []
+        toc_entry_index = 0
+        # 如果需要，生成并添加目录
+        if add_table_of_contents:
+            toc_entries = _prepare_toc_entries(_extract_headings_for_toc(blocks))
+            if toc_entries:
+                toc_story = _build_pdf_toc_story(toc_entries, title_font)
+                story.extend(toc_story)
+
+        def _append_heading(content_text: str, level: int, style) -> None:
+            nonlocal toc_entry_index
+            entry = toc_entries[toc_entry_index] if toc_entry_index < len(toc_entries) else None
+            toc_entry_index += 1
+            display_text = clean_inline_markdown(content_text)
+            if entry and entry.get("number"):
+                display_text = f"{entry.get('number')} {display_text}"
+            para = Paragraph(display_text, style)
+            if entry and entry.get("anchor"):
+                setattr(para, "_bookmark_name", entry.get("anchor"))
+                setattr(para, "_bookmark_title", str(entry.get("text") or content_text))
+                setattr(para, "_bookmark_level", level)
+            story.append(para)
+
         def _draw_page(canvas, pdf_doc):
             canvas.saveState()
             canvas.setStrokeColor(colors.HexColor('#D7DFE9'))
@@ -919,18 +1078,24 @@ def generate_pdf(
 
             if block_type == "heading1":
                 style = get_chinese_style("heading1")
-                story.append(Paragraph(clean_inline_markdown(content), style))
+                _append_heading(content, 1, style)
                 story.append(Spacer(1, 12))
 
             elif block_type == "heading2":
                 style = get_chinese_style("heading2")
-                story.append(Paragraph(clean_inline_markdown(content), style))
+                _append_heading(content, 2, style)
                 story.append(Spacer(1, 8))
 
             elif block_type == "heading3":
                 style = get_chinese_style("heading3")
-                story.append(Paragraph(clean_inline_markdown(content), style))
+                _append_heading(content, 3, style)
                 story.append(Spacer(1, 6))
+
+            elif block_type in {"heading4", "heading5", "heading6"}:
+                level = int(block_type.replace("heading", "") or "4")
+                style = get_chinese_style("normal")
+                _append_heading(content, level, style)
+                story.append(Spacer(1, 5))
 
             elif block_type == "image":
                 try:

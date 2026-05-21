@@ -922,11 +922,41 @@ def _run_workflow_builtin(skill: Dict[str, Any], install_state: Dict[str, Any], 
             },
         }
 
+    if builtin_name == "gov_style_pdf_exporter":
+        return {
+            "runtime": "workflow",
+            "output": {
+                "delivery_style": "gov-formal-pdf",
+                "layout_rules": [
+                    "封面、副标题与分析说明使用正式公文风样式",
+                    "去除重复图题、冗余 Markdown 标记与模板占位符",
+                    "在最终 PDF 中保留结论、证据链和边界说明",
+                ],
+                "execution_note": "该技能用于正式 PDF 交付编排；实际导出由主报告链路完成。",
+            },
+            "meta": {
+                "builtin": builtin_name,
+            },
+        }
+
     if builtin_name == "customs_risk_analysis_skill":
         from local_skills.customs_risk_analysis_skill import run_customs_risk_analysis_skill
 
         install_config = install_state.get("config") if isinstance(install_state.get("config"), dict) else {}
         output = run_customs_risk_analysis_skill(context=context, config=install_config)
+        return {
+            "runtime": "workflow",
+            "output": output,
+            "meta": {
+                "builtin": builtin_name,
+            },
+        }
+
+    if builtin_name == "maxcompute_odps_analysis_skill":
+        from local_skills.maxcompute_odps_analysis_skill import run_maxcompute_odps_analysis_skill
+
+        install_config = install_state.get("config") if isinstance(install_state.get("config"), dict) else {}
+        output = run_maxcompute_odps_analysis_skill(context=context, config=install_config)
         return {
             "runtime": "workflow",
             "output": output,

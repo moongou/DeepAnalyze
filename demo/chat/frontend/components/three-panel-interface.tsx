@@ -375,6 +375,8 @@ interface SavedDatabaseConnection {
     user?: string;
     password?: string;
     database: string;
+    properties?: string;
+    region?: string;
   };
 }
 
@@ -721,6 +723,8 @@ const normalizeSavedDbConnections = (connections: unknown): SavedDatabaseConnect
       user: String(sourceConfig.user || "").trim(),
       password: String(sourceConfig.password || ""),
       database: String(sourceConfig.database || "").trim(),
+      properties: String(sourceConfig.properties || sourceConfig.jdbc_properties || "").trim(),
+      region: String(sourceConfig.region || sourceConfig.region_id || "").trim(),
     };
 
     if (!normalizedConfig.database) {
@@ -2586,6 +2590,8 @@ export function ThreePanelInterface() {
       user: (dbConfig.user || "").trim(),
       password: dbConfig.password || "",
       database: (dbConfig.database || "").trim(),
+      properties: (dbConfig.properties || "").trim(),
+      region: (dbConfig.region || "").trim(),
     };
     const connectionId = buildDatabaseConnectionId(
       normalizedType,
@@ -2688,6 +2694,8 @@ export function ThreePanelInterface() {
       user: target.config.user || "",
       password: target.config.password || "",
       database: target.config.database || "",
+      properties: target.config.properties || "",
+      region: target.config.region || "",
     }));
 
     setSelectedDbSourceIds((prev) => {
@@ -5252,6 +5260,19 @@ ${analysisContent}
           }
         };
 
+        const resetDbSettings = () => {
+          handleDbTypeChange("mysql");
+          setDbConfig({
+            host: "localhost",
+            port: getDefaultPortForDbType("mysql"),
+            user: "root",
+            password: "",
+            database: "",
+            properties: "",
+            region: "",
+          });
+        };
+
         const restoreDataSourceSelection = (connections: SavedDatabaseConnection[]) => {
           if (typeof window === "undefined") {
             setSelectedDbSourceIds([]);
@@ -5292,6 +5313,18 @@ ${analysisContent}
           setSourceSelectionExplicit(restoredIds.length > 0 || Boolean(storedSelection?.allowFilesOnly));
         };
 
+        const clearLocalDbSettingsCache = () => {
+          if (typeof window === "undefined") {
+            return;
+          }
+
+          const scopedKey = getUserDbSettingsStorageKey(currentUser);
+          const selectionKey = getUserDataSourceSelectionStorageKey(currentUser);
+          localStorage.removeItem(scopedKey);
+          localStorage.removeItem(selectionKey);
+          localStorage.removeItem(LEGACY_DB_SETTINGS_STORE_KEY);
+        };
+
         let dbLoadedFromBackend = false;
         const dbRes = await fetch(
           `${API_URLS.CONFIG_DATABASES_GET}?username=${currentUser}`
@@ -5316,6 +5349,8 @@ ${analysisContent}
                 })
               );
             }
+          } else {
+            clearLocalDbSettingsCache();
           }
         }
 
@@ -5352,10 +5387,12 @@ ${analysisContent}
               restoreDataSourceSelection(fallbackConnection);
             } catch {
               // ignore invalid per-user db settings cache
+              resetDbSettings();
               setSavedDbConnections([]);
               setSelectedDbSourceIds([]);
             }
           } else {
+            resetDbSettings();
             setSavedDbConnections([]);
             setSelectedDbSourceIds([]);
           }
@@ -10084,10 +10121,10 @@ ${analysisContent}
           <DialogHeader className="shrink-0 border-b border-slate-200/80 bg-white/90 px-6 py-4 backdrop-blur dark:border-slate-800 dark:bg-gray-950/90">
             <DialogTitle className="flex items-center gap-2 text-base">
               <Workflow className="h-4 w-4 text-cyan-600" />
-              飓风行动
+              筛案、读案、识案、破案
             </DialogTitle>
             <DialogDescription className="sr-only">
-              独立案件筛查工作台，用于远端筛案、人工录案、导入落地与本地核查推进。
+              飓风行动工作台，用于远端筛案、人工录案、导入落地与本地核查推进。
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 overflow-hidden px-6 py-4">
