@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.0.18 - 2026-05-22
+
+### Added (v2.0.18)
+
+- Added enqueue-time opportunistic dispatch in the case-finding backend so pushed tasks can attempt immediate execution without waiting for the periodic queue polling loop.
+- Added queue-level `analysis_timeout_seconds` normalization and runtime application, allowing automated analysis timeout behavior to be configured from action settings and environment fallback.
+- Added explicit per-user queue-loop exception isolation and safe fallback user enumeration, preventing one user/config failure from stalling queue progression for others.
+
+### Changed (v2.0.18)
+
+- Changed re-enqueue semantics to clear stale execution artifacts (`result_summary`, `delivery_dir`, `artifacts`, `started_at`) so queued tasks no longer show previous-run outputs before new execution begins.
+- Changed case-finding queue slot calculation to derive active load from database `running` task records instead of only in-memory worker handles, improving restart consistency.
+- Changed case-finding enqueue API and frontend workbench request payloads to carry `session_id`, enabling homepage runtime-analysis trace views to follow background queue-triggered runs.
+
+### Fixed (v2.0.18)
+
+- Fixed queue tasks occasionally remaining in `queued` state after backend restarts due to runner-state drift, by unifying dispatch logic and DB-backed running-state accounting.
+- Fixed stale report metadata appearing immediately after task push/requeue in `飓风行动` progress views.
+- Fixed gaps where background queue-triggered analysis runs were harder to correlate with homepage analysis history because session linkage was not propagated end-to-end.
+
 ## v2.0.17 - 2026-05-21
 
 ### Added (v2.0.17)

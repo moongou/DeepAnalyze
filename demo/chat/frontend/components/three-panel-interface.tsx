@@ -3474,6 +3474,19 @@ export function ThreePanelInterface() {
   }, [isAnalyzing, loadRuntimeAnalysisTrace, runtimeAnalysisRun?.status]);
 
   useEffect(() => {
+    if (!sessionId || !currentUser) {
+      return;
+    }
+    if (isAnalyzing || runtimeAnalysisRun?.status === "running") {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void loadRuntimeAnalysisTrace({ silent: true });
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [currentUser, isAnalyzing, loadRuntimeAnalysisTrace, runtimeAnalysisRun?.status, sessionId]);
+
+  useEffect(() => {
     setAnalysisHistoryRuns([]);
     setAnalysisHistoryEvents([]);
     setSelectedAnalysisHistoryRun(null);
@@ -10129,6 +10142,7 @@ ${analysisContent}
           <div className="min-h-0 flex-1 overflow-hidden px-6 py-4">
             <CaseFindingSettingsPanel
               currentUser={currentUser}
+              sessionId={sessionId}
               reloadToken={caseFindingConfigReloadToken}
               manualAnalyzeModelConfigs={{
                 analysis: modelProviderConfig,

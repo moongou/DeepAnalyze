@@ -8,6 +8,7 @@ import re
 import shutil
 import sqlite3
 import threading
+import time as time_module
 import zipfile
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -106,6 +107,7 @@ CASE_FINDING_DEFAULT_CONFIG: Dict[str, Any] = {
         "enabled": True,
         "auto_enqueue": False,
         "concurrency": 1,
+        "analysis_timeout_seconds": 420,
         "priority_rule": "severity_then_target",
         "approval_required": True,
     },
@@ -132,6 +134,10 @@ CASE_TASK_STATUS_ORDER = {
     "completed": 3,
     "failed": 4,
 }
+CASE_FINDING_CHAT_COMPLETIONS_URL = os.environ.get(
+    "CASE_FINDING_CHAT_COMPLETIONS_URL",
+    "http://127.0.0.1:8200/chat/completions",
+)
 
 
 HYPOTHESIS_TEMPLATES: List[Dict[str, Any]] = [
@@ -429,6 +435,15 @@ def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
         queue["concurrency"] = max(1, min(8, int(queue.get("concurrency") or 1)))
     except Exception:
         queue["concurrency"] = 1
+    try:
+        queue_timeout_seconds = int(
+            queue.get("analysis_timeout_seconds")
+            or os.environ.get("CASE_FINDING_ANALYSIS_MAX_SECONDS", "420")
+            or 420
+        )
+    except Exception:
+        queue_timeout_seconds = int(os.environ.get("CASE_FINDING_ANALYSIS_MAX_SECONDS", "420") or 420)
+    queue["analysis_timeout_seconds"] = max(60, min(1800, queue_timeout_seconds))
     merged["queue"] = queue
     return merged
 
@@ -2192,6 +2207,7 @@ class CaseFindingService:
     def ingest(self, username: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         config = self.get_config(username)
         source_id = str(payload.get("source_id") or payload.get("source") or "manual-import").strip() or "manual-import"
+        automation_session_id = str(payload.get("session_id") or "").strip()
         item_payload = payload.get("item") if isinstance(payload.get("item"), dict) else payload
         analysis_payload = payload.get("analysis") if isinstance(payload.get("analysis"), dict) else {}
         selected_database_sources = payload.get("selected_database_sources") if isinstance(payload.get("selected_database_sources"), list) else []
@@ -2291,6 +2307,8 @@ class CaseFindingService:
                 title,
                 summary,
                 severity,
+                automation_session_id=automation_session_id,
+                selected_database_sources=selected_database_sources,
                 item_payload=item_payload,
                 similarity=similarity,
                 source_context=source_context,
@@ -2316,6 +2334,8 @@ class CaseFindingService:
         title: str,
         summary: str,
         severity: int,
+        automation_session_id: str = "",
+        selected_database_sources: Optional[List[str]] = None,
         item_payload: Optional[Dict[str, Any]] = None,
         similarity: Optional[Dict[str, Any]] = None,
         source_context: Optional[Dict[str, Any]] = None,
@@ -2443,6 +2463,12 @@ class CaseFindingService:
                             "severity": severity,
                             "automation_mode": str(config.get("automation_mode") or "review_first"),
                             "clear_analysis_on_completion": bool(config.get("outputs", {}).get("clear_analysis_on_completion", False)),
+                            "automation_session_id": str(automation_session_id or "").strip(),
+                            "selected_database_sources": [
+                                str(item).strip()
+                                for item in (selected_database_sources or [])
+                                if str(item).strip()
+                            ],
                         }
                     ),
                     now,
@@ -2977,13 +3003,17 @@ class CaseFindingService:
     def _iter_case_finding_users(self) -> List[str]:
         users: List[str] = []
         if not self.config_base_dir.exists():
-            return users
+            return ["default"]
         for child in self.config_base_dir.iterdir():
             if not child.is_dir():
                 continue
             if (child / "case_finding").exists():
                 users.append(child.name)
-        return users
+        normalized_users = sorted({str(user or "").strip() for user in users if str(user or "").strip()})
+        if "default" in normalized_users:
+            normalized_users.remove("default")
+        normalized_users.insert(0, "default")
+        return normalized_users
 
     def _connector_scheduler_loop(self) -> None:
         while not self._scheduler_stop.wait(30):
@@ -3031,11 +3061,17 @@ class CaseFindingService:
             if owns_conn:
                 conn.close()
 
-    def enqueue_task(self, username: str, task_id: str) -> Dict[str, Any]:
+    def enqueue_task(self, username: str, task_id: str, session_id: str = "") -> Dict[str, Any]:
+        normalized_session_id = str(session_id or "").strip()
         with self._connect(username) as conn:
-            row = conn.execute("SELECT id FROM case_tasks WHERE id = ?", (task_id,)).fetchone()
+            row = conn.execute("SELECT id, meta_json FROM case_tasks WHERE id = ?", (task_id,)).fetchone()
             if not row:
                 raise KeyError(task_id)
+            task_meta = _json_loads(row["meta_json"], {}) if isinstance(row["meta_json"], str) else {}
+            if not isinstance(task_meta, dict):
+                task_meta = {}
+            if normalized_session_id:
+                task_meta["automation_session_id"] = normalized_session_id
             conn.execute(
                 """
                 UPDATE case_tasks
@@ -3045,13 +3081,24 @@ class CaseFindingService:
                     progress_label = '已入队，待分析',
                     completed_flag = 0,
                     last_error = '',
+                    result_summary = '',
+                    report_title = '',
+                    delivery_dir = '',
+                    artifacts_json = '[]',
+                    meta_json = ?,
+                    started_at = NULL,
                     completed_at = NULL,
                     updated_at = ?
                 WHERE id = ?
                 """,
-                (_now_iso(), task_id),
+                (_json_dumps(task_meta), _now_iso(), task_id),
             )
             conn.commit()
+        try:
+            # Opportunistic dispatch keeps enqueue responsive even if background polling is delayed.
+            self._dispatch_queued_tasks(username, max_to_start=1)
+        except Exception as exc:
+            print(f"[CaseFindingQueue] enqueue dispatch failed for {username}/{task_id}: {exc}")
         return {"task_id": task_id, "status": "queued", "overview": self.overview(username)}
 
     def _row_to_task(self, row: sqlite3.Row) -> Dict[str, Any]:
@@ -3185,35 +3232,321 @@ class CaseFindingService:
             conn.commit()
         return task_ids
 
+    def _count_running_tasks(self, username: str) -> int:
+        with self._connect(username) as conn:
+            row = conn.execute("SELECT COUNT(*) FROM case_tasks WHERE status = 'running'").fetchone()
+        return int(row[0] or 0) if row else 0
+
+    def _dispatch_queued_tasks(self, username: str, max_to_start: Optional[int] = None) -> int:
+        config = self.get_config(username)
+        queue_config = config.get("queue") if isinstance(config.get("queue"), dict) else {}
+        if not bool(config.get("enabled")) or not bool(queue_config.get("enabled", True)):
+            return 0
+
+        self._requeue_stale_running_tasks(username)
+        running_count = self._count_running_tasks(username)
+
+        available_slots = max(0, int(queue_config.get("concurrency") or 1) - running_count)
+        if max_to_start is not None:
+            available_slots = min(available_slots, max(0, int(max_to_start)))
+        if available_slots <= 0:
+            return 0
+
+        started = 0
+        for task_id in self._claim_queued_task_ids(username, available_slots):
+            thread_key = f"{_safe_username(username)}:{task_id}"
+            worker = threading.Thread(
+                target=self._execute_task_pipeline,
+                args=(username, task_id),
+                name=f"case-finding-task-{task_id}",
+                daemon=True,
+            )
+            with self._task_runner_lock:
+                self._active_task_threads[thread_key] = worker
+            worker.start()
+            started += 1
+        return started
+
     def _task_queue_loop(self) -> None:
         while not self._task_runner_stop.wait(2):
-            for username in self._iter_case_finding_users():
+            try:
+                usernames = self._iter_case_finding_users()
+            except Exception:
+                print("[CaseFindingQueue] failed to enumerate users")
+                continue
+            for username in usernames:
                 try:
-                    config = self.get_config(username)
-                except Exception:
+                    self._dispatch_queued_tasks(username)
+                except Exception as exc:
+                    print(f"[CaseFindingQueue] queue loop error for {username}: {exc}")
                     continue
-                queue_config = config.get("queue") if isinstance(config.get("queue"), dict) else {}
-                if not bool(config.get("enabled")) or not bool(queue_config.get("enabled", True)):
-                    continue
-                self._requeue_stale_running_tasks(username)
-                with self._task_runner_lock:
-                    running_count = sum(
-                        1
-                        for task_id, thread in self._active_task_threads.items()
-                        if thread.is_alive() and task_id.startswith(f"{_safe_username(username)}:")
-                    )
-                available_slots = max(0, int(queue_config.get("concurrency") or 1) - running_count)
-                for task_id in self._claim_queued_task_ids(username, available_slots):
-                    thread_key = f"{_safe_username(username)}:{task_id}"
-                    worker = threading.Thread(
-                        target=self._execute_task_pipeline,
-                        args=(username, task_id),
-                        name=f"case-finding-task-{task_id}",
-                        daemon=True,
-                    )
-                    with self._task_runner_lock:
-                        self._active_task_threads[thread_key] = worker
-                    worker.start()
+
+    def _resolve_task_session_id(self, task: Dict[str, Any], task_id: str) -> str:
+        meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
+        session_id = str(meta.get("automation_session_id") or "").strip()
+        if session_id:
+            return session_id
+        return f"case-finding-{_safe_username(task_id)}"
+
+    def _resolve_task_plan_path(self, username: str, task: Dict[str, Any]) -> Optional[Path]:
+        output_path = str(task.get("output_path") or "").strip()
+        if not output_path:
+            return None
+        candidate = Path(output_path)
+        if not candidate.is_absolute():
+            candidate = self._user_case_workspace(username) / output_path
+        if candidate.exists() and candidate.is_file():
+            return candidate
+        return None
+
+    def _extract_answer_from_analysis_text(self, text: str) -> str:
+        normalized = str(text or "").strip()
+        if not normalized:
+            return ""
+        match = re.search(r"<answer>([\s\S]*?)</answer>", normalized, flags=re.IGNORECASE)
+        if match:
+            return str(match.group(1) or "").strip()
+        return normalized
+
+    def _build_task_analysis_prompt(self, username: str, task_id: str, bundle: Dict[str, Any]) -> str:
+        task = bundle.get("task") if isinstance(bundle.get("task"), dict) else {}
+        item_payload = bundle.get("item_payload") if isinstance(bundle.get("item_payload"), dict) else {}
+        item_analysis = bundle.get("item_analysis") if isinstance(bundle.get("item_analysis"), dict) else {}
+        item_similarity = bundle.get("item_similarity") if isinstance(bundle.get("item_similarity"), dict) else {}
+        source_meta = bundle.get("item_source_meta") if isinstance(bundle.get("item_source_meta"), dict) else {}
+        source_context = source_meta.get("source_context") if isinstance(source_meta.get("source_context"), dict) else {}
+        schema_lines = source_context.get("schema_lines") if isinstance(source_context.get("schema_lines"), list) else []
+        similarity_matches = item_similarity.get("matches") if isinstance(item_similarity.get("matches"), list) else []
+        risk_signals = _normalize_string_list(item_analysis.get("risk_signals"), limit=6)
+        analysis_targets = _normalize_string_list(item_analysis.get("analysis_targets"), limit=6)
+
+        lines = [
+            f"你正在执行自动化以案找案任务（task_id={task_id}）。",
+            "请围绕以下案件线索完成深度分析，并给出结构化可执行结论。",
+            "",
+            f"案件标题：{task.get('case_title') or item_payload.get('title') or '-'}",
+            f"案件摘要：{task.get('case_summary') or item_payload.get('summary') or '-'}",
+            f"任务主题：{task.get('title') or '-'}",
+            f"核查目标：{task.get('objective') or '-'}",
+            f"核查方向：{task.get('target') or '-'}",
+            f"优先级：{task.get('priority') or '-'}",
+        ]
+        if analysis_targets:
+            lines.append(f"建议方向：{'、'.join(analysis_targets)}")
+        if risk_signals:
+            lines.append(f"风险信号：{'；'.join(risk_signals[:3])}")
+
+        if schema_lines:
+            lines.extend(["", "可用数据源字段（节选）："])
+            for line in schema_lines[:8]:
+                lines.append(f"- {line}")
+
+        if similarity_matches:
+            lines.extend(["", "相似企业候选（Top）："])
+            for match in similarity_matches[:6]:
+                name = str(match.get("enterprise_name") or "未知企业").strip() or "未知企业"
+                score = int(round(float(match.get("score") or 0)))
+                reasons = _normalize_string_list(match.get("reasons"), limit=3)
+                lines.append(f"- {name}｜相似度 {score}｜{'；'.join(reasons) or '多维特征重合'}")
+
+        task_plan_path = self._resolve_task_plan_path(username, task)
+        if task_plan_path:
+            try:
+                plan_text = task_plan_path.read_text(encoding="utf-8", errors="replace").strip()
+            except Exception:
+                plan_text = ""
+            if plan_text:
+                lines.extend([
+                    "",
+                    "任务计划参考：",
+                    plan_text[:8000],
+                ])
+
+        lines.extend([
+            "",
+            "输出要求：",
+            "1. 给出分析过程中的关键发现与证据链；",
+            "2. 输出可执行的核查清单（字段、过滤条件、时间窗、判定阈值）；",
+            "3. 列出风险结论与处置建议；",
+            "4. 最终用 <Answer>...</Answer> 包裹结论。",
+        ])
+        return "\n".join(lines).strip()
+
+    def _run_task_analysis_session(self, username: str, task_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
+        bundle = self._load_task_execution_bundle(username, task_id)
+        task = bundle.get("task") if isinstance(bundle.get("task"), dict) else {}
+        meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
+        session_id = self._resolve_task_session_id(task, task_id)
+        selected_database_sources = [
+            str(item).strip()
+            for item in (meta.get("selected_database_sources") if isinstance(meta.get("selected_database_sources"), list) else [])
+            if str(item).strip()
+        ]
+        prompt = self._build_task_analysis_prompt(username, task_id, bundle)
+        request_payload = {
+            "messages": [{"role": "user", "content": prompt}],
+            "workspace": [],
+            "session_id": session_id,
+            "username": username,
+            "strategy": "default",
+            "analysis_mode": "deep",
+            "temperature": 0.0,
+            "report_types": ["md"],
+            "selected_database_sources": selected_database_sources,
+            "source_selection_explicit": bool(selected_database_sources),
+        }
+        saved_model_provider = self._load_saved_analysis_model_provider(username)
+        if saved_model_provider:
+            request_payload["model_provider"] = saved_model_provider
+
+        response = requests.post(
+            CASE_FINDING_CHAT_COMPLETIONS_URL,
+            json=request_payload,
+            timeout=(10, 1800),
+            stream=True,
+        )
+        response.raise_for_status()
+
+        chunks: List[str] = []
+        char_count = 0
+        next_progress_char = 2400
+        queue_config = config.get("queue") if isinstance(config.get("queue"), dict) else {}
+        configured_timeout = queue_config.get("analysis_timeout_seconds")
+        try:
+            timeout_seconds = int(
+                configured_timeout
+                if configured_timeout not in {None, ""}
+                else (os.environ.get("CASE_FINDING_ANALYSIS_MAX_SECONDS", "420") or 420)
+            )
+        except Exception:
+            timeout_seconds = int(os.environ.get("CASE_FINDING_ANALYSIS_MAX_SECONDS", "420") or 420)
+        max_seconds = max(60, min(1800, timeout_seconds))
+        started_at = time_module.monotonic()
+        analysis_timeout_triggered = False
+        for raw_line in response.iter_lines(decode_unicode=True):
+            if time_module.monotonic() - started_at > max_seconds:
+                analysis_timeout_triggered = True
+                break
+            line = str(raw_line or "").strip()
+            if not line:
+                continue
+            try:
+                payload = json.loads(line)
+            except Exception:
+                continue
+            choices = payload.get("choices") if isinstance(payload, dict) else None
+            first_choice = choices[0] if isinstance(choices, list) and choices else {}
+            delta = first_choice.get("delta") if isinstance(first_choice, dict) else {}
+            content = str(delta.get("content") or "") if isinstance(delta, dict) else ""
+            if not content:
+                continue
+            chunks.append(content)
+            char_count += len(content)
+            if char_count >= next_progress_char:
+                progress = max(18, min(68, 18 + char_count // 1800))
+                self._update_task_fields(
+                    username,
+                    task_id,
+                    stage="analyzing",
+                    progress=progress,
+                    progress_label="自动分析进行中",
+                )
+                next_progress_char += 2400
+        response.close()
+
+        analysis_text = "".join(chunks).strip()
+        timeout_warning = f"自动分析达到时限 {max_seconds}s，已使用阶段性结果继续导出" if analysis_timeout_triggered else ""
+        if not analysis_text:
+            if timeout_warning:
+                analysis_text = f"<Answer>{timeout_warning}</Answer>"
+            else:
+                raise ValueError("自动分析未返回有效结果")
+
+        answer_text = self._extract_answer_from_analysis_text(analysis_text)
+        analysis_summary = answer_text[:3000] if answer_text else analysis_text[:3000]
+        runtime_dir = self._task_runtime_dir(username, task_id)
+        analysis_output_path = runtime_dir / "analysis_output.md"
+        analysis_output_path.write_text(analysis_text, encoding="utf-8")
+
+        analysis_warning = timeout_warning
+        analysis_run_id = ""
+        history_api = CASE_FINDING_CHAT_COMPLETIONS_URL.rsplit("/chat/completions", 1)[0] + "/api/analysis/history"
+        try:
+            history_response = requests.get(
+                history_api,
+                params={"username": username, "limit": 20},
+                timeout=20,
+            )
+            if history_response.ok:
+                history_payload = history_response.json()
+                runs = history_payload.get("runs") if isinstance(history_payload, dict) else []
+                if isinstance(runs, list):
+                    matched = [
+                        run for run in runs
+                        if isinstance(run, dict) and str(run.get("session_id") or "").strip() == session_id
+                    ]
+                    if matched:
+                        latest = matched[0]
+                        analysis_run_id = str(latest.get("run_id") or "")
+                        latest_status = str(latest.get("status") or "").strip().lower()
+                        latest_message = str(latest.get("last_message") or "").strip()
+                        if latest_status in {"failed", "warning"}:
+                            analysis_warning = latest_message or analysis_warning or f"分析运行状态：{latest_status}"
+        except Exception:
+            pass
+
+        return {
+            "session_id": session_id,
+            "analysis_text": analysis_text,
+            "analysis_summary": analysis_summary,
+            "analysis_output_path": str(analysis_output_path),
+            "analysis_prompt": prompt,
+            "analysis_warning": analysis_warning,
+            "analysis_run_id": analysis_run_id,
+        }
+
+    def _clear_analysis_workspace(self, username: str, session_id: str) -> bool:
+        normalized_session_id = _safe_username(session_id)
+        if not normalized_session_id:
+            return False
+        workspace_dir = self.workspace_base_dir / _safe_username(username) / normalized_session_id
+        if not workspace_dir.exists() or not workspace_dir.is_dir():
+            return False
+        for child in workspace_dir.iterdir():
+            try:
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+            except Exception:
+                continue
+        return True
+
+    def _load_saved_analysis_model_provider(self, username: str) -> Dict[str, Any]:
+        path = self._user_settings_path(username, "model_providers.json")
+        if not path.exists():
+            return {}
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+
+        roles = payload.get("roles") if isinstance(payload.get("roles"), dict) else {}
+        analysis_role = roles.get("analysis") if isinstance(roles.get("analysis"), dict) else {}
+        providers = analysis_role.get("providers") if isinstance(analysis_role.get("providers"), list) else payload.get("providers")
+        selected_id = str(analysis_role.get("selected_id") or payload.get("selected_id") or "").strip()
+        providers = providers if isinstance(providers, list) else []
+
+        if selected_id:
+            for provider in providers:
+                if isinstance(provider, dict) and str(provider.get("id") or "").strip() == selected_id:
+                    return dict(provider)
+        for provider in providers:
+            if isinstance(provider, dict):
+                return dict(provider)
+        return {}
 
     def _build_task_report_markdown(
         self,
@@ -3225,6 +3558,7 @@ class CaseFindingService:
         hypothesis_title: str,
         hypothesis_rationale: str,
         report_title: str,
+        analysis_summary: str = "",
     ) -> str:
         source_context = item_source_meta.get("source_context") if isinstance(item_source_meta.get("source_context"), dict) else {}
         schema_lines = source_context.get("schema_lines") if isinstance(source_context.get("schema_lines"), list) else []
@@ -3285,6 +3619,14 @@ class CaseFindingService:
             lines.append(f"- 分析聚焦：{analysis_focus}")
         if risk_signals:
             lines.append(f"- 风险提示：{'；'.join(risk_signals[:3])}")
+
+        if analysis_summary:
+            lines.extend([
+                "",
+                "## 自动分析要点",
+                "",
+                analysis_summary.strip(),
+            ])
 
         if schema_lines:
             lines.extend(["", "## 数据字段依据", ""])
@@ -3375,7 +3717,13 @@ class CaseFindingService:
         target_path = project_dir / source_path.name
         shutil.copy2(source_path, target_path)
 
-    def _export_task_deliverables(self, username: str, task_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
+    def _export_task_deliverables(
+        self,
+        username: str,
+        task_id: str,
+        config: Dict[str, Any],
+        analysis_summary: str = "",
+    ) -> Dict[str, Any]:
         bundle = self._load_task_execution_bundle(username, task_id)
         task = bundle["task"]
         item_payload = bundle["item_payload"] if isinstance(bundle["item_payload"], dict) else {}
@@ -3401,6 +3749,7 @@ class CaseFindingService:
             bundle.get("hypothesis_title", ""),
             bundle.get("hypothesis_rationale", ""),
             report_title,
+            analysis_summary=analysis_summary,
         )
 
         report_artifacts: List[Dict[str, Any]] = []
@@ -3558,14 +3907,73 @@ class CaseFindingService:
                 username,
                 task_id,
                 status="running",
-                stage="exporting",
-                progress=35,
-                progress_label="正在生成报告与项目快照",
+                stage="analyzing",
+                progress=8,
+                progress_label="已启动自动分析任务",
             )
-            result = self._export_task_deliverables(username, task_id, config)
+            analysis_warning = ""
+            try:
+                analysis_result = self._run_task_analysis_session(username, task_id, config)
+                analysis_warning = str(analysis_result.get("analysis_warning") or "").strip()
+            except Exception as analysis_exc:
+                analysis_result = {
+                    "session_id": "",
+                    "analysis_text": "",
+                    "analysis_summary": "",
+                    "analysis_output_path": "",
+                    "analysis_prompt": "",
+                    "analysis_warning": str(analysis_exc),
+                    "analysis_run_id": "",
+                }
+                analysis_warning = f"自动分析阶段失败，已降级为模板导出：{analysis_exc}"
+                self._update_task_fields(
+                    username,
+                    task_id,
+                    status="running",
+                    stage="analyzing",
+                    progress=18,
+                    progress_label="自动分析失败，正在降级导出",
+                    last_error=str(analysis_warning)[:260],
+                )
+            analysis_summary = str(analysis_result.get("analysis_summary") or "").strip()
+
+            self._update_task_fields(
+                username,
+                task_id,
+                status="running",
+                stage="exporting",
+                progress=72,
+                progress_label="分析完成，正在生成报告与项目快照",
+            )
+
+            result = self._export_task_deliverables(
+                username,
+                task_id,
+                config,
+                analysis_summary=analysis_summary,
+            )
             failures = result.get("failures") if isinstance(result.get("failures"), list) else []
             delivered_artifacts = result.get("artifacts") if isinstance(result.get("artifacts"), list) else []
-            summary = f"已生成 {len(delivered_artifacts)} 个交付物"
+            task_bundle = self._load_task_execution_bundle(username, task_id)
+            task_meta = task_bundle.get("task", {}).get("meta") if isinstance(task_bundle.get("task"), dict) else {}
+            if not isinstance(task_meta, dict):
+                task_meta = {}
+            task_meta["automation_session_id"] = str(analysis_result.get("session_id") or task_meta.get("automation_session_id") or "")
+            task_meta["last_analysis_summary"] = analysis_summary[:1200]
+            task_meta["last_analysis_output_path"] = str(analysis_result.get("analysis_output_path") or "")
+            task_meta["last_analysis_run_id"] = str(analysis_result.get("analysis_run_id") or "")
+            task_meta["last_analysis_warning"] = analysis_warning[:240] if analysis_warning else ""
+
+            clear_enabled = bool(config.get("outputs", {}).get("clear_analysis_on_completion", False))
+            cleanup_note = ""
+            if clear_enabled and delivered_artifacts:
+                cleared = self._clear_analysis_workspace(username, str(analysis_result.get("session_id") or ""))
+                if cleared:
+                    cleanup_note = "；并已按行动设置清空分析工作区"
+
+            summary = f"已生成 {len(delivered_artifacts)} 个交付物{cleanup_note}"
+            if analysis_warning:
+                summary = f"{summary}；分析阶段告警：{analysis_warning[:120]}"
             if failures:
                 summary = f"{summary}，其中 {len(failures)} 项导出失败"
             self._update_task_fields(
@@ -3577,11 +3985,12 @@ class CaseFindingService:
                 progress_label="任务已完成" if delivered_artifacts else "任务执行失败",
                 completed_at=_now_iso(),
                 completed_flag=bool(delivered_artifacts),
-                last_error="；".join(str(item) for item in failures[:4]),
+                last_error="；".join([str(item) for item in failures[:4]] + ([analysis_warning[:180]] if analysis_warning else [])),
                 report_title=result.get("report_title") or "",
                 delivery_dir=result.get("delivery_dir") or "",
                 artifacts_json=delivered_artifacts,
                 result_summary=summary,
+                meta_json=task_meta,
             )
         except Exception as exc:
             self._update_task_fields(

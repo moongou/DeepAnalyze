@@ -17069,8 +17069,9 @@ async def run_case_finding_connector(connector_id: str, body: Optional[dict] = B
 @app.post("/api/case-finding/tasks/{task_id}/enqueue")
 async def enqueue_case_finding_task(task_id: str, body: Optional[dict] = Body(default=None)):
     username = body.get("username", "default") if isinstance(body, dict) else "default"
+    session_id = body.get("session_id", "") if isinstance(body, dict) else ""
     try:
-        result = case_finding_service.enqueue_task(username, task_id)
+        result = case_finding_service.enqueue_task(username, task_id, session_id=str(session_id or ""))
     except KeyError:
         raise HTTPException(status_code=404, detail="以案找案任务不存在")
     return {"success": True, **result}

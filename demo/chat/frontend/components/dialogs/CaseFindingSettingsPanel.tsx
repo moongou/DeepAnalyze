@@ -267,6 +267,7 @@ interface CaseFindingItemDetail extends CaseFindingItem {
 
 interface CaseFindingSettingsPanelProps {
   currentUser: string | null;
+  sessionId?: string;
   reloadToken?: number;
   manualAnalyzeModelConfigs?: Record<ModelConfigRole, ModelProviderConfig> | null;
   selectedDatabaseSources?: Array<unknown>;
@@ -1392,6 +1393,7 @@ function caseFingerprint(raw: { case_no?: string | null; title?: string | null; 
 
 export function CaseFindingSettingsPanel({
   currentUser,
+  sessionId,
   reloadToken = 0,
   manualAnalyzeModelConfigs,
   selectedDatabaseSources = [],
@@ -2138,6 +2140,7 @@ export function CaseFindingSettingsPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           username,
+          session_id: sessionId || undefined,
           source_id: "manual-text",
           item: manualAnalysis.item,
           analysis: manualAnalysis,
@@ -2479,6 +2482,7 @@ export function CaseFindingSettingsPanel({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               username,
+              session_id: sessionId || undefined,
               source_id: activeFetchConnector?.id || item.source_id || "remote-preview",
               item: item.item,
               analysis: item.analysis,
@@ -2621,7 +2625,7 @@ export function CaseFindingSettingsPanel({
           const response = await fetch(`${API_URLS.CASE_FINDING_TASKS}/${encodeURIComponent(taskId)}/enqueue`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username }),
+            body: JSON.stringify({ username, session_id: sessionId || undefined }),
           });
           const payload = await response.json().catch(() => ({}));
           if (!response.ok || payload?.success === false) {
@@ -2971,7 +2975,7 @@ export function CaseFindingSettingsPanel({
       </div>
 
       <Dialog open={isActionSettingsOpen} onOpenChange={(open) => { if (open) openActionSettings(); else closeActionSettings(); }}>
-        <DialogContent className="flex max-h-[88vh] max-w-none flex-col overflow-hidden p-0" style={{ width: "min(96vw, 1680px)" }}>
+        <DialogContent className="flex max-h-[88vh] max-w-none flex-col overflow-hidden p-0" style={{ width: "70vw", maxWidth: "70vw" }}>
           <DialogHeader className="shrink-0 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
             <DialogTitle className="flex items-center gap-2 text-base">
               <Settings2 className="h-4 w-4 text-cyan-600" />
@@ -3202,7 +3206,7 @@ export function CaseFindingSettingsPanel({
       </Dialog>
 
       <Dialog open={Boolean(promptPreviewTarget)} onOpenChange={(open) => { if (!open) setPromptPreviewTarget(null); }}>
-        <DialogContent className="flex max-h-[90vh] max-w-none flex-col overflow-hidden p-0" style={{ width: "min(96vw, 1760px)", height: "min(90vh, 980px)" }}>
+        <DialogContent className="flex max-h-[90vh] max-w-none flex-col overflow-hidden p-0" style={{ width: "70vw", maxWidth: "70vw", height: "min(90vh, 980px)" }}>
           <DialogHeader className="shrink-0 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
             <DialogTitle className="flex items-center gap-2 text-base">
               <CircleHelp className="h-4 w-4 text-cyan-600" />
