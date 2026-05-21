@@ -502,7 +502,13 @@ export function AnalysisHistorySettingsPanel({
               session 可直接多选删除；右侧保留关键阶段摘要和重要 details，非关键噪声默认收起。
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-700 dark:bg-slate-900"><Activity className="h-3.5 w-3.5" /> 总 run {stats.total}</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300"><ShieldCheck className="h-3.5 w-3.5" /> 完成 {stats.completed}</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5" /> 警告 {stats.warning}</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"><Clock3 className="h-3.5 w-3.5" /> 失败 {stats.failed}</span>
+            </div>
             <Button variant="secondary" size="sm" onClick={onRefresh} disabled={isLoading}>
               {isLoading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}
               刷新记录
@@ -515,52 +521,30 @@ export function AnalysisHistorySettingsPanel({
         </div>
 
         <div className="space-y-3 px-4 py-3">
-          <div className="flex flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-300">
-            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-700 dark:bg-slate-900"><Activity className="h-3.5 w-3.5" /> 总 run {stats.total}</span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300"><ShieldCheck className="h-3.5 w-3.5" /> 完成 {stats.completed}</span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5" /> 警告 {stats.warning}</span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"><Clock3 className="h-3.5 w-3.5" /> 失败 {stats.failed}</span>
-          </div>
-
           <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-6">
-            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">启用详细记录</div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">保存 run 与关键事件</div>
-                </div>
-                <Switch checked={settings.enabled} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, enabled: Boolean(checked) }))} />
-              </div>
+            <div className="flex h-12 items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/80 px-3 dark:border-slate-800 dark:bg-slate-900/40" title="启用详细记录，保存 run 与关键事件">
+              <div className="truncate text-[11px] font-semibold text-slate-900 dark:text-slate-100">启用详细记录 · 保存关键事件</div>
+              <Switch checked={settings.enabled} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, enabled: Boolean(checked) }))} />
             </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">记录流式进度</div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">仅用于排查卡顿</div>
-                </div>
-                <Switch checked={settings.capture_stream_progress} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, capture_stream_progress: Boolean(checked) }))} />
-              </div>
+            <div className="flex h-12 items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/80 px-3 dark:border-slate-800 dark:bg-slate-900/40" title="记录流式进度，仅用于排查卡顿">
+              <div className="truncate text-[11px] font-semibold text-slate-900 dark:text-slate-100">记录流式进度 · 排查卡顿</div>
+              <Switch checked={settings.capture_stream_progress} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, capture_stream_progress: Boolean(checked) }))} />
             </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">提示词预览</div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">只在提示词排错时开启</div>
-                </div>
-                <Switch checked={settings.capture_prompt_preview} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, capture_prompt_preview: Boolean(checked) }))} />
-              </div>
+            <div className="flex h-12 items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/80 px-3 dark:border-slate-800 dark:bg-slate-900/40" title="提示词预览，只在提示词排错时开启">
+              <div className="truncate text-[11px] font-semibold text-slate-900 dark:text-slate-100">提示词预览 · 排错时开启</div>
+              <Switch checked={settings.capture_prompt_preview} onCheckedChange={(checked) => setSettings((prev) => ({ ...prev, capture_prompt_preview: Boolean(checked) }))} />
             </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
-              <Label htmlFor="analysis-history-max-runs" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">保留 run 数量</Label>
-              <Input id="analysis-history-max-runs" aria-label="保留 run 数量" title="保留 run 数量" className="mt-2 h-8 text-xs" type="number" min={10} value={settings.max_runs} onChange={(event) => setSettings((prev) => ({ ...prev, max_runs: Math.max(10, Number(event.target.value || prev.max_runs)) }))} />
+            <div className="flex h-12 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 dark:border-slate-800 dark:bg-slate-900/40">
+              <Label htmlFor="analysis-history-max-runs" className="shrink-0 text-[11px] font-semibold text-slate-900 dark:text-slate-100">保留 run</Label>
+              <Input id="analysis-history-max-runs" aria-label="保留 run 数量" title="保留 run 数量" className="ml-auto h-7 w-20 text-xs" type="number" min={10} value={settings.max_runs} onChange={(event) => setSettings((prev) => ({ ...prev, max_runs: Math.max(10, Number(event.target.value || prev.max_runs)) }))} />
             </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
-              <Label htmlFor="analysis-history-chunk-interval" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">流式 chunk 间隔</Label>
-              <Input id="analysis-history-chunk-interval" aria-label="流式 chunk 间隔" title="流式 chunk 间隔" className="mt-2 h-8 text-xs" type="number" min={5} value={settings.stream_progress_chunk_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_chunk_interval: Math.max(5, Number(event.target.value || prev.stream_progress_chunk_interval)) }))} />
+            <div className="flex h-12 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 dark:border-slate-800 dark:bg-slate-900/40">
+              <Label htmlFor="analysis-history-chunk-interval" className="shrink-0 text-[11px] font-semibold text-slate-900 dark:text-slate-100">chunk 间隔</Label>
+              <Input id="analysis-history-chunk-interval" aria-label="流式 chunk 间隔" title="流式 chunk 间隔" className="ml-auto h-7 w-20 text-xs" type="number" min={5} value={settings.stream_progress_chunk_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_chunk_interval: Math.max(5, Number(event.target.value || prev.stream_progress_chunk_interval)) }))} />
             </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/40">
-              <Label htmlFor="analysis-history-char-interval" className="text-[11px] font-semibold text-slate-900 dark:text-slate-100">流式字符间隔</Label>
-              <Input id="analysis-history-char-interval" aria-label="流式字符间隔" title="流式字符间隔" className="mt-2 h-8 text-xs" type="number" min={200} value={settings.stream_progress_char_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_char_interval: Math.max(200, Number(event.target.value || prev.stream_progress_char_interval)) }))} />
+            <div className="flex h-12 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 dark:border-slate-800 dark:bg-slate-900/40">
+              <Label htmlFor="analysis-history-char-interval" className="shrink-0 text-[11px] font-semibold text-slate-900 dark:text-slate-100">字符间隔</Label>
+              <Input id="analysis-history-char-interval" aria-label="流式字符间隔" title="流式字符间隔" className="ml-auto h-7 w-20 text-xs" type="number" min={200} value={settings.stream_progress_char_interval} onChange={(event) => setSettings((prev) => ({ ...prev, stream_progress_char_interval: Math.max(200, Number(event.target.value || prev.stream_progress_char_interval)) }))} />
             </div>
           </div>
         </div>
@@ -748,7 +732,7 @@ export function AnalysisHistorySettingsPanel({
                   )}
                 </div>
 
-                <div className="flex-1 space-y-3 overflow-y-auto p-3">
+                <div className="flex-1 space-y-3 overflow-y-scroll p-3 [scrollbar-gutter:stable]">
                     {selectedGroupEvents.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">没有匹配到事件，请调整关键词。</div>
                     ) : (

@@ -2043,6 +2043,24 @@ MARKETPLACE_SKILL_CATALOG: List[Dict[str, Any]] = [
         "methodology": "先搞清数据再分析，避免在未知字段上直接建结论。",
     },
     {
+        "id": "maxcompute-odps-analyst",
+        "name": "MaxCompute / ODPS Analyst",
+        "publisher": "deepanalyze",
+        "version": "1.0.0",
+        "summary": "基于阿里云官方文档的 ODPS SQL、MCQA 与受控取数方法学。",
+        "description": "面向阿里云 MaxCompute / ODPS 的专用分析技能，沉淀 SQL 下推、交互式加速回退、Logview 诊断与 InstanceTunnel 受控取数规则。",
+        "category": "ODPS",
+        "rating": 5,
+        "downloads": 1,
+        "tags": ["odps", "maxcompute", "mcqa", "pyodps", "sql"],
+        "download_url": MARKETPLACE_SKILL_FALLBACK_URL,
+        "docs_url": "https://www.alibabacloud.com/help/en/maxcompute",
+        "homepage_url": "https://www.alibabacloud.com/help/en/maxcompute",
+        "install_hint": "已基于阿里云官方 MaxCompute 文档内置，并默认安装在 Skills 下。",
+        "installed_by_default": True,
+        "methodology": "先在 ODPS SQL 中缩减数据，再视场景选择 MCQA / Logview / ResultSet / InstanceTunnel，禁止无边界全表拉取。",
+    },
+    {
         "id": "risk-top3-selector",
         "name": "Risk Top3 Selector",
         "publisher": "deepanalyze",
@@ -2247,6 +2265,12 @@ MARKETPLACE_SKILL_INTEGRATION_SPECS: Dict[str, Dict[str, Any]] = {
         "route": "api_marketplace_runtime",
         "summary": "已接入独立海关风险分析技能运行时，可输出价格、归类、监管证件与关系穿透分析规则集。",
         "instruction": "涉及海关风控任务时优先调用该技能，先输出规则框架与证据链要求，再执行数据分析。",
+    },
+    "maxcompute-odps-analyst": {
+        "status": "ready",
+        "route": "api_marketplace_runtime",
+        "summary": "已接入阿里云 MaxCompute / ODPS 专用技能运行时，可输出 SQL 下推、MCQA 回退、Logview 诊断和受控取数方案。",
+        "instruction": "涉及阿里云 ODPS / MaxCompute 数据库任务时，优先调用该技能，先明确 SQL 下推、交互式执行和结果抽取边界，再开始取数与分析。",
     },
     "risk-top3-selector": {
         "status": "ready",
@@ -3044,13 +3068,13 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
     installed_groups = [
         {
             "key": "tool",
-            "label": f"Tool Market ({sum(1 for item in installed if item['item_type'] == 'tool')})",
+            "label": f"Tools ({sum(1 for item in installed if item['item_type'] == 'tool')})",
             "count": sum(1 for item in installed if item["item_type"] == "tool"),
             "items": [item for item in installed if item["item_type"] == "tool"],
         },
         {
             "key": "skill",
-            "label": f"Skill Market ({sum(1 for item in installed if item['item_type'] == 'skill')})",
+            "label": f"Skills ({sum(1 for item in installed if item['item_type'] == 'skill')})",
             "count": sum(1 for item in installed if item["item_type"] == "skill"),
             "items": [item for item in installed if item["item_type"] == "skill"],
         },
@@ -6638,6 +6662,13 @@ def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str
     )
     login_events = cursor.fetchall()
 
+    login_events_by_user: Dict[str, List[sqlite3.Row]] = {}
+    for event in login_events:
+        username = canonicalize_username(event["username"])
+        if not username:
+            continue
+        login_events_by_user.setdefault(username, []).append(event)
+
     cursor.execute(
         """
         SELECT username, COUNT(*) AS project_count, MAX(created_at) AS last_project_at
@@ -6656,6 +6687,49 @@ def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str
     conn.close()
 
     activity_map: Dict[str, Dict[str, Any]] = {}
+
+    def _build_activity_timeline(user_login_events: List[sqlite3.Row], runs: List[Dict[str, Any]], days: int = 14) -> List[Dict[str, Any]]:
+        today = datetime.now().date()
+        buckets: Dict[str, Dict[str, Any]] = {}
+        for offset in range(days - 1, -1, -1):
+            bucket_day = today - timedelta(days=offset)
+            bucket_key = bucket_day.isoformat()
+            buckets[bucket_key] = {
+                "bucket": bucket_key,
+                "label": bucket_day.strftime("%m-%d"),
+                "successful_login_count": 0,
+                "failed_login_count": 0,
+                "analysis_run_count": 0,
+                "total_activity": 0,
+            }
+
+        for event in user_login_events:
+            event_dt = _parse_analysis_history_timestamp(event["login_at"])
+            if not event_dt:
+                continue
+            bucket = buckets.get(event_dt.date().isoformat())
+            if not bucket:
+                continue
+            if int(event["success"] or 0) == 1:
+                bucket["successful_login_count"] += 1
+            else:
+                bucket["failed_login_count"] += 1
+
+        for run in runs:
+            if not isinstance(run, dict):
+                continue
+            run_dt = _parse_analysis_history_timestamp(run.get("started_at") or run.get("updated_at"))
+            if not run_dt:
+                continue
+            bucket = buckets.get(run_dt.date().isoformat())
+            if not bucket:
+                continue
+            bucket["analysis_run_count"] += 1
+
+        for bucket in buckets.values():
+            bucket["total_activity"] = int(bucket["successful_login_count"] or 0) + int(bucket["failed_login_count"] or 0) + int(bucket["analysis_run_count"] or 0)
+        return list(buckets.values())
+
     for username in sorted(usernames):
         analysis_history_index = _normalize_analysis_history_index(username)
         runs = analysis_history_index.get("runs") if isinstance(analysis_history_index, dict) else []
@@ -6678,6 +6752,7 @@ def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str
             "analysis_run_count": len(runs),
             "last_analysis_at": last_analysis_at,
             "recent_activity_at": "",
+            "activity_timeline": _build_activity_timeline(login_events_by_user.get(username, []), runs),
         }
 
     for event in login_events:
@@ -6700,6 +6775,7 @@ def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str
                 "analysis_run_count": 0,
                 "last_analysis_at": "",
                 "recent_activity_at": "",
+                "activity_timeline": _build_activity_timeline(login_events_by_user.get(username, []), []),
             },
         )
         event_time = str(event["login_at"] or "")
@@ -16262,6 +16338,18 @@ async def update_marketplace_item_status(body: dict = Body(...)):
             if status == "uninstalled":
                 api_install_state = _call_api_skill_marketplace_bridge("uninstall", {"skill_id": item_id})
             else:
+                api_skill_install_status = str(item.get("api_skill_install_status") or "").strip().lower()
+                if api_skill_install_status not in {"installed", "disabled", "pending_approval"}:
+                    seed_config = item.get("install_config") if isinstance(item.get("install_config"), dict) else {}
+                    seed_permission_scopes = item.get("install_permission_scopes") if isinstance(item.get("install_permission_scopes"), dict) else {}
+                    api_install_state = _call_api_skill_marketplace_bridge(
+                        "install",
+                        {
+                            "skill_id": item_id,
+                            "config": seed_config,
+                            "permission_scopes": seed_permission_scopes,
+                        },
+                    )
                 api_install_state = _call_api_skill_marketplace_bridge(
                     "status",
                     {

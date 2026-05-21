@@ -76,8 +76,8 @@ const INITIAL_CATALOG: MarketplaceCatalog = {
   skills: [SKILL_ITEM],
   installed: [],
   installed_groups: [
-    { key: "tool", label: "Tool Market (0)", count: 0, items: [] },
-    { key: "skill", label: "Skill Market (0)", count: 0, items: [] },
+    { key: "tool", label: "Tools (0)", count: 0, items: [] },
+    { key: "skill", label: "Skills (0)", count: 0, items: [] },
   ],
   categories: {
     tool: ["Test"],

@@ -305,7 +305,7 @@ const DB_TYPES = [
   { id: "postgresql", label: "PostgreSQL", icon: "🐘" },
   { id: "oracle", label: "Oracle", icon: "🏢" },
   { id: "sqlite", label: "SQLite", icon: "📂" },
-  { id: "maxcompute", label: "MaxCompute / ODPS", icon: "☁️" },
+  { id: "maxcompute", label: "ODPS / MaxCompute", icon: "☁️" },
   { id: "dataworks", label: "DataWorks API", icon: "🧭" },
   { id: "clickhouse", label: "ClickHouse", icon: "🖱️" },
   { id: "mongodb", label: "MongoDB", icon: "🍃" },
@@ -314,7 +314,7 @@ const DB_TYPES = [
 const ENDPOINT_STYLE_DB_TYPES = new Set(["maxcompute", "dataworks"]);
 const JDBC_PROPERTY_DB_TYPES = new Set(["gbase", "rds_mysql", "rds_postgresql", "polardb_mysql", "polardb_postgresql", "analyticdb_mysql", "analyticdb_postgresql", "clickhouse", "mongodb"]);
 
-const getDbHostLabel = (type: string) => type === "maxcompute" ? "Endpoint 地址" : type === "dataworks" ? "Region ID" : "主机名 / 地址";
+const getDbHostLabel = (type: string) => type === "maxcompute" ? "ODPS Endpoint 地址" : type === "dataworks" ? "Region ID" : "主机名 / 地址";
 const getDbHostPlaceholder = (type: string) => type === "maxcompute"
   ? "https://service.cn-hangzhou.maxcompute.aliyun.com/api"
   : type === "dataworks"
@@ -322,7 +322,7 @@ const getDbHostPlaceholder = (type: string) => type === "maxcompute"
     : "localhost";
 const getDbUserLabel = (type: string) => ENDPOINT_STYLE_DB_TYPES.has(type) ? "Access Key ID" : "用户名";
 const getDbPasswordLabel = (type: string) => ENDPOINT_STYLE_DB_TYPES.has(type) ? "Access Key Secret" : "密码";
-const getDbNameLabel = (type: string) => type === "sqlite" ? "SQLite 文件绝对路径" : type === "maxcompute" ? "Project 名称" : type === "dataworks" ? "DataWorks Project 名称 / ID" : "数据库名称";
+const getDbNameLabel = (type: string) => type === "sqlite" ? "SQLite 文件绝对路径" : type === "maxcompute" ? "ODPS Project 名称" : type === "dataworks" ? "DataWorks Project 名称 / ID" : "数据库名称";
 
 const KB_CONNECTORS_WITH_BASE_URL = new Set(["ragflow", "fastgpt", "flowise", "qdrant", "weaviate", "elasticsearch", "generic_http", "mcp", "milvus"]);
 const KB_CONNECTORS_WITH_API_KEY = new Set(["ragflow", "fastgpt", "flowise", "qdrant", "weaviate", "elasticsearch", "generic_http", "mcp", "milvus"]);
@@ -575,6 +575,20 @@ export function SystemSettingsDialog({
   }, [savedDbConnections]);
 
   const selectedDbSourceIdSet = useMemo(() => new Set(selectedDbSourceIds), [selectedDbSourceIds]);
+  const activeSavedDbTypeSet = useMemo(() => {
+    const typeSet = new Set<string>();
+    savedDbConnections.forEach((connection) => {
+      if (selectedDbSourceIdSet.has(connection.id)) {
+        typeSet.add(connection.dbType);
+      }
+    });
+    return typeSet;
+  }, [savedDbConnections, selectedDbSourceIdSet]);
+  const activeSavedDbTypeLabels = useMemo(() => {
+    return Array.from(activeSavedDbTypeSet)
+      .map((type) => dbTypeMeta[type]?.label || type)
+      .sort((left, right) => left.localeCompare(right, "zh-CN"));
+  }, [activeSavedDbTypeSet, dbTypeMeta]);
 
   const isGroupExpanded = (groupType: string) => {
     if (expandedDbGroups[groupType] !== undefined) {
@@ -956,6 +970,7 @@ export function SystemSettingsDialog({
                           <div key={item.id} className="flex items-center space-x-2 p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
                             <RadioGroupItem value={item.id} id={`system-${item.id}`} />
                             <Label htmlFor={`system-${item.id}`} className="flex-1 cursor-pointer flex items-center gap-2">
+                              <span className={`h-2.5 w-2.5 rounded-full ${activeSavedDbTypeSet.has(item.id) ? "bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.18)]" : "bg-transparent border border-transparent"}`} />
                               <span>{item.icon}</span>
                               <span>{item.label}</span>
                             </Label>
@@ -1029,7 +1044,7 @@ export function SystemSettingsDialog({
                                 </Select>
                               ) : (
                                 <Input id="system-db-name"
-                                  placeholder={dbType === "maxcompute" ? "your-project-name" : dbType === "dataworks" ? "dataworks-project" : undefined}
+                                  placeholder={dbType === "maxcompute" ? "your-odps-project" : dbType === "dataworks" ? "dataworks-project" : undefined}
                                   value={dbConfig.database}
                                   onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
                               )}
@@ -1103,6 +1118,7 @@ export function SystemSettingsDialog({
                                       >
                                         <div className="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-100">
                                           {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                                          <span className={`h-2.5 w-2.5 rounded-full ${activeSavedDbTypeSet.has(groupType) ? "bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.18)]" : "bg-transparent border border-transparent"}`} />
                                           <span>{typeInfo.icon}</span>
                                           <span>{typeInfo.label}</span>
                                           <span className="text-xs text-gray-500 dark:text-gray-400">({connections.length})</span>
@@ -1163,6 +1179,13 @@ export function SystemSettingsDialog({
                                           })}
                                         </div>
                                       ) : null}
+
+                                      <div className="rounded-md border border-cyan-200 bg-cyan-50/80 px-3 py-2 text-[11px] leading-5 text-cyan-900 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-100">
+                                        <div className="font-semibold">多数据库与文件协同规则</div>
+                                        <div className="mt-1">
+                                          当前已启用类型：{activeSavedDbTypeLabels.length > 0 ? activeSavedDbTypeLabels.join("、") : "未选择已保存数据源"}。可同时勾选多个数据库并上传数据文件；数据库取数时每段 SQL 只命中一个目标库，请在 SQL 顶部使用 `-- source:` 指定来源；上传文件将继续留在工作区，由 Python/R 与数据库结果联合分析。
+                                        </div>
+                                      </div>
                                     </div>
                                   );
                                 })}

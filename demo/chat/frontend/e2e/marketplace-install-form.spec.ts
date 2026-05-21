@@ -4,7 +4,8 @@ test.describe("Marketplace external install form", () => {
   test("normalizes URL and accepts Key: Value headers", async ({ page }) => {
     await page.goto("/e2e/marketplace-install-form");
 
-    await page.getByRole("button", { name: "Skill Market" }).first().click();
+    await page.getByRole("button", { name: "Skills" }).first().click();
+    await page.getByRole("tab", { name: "Available" }).click();
     await page.getByTestId("marketplace-config-install-e2e-http-skill").click();
 
     await page.getByTestId("external-executor-type-e2e-http-skill").click();
@@ -27,7 +28,8 @@ test.describe("Marketplace external install form", () => {
   test("shows validation feedback for invalid headers", async ({ page }) => {
     await page.goto("/e2e/marketplace-install-form");
 
-    await page.getByRole("button", { name: "Skill Market" }).first().click();
+    await page.getByRole("button", { name: "Skills" }).first().click();
+    await page.getByRole("tab", { name: "Available" }).click();
     await page.getByTestId("marketplace-config-install-e2e-http-skill").click();
 
     await page.getByTestId("external-executor-type-e2e-http-skill").click();

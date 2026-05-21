@@ -417,7 +417,8 @@ export function MarketplaceSettingsPanel({
   onRegisterSkill,
 }: MarketplaceSettingsPanelProps) {
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState<"tool" | "skill" | "installed">("tool");
+  const [activeType, setActiveType] = useState<MarketplaceItemType>("tool");
+  const [activeShelf, setActiveShelf] = useState<"available" | "installed">("available");
   const [query, setQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [showRegisterForm, setShowRegisterForm] = useState(false);
@@ -454,20 +455,19 @@ export function MarketplaceSettingsPanel({
     }
   }, [installDrafts]);
 
-  const activeCategories = activeTab === "tool"
+  const activeCategories = activeType === "tool"
     ? (catalog?.categories.tool || [])
-    : activeTab === "skill"
-      ? (catalog?.categories.skill || [])
-      : [];
+    : (catalog?.categories.skill || []);
+
+  const activeTypeItems = activeType === "tool"
+    ? (catalog?.tools || [])
+    : (catalog?.skills || []);
+
+  const activeTypeInstalledCount = activeTypeItems.filter((item) => item.is_installed).length;
 
   const filteredItems = useMemo(() => {
-    const source = activeTab === "tool"
-      ? (catalog?.tools || [])
-      : activeTab === "skill"
-        ? (catalog?.skills || [])
-        : (catalog?.installed || []);
     const normalizedQuery = query.trim().toLowerCase();
-    return source.filter((item) => {
+    return activeTypeItems.filter((item) => {
       const haystack = [
         item.name,
         item.publisher,
@@ -478,14 +478,12 @@ export function MarketplaceSettingsPanel({
       ]
         .join(" ")
         .toLowerCase();
+      const matchesShelf = activeShelf === "installed" ? item.is_installed : !item.is_installed;
       const matchesQuery = !normalizedQuery || haystack.includes(normalizedQuery);
-      const matchesCategory =
-        selectedCategory === "all" ||
-        activeTab === "installed" ||
-        item.category === selectedCategory;
-      return matchesQuery && matchesCategory;
+      const matchesCategory = selectedCategory === "all" || item.category === selectedCategory;
+      return matchesShelf && matchesQuery && matchesCategory;
     });
-  }, [activeTab, catalog?.installed, catalog?.skills, catalog?.tools, query, selectedCategory]);
+  }, [activeShelf, activeTypeItems, query, selectedCategory]);
 
   const handleCopy = async (value: string, label: string) => {
     try {
@@ -1123,7 +1121,7 @@ export function MarketplaceSettingsPanel({
           </div>
           <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
             {item.item_type === "tool" ? <Wrench className="h-4 w-4" /> : <Puzzle className="h-4 w-4" />}
-            {item.item_type === "tool" ? "Tool Market" : "Skill Market"}
+            {item.item_type === "tool" ? "Tools" : "Skills"}
           </div>
         </div>
 
@@ -1179,59 +1177,49 @@ export function MarketplaceSettingsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2">
         <button
           type="button"
-          onClick={() => setActiveTab("tool")}
-          className={`rounded-xl border p-4 text-left transition ${activeTab === "tool" ? "border-sky-300 bg-sky-50 dark:border-sky-500/30 dark:bg-sky-500/10" : "bg-white dark:bg-gray-950"}`}
+          onClick={() => setActiveType("tool")}
+          className={`rounded-xl border p-4 text-left transition ${activeType === "tool" ? "border-sky-300 bg-sky-50 dark:border-sky-500/30 dark:bg-sky-500/10" : "bg-white dark:bg-gray-950"}`}
         >
           <div className="flex items-center justify-between">
             <div>
-              <div className="text-sm font-semibold">Tool Market</div>
+              <div className="text-sm font-semibold">Tools</div>
               <div className="mt-1 text-2xl font-bold">{catalog?.summary.tool_count || 0}</div>
             </div>
             <AppWindow className="h-5 w-5 text-sky-600" />
           </div>
-          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">对标受控页工具市场，集中管理导出、浏览器、多模态和办公工具入口。</div>
+          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">浏览工具目录，并在当前类型下区分可用项与已安装项。</div>
+          <div className="mt-3 inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] text-sky-700 dark:border-sky-500/20 dark:bg-sky-500/10 dark:text-sky-300">
+            已安装 {catalog?.tools.filter((item) => item.is_installed).length || 0} / {catalog?.summary.tool_count || 0}
+          </div>
         </button>
 
         <button
           type="button"
-          onClick={() => setActiveTab("skill")}
-          className={`rounded-xl border p-4 text-left transition ${activeTab === "skill" ? "border-emerald-300 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10" : "bg-white dark:bg-gray-950"}`}
+          onClick={() => setActiveType("skill")}
+          className={`rounded-xl border p-4 text-left transition ${activeType === "skill" ? "border-emerald-300 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10" : "bg-white dark:bg-gray-950"}`}
         >
           <div className="flex items-center justify-between">
             <div>
-              <div className="text-sm font-semibold">Skill Market</div>
+              <div className="text-sm font-semibold">Skills</div>
               <div className="mt-1 text-2xl font-bold">{catalog?.summary.skill_count || 0}</div>
             </div>
             <Sparkles className="h-5 w-5 text-emerald-600" />
           </div>
-          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">沉淀 SQL-first、规模路由、证据链和报告架构等可复用分析方法学。</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("installed")}
-          className={`rounded-xl border p-4 text-left transition ${activeTab === "installed" ? "border-amber-300 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10" : "bg-white dark:bg-gray-950"}`}
-        >
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-sm font-semibold">Installed</div>
-              <div className="mt-1 text-2xl font-bold">{catalog?.summary.installed_count || 0}</div>
-            </div>
-            <PackageCheck className="h-5 w-5 text-amber-600" />
+          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">沉淀并管理可复用分析方法学、专用技能和工作流入口。</div>
+          <div className="mt-3 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+            已安装 {catalog?.skills.filter((item) => item.is_installed).length || 0} / {catalog?.summary.skill_count || 0}
           </div>
-          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">查看已安装项、启停状态和下载来源，形成统一安装态清单。</div>
         </button>
       </div>
 
       <div className="rounded-xl border bg-white p-4 shadow-sm dark:bg-gray-950">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "tool" | "skill" | "installed")}>
-            <TabsList className="grid w-full grid-cols-3 lg:w-[340px]">
-              <TabsTrigger value="tool">Tool Market</TabsTrigger>
-              <TabsTrigger value="skill">Skill Market</TabsTrigger>
+          <Tabs value={activeShelf} onValueChange={(value) => setActiveShelf(value as "available" | "installed")}>
+            <TabsList className="grid w-full grid-cols-2 lg:w-[260px]">
+              <TabsTrigger value="available">Available</TabsTrigger>
               <TabsTrigger value="installed">Installed</TabsTrigger>
             </TabsList>
           </Tabs>
@@ -1240,7 +1228,7 @@ export function MarketplaceSettingsPanel({
               {isLoading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
               刷新
             </Button>
-            {activeTab === "skill" ? (
+            {activeType === "skill" && activeShelf === "available" ? (
               <Button type="button" size="sm" variant="outline" onClick={() => setShowRegisterForm((prev) => !prev)}>
                 <PackagePlus className="h-3.5 w-3.5" />
                 {showRegisterForm ? "收起登记" : "登记技能"}
@@ -1250,7 +1238,7 @@ export function MarketplaceSettingsPanel({
         </div>
 
         <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_220px]">
-          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={activeTab === "installed" ? "搜索已安装项、方法学或下载链接..." : "搜索名称、发布者、描述或标签..."} />
+          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={activeShelf === "installed" ? `搜索已安装${activeType === "tool" ? "工具" : "技能"}、方法学或下载链接...` : `搜索可用${activeType === "tool" ? "工具" : "技能"}的名称、发布者、描述或标签...`} />
           <Select value={selectedCategory} onValueChange={setSelectedCategory}>
             <SelectTrigger>
               <SelectValue placeholder="全部分类" />
@@ -1266,7 +1254,16 @@ export function MarketplaceSettingsPanel({
           </Select>
         </div>
 
-        {activeTab === "skill" && showRegisterForm ? (
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <span className={`inline-flex items-center rounded-full border px-2.5 py-1 ${activeType === "tool" ? "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-500/20 dark:bg-sky-500/10 dark:text-sky-300" : "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300"}`}>
+            {activeType === "tool" ? "Tools" : "Skills"}
+          </span>
+          <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+            {activeShelf === "installed" ? `已安装 ${activeTypeInstalledCount}` : `可用 ${Math.max(activeTypeItems.length - activeTypeInstalledCount, 0)}`}
+          </span>
+        </div>
+
+        {activeType === "skill" && activeShelf === "available" && showRegisterForm ? (
           <div className="mt-4 rounded-xl border bg-gray-50 p-4 dark:bg-gray-900/30">
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1.5">
@@ -1312,50 +1309,29 @@ export function MarketplaceSettingsPanel({
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <Button type="button" variant="outline" size="sm" onClick={resetDraft}>取消</Button>
-              <Button type="button" size="sm" onClick={handleRegister} disabled={isActing}>登记到 Skill Market</Button>
+              <Button type="button" size="sm" onClick={handleRegister} disabled={isActing}>登记到 Skills</Button>
             </div>
           </div>
         ) : null}
 
-        <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "tool" | "skill" | "installed")} className="mt-4">
-          <TabsContent value="tool" className="mt-0">
+        <Tabs value={activeShelf} onValueChange={(value) => setActiveShelf(value as "available" | "installed")} className="mt-4">
+          <TabsContent value="available" className="mt-0">
             {filteredItems.length ? (
               <div className="grid gap-4 xl:grid-cols-2">{filteredItems.map(renderMarketplaceCard)}</div>
             ) : (
-              <div className="rounded-xl border border-dashed p-8 text-center text-sm text-gray-500 dark:text-gray-400">未找到匹配的工具。</div>
+              <div className="rounded-xl border border-dashed p-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                {activeType === "skill" ? "当前没有匹配的可用技能。" : "当前没有匹配的可用工具。"}
+              </div>
             )}
           </TabsContent>
 
-          <TabsContent value="skill" className="mt-0">
-            {catalog?.skills.length ? (
-              filteredItems.length ? (
-                <div className="grid gap-4 xl:grid-cols-2">{filteredItems.map(renderMarketplaceCard)}</div>
-              ) : (
-                <div className="rounded-xl border border-dashed p-8 text-center text-sm text-gray-500 dark:text-gray-400">未找到匹配的技能。</div>
-              )
+          <TabsContent value="installed" className="mt-0">
+            {filteredItems.length ? (
+              <div className="grid gap-4 xl:grid-cols-2">{filteredItems.map(renderMarketplaceCard)}</div>
             ) : (
-              <div className="rounded-xl border border-dashed p-8 text-center text-sm text-gray-500 dark:text-gray-400">暂无技能，可通过上方“登记技能”添加自定义技能。</div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="installed" className="mt-0 space-y-4">
-            {(catalog?.installed_groups || []).some((group) => group.count > 0) ? (
-              (catalog?.installed_groups || [])
-                .filter((group) => group.count > 0)
-                .map((group) => {
-                  const visibleItems = group.items.filter((item) => filteredItems.some((candidate) => candidate.id === item.id && candidate.item_type === item.item_type));
-                  if (!visibleItems.length) {
-                    return null;
-                  }
-                  return (
-                    <div key={group.key} className="space-y-3 rounded-xl border p-4">
-                      <div className="text-sm font-semibold text-gray-900 dark:text-gray-50">{group.label}</div>
-                      <div className="grid gap-4 xl:grid-cols-2">{visibleItems.map(renderMarketplaceCard)}</div>
-                    </div>
-                  );
-                })
-            ) : (
-              <div className="rounded-xl border border-dashed p-8 text-center text-sm text-gray-500 dark:text-gray-400">当前暂无已安装项。</div>
+              <div className="rounded-xl border border-dashed p-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                {activeType === "skill" ? "当前没有匹配的已安装技能。" : "当前没有匹配的已安装工具。"}
+              </div>
             )}
           </TabsContent>
         </Tabs>

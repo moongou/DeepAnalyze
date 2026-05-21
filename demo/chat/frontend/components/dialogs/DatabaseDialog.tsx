@@ -76,7 +76,7 @@ const DB_TYPES = [
   { id: "postgresql", label: "PostgreSQL", icon: "🐘" },
   { id: "oracle", label: "Oracle", icon: "🏢" },
   { id: "sqlite", label: "SQLite", icon: "📂" },
-  { id: "maxcompute", label: "MaxCompute / ODPS", icon: "☁️" },
+  { id: "maxcompute", label: "ODPS / MaxCompute", icon: "☁️" },
   { id: "dataworks", label: "DataWorks API", icon: "🧭" },
   { id: "clickhouse", label: "ClickHouse", icon: "🖱️" },
   { id: "mongodb", label: "MongoDB", icon: "🍃" },
@@ -84,13 +84,13 @@ const DB_TYPES = [
 
 const ENDPOINT_STYLE_DB_TYPES = new Set(["maxcompute", "dataworks"]);
 const JDBC_PROPERTY_DB_TYPES = new Set(["gbase", "rds_mysql", "rds_postgresql", "polardb_mysql", "polardb_postgresql", "analyticdb_mysql", "analyticdb_postgresql", "clickhouse", "mongodb"]);
-const getDbHostLabel = (type: string) => type === "maxcompute" ? "Endpoint 地址" : type === "dataworks" ? "Region ID" : "主机名 / 地址";
+const getDbHostLabel = (type: string) => type === "maxcompute" ? "ODPS Endpoint 地址" : type === "dataworks" ? "Region ID" : "主机名 / 地址";
 const getDbHostPlaceholder = (type: string) => type === "maxcompute"
   ? "https://service.cn-hangzhou.maxcompute.aliyun.com/api"
   : type === "dataworks" ? "cn-hangzhou" : "localhost";
 const getDbUserLabel = (type: string) => ENDPOINT_STYLE_DB_TYPES.has(type) ? "Access Key ID" : "用户名";
 const getDbPasswordLabel = (type: string) => ENDPOINT_STYLE_DB_TYPES.has(type) ? "Access Key Secret" : "密码";
-const getDbNameLabel = (type: string) => type === "sqlite" ? "SQLite 文件绝对路径" : type === "maxcompute" ? "Project 名称" : type === "dataworks" ? "DataWorks Project 名称 / ID" : "数据库名称";
+const getDbNameLabel = (type: string) => type === "sqlite" ? "SQLite 文件绝对路径" : type === "maxcompute" ? "ODPS Project 名称" : type === "dataworks" ? "DataWorks Project 名称 / ID" : "数据库名称";
 
 export function DatabaseDialog({
   open, onOpenChange, dbType, onDbTypeChange, dbConfig, setDbConfig,
@@ -203,7 +203,7 @@ export function DatabaseDialog({
                           </Select>
                         ) : (
                           <Input id="db-name"
-                            placeholder={dbType === "maxcompute" ? "your-project-name" : dbType === "dataworks" ? "dataworks-project" : undefined}
+                            placeholder={dbType === "maxcompute" ? "your-odps-project" : dbType === "dataworks" ? "dataworks-project" : undefined}
                             value={dbConfig.database}
                             onChange={(e) => setDbConfig({ ...dbConfig, database: e.target.value })} />
                         )}

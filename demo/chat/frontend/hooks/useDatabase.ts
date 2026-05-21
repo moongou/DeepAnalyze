@@ -124,7 +124,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     if (!trimmedDatabase) {
       toast({
         description: normalizedType === "sqlite" ? "请填写 SQLite 文件路径"
-          : normalizedType === "maxcompute" ? "请填写 MaxCompute Project 名称"
+          : normalizedType === "maxcompute" ? "请填写 ODPS / MaxCompute Project 名称"
           : normalizedType === "dataworks" ? "请填写 DataWorks Project 名称或 ID"
           : "请填写数据库名称",
         variant: "destructive",
@@ -138,7 +138,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     if (normalizedType === "maxcompute") {
       const endpoint = (dbConfig.host || "").trim();
       if (!endpoint) {
-        toast({ description: "请填写 MaxCompute Endpoint 地址", variant: "destructive" });
+        toast({ description: "请填写 ODPS Endpoint 地址", variant: "destructive" });
         return null;
       }
       return {
