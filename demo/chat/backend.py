@@ -2346,6 +2346,23 @@ def _resolve_marketplace_integration(item: Dict[str, Any]) -> Dict[str, Any]:
 
     install_state = install_index.get(item_id)
     entrypoint = str(item.get("entrypoint") or "").strip()
+    runtime = str(item.get("runtime") or "").strip().lower()
+    if entrypoint.startswith("builtin:") and entrypoint != "builtin:external_skill_reference":
+        return {
+            "integration_status": "ready",
+            "integration_route": "api_marketplace_builtin_runtime",
+            "integration_summary": "已接入本地内置技能运行时，可在私有环境中直接作为可用技能启用。",
+            "analysis_instruction": "任务匹配该技能时，可把它作为已安装技能纳入分析规划与执行链路。",
+            "analysis_ready": True,
+        }
+    if runtime in {"python", "workflow", "http"} and entrypoint and entrypoint != "builtin:external_skill_reference" and install_state:
+        return {
+            "integration_status": "ready",
+            "integration_route": "api_marketplace_runtime",
+            "integration_summary": "已安装到 API 技能运行时，可在私有环境中执行对应 marketplace skill。",
+            "analysis_instruction": "任务明确匹配时，应优先作为 marketplace skill 步骤执行，并记录运行结果。",
+            "analysis_ready": True,
+        }
     if install_state and str(install_state.get("status") or "") == "installed":
         if entrypoint == "builtin:external_skill_reference":
             install_config = install_state.get("config") if isinstance(install_state.get("config"), dict) else {}
@@ -3059,10 +3076,17 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
             else ""
         )
         merged.update(_resolve_marketplace_integration(merged))
+        if merged.get("integration_status") == "ready" and effective_status == "available":
+            merged["install_status"] = "installed"
+            merged["is_installed"] = True
+            merged["enabled"] = True
+            merged["installed_at"] = installed_at or _marketplace_now_iso()
+            merged["updated_at"] = updated_at or merged["installed_at"]
+            merged["notes"] = notes or "已完成本地接入并默认启用"
         return merged
 
-    tools = [merge_install_state(item) for item in tools]
-    skills = [merge_install_state(item) for item in skills]
+    tools = [item for item in (merge_install_state(item) for item in tools) if item.get("integration_status") == "ready"]
+    skills = [item for item in (merge_install_state(item) for item in skills) if item.get("integration_status") == "ready"]
     installed = [item for item in (tools + skills) if item["is_installed"]]
 
     installed_groups = [
@@ -6642,7 +6666,8 @@ async def v1_get_me(request: Request):
     }
 
 
-def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+def _build_user_login_activity_records(months: int = 1) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    timeline_days = max(30, min(90, int(months or 1) * 30))
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
@@ -6688,7 +6713,7 @@ def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str
 
     activity_map: Dict[str, Dict[str, Any]] = {}
 
-    def _build_activity_timeline(user_login_events: List[sqlite3.Row], runs: List[Dict[str, Any]], days: int = 14) -> List[Dict[str, Any]]:
+    def _build_activity_timeline(user_login_events: List[sqlite3.Row], runs: List[Dict[str, Any]], days: int = timeline_days) -> List[Dict[str, Any]]:
         today = datetime.now().date()
         buckets: Dict[str, Dict[str, Any]] = {}
         for offset in range(days - 1, -1, -1):
@@ -6839,15 +6864,16 @@ def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str
 
 
 @app.get("/v1/admin/login-activity")
-async def v1_get_login_activity(request: Request):
+async def v1_get_login_activity(request: Request, months: int = Query(1, ge=1, le=3)):
     requester = canonicalize_username(get_current_user_from_token(request))
     if not requester:
         raise HTTPException(status_code=401, detail="Authentication required")
     if not is_builtin_superuser(requester):
         raise HTTPException(status_code=403, detail="仅超级管理员可查看登录管理")
-    records, summary = _build_user_login_activity_records()
+    records, summary = _build_user_login_activity_records(months=months)
     return {
         "requester": requester,
+        "months": months,
         "records": records,
         "summary": summary,
     }

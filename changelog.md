@@ -1,5 +1,29 @@
 # Changelog
 
+## v2.0.17 - 2026-05-21
+
+### Added (v2.0.17)
+
+- Added ready-only marketplace catalog handling so the private-environment Tools and Skills lists expose only fully integrated capabilities and mark those entries installed, enabled, and locally connected by default.
+- Added 1/2/3-month range controls and y-axis tick labels to the login management `用户活动趋势` chart, with horizontally scrollable grouped bars for longer activity windows.
+- Added session persistence for the `飓风行动工作台`, preserving remote query results, selected cases, filters, workflow step, manual case text, analysis-plan selections, and progress filters after closing and reopening the workbench.
+- Added task-status filter chips to `分析进度`, allowing operators to isolate pending, queued, running, completed, and failed case-finding tasks.
+- Added an independent `原始参考案件` section at the beginning of generated case-finding reports so downstream deliverables explicitly trace the analysis back to the reference case.
+
+### Changed (v2.0.17)
+
+- Changed the login activity chart title from `用户时间使用图` to `用户活动趋势`, changed successful-login bars from green to orange, and adjusted the analysis series color for stronger contrast.
+- Changed the `飓风行动` action settings dialog to a wider workbench layout while preserving its height, giving source connectors, queue policy, and report strategy controls more room.
+- Changed the push-before-analysis Prompt preview into a larger two-pane review surface with a wider final-Prompt text area.
+- Changed `auto_queue` and `full_auto` case-finding modes to force queue enablement, auto-enqueue, and no manual approval so pushed queue tasks can enter automated analysis and report export according to action settings.
+- Changed queued task wording from generic queue language to `已入队、待分析` across backend task progress and the workbench UI.
+
+### Fixed (v2.0.17)
+
+- Fixed `选择案源` multi-select filters that could remain stuck open by replacing the native details dropdown behavior with a controlled closable panel, outside-click handling, Escape handling, and an explicit completion action.
+- Fixed marketplace catalog leakage of partial or not-ready capabilities during private-environment preparation by filtering incomplete tool and skill entries before they reach the UI.
+- Fixed case-finding report context gaps by embedding the original reference case title, case number, source, severity, and summary near the top of generated reports.
+
 ## v2.0.16 - 2026-05-21
 
 ### Added (v2.0.16)

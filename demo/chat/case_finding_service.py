@@ -377,6 +377,10 @@ def _timestamped_task_basename(subject: Any) -> str:
 
 def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
     merged = _deep_merge(CASE_FINDING_DEFAULT_CONFIG, config or {})
+    automation_mode = str(merged.get("automation_mode") or "review_first").strip() or "review_first"
+    if automation_mode not in {"review_first", "auto_queue", "full_auto"}:
+        automation_mode = "review_first"
+    merged["automation_mode"] = automation_mode
     default_connectors = {
         str(item.get("id") or "").strip(): _clone_json(item)
         for item in CASE_FINDING_DEFAULT_CONFIG.get("source_connectors", [])
@@ -409,12 +413,18 @@ def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
     if outputs["cleanup_mode"] not in {"none", "runtime_only", "runtime_and_workspace_outputs"}:
         outputs["cleanup_mode"] = "runtime_only"
     outputs["clear_analysis_on_completion"] = bool(outputs.get("clear_analysis_on_completion", False))
+    if automation_mode == "full_auto":
+        outputs["auto_export_plan"] = True
     merged["outputs"] = outputs
 
     queue = merged.get("queue") if isinstance(merged.get("queue"), dict) else {}
     queue["auto_enqueue"] = bool(queue.get("auto_enqueue", False))
     queue["enabled"] = bool(queue.get("enabled", True))
     queue["approval_required"] = bool(queue.get("approval_required", True))
+    if automation_mode in {"auto_queue", "full_auto"}:
+        queue["enabled"] = True
+        queue["auto_enqueue"] = True
+        queue["approval_required"] = False
     try:
         queue["concurrency"] = max(1, min(8, int(queue.get("concurrency") or 1)))
     except Exception:
@@ -2419,7 +2429,7 @@ class CaseFindingService:
                     output_path,
                     task_stage,
                     0,
-                    "等待执行" if auto_enqueue else "等待入队",
+                    "已入队，待分析" if auto_enqueue else "等待入队",
                     f"{title} - {template['title']}",
                     delivery_dir,
                     str(config.get("outputs", {}).get("save_mode") or "report_only"),
@@ -3032,7 +3042,7 @@ class CaseFindingService:
                 SET status = 'queued',
                     stage = 'queued',
                     progress = 0,
-                    progress_label = '等待执行',
+                    progress_label = '已入队，待分析',
                     completed_flag = 0,
                     last_error = '',
                     completed_at = NULL,
@@ -3222,6 +3232,11 @@ class CaseFindingService:
         similarity_matches = item_similarity.get("matches") if isinstance(item_similarity.get("matches"), list) else []
         quick_tags = _normalize_string_list(item_payload.get("quick_tags"), limit=8)
         risk_signals = _normalize_string_list(item_analysis.get("risk_signals"), limit=6)
+        reference_case_title = str(task.get("case_title") or item_payload.get("title") or "未命名案件").strip() or "未命名案件"
+        reference_case_summary = str(task.get("case_summary") or item_payload.get("summary") or "").strip()
+        reference_case_no = str(item_payload.get("case_no") or item_payload.get("case_id") or "").strip()
+        reference_case_source = str(item_payload.get("source_label") or item_payload.get("source") or "").strip()
+        reference_case_severity = str(item_payload.get("severity") or item_analysis.get("severity") or "").strip()
 
         lines = [
             f"# {report_title}",
@@ -3233,13 +3248,23 @@ class CaseFindingService:
             f"- 当前状态：{task.get('status')}",
             f"- 优先级：{task.get('priority')}",
             "",
+            "## 原始参考案件",
+            "",
+            f"本报告由原始参考案件“{reference_case_title}”触发生成，后续核查目标、相似主体召回和交付报告均应回溯到该案件事实。该关联用于说明本次以案找案任务的来源、边界和证据回溯关系。",
+            "",
+            f"- 参考案件：{reference_case_title}",
+            f"- 案件号：{reference_case_no or '-'}",
+            f"- 来源系统：{reference_case_source or '-'}",
+            f"- 严重度：{reference_case_severity or '-'}",
+            f"- 案件摘要：{reference_case_summary or '-'}",
+            "",
             "## 案件背景",
             "",
-            f"- 线索标题：{task.get('case_title') or item_payload.get('title') or '未命名案件'}",
-            f"- 摘要：{task.get('case_summary') or item_payload.get('summary') or '-'}",
-            f"- 案件号：{item_payload.get('case_no') or item_payload.get('case_id') or '-'}",
-            f"- 来源系统：{item_payload.get('source_label') or item_payload.get('source') or '-'}",
-            f"- 严重度：{item_payload.get('severity') or item_analysis.get('severity') or '-'}",
+            f"- 线索标题：{reference_case_title}",
+            f"- 摘要：{reference_case_summary or '-'}",
+            f"- 案件号：{reference_case_no or '-'}",
+            f"- 来源系统：{reference_case_source or '-'}",
+            f"- 严重度：{reference_case_severity or '-'}",
         ]
         if quick_tags:
             lines.append(f"- 快速标签：{'、'.join(quick_tags)}")

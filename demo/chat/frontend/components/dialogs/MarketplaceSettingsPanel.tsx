@@ -418,7 +418,7 @@ export function MarketplaceSettingsPanel({
 }: MarketplaceSettingsPanelProps) {
   const { toast } = useToast();
   const [activeType, setActiveType] = useState<MarketplaceItemType>("tool");
-  const [activeShelf, setActiveShelf] = useState<"available" | "installed">("available");
+  const [activeShelf, setActiveShelf] = useState<"available" | "installed">("installed");
   const [query, setQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [showRegisterForm, setShowRegisterForm] = useState(false);
@@ -1190,7 +1190,7 @@ export function MarketplaceSettingsPanel({
             </div>
             <AppWindow className="h-5 w-5 text-sky-600" />
           </div>
-          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">浏览工具目录，并在当前类型下区分可用项与已安装项。</div>
+          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">仅展示已完整接入并默认启用的工具能力，适合迁移到私有环境后直接使用。</div>
           <div className="mt-3 inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] text-sky-700 dark:border-sky-500/20 dark:bg-sky-500/10 dark:text-sky-300">
             已安装 {catalog?.tools.filter((item) => item.is_installed).length || 0} / {catalog?.summary.tool_count || 0}
           </div>
@@ -1208,7 +1208,7 @@ export function MarketplaceSettingsPanel({
             </div>
             <Sparkles className="h-5 w-5 text-emerald-600" />
           </div>
-          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">沉淀并管理可复用分析方法学、专用技能和工作流入口。</div>
+          <div className="mt-2 text-xs text-gray-500 dark:text-gray-400">仅展示已完整安装并启用的技能能力；半安装或未接入项不会出现在列表中。</div>
           <div className="mt-3 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
             已安装 {catalog?.skills.filter((item) => item.is_installed).length || 0} / {catalog?.summary.skill_count || 0}
           </div>

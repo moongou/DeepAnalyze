@@ -4434,8 +4434,7 @@ ${analysisContent}
     setInputValue(nextPrompt);
     setIsComposerCollapsed(false);
     setShowSystemSettings(false);
-    setShowCaseFindingWorkbench(false);
-    toast({ description: "已将案件要素转入分析输入框", placement: "system" });
+    toast({ description: "已将案件要素转入分析输入框，可关闭工作台后发送", placement: "system" });
   }, [toast]);
 
   const getComposerMaxHeight = useCallback(() => {
@@ -10124,7 +10123,7 @@ ${analysisContent}
               飓风行动工作台
             </DialogTitle>
             <DialogDescription className="sr-only">
-              飓风行动工作台，用于远端筛案、人工录案、导入落地与本地核查推进。
+              飓风行动工作台，用于远端筛案、人工录案、目标任务、分析方案与进度查看。
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 overflow-hidden px-6 py-4">
