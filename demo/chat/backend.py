@@ -1066,6 +1066,49 @@ def execute_sql_safe(
     if not db_source or not isinstance(db_source, dict):
         return "[SQL Error]: 当前分析未选择可执行 SQL 的数据库数据源"
 
+    def _format_sql_columns(column_names: List[str], limit: int = 160) -> str:
+        if not column_names:
+            return "(none)"
+        visible = [str(item) for item in column_names[:limit]]
+        suffix = f" ... (+{len(column_names) - limit} more)" if len(column_names) > limit else ""
+        return ", ".join(visible) + suffix
+
+    def _format_sql_result_output(
+        *,
+        source_label: str,
+        dialect: str,
+        rows: List[tuple],
+        columns: List[str],
+        truncated: bool,
+        duration_ms: int,
+        output_name: str,
+        sql_notes: str = "none",
+        statement_suffix: str = "",
+    ) -> str:
+        preview_column_count = min(len(columns), 12)
+        preview_row_count = min(len(rows), 8)
+        preview_lines: List[str] = []
+        if columns:
+            preview_lines.append(" | ".join(map(str, columns[:preview_column_count])))
+            for row in rows[:preview_row_count]:
+                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:preview_column_count]))
+        preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
+        preview_note = (
+            f"下方预览只显示前 {preview_row_count} 行、前 {preview_column_count}/{len(columns)} 列；"
+            f"CSV 已包含本次物化结果的全部 {len(columns)} 个返回字段。"
+        )
+        if truncated:
+            preview_note += f" 行数达到上限，仅物化前 {len(rows)} 行；需要完整明细时请先用更窄条件、聚合或分页 SQL 继续取数。"
+        return (
+            f"[SQL OK] source={source_label}, dialect={dialect}{statement_suffix}, rows={len(rows)}, "
+            f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={duration_ms}, "
+            f"sql_notes={sql_notes}\n"
+            f"[SQL Output] generated/{output_name}\n"
+            f"[SQL Columns] {_format_sql_columns(columns)}\n"
+            f"[SQL Preview Note] {preview_note}\n"
+            f"[SQL Preview]\n{preview_text}"
+        )
+
     try:
         db_type = normalize_db_type(db_source.get("db_type") or db_source.get("dbType"))
         protocol_type = get_db_protocol_type(db_type)
@@ -1133,24 +1176,22 @@ def execute_sql_safe(
                 dataframe.to_csv(output_path, index=False, encoding="utf-8-sig")
 
                 elapsed_ms = int((time_module.time() - started_at) * 1000)
-                preview_lines: List[str] = []
-                if columns:
-                    preview_lines.append(" | ".join(map(str, columns[:12])))
-                    for row in rows[:8]:
-                        preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:12]))
-                preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
                 statement_suffix = (
                     f", statement={statement_index}/{len(safe_sql_statements)}"
                     if len(safe_sql_statements) > 1
                     else ""
                 )
-                outputs.append(
-                    f"[SQL OK] source={source_label}, dialect={db_type}{statement_suffix}, rows={len(rows)}, "
-                    f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}, "
-                    f"sql_notes={','.join(sql_notes) if sql_notes else 'none'}\n"
-                    f"[SQL Output] {output_path.name}\n"
-                    f"[SQL Preview]\n{preview_text}"
-                )
+                outputs.append(_format_sql_result_output(
+                    source_label=source_label,
+                    dialect=db_type,
+                    rows=rows,
+                    columns=columns,
+                    truncated=truncated,
+                    duration_ms=elapsed_ms,
+                    output_name=output_path.name,
+                    sql_notes=','.join(sql_notes) if sql_notes else 'none',
+                    statement_suffix=statement_suffix,
+                ))
 
         engine.dispose()
         return "\n\n".join(outputs)
@@ -3217,8 +3258,8 @@ ANALYSIS_HISTORY_DEFAULT_SETTINGS = {
     "capture_stream_progress": True,
     "capture_prompt_preview": True,
     "max_runs": 120,
-    "stream_progress_chunk_interval": 40,
-    "stream_progress_char_interval": 1600,
+    "stream_progress_chunk_interval": 12,
+    "stream_progress_char_interval": 500,
 }
 
 
@@ -3350,6 +3391,62 @@ def _save_analysis_history_index(username: str, data: Dict[str, Any]) -> str:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     return path
+
+
+def _require_analysis_history_requester(request: Request) -> str:
+    requester = canonicalize_username(get_current_user_from_token(request))
+    if not requester:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return requester
+
+
+def _resolve_analysis_history_target_username(requester: str, requested_username: Optional[str]) -> str:
+    target_username = canonicalize_username(requested_username) or requester
+    if is_builtin_superuser(requester):
+        return target_username
+    if target_username != requester:
+        raise HTTPException(status_code=403, detail="无权限访问其他用户的分析历史")
+    return requester
+
+
+def _attach_analysis_history_owner(run_summary: Dict[str, Any], owner_username: str) -> Dict[str, Any]:
+    normalized = dict(run_summary)
+    normalized["username"] = canonicalize_username(normalized.get("username")) or canonicalize_username(owner_username) or "default"
+    return normalized
+
+
+def _list_analysis_history_usernames_with_data() -> List[str]:
+    base_dir = Path(CONFIG_BASE_DIR)
+    if not base_dir.exists() or not base_dir.is_dir():
+        return []
+
+    usernames: List[str] = []
+    for child in base_dir.iterdir():
+        if not child.is_dir():
+            continue
+        normalized_username = canonicalize_username(child.name)
+        if not normalized_username:
+            continue
+        index_path = child / "analysis_history" / "index.json"
+        if index_path.exists() and index_path.is_file():
+            usernames.append(normalized_username)
+
+    return sorted(set(usernames))
+
+
+def _load_analysis_history_runs_for_user(username: str) -> List[Dict[str, Any]]:
+    normalized_username = canonicalize_username(username) or "default"
+    data = _normalize_analysis_history_index(normalized_username)
+    runs = [item for item in data.get("runs", []) if isinstance(item, dict)]
+    return [_attach_analysis_history_owner(item, normalized_username) for item in runs]
+
+
+def _sort_analysis_history_runs_desc(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return sorted(
+        runs,
+        key=lambda item: _parse_analysis_history_timestamp(item.get("started_at") or item.get("updated_at")) or datetime.min,
+        reverse=True,
+    )
 
 
 def _delete_analysis_history_runs(username: str, run_ids: List[str]) -> Dict[str, Any]:
@@ -6172,8 +6269,24 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
     支持：pd.read_csv("data.csv") → pd.read_csv("converted/data (1).csv")
     """
     mapping = _build_filename_mapping(workspace_dir)
-    generated_dir = (Path(workspace_dir) / "generated").as_posix()
+    workspace_path = Path(workspace_dir)
+    generated_path = workspace_path / "generated"
+    generated_dir = generated_path.as_posix()
     converted_dir = "converted"
+    root_filenames = {
+        item.name
+        for item in workspace_path.iterdir()
+        if item.is_file() and item.name not in (".lib",)
+    }
+    generated_only_filenames = (
+        {
+            item.name
+            for item in generated_path.iterdir()
+            if item.is_file() and item.name not in root_filenames
+        }
+        if generated_path.exists()
+        else set()
+    )
 
     def _replace_generated_path(match: re.Match[str]) -> str:
         quote = match.group("quote")
@@ -6187,7 +6300,7 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
         code_str,
     )
 
-    if not mapping:
+    if not mapping and not generated_only_filenames:
         return code_str
 
     for orig_name, actual_name in mapping.items():
@@ -6211,6 +6324,16 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
                     )
                 except re.error:
                     pass
+
+    for generated_name in sorted(generated_only_filenames):
+        for quote in ['"', "'"]:
+            escaped_name = re.escape(generated_name)
+            replacement = f"{quote}generated/{generated_name}{quote}"
+            pattern_unsafe = f'(?<!generated/)(?<!{converted_dir}/){quote}{escaped_name}{quote}'
+            try:
+                code_str = re.sub(pattern_unsafe, replacement, code_str)
+            except re.error:
+                pass
     return code_str
 
 
@@ -7638,11 +7761,13 @@ def get_system_prompt_with_fonts() -> str:
    ```python
    from agent_utils import generate_report_pdf, generate_report_docx, generate_report_pptx
 
+    markdown_text = "# 分析报告\n\n这里填写报告正文。"
    # 直接从 Markdown 文本生成 PDF、DOCX 和 PPTX
-   generate_report_pdf(report_md, "output.pdf", title="分析报告")
-   generate_report_docx(report_md, "output.docx", title="分析报告")
-   generate_report_pptx(report_md, "output.pptx", title="分析报告")
+    generate_report_pdf(markdown_text, "output.pdf", title="分析报告")
+    generate_report_docx(markdown_text, "output.docx", title="分析报告")
+    generate_report_pptx(markdown_text, "output.pptx", title="分析报告")
    ```
+    - **变量必须先定义**：先显式定义 `markdown_text`（或从已写入的 md 文件读取文本）再调用导出函数，禁止直接使用未定义的 `report_md`、`report_markdown` 之类占位变量。
 
 2. **FPDF 2.x 中文支持（解决 Undefined font 错误）**：
    如果你需要更细粒度的 FPDF 控制，请使用 `init_fpdf_chinese()`，它会自动注册所有必要的字体（SimHei, STFangSong 等）。
@@ -7909,6 +8034,7 @@ def get_system_prompt_with_fonts() -> str:
 - 所有由代码生成的文件，应在生成后立即打印其完整路径。
 - 所有 PDF、DOCX、PPTX、PNG、CSV 等分析产物必须写入当前 session 的 `GENERATED_DIR`，也就是 `WORKSPACE_DIR/generated`；禁止写入 `/opt/deepanalyze/workspace/generated` 或任何其他全局 generated 目录。
 - 后续代码引用这些文件时，**必须使用之前打印的完整路径**，禁止重新猜测文件名。
+- 报告 markdown、case-finding 扩展 markdown、SQL 导出 CSV 等文件路径都必须以当前 session 中已打印的完整路径为准；禁止自行拼接 `deliveries/case-finding/...`、`generated/sql_result_*.csv` 之类猜测路径。
 - 使用 `os.listdir()` 或 `glob` 验证文件存在性。
 - **已生成的图表和数据不得重复生成**，直接引用已有文件路径。
 
@@ -7924,6 +8050,8 @@ def get_system_prompt_with_fonts() -> str:
 - **报告生成**：分析完成后，必须生成详细的最终报告。**最终报告必须同时包含 PDF、DOCX 和 PPTX 格式**，这是你的标准交付物。
     - **PDF 导出唯一链路**：只允许使用平台内置导出链路，也就是 `agent_utils.generate_report_pdf` 或平台封装的 `_save_pdf`。禁止在运行时代码中调用 `pandoc`、`wkhtmltopdf`、`weasyprint`、`markdown2pdf`，也禁止为了导出临时安装新包。
     - **禁止运行时依赖探测**：不要编写 `importlib.import_module()` / `__import__()` 脚本去逐个探测 `weasyprint`、`pdfkit`、`markdown2pdf` 等 PDF 依赖是否可用；直接假定这些外部链路不可用，统一走平台内置 PDF 导出。
+        - **禁止修改平台 shim**：`markdown2pdf`、`markdown2pdf_modified*`、同类 helper/shim 文件属于平台运行时辅助或失败试验残留，禁止把它们当成最终产物去修改、复制、重命名或再次执行。
+        - **报告文本唯一来源**：导出 PDF、DOCX、PPTX 前，必须使用已显式赋值的 `markdown_text` 变量，或读取刚刚写入 `GENERATED_DIR` 的 markdown 文件正文；禁止调用任何未定义的 `report_md`、`report_markdown` 占位符。
   - **PDF 生成推荐方案（按优先级）**：
     1. **agent_utils 一键生成（首选）**：使用 `from agent_utils import generate_report_pdf, generate_report_docx`
     2. **reportlab + 中文字体**：使用 reportlab 库，注册 assets/fonts/ 下的纯 TTF 字体生成 PDF
@@ -8590,6 +8718,15 @@ def bot_stream(
             "model_provider": _sanitize_model_provider_for_history(model_provider),
         },
     )
+    assistant_reply = ""
+    if str(analysis_mode or "").strip().lower() != "interactive":
+        startup_block = (
+            "<Analyze>\n"
+            "分析任务已启动，正在准备数据源上下文、知识库线索与执行环境；后续分析内容、代码和执行结果会继续同步显示。\n"
+            "</Analyze>\n"
+        )
+        assistant_reply += startup_block
+        yield startup_block
 
     if active_sources and loaded_db_source:
         if analysis_language == "en":
@@ -8946,7 +9083,6 @@ def bot_stream(
         )
     # print("111",messages)
     initial_workspace = set(workspace)
-    assistant_reply = ""
     finished = False
     exe_output = None
     llm_client, llm_model, runtime_provider = get_runtime_llm(model_provider)
@@ -9055,51 +9191,85 @@ def bot_stream(
         saw_final_answer_this_round = False
         stream_chunk_count = 0
         stream_char_count = 0
-        next_chunk_progress = int(analysis_history_settings.get("stream_progress_chunk_interval", 40))
-        next_char_progress = int(analysis_history_settings.get("stream_progress_char_interval", 1600))
-        for chunk in response:
-            if chunk.choices:
-                choice = chunk.choices[0]
-                last_finish_reason = choice.finish_reason
-                if choice.delta.content is not None:
-                    delta = choice.delta.content
-                    if delta == "":
-                        continue
-                    cur_res += delta
-                    assistant_reply += delta
-                    stream_chunk_count += 1
-                    stream_char_count += len(delta)
-                    if analysis_history_settings.get("capture_stream_progress", True) and (
-                        stream_chunk_count >= next_chunk_progress or stream_char_count >= next_char_progress
-                    ):
-                        history_recorder.log(
-                            stage="llm",
-                            event="llm_stream_progress",
-                            status="running",
-                            message=f"round {round_count} streamed {stream_char_count} chars",
-                            details={
-                                "round": round_count,
-                                "chunk_count": stream_chunk_count,
-                                "char_count": stream_char_count,
-                            },
-                        )
-                        next_chunk_progress += int(analysis_history_settings.get("stream_progress_chunk_interval", 40))
-                        next_char_progress += int(analysis_history_settings.get("stream_progress_char_interval", 1600))
-                    yield delta
+        next_chunk_progress = int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
+        next_char_progress = int(analysis_history_settings.get("stream_progress_char_interval", 500))
+        llm_first_token_event = threading.Event()
+        llm_heartbeat_stop = threading.Event()
 
-            if re.search(r"</answer>", cur_res, re.IGNORECASE):
-                saw_final_answer_this_round = True
-                break
-            # ---- TaskTree 检测（流式中途发现完整闭合标签） ----
-            if re.search(r"</tasktree>", cur_res, re.IGNORECASE):
-                messages.append({"role": "assistant", "content": cur_res})
-                finished = True
-                break
-            # ---- DataDictionary 检测（流式中途发现完整闭合标签） ----
-            if re.search(r"</datadictionary>", cur_res, re.IGNORECASE):
-                messages.append({"role": "assistant", "content": cur_res})
-                finished = True
-                break
+        def _log_waiting_for_first_token() -> None:
+            heartbeat_index = 0
+            wait_seconds = 45
+            while not llm_heartbeat_stop.wait(wait_seconds):
+                if llm_first_token_event.is_set():
+                    return
+                heartbeat_index += 1
+                history_recorder.log(
+                    stage="llm",
+                    event="llm_waiting_for_first_token",
+                    status="running",
+                    message=f"round {round_count} waiting for first model token ({heartbeat_index})",
+                    details={
+                        "round": round_count,
+                        "provider": runtime_provider,
+                        "model": llm_model,
+                        "wait_seconds": 45 + max(0, heartbeat_index - 1) * 60,
+                    },
+                )
+                wait_seconds = 60
+
+        llm_heartbeat_thread = threading.Thread(
+            target=_log_waiting_for_first_token,
+            name=f"analysis-llm-first-token-heartbeat-{session_id}-{round_count}",
+            daemon=True,
+        )
+        llm_heartbeat_thread.start()
+        try:
+            for chunk in response:
+                if chunk.choices:
+                    choice = chunk.choices[0]
+                    last_finish_reason = choice.finish_reason
+                    if choice.delta.content is not None:
+                        delta = choice.delta.content
+                        if delta == "":
+                            continue
+                        llm_first_token_event.set()
+                        cur_res += delta
+                        assistant_reply += delta
+                        stream_chunk_count += 1
+                        stream_char_count += len(delta)
+                        if analysis_history_settings.get("capture_stream_progress", True) and (
+                            stream_chunk_count >= next_chunk_progress or stream_char_count >= next_char_progress
+                        ):
+                            history_recorder.log(
+                                stage="llm",
+                                event="llm_stream_progress",
+                                status="running",
+                                message=f"round {round_count} streamed {stream_char_count} chars",
+                                details={
+                                    "round": round_count,
+                                    "chunk_count": stream_chunk_count,
+                                    "char_count": stream_char_count,
+                                },
+                            )
+                            next_chunk_progress += int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
+                            next_char_progress += int(analysis_history_settings.get("stream_progress_char_interval", 500))
+                        yield delta
+
+                if re.search(r"</answer>", cur_res, re.IGNORECASE):
+                    saw_final_answer_this_round = True
+                    break
+                # ---- TaskTree 检测（流式中途发现完整闭合标签） ----
+                if re.search(r"</tasktree>", cur_res, re.IGNORECASE):
+                    messages.append({"role": "assistant", "content": cur_res})
+                    finished = True
+                    break
+                # ---- DataDictionary 检测（流式中途发现完整闭合标签） ----
+                if re.search(r"</datadictionary>", cur_res, re.IGNORECASE):
+                    messages.append({"role": "assistant", "content": cur_res})
+                    finished = True
+                    break
+        finally:
+            llm_heartbeat_stop.set()
         llm_has_tasktree = bool(re.search(r"<tasktree>", cur_res, re.IGNORECASE))
         llm_has_datadictionary = bool(re.search(r"<datadictionary>", cur_res, re.IGNORECASE))
         llm_has_code = bool(re.search(r"<code>|```", cur_res, re.IGNORECASE))
@@ -9337,6 +9507,13 @@ def bot_stream(
                             "sql_source_reason": sql_source_reason if code_language == "sql" else "",
                         },
                     )
+                    execution_start_block = (
+                        "\n<Execute>\n```\n"
+                        f"{execution_label} 执行已开始（第 {block_index}/{total_executable_blocks} 块），正在运行并监控输出文件。\n"
+                        "```\n</Execute>\n"
+                    )
+                    assistant_reply += execution_start_block
+                    yield execution_start_block
                     # 执行前快照（路径 -> (size, mtime)），过滤运行时噪声文件
                     before_state = _collect_workspace_file_state(WORKSPACE_DIR)
                     # 在固定工作区按语言执行
@@ -9464,6 +9641,7 @@ def bot_stream(
                             "language": code_language,
                             "duration_ms": int((time_module.time() - execution_started_ts) * 1000),
                             "output_chars": len(exe_output or ""),
+                            "output_preview": _truncate_history_text(str(exe_output or ""), 900),
                             "has_error": bool(error_info.get("has_error")),
                             "error_type": str(error_info.get("error_type", "") or ""),
                             "artifact_count": len(artifact_paths),
@@ -13302,18 +13480,31 @@ def _execute_sql_maxcompute(
         )
         pd.DataFrame(rows, columns=columns if columns else None).to_csv(output_path, index=False, encoding="utf-8-sig")
 
+        preview_column_count = min(len(columns), 12)
+        preview_row_count = min(len(rows), 8)
         preview_lines: List[str] = []
         if columns:
-            preview_lines.append(" | ".join(map(str, columns[:12])))
-            for row in rows[:8]:
-                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:12]))
+            preview_lines.append(" | ".join(map(str, columns[:preview_column_count])))
+            for row in rows[:preview_row_count]:
+                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:preview_column_count]))
         preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
+        preview_note = (
+            f"下方预览只显示前 {preview_row_count} 行、前 {preview_column_count}/{len(columns)} 列；"
+            f"CSV 已包含本次物化结果的全部 {len(columns)} 个返回字段。"
+        )
+        if truncated:
+            preview_note += f" 行数达到上限，仅物化前 {len(rows)} 行；需要完整明细时请先用更窄条件、聚合或分页 SQL 继续取数。"
+        column_text = ", ".join(map(str, columns[:160])) if columns else "(none)"
+        if len(columns) > 160:
+            column_text += f" ... (+{len(columns) - 160} more)"
 
         return (
             f"[SQL OK] source={source_label}, dialect=maxcompute, rows={len(rows)}, "
             f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}, "
             f"sql_notes=none\n"
-            f"[SQL Output] {output_path.name}\n"
+            f"[SQL Output] generated/{output_path.name}\n"
+            f"[SQL Columns] {column_text}\n"
+            f"[SQL Preview Note] {preview_note}\n"
             f"[SQL Preview]\n{preview_text}"
         )
     except Exception as exc:
@@ -16606,44 +16797,106 @@ async def delete_user_data_dictionary(body: dict = Body(...)):
 
 
 @app.get("/api/config/analysis-history")
-async def get_analysis_history_settings(username: str = Query("default")):
-    settings = _load_analysis_history_settings(username)
-    return {"success": True, "settings": settings}
+async def get_analysis_history_settings(request: Request, username: str = Query("default")):
+    requester = _require_analysis_history_requester(request)
+    target_username = _resolve_analysis_history_target_username(requester, username)
+    settings = _load_analysis_history_settings(target_username)
+    return {"success": True, "settings": settings, "username": target_username}
 
 
 @app.post("/api/config/analysis-history")
-async def save_analysis_history_settings(body: dict = Body(...)):
-    username = body.get("username", "default")
+async def save_analysis_history_settings(request: Request, body: dict = Body(...)):
+    requester = _require_analysis_history_requester(request)
+    target_username = _resolve_analysis_history_target_username(requester, body.get("username", requester))
     settings = _sanitize_analysis_history_settings(body.get("settings", {}))
-    _save_user_config(username, "analysis_history_settings.json", settings)
-    return {"success": True, "settings": settings, "message": "分析历史配置已保存到本地"}
+    _save_user_config(target_username, "analysis_history_settings.json", settings)
+    return {
+        "success": True,
+        "settings": settings,
+        "username": target_username,
+        "message": "分析历史配置已保存到本地",
+    }
 
 
 @app.get("/api/analysis/history")
-async def list_analysis_history_runs(username: str = Query("default"), limit: int = Query(30, ge=1, le=200)):
-    settings = _load_analysis_history_settings(username)
-    data = _normalize_analysis_history_index(username)
-    runs = [item for item in data.get("runs", []) if isinstance(item, dict)][:limit]
+async def list_analysis_history_runs(request: Request, username: str = Query("default"), limit: int = Query(30, ge=1, le=200)):
+    requester = _require_analysis_history_requester(request)
+    requester_is_superuser = is_builtin_superuser(requester)
+
+    if requester_is_superuser:
+        owner_usernames = _list_analysis_history_usernames_with_data()
+        runs_all: List[Dict[str, Any]] = []
+        for owner_username in owner_usernames:
+            runs_all.extend(_load_analysis_history_runs_for_user(owner_username))
+        runs_all = _sort_analysis_history_runs_desc(runs_all)
+        stats = {
+            "total": len(runs_all),
+            "completed": sum(1 for item in runs_all if item.get("status") == "completed"),
+            "failed": sum(1 for item in runs_all if item.get("status") == "failed"),
+            "warning": sum(1 for item in runs_all if item.get("status") == "warning"),
+        }
+        return {
+            "success": True,
+            "settings": _load_analysis_history_settings(requester),
+            "runs": runs_all[:limit],
+            "stats": stats,
+            "scope": "all",
+            "requester": requester,
+        }
+
+    target_username = _resolve_analysis_history_target_username(requester, username)
+    runs_all = _sort_analysis_history_runs_desc(_load_analysis_history_runs_for_user(target_username))
     stats = {
-        "total": len(data.get("runs", [])),
-        "completed": sum(1 for item in data.get("runs", []) if isinstance(item, dict) and item.get("status") == "completed"),
-        "failed": sum(1 for item in data.get("runs", []) if isinstance(item, dict) and item.get("status") == "failed"),
-        "warning": sum(1 for item in data.get("runs", []) if isinstance(item, dict) and item.get("status") == "warning"),
+        "total": len(runs_all),
+        "completed": sum(1 for item in runs_all if item.get("status") == "completed"),
+        "failed": sum(1 for item in runs_all if item.get("status") == "failed"),
+        "warning": sum(1 for item in runs_all if item.get("status") == "warning"),
     }
-    return {"success": True, "settings": settings, "runs": runs, "stats": stats}
+    return {
+        "success": True,
+        "settings": _load_analysis_history_settings(target_username),
+        "runs": runs_all[:limit],
+        "stats": stats,
+        "scope": "self",
+        "requester": requester,
+    }
 
 
 @app.get("/api/analysis/history/{run_id}")
-async def get_analysis_history_run(run_id: str, username: str = Query("default")):
-    data = _normalize_analysis_history_index(username)
-    run_summary = next(
-        (item for item in data.get("runs", []) if isinstance(item, dict) and item.get("run_id") == run_id),
-        None,
-    )
-    if not run_summary:
+async def get_analysis_history_run(run_id: str, request: Request, username: str = Query("default")):
+    requester = _require_analysis_history_requester(request)
+    requester_is_superuser = is_builtin_superuser(requester)
+
+    owner_candidates: List[str] = []
+    if requester_is_superuser:
+        hinted_username = canonicalize_username(username)
+        if hinted_username:
+            owner_candidates.append(hinted_username)
+        for owner_username in _list_analysis_history_usernames_with_data():
+            if owner_username not in owner_candidates:
+                owner_candidates.append(owner_username)
+        if requester not in owner_candidates:
+            owner_candidates.append(requester)
+    else:
+        owner_candidates.append(_resolve_analysis_history_target_username(requester, username))
+
+    run_summary: Optional[Dict[str, Any]] = None
+    owner_username = ""
+    for candidate_username in owner_candidates:
+        data = _normalize_analysis_history_index(candidate_username)
+        found = next(
+            (item for item in data.get("runs", []) if isinstance(item, dict) and item.get("run_id") == run_id),
+            None,
+        )
+        if found:
+            owner_username = candidate_username
+            run_summary = _attach_analysis_history_owner(found, owner_username)
+            break
+
+    if not run_summary or not owner_username:
         raise HTTPException(status_code=404, detail="分析历史不存在")
 
-    run_path = _get_analysis_history_run_path(username, run_id)
+    run_path = _get_analysis_history_run_path(owner_username, run_id)
     events: List[Dict[str, Any]] = []
     if os.path.exists(run_path):
         with open(run_path, "r", encoding="utf-8") as f:
@@ -16662,13 +16915,18 @@ async def get_analysis_history_run(run_id: str, username: str = Query("default")
         "success": True,
         "run": run_summary,
         "events": events,
-        "settings": _load_analysis_history_settings(username),
+        "settings": _load_analysis_history_settings(requester if requester_is_superuser else owner_username),
+        "requester": requester,
+        "scope": "all" if requester_is_superuser else "self",
     }
 
 
 @app.delete("/api/analysis/history")
-async def delete_analysis_history_entries(body: dict = Body(...)):
-    username = str(body.get("username", "default") or "default")
+async def delete_analysis_history_entries(request: Request, body: dict = Body(...)):
+    requester = _require_analysis_history_requester(request)
+    requester_is_superuser = is_builtin_superuser(requester)
+    requested_username = body.get("username", requester)
+
     requested_run_ids = {
         str(item or "").strip()
         for item in body.get("run_ids", [])
@@ -16683,27 +16941,56 @@ async def delete_analysis_history_entries(body: dict = Body(...)):
     if not requested_run_ids and not requested_session_ids:
         raise HTTPException(status_code=400, detail="请至少提供一个待删除的 session 或 run")
 
-    data = _normalize_analysis_history_index(username)
-    candidate_runs = [item for item in data.get("runs", []) if isinstance(item, dict)]
-    target_run_ids = set(requested_run_ids)
-    if requested_session_ids:
-        target_run_ids.update(
-            str(item.get("run_id", "") or "")
-            for item in candidate_runs
-            if str(item.get("session_id", "") or "") in requested_session_ids
-        )
-    target_run_ids = {item for item in target_run_ids if item}
-    if not target_run_ids:
+    if requester_is_superuser:
+        owner_usernames = _list_analysis_history_usernames_with_data()
+        if requester not in owner_usernames:
+            owner_usernames.append(requester)
+    else:
+        owner_usernames = [_resolve_analysis_history_target_username(requester, requested_username)]
+
+    removed_count = 0
+    removed_run_ids: List[str] = []
+    removed_session_ids: List[str] = []
+    touched_usernames: List[str] = []
+
+    for owner_username in owner_usernames:
+        candidate_runs = _load_analysis_history_runs_for_user(owner_username)
+        target_run_ids = set(requested_run_ids)
+        if requested_session_ids:
+            target_run_ids.update(
+                str(item.get("run_id", "") or "")
+                for item in candidate_runs
+                if str(item.get("session_id", "") or "") in requested_session_ids
+            )
+        target_run_ids = {item for item in target_run_ids if item}
+        if not target_run_ids:
+            continue
+
+        result = _delete_analysis_history_runs(owner_username, sorted(target_run_ids))
+        if result.get("removed_count", 0) <= 0:
+            continue
+
+        removed_count += int(result.get("removed_count", 0))
+        removed_run_ids.extend(result.get("removed_run_ids", []))
+        removed_session_ids.extend(result.get("removed_session_ids", []))
+        touched_usernames.append(owner_username)
+
+    if removed_count <= 0:
         raise HTTPException(status_code=404, detail="未找到要删除的分析历史")
 
-    result = _delete_analysis_history_runs(username, sorted(target_run_ids))
-    if result.get("removed_count", 0) <= 0:
-        raise HTTPException(status_code=404, detail="未找到要删除的分析历史")
+    normalized_run_ids = sorted(set(str(item or "").strip() for item in removed_run_ids if str(item or "").strip()))
+    normalized_session_ids = sorted(set(str(item or "").strip() for item in removed_session_ids if str(item or "").strip()))
+    normalized_users = sorted(set(str(item or "").strip() for item in touched_usernames if str(item or "").strip()))
 
     return {
         "success": True,
-        "message": f"已删除 {result['removed_count']} 条分析 run，覆盖 {len(result['removed_session_ids'])} 个 session",
-        **result,
+        "message": f"已删除 {removed_count} 条分析 run，覆盖 {len(normalized_session_ids)} 个 session",
+        "removed_count": removed_count,
+        "removed_run_ids": normalized_run_ids,
+        "removed_session_ids": normalized_session_ids,
+        "removed_usernames": normalized_users,
+        "scope": "all" if requester_is_superuser else "self",
+        "requester": requester,
     }
 
 
@@ -16732,7 +17019,7 @@ async def get_case_finding_overview(username: str = Query("default")):
 @app.get("/api/case-finding/items")
 async def list_case_finding_items(
     username: str = Query("default"),
-    limit: int = Query(30, ge=1, le=100),
+    limit: int = Query(30, ge=1, le=500),
     q: str = Query(""),
 ):
     return {"success": True, "items": case_finding_service.list_items(username, limit=limit, query=q)}
@@ -17074,6 +17361,25 @@ async def enqueue_case_finding_task(task_id: str, body: Optional[dict] = Body(de
         result = case_finding_service.enqueue_task(username, task_id, session_id=str(session_id or ""))
     except KeyError:
         raise HTTPException(status_code=404, detail="以案找案任务不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.delete("/api/case-finding/tasks/completed")
+async def clear_completed_case_finding_tasks(username: str = Query("default")):
+    result = case_finding_service.clear_completed_tasks(username)
+    return {"success": True, **result}
+
+
+@app.delete("/api/case-finding/tasks/{task_id}")
+async def delete_case_finding_task(task_id: str, username: str = Query("default")):
+    try:
+        result = case_finding_service.delete_task(username, task_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="以案找案任务不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"success": True, **result}
 
 

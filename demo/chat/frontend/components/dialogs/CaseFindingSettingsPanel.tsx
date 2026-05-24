@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -13,7 +13,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { API_CONFIG, API_URLS, buildApiUrl, type ModelConfigRole, type ModelProviderConfig } from "@/lib/config";
-import { ArrowRight, Bot, CalendarClock, CheckCircle2, CircleHelp, Copy, Database, ExternalLink, Eye, FileText, Filter, Inbox, ListChecks, Loader2, PenSquare, PlayCircle, RefreshCw, Save, Search, Send, Settings2, ShieldCheck, Target, Webhook, Workflow } from "lucide-react";
+import { Bot, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Copy, Database, ExternalLink, Eye, FileText, Filter, Inbox, ListChecks, Loader2, PenSquare, PlayCircle, Plus, RefreshCw, Save, Search, Send, Settings2, ShieldCheck, Target, Trash2, Webhook, Workflow, X } from "lucide-react";
+
+type CaseExecutionMode = "foreground" | "background";
 
 interface CaseFindingConnector {
   id: string;
@@ -49,10 +51,12 @@ const DIRECT_MANUAL_ANALYZE_URL = buildApiUrl(
   API_CONFIG.BACKEND_BASE_URL || "http://127.0.0.1:8200",
 );
 
-interface CaseFindingConfig {
-  action_settings_name?: string;
+interface CaseFindingRuntimeConfig {
   enabled: boolean;
+  execution_mode: CaseExecutionMode | string;
   automation_mode: string;
+  active_prompt_skeleton_id?: string;
+  prompt_skeletons: CaseFindingPromptSkeleton[];
   source_connectors: CaseFindingConnector[];
   queue: {
     enabled: boolean;
@@ -74,6 +78,30 @@ interface CaseFindingConfig {
     clear_analysis_on_completion: boolean;
   };
   analysis_targets: Array<{ id: string; label: string; default_priority: number }>;
+}
+
+interface CaseFindingActionProfile {
+  id: string;
+  name: string;
+  selected_db_source_ids?: string[];
+  allow_files_only?: boolean;
+  generate_context?: boolean;
+  created_at?: string;
+  updated_at?: string;
+  config: CaseFindingRuntimeConfig;
+}
+
+interface CaseFindingConfig extends CaseFindingRuntimeConfig {
+  action_settings_name?: string;
+  active_action_id?: string;
+  action_profiles?: CaseFindingActionProfile[];
+}
+
+interface CaseFindingPromptSkeleton {
+  id: string;
+  name: string;
+  content: string;
+  updated_at?: string;
 }
 
 interface CaseFindingArtifact {
@@ -147,6 +175,8 @@ interface CaseFindingSimilarity {
 
 interface CaseFindingTask {
   id: string;
+  item_id?: string;
+  hypothesis_id?: string;
   title: string;
   case_title?: string;
   target: string;
@@ -269,17 +299,52 @@ interface CaseFindingSettingsPanelProps {
   currentUser: string | null;
   sessionId?: string;
   reloadToken?: number;
+  homeAnalysisBusy?: boolean;
   manualAnalyzeModelConfigs?: Record<ModelConfigRole, ModelProviderConfig> | null;
   selectedDatabaseSources?: Array<unknown>;
+  selectedDatabaseSourceIds?: string[];
+  dataSourceSelectionState?: {
+    allowFilesOnly: boolean;
+    generateContext: boolean;
+  };
   analysisPrinciples?: string[];
   onApplyManualCaseAnalysis?: (analysisPrompt: string) => void;
+  onRequireDatabaseSourceSelection?: (reasonMessage?: string) => void;
+  onApplyActionDataSourceSelection?: (selection: {
+    selectedDbSourceIds: string[];
+    allowFilesOnly: boolean;
+    generateContext: boolean;
+  }) => Promise<void> | void;
+  onOpenTaskInHome?: (analysisPrompt: string, meta: {
+    taskId: string;
+    taskTitle: string;
+    taskStatus: string;
+    taskStatusLabel: string;
+    caseTitle?: string;
+    objective?: string;
+    progressLabel?: string;
+    resultSummary?: string;
+    deliveryDir?: string;
+    outputPath?: string;
+    reportFormats?: string[];
+    artifactPaths?: string[];
+    itemId?: string;
+    hypothesisId?: string;
+    autoSend?: boolean;
+  }) => void;
 }
 
 type WorkflowStepId = "source" | "screening" | "ingest" | "analysis";
 type SourceMode = "remote" | "manual";
+type IngestPlanMode = "individual" | "batch";
 type TaskStatusFilter = "all" | "draft" | "queued" | "running" | "completed" | "failed";
 type PromptThemeKey = "price_tax_basis" | "origin_route" | "license_admission" | "classification_hs" | "trade_mode_path" | "ip_rights";
 type PromptThemeWeights = Record<PromptThemeKey, number>;
+type CaseFindingActionDataSourceSelection = {
+  selectedDbSourceIds: string[];
+  allowFilesOnly: boolean;
+  generateContext: boolean;
+};
 
 interface AnalysisPlanOption {
   id: string;
@@ -325,7 +390,7 @@ interface PromptBlueprint {
 }
 
 type PromptPreviewTarget =
-  | { kind: "remote"; item: RemoteCasePreviewItem }
+  | { kind: "remote"; item: RemoteCasePreviewItem; targetKey?: string }
   | { kind: "local"; item: CaseFindingItemDetail };
 
 const PROMPT_THEME_DEFINITIONS: PromptThemeDefinition[] = [
@@ -378,9 +443,40 @@ const DEFAULT_PROMPT_THEME_WEIGHTS = PROMPT_THEME_DEFINITIONS.reduce((acc, item)
   return acc;
 }, {} as PromptThemeWeights);
 
+const createCaseFindingActionProfileId = () => (
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `action-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+);
+
+const createPromptSkeletonId = () => (
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `skeleton-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+);
+
+const DEFAULT_COMMON_PROMPT_SKELETON_CONTENT = [
+  "违法主体特征挖掘：沿地址、法人/股东、联系人、报关行、境外对手、收发货人和口岸习惯追查实际控制链条。",
+  "行为特点挖掘：识别时间节奏、商品组合、价格带、贸易方式、申报习惯、关联主体协同和监管规避伪装。",
+  "宽匹配召回：按商品大类、价格区间、HS 前缀、证件类型、品牌关键词和行为节奏召回相似企业，不使用完全一致约束替代分析。",
+  "数据细节核验：主动寻找缺失字段、贴边值、整数化、重复申报、异常稀疏/集中、时间错位、编码与文本不一致。",
+  "逻辑断点核验：核对单价-总价-数量、品名-税号-监管条件、原产地-路线-贸易救济、贸易方式-许可证-业务场景是否自洽。",
+].join("\n");
+
+const DEFAULT_PROMPT_SKELETON: CaseFindingPromptSkeleton = {
+  id: "default-common-skeleton",
+  name: "默认共通分析骨架",
+  content: DEFAULT_COMMON_PROMPT_SKELETON_CONTENT,
+};
+
 const emptyConfig: CaseFindingConfig = {
+  action_settings_name: "",
+  active_action_id: "",
   enabled: true,
+  execution_mode: "background",
   automation_mode: "review_first",
+  active_prompt_skeleton_id: DEFAULT_PROMPT_SKELETON.id,
+  prompt_skeletons: [{ ...DEFAULT_PROMPT_SKELETON }],
   source_connectors: [],
   queue: {
     enabled: true,
@@ -402,6 +498,7 @@ const emptyConfig: CaseFindingConfig = {
     clear_analysis_on_completion: false,
   },
   analysis_targets: [],
+  action_profiles: [],
 };
 
 const CUSTOMS_CONNECTOR_PRESET: CaseFindingConnector = {
@@ -439,11 +536,25 @@ const CASE_REPORT_FORMAT_OPTIONS = [
 ] as const;
 
 const WORKFLOW_STEPS: Array<{ id: WorkflowStepId; title: string; hint: string }> = [
-  { id: "source", title: "选择案源", hint: "远端案件池或人工录入" },
-  { id: "screening", title: "形成目标任务", hint: "拆解案件并确认任务对象" },
-  { id: "ingest", title: "制定分析方案", hint: "选择分析角度并预览 Prompt" },
-  { id: "analysis", title: "分析进度", hint: "查看多案件任务队列进展" },
+  { id: "source", title: "查案", hint: "案池查询或人工录入" },
+  { id: "screening", title: "筛案", hint: "筛选案件并锁定方案目标" },
+  { id: "ingest", title: "识案", hint: "制定分析方案并准备队列" },
+  { id: "analysis", title: "打案", hint: "执行任务并跟踪分析进度" },
 ];
+
+function getFetchConnectorWorkModeValue(connector: Pick<CaseFindingConnector, "enabled"> | null | undefined) {
+  return connector?.enabled ? "scheduled" : "manual";
+}
+
+function getFetchConnectorWorkModeLabel(connector: Pick<CaseFindingConnector, "enabled" | "interval_minutes"> | null | undefined) {
+  if (!connector?.enabled) return "按需查案";
+  const interval = Math.max(1, Number(connector.interval_minutes || 30));
+  return `定期拉取 / ${interval} 分钟`;
+}
+
+function getFetchConnectorPullModeLabel(pullMode: CaseFindingConnector["pull_mode"]) {
+  return String(pullMode || "batch") === "single" ? "逐案拉取" : "批量拉取";
+}
 
 function HintTooltip({ content }: { content: string }) {
   return (
@@ -681,7 +792,7 @@ const TASK_STATUS_FILTER_OPTIONS: Array<{ value: TaskStatusFilter; label: string
   { value: "draft", label: "待入队" },
   { value: "queued", label: "已入队、待分析" },
   { value: "running", label: "执行中" },
-  { value: "completed", label: "已完成" },
+  { value: "completed", label: "完成" },
   { value: "failed", label: "失败" },
 ];
 
@@ -701,28 +812,126 @@ function cleanupModeLabel(value: string) {
   return "仅清理运行区";
 }
 
+function normalizeExecutionMode(value: unknown): CaseExecutionMode {
+  return String(value || "").trim().toLowerCase() === "foreground" ? "foreground" : "background";
+}
+
+function normalizeAutomationMode(value: unknown): string {
+  const normalized = String(value || "").trim();
+  if (["review_first", "auto_queue", "full_auto"].includes(normalized)) {
+    return normalized;
+  }
+  return "review_first";
+}
+
+function normalizePromptSkeletons(value: unknown): CaseFindingPromptSkeleton[] {
+  const candidates = Array.isArray(value) ? value : [];
+  const normalized: CaseFindingPromptSkeleton[] = candidates
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item) => ({
+      id: String(item.id || "").trim() || createPromptSkeletonId(),
+      name: String(item.name || "").trim() || "未命名骨架",
+      content: String(item.content || "").trim(),
+      updated_at: String(item.updated_at || "").trim(),
+    }))
+    .filter((item) => item.content.trim());
+  const hasDefault = normalized.some((item) => item.id === DEFAULT_PROMPT_SKELETON.id);
+  return hasDefault ? normalized : [{ ...DEFAULT_PROMPT_SKELETON }, ...normalized];
+}
+
+function resolveActivePromptSkeleton(config: Pick<CaseFindingRuntimeConfig, "active_prompt_skeleton_id" | "prompt_skeletons">): CaseFindingPromptSkeleton {
+  const skeletons = normalizePromptSkeletons(config.prompt_skeletons);
+  const activeId = String(config.active_prompt_skeleton_id || "").trim();
+  return skeletons.find((item) => item.id === activeId) || skeletons[0] || DEFAULT_PROMPT_SKELETON;
+}
+
+function skeletonContentToLines(content: unknown): string[] {
+  return String(content || "")
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function isLegacyScheduledFetchPlaceholder(connector: CaseFindingConnector): boolean {
+  return connector.id === "scheduled-fetch" && !String(connector.url || "").trim();
+}
+
+function getPathDirectory(rawPath: string): string {
+  const normalized = String(rawPath || "").replace(/\\/g, "/").replace(/\/+$/, "").trim();
+  if (!normalized) return "";
+  const segments = normalized.split("/").filter(Boolean);
+  if (!segments.length) return "";
+  const lastSegment = segments[segments.length - 1] || "";
+  const looksLikeFile = /\.[A-Za-z0-9]{1,12}$/.test(lastSegment);
+  if (looksLikeFile) {
+    segments.pop();
+  }
+  return segments.join("/");
+}
+
 function normalizeCaseFindingConfig(raw: Partial<CaseFindingConfig> | null | undefined): CaseFindingConfig {
   const source = raw || {};
+  const normalizeRuntimeConfig = (input: Partial<CaseFindingRuntimeConfig> | null | undefined): CaseFindingRuntimeConfig => {
+    const runtime = input || {};
+    const automationMode = normalizeAutomationMode(runtime.automation_mode);
+    const autoEnqueue = automationMode !== "review_first";
+    const promptSkeletons = normalizePromptSkeletons(runtime.prompt_skeletons);
+    const requestedPromptSkeletonId = String(runtime.active_prompt_skeleton_id || "").trim();
+    const activePromptSkeletonId = promptSkeletons.some((item) => item.id === requestedPromptSkeletonId)
+      ? requestedPromptSkeletonId
+      : (promptSkeletons[0]?.id || DEFAULT_PROMPT_SKELETON.id);
+    return {
+      enabled: typeof runtime.enabled === "boolean" ? runtime.enabled : emptyConfig.enabled,
+      execution_mode: normalizeExecutionMode(runtime.execution_mode),
+      automation_mode: automationMode,
+      active_prompt_skeleton_id: activePromptSkeletonId,
+      prompt_skeletons: promptSkeletons,
+      source_connectors: (Array.isArray(runtime.source_connectors) ? runtime.source_connectors : emptyConfig.source_connectors)
+        .filter((connector) => !isLegacyScheduledFetchPlaceholder(connector)),
+      queue: {
+        ...emptyConfig.queue,
+        ...(runtime.queue || {}),
+        auto_enqueue: autoEnqueue,
+        approval_required: automationMode === "review_first",
+      },
+      outputs: {
+        ...emptyConfig.outputs,
+        ...(runtime.outputs || {}),
+        report_formats: Array.isArray(runtime.outputs?.report_formats) && runtime.outputs?.report_formats.length
+          ? runtime.outputs.report_formats
+          : emptyConfig.outputs.report_formats,
+      },
+      analysis_targets: Array.isArray(runtime.analysis_targets) ? runtime.analysis_targets : emptyConfig.analysis_targets,
+    };
+  };
+
+  const normalizedActionProfiles = Array.isArray(source.action_profiles)
+    ? source.action_profiles
+      .filter((profile): profile is CaseFindingActionProfile => Boolean(profile && typeof profile === "object"))
+      .map((profile) => ({
+        id: String(profile.id || "").trim() || createCaseFindingActionProfileId(),
+        name: String(profile.name || "").trim(),
+        selected_db_source_ids: Array.isArray(profile.selected_db_source_ids)
+          ? profile.selected_db_source_ids.map((item) => String(item || "").trim()).filter(Boolean)
+          : [],
+        allow_files_only: Boolean(profile.allow_files_only),
+        generate_context: profile.generate_context !== false,
+        created_at: String(profile.created_at || "").trim(),
+        updated_at: String(profile.updated_at || "").trim(),
+        config: normalizeRuntimeConfig(profile.config),
+      }))
+    : [];
+
+  const runtimeConfig = normalizeRuntimeConfig(source);
   return {
-    ...emptyConfig,
-    ...source,
-    source_connectors: Array.isArray(source.source_connectors) ? source.source_connectors : emptyConfig.source_connectors,
-    queue: {
-      ...emptyConfig.queue,
-      ...(source.queue || {}),
-    },
-    outputs: {
-      ...emptyConfig.outputs,
-      ...(source.outputs || {}),
-      report_formats: Array.isArray(source.outputs?.report_formats) && source.outputs?.report_formats.length
-        ? source.outputs.report_formats
-        : emptyConfig.outputs.report_formats,
-    },
-    analysis_targets: Array.isArray(source.analysis_targets) ? source.analysis_targets : emptyConfig.analysis_targets,
+    ...runtimeConfig,
+    action_settings_name: String(source.action_settings_name || "").trim(),
+    active_action_id: String(source.active_action_id || "").trim(),
+    action_profiles: normalizedActionProfiles,
   };
 }
 
-function cloneCaseFindingConfig(source: CaseFindingConfig): CaseFindingConfig {
+function cloneCaseFindingRuntimeConfig(source: CaseFindingRuntimeConfig): CaseFindingRuntimeConfig {
   return {
     ...source,
     source_connectors: source.source_connectors.map((connector) => ({
@@ -733,11 +942,67 @@ function cloneCaseFindingConfig(source: CaseFindingConfig): CaseFindingConfig {
       display_fields: connector.display_fields ? [...connector.display_fields] : undefined,
     })),
     queue: { ...source.queue },
+    prompt_skeletons: normalizePromptSkeletons(source.prompt_skeletons).map((skeleton) => ({ ...skeleton })),
     outputs: {
       ...source.outputs,
       report_formats: [...(source.outputs.report_formats || [])],
     },
     analysis_targets: source.analysis_targets.map((target) => ({ ...target })),
+  };
+}
+
+function upsertPromptSkeletonInRuntimeConfig<T extends CaseFindingRuntimeConfig>(
+  source: T,
+  skeleton: CaseFindingPromptSkeleton,
+): T {
+  const normalizedSkeleton: CaseFindingPromptSkeleton = {
+    id: String(skeleton.id || "").trim() || createPromptSkeletonId(),
+    name: String(skeleton.name || "").trim() || "未命名骨架",
+    content: String(skeleton.content || "").trim() || DEFAULT_COMMON_PROMPT_SKELETON_CONTENT,
+    updated_at: skeleton.updated_at || new Date().toISOString(),
+  };
+  const existingSkeletons = normalizePromptSkeletons(source.prompt_skeletons);
+  const nextSkeletons = [
+    normalizedSkeleton,
+    ...existingSkeletons.filter((item) => item.id !== normalizedSkeleton.id),
+  ];
+  return {
+    ...source,
+    active_prompt_skeleton_id: normalizedSkeleton.id,
+    prompt_skeletons: nextSkeletons,
+  } as T;
+}
+
+function updateActiveActionProfileRuntime(
+  source: CaseFindingConfig,
+  runtimeUpdater: (runtime: CaseFindingRuntimeConfig) => CaseFindingRuntimeConfig,
+): CaseFindingConfig {
+  const activeActionId = String(source.active_action_id || "").trim();
+  if (!activeActionId) {
+    return { ...source, ...runtimeUpdater(source) };
+  }
+  const nextRuntime = runtimeUpdater(source);
+  return {
+    ...source,
+    ...nextRuntime,
+    action_profiles: (source.action_profiles || []).map((profile) => (
+      profile.id === activeActionId
+        ? { ...profile, config: runtimeUpdater(profile.config), updated_at: new Date().toISOString() }
+        : profile
+    )),
+  };
+}
+
+function cloneCaseFindingConfig(source: CaseFindingConfig): CaseFindingConfig {
+  return {
+    ...cloneCaseFindingRuntimeConfig(source),
+    action_settings_name: source.action_settings_name,
+    active_action_id: source.active_action_id,
+    action_profiles: (source.action_profiles || []).map((profile) => ({
+      ...profile,
+      selected_db_source_ids: [...(profile.selected_db_source_ids || [])],
+      config: cloneCaseFindingRuntimeConfig(profile.config),
+    })),
   };
 }
 
@@ -801,8 +1066,56 @@ function firstNonEmptyText(...values: unknown[]): string {
   return "";
 }
 
+const HIDDEN_CASE_TAG_PATTERNS = [/^has_/i, /^ipr_related$/i, /^attachment_parsed$/i, /_parsed$/i];
+
+function normalizeCaseTitleForDisplay(value: unknown): string {
+  const raw = normalizeText(value);
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(/中华人民共和国/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[：:、，,;；\s]+|[：:、，,;；\s]+$/g, "")
+    .trim();
+  return cleaned || raw;
+}
+
+function normalizeVisibleCaseTag(value: unknown): string {
+  const text = normalizeText(value);
+  if (!text) return "";
+  if (HIDDEN_CASE_TAG_PATTERNS.some((pattern) => pattern.test(text))) {
+    return "";
+  }
+  return text;
+}
+
+function buildCaseDisplayTags(
+  options: {
+    caseType?: unknown;
+    caseNature?: unknown;
+    customsLevel1?: unknown;
+    customsLevel2?: unknown;
+    quickTags?: unknown;
+  },
+  limit = 4,
+): string[] {
+  const directTags = [
+    options.caseType,
+    options.caseNature,
+    options.customsLevel1,
+    options.customsLevel2,
+  ]
+    .map((item) => normalizeVisibleCaseTag(item))
+    .filter(Boolean);
+  const quickTags = normalizeStringArray(options.quickTags, 10)
+    .map((item) => normalizeVisibleCaseTag(item))
+    .filter(Boolean);
+  return dedupePromptLines([...directTags, ...quickTags], limit);
+}
+
 function mergePresetConnectors(connectors: CaseFindingConnector[]): { connectors: CaseFindingConnector[]; added: boolean } {
-  const normalized = Array.isArray(connectors) ? connectors.map((connector) => ({ ...connector })) : [];
+  const normalized = Array.isArray(connectors)
+    ? connectors.map((connector) => ({ ...connector })).filter((connector) => !isLegacyScheduledFetchPlaceholder(connector))
+    : [];
   const preset = {
     ...CUSTOMS_CONNECTOR_PRESET,
     request_params: { ...(CUSTOMS_CONNECTOR_PRESET.request_params || {}) },
@@ -941,6 +1254,13 @@ function extractSelectedDatabaseSourceLabels(selectedDatabaseSources: Array<unkn
       : null;
     return firstNonEmptyText(record["label"], config?.["database"], record["id"]);
   }), limit);
+}
+
+function stripPrefilledSimilarityDirective(text: string): string {
+  return String(text || "")
+    .replace(/\s*优先比对\s*[^。！？!?]+[。！？!?]?/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 function extractTargetHintLines(sourceContext?: CaseFindingSourceContext | null, limit = 4): string[] {
@@ -1124,6 +1444,7 @@ function buildAnalysisBlueprint({
   similarityHints,
   promptThemeWeights,
   selectedPlanOptions,
+  commonSkeletonLines,
 }: {
   title: string;
   caseNo?: string;
@@ -1142,6 +1463,7 @@ function buildAnalysisBlueprint({
   similarityHints: string[];
   promptThemeWeights: PromptThemeWeights;
   selectedPlanOptions?: AnalysisPlanOption[];
+  commonSkeletonLines?: string[];
 }): PromptBlueprint {
   const anchorLines = [
     `案件：${title}`,
@@ -1176,6 +1498,10 @@ function buildAnalysisBlueprint({
     ...analysisPrinciples,
   ], 8);
 
+  const resolvedCommonSkeletonLines = commonSkeletonLines?.length
+    ? commonSkeletonLines
+    : skeletonContentToLines(DEFAULT_COMMON_PROMPT_SKELETON_CONTENT);
+
   const blueprintBase = {
     introLine: "你现在进入\"以案找案\"的任务定义阶段。请基于以下海关案件锚点，结合当前已连接的业务数据源，先定义分析目标、约束、方法与首轮验证路径，再推进后续 SQL / 关联 / 相似主体挖掘。",
     anchorLines,
@@ -1188,7 +1514,7 @@ function buildAnalysisBlueprint({
     constraintLines: [
       dataSources.length ? `已选业务数据源：${dataSources.join("、")}` : "已选业务数据源：以当前工作台已连接数据源为准；如仍缺源或缺字段，先明确指出。",
       targetHints.length ? `优先可落地抓手：${targetHints.join("；")}` : "优先可落地抓手：先从主体、商品、口岸、贸易方式、时间窗口、申报单价、原产地/目的国、报关行、关联交易对手切入。",
-      similarityHints.length ? `优先复核候选：${similarityHints.join("；")}` : "先召回相似企业，再回到结构化条件和 SQL 中逐一验证，不要让语义相似直接替代证据。",
+      similarityHints.length ? `待验证候选：${similarityHints.join("；")}` : "先召回相似企业，再回到结构化条件和 SQL 中逐一验证，不要让语义相似直接替代证据。",
     ].filter(Boolean),
     methodLines: [
       "主体识别：归并企业名称、别名、地址、法人/股东、联系人、报关行、境外对手，构造主体网络。",
@@ -1197,13 +1523,7 @@ function buildAnalysisBlueprint({
       "证据验证：候选企业必须回到 SQL 或结构化过滤条件中验证；语义相似只能用于召回，不能直接当结论。",
       "风险延伸：判断该模式是否可能扩散到其他商品、口岸、贸易方式、地区或关联主体。",
     ],
-    commonDeepDiveLines: [
-      "违法主体特征挖掘：不要停留在表层企业名称，要继续沿地址、法人/股东、联系人、报关行、境外对手、收发货人和口岸习惯向实际控制链条深挖。",
-      "行为特点挖掘：重点识别时间节奏、商品组合、价格带、贸易方式、申报习惯、关联主体协同等稳定模式，以及为规避监管而出现的伪装模式。",
-      "宽匹配召回：寻找相似企业时，不要把商品、价格、HS、口岸做成完全一致约束，要主动比较商品大类、价格区间、HS 前缀、证件类型、品牌关键词和行为节奏等近似特征。",
-      "数据细节问题：主动寻找缺失字段、贴边值、整数化、重复申报、异常稀疏/异常集中、时间错位、编码与文本不一致等细节异常。",
-      "逻辑问题核验：核对单价-总价-数量、品名-税号-监管条件、原产地-路线-贸易救济、贸易方式-许可证-业务场景之间是否自洽。",
-    ],
+    commonDeepDiveLines: resolvedCommonSkeletonLines,
     thematicCandidates,
     thematicPromptLines: activeThemeCandidates.length
       ? activeThemeCandidates.map((candidate) => {
@@ -1246,6 +1566,7 @@ function buildAnalysisDirective({
   similarityHints,
   promptThemeWeights,
   selectedPlanOptions,
+  commonSkeletonLines,
 }: {
   title: string;
   caseNo?: string;
@@ -1264,6 +1585,7 @@ function buildAnalysisDirective({
   similarityHints: string[];
   promptThemeWeights: PromptThemeWeights;
   selectedPlanOptions?: AnalysisPlanOption[];
+  commonSkeletonLines?: string[];
 }): string {
   return buildAnalysisBlueprint({
     title,
@@ -1283,6 +1605,7 @@ function buildAnalysisDirective({
     similarityHints,
     promptThemeWeights,
     selectedPlanOptions,
+    commonSkeletonLines,
   }).promptText;
 }
 
@@ -1295,6 +1618,7 @@ function buildCaseSourceBlueprint(
     similarityHints?: string[];
     promptThemeWeights?: PromptThemeWeights;
     selectedPlanOptions?: AnalysisPlanOption[];
+    commonSkeletonLines?: string[];
   } = {},
 ): PromptBlueprint {
   const payload = detail.payload || {};
@@ -1320,6 +1644,7 @@ function buildCaseSourceBlueprint(
     similarityHints: options.similarityHints || extractSimilarityHintLines(similarityMatches, 4),
     promptThemeWeights: options.promptThemeWeights || DEFAULT_PROMPT_THEME_WEIGHTS,
     selectedPlanOptions: options.selectedPlanOptions,
+    commonSkeletonLines: options.commonSkeletonLines,
   });
 }
 
@@ -1332,6 +1657,7 @@ function buildCaseSourcePrompt(
     similarityHints?: string[];
     promptThemeWeights?: PromptThemeWeights;
     selectedPlanOptions?: AnalysisPlanOption[];
+    commonSkeletonLines?: string[];
   } = {},
 ): string {
   return buildCaseSourceBlueprint(detail, options).promptText;
@@ -1344,6 +1670,7 @@ function buildPreviewCaseSourceBlueprint(
     analysisPrinciples?: string[];
     promptThemeWeights?: PromptThemeWeights;
     selectedPlanOptions?: AnalysisPlanOption[];
+    commonSkeletonLines?: string[];
   } = {},
 ): PromptBlueprint {
   const payload = item.item || {};
@@ -1367,6 +1694,7 @@ function buildPreviewCaseSourceBlueprint(
     similarityHints: [],
     promptThemeWeights: options.promptThemeWeights || DEFAULT_PROMPT_THEME_WEIGHTS,
     selectedPlanOptions: options.selectedPlanOptions,
+    commonSkeletonLines: options.commonSkeletonLines,
   });
 }
 
@@ -1377,6 +1705,7 @@ function buildPreviewCaseSourcePrompt(
     analysisPrinciples?: string[];
     promptThemeWeights?: PromptThemeWeights;
     selectedPlanOptions?: AnalysisPlanOption[];
+    commonSkeletonLines?: string[];
   } = {},
 ): string {
   return buildPreviewCaseSourceBlueprint(item, options).promptText;
@@ -1395,10 +1724,16 @@ export function CaseFindingSettingsPanel({
   currentUser,
   sessionId,
   reloadToken = 0,
+  homeAnalysisBusy = false,
   manualAnalyzeModelConfigs,
   selectedDatabaseSources = [],
+  selectedDatabaseSourceIds = [],
+  dataSourceSelectionState,
   analysisPrinciples = [],
   onApplyManualCaseAnalysis,
+  onRequireDatabaseSourceSelection,
+  onApplyActionDataSourceSelection,
+  onOpenTaskInHome,
 }: CaseFindingSettingsPanelProps) {
   const username = currentUser || "default";
   const workbenchStateStorageKey = useMemo(
@@ -1426,14 +1761,23 @@ export function CaseFindingSettingsPanel({
   const [isActionSettingsOpen, setIsActionSettingsOpen] = useState(false);
   const [actionSettingsDraft, setActionSettingsDraft] = useState<CaseFindingConfig | null>(null);
   const [actionSettingsName, setActionSettingsName] = useState("");
+  const [actionSettingsProfileId, setActionSettingsProfileId] = useState("");
+  const [actionDataSourceSelectionDraft, setActionDataSourceSelectionDraft] = useState<CaseFindingActionDataSourceSelection>({
+    selectedDbSourceIds: [],
+    allowFilesOnly: false,
+    generateContext: true,
+  });
+  const [isActionSetupRequired, setIsActionSetupRequired] = useState(false);
+  const [hasLoadedInitialOverview, setHasLoadedInitialOverview] = useState(false);
   const [isReaderDialogOpen, setIsReaderDialogOpen] = useState(false);
   const [readerCase, setReaderCase] = useState<CaseReaderState | null>(null);
   const [remotePreview, setRemotePreview] = useState<RemoteCasePreviewResult | null>(null);
   const [selectedRemoteIds, setSelectedRemoteIds] = useState<string[]>([]);
   const [activeRemoteItemId, setActiveRemoteItemId] = useState<string | null>(null);
+  const [activePlanRemoteItemId, setActivePlanRemoteItemId] = useState<string | null>(null);
+  const [ingestPlanMode, setIngestPlanMode] = useState<IngestPlanMode>("individual");
   const [screeningQuery, setScreeningQuery] = useState("");
   const [screeningSelectedOnly, setScreeningSelectedOnly] = useState(false);
-  const [screeningTagFilters, setScreeningTagFilters] = useState<string[]>([]);
   const [screeningCustomsFilters, setScreeningCustomsFilters] = useState<string[]>([]);
   const [screeningCaseTypeFilters, setScreeningCaseTypeFilters] = useState<string[]>([]);
   const [screeningCaseNatureFilters, setScreeningCaseNatureFilters] = useState<string[]>([]);
@@ -1448,16 +1792,71 @@ export function CaseFindingSettingsPanel({
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [taskStatusFilter, setTaskStatusFilter] = useState<TaskStatusFilter>("all");
   const [isEnqueueingTasks, setIsEnqueueingTasks] = useState(false);
+  const [isDeletingTasks, setIsDeletingTasks] = useState(false);
+  const [isClearingCompletedTasks, setIsClearingCompletedTasks] = useState(false);
+  const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null);
+  const [selectedFetchConnectorId, setSelectedFetchConnectorId] = useState("");
+  const [actionSettingsFetchConnectorId, setActionSettingsFetchConnectorId] = useState("");
   const [runtimeOrigin, setRuntimeOrigin] = useState("");
   const [promptThemeWeights, setPromptThemeWeights] = useState<PromptThemeWeights>(DEFAULT_PROMPT_THEME_WEIGHTS);
   const [promptPreviewTarget, setPromptPreviewTarget] = useState<PromptPreviewTarget | null>(null);
+  const [previewPromptSkeletonId, setPreviewPromptSkeletonId] = useState(DEFAULT_PROMPT_SKELETON.id);
+  const [previewPromptSkeletonName, setPreviewPromptSkeletonName] = useState(DEFAULT_PROMPT_SKELETON.name);
+  const [previewPromptSkeletonContent, setPreviewPromptSkeletonContent] = useState(DEFAULT_PROMPT_SKELETON.content);
+  const [isSavingPromptSkeleton, setIsSavingPromptSkeleton] = useState(false);
+  const [analysisPromptDrafts, setAnalysisPromptDrafts] = useState<Record<string, string>>({});
+  const [foregroundTaskEntry, setForegroundTaskEntry] = useState<{
+    taskId: string;
+    title: string;
+    status: string;
+    updatedAt: string;
+  } | null>(null);
   const importedFingerprintsRef = useRef<Set<string>>(new Set());
   const flashTimerRef = useRef<number | null>(null);
+  const handoffTriggerRef = useRef<{ taskId: string; triggeredAt: number } | null>(null);
+  const taskHighlightTimerRef = useRef<number | null>(null);
+  const taskCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const hasRestoredWorkbenchStateRef = useRef(false);
+  const hasOpenedActionSetupRef = useRef(false);
   const [copiedConnectorId, setCopiedConnectorId] = useState<string | null>(null);
 
+  const currentActionDataSourceSelection = useMemo<CaseFindingActionDataSourceSelection>(() => ({
+    selectedDbSourceIds: selectedDatabaseSourceIds.map((item) => String(item || "").trim()).filter(Boolean),
+    allowFilesOnly: Boolean(dataSourceSelectionState?.allowFilesOnly),
+    generateContext: dataSourceSelectionState?.generateContext !== false,
+  }), [dataSourceSelectionState?.allowFilesOnly, dataSourceSelectionState?.generateContext, selectedDatabaseSourceIds]);
+
+  const actionProfiles = useMemo(
+    () => Array.isArray(config.action_profiles) ? config.action_profiles : [],
+    [config.action_profiles],
+  );
+
+  const currentActionProfile = useMemo(() => {
+    const activeActionId = String(config.active_action_id || "").trim();
+    if (!activeActionId) {
+      return null;
+    }
+    return actionProfiles.find((profile) => profile.id === activeActionId) || null;
+  }, [actionProfiles, config.active_action_id]);
+
+  const currentActionName = String(currentActionProfile?.name || config.action_settings_name || "").trim();
+  const currentActionDisplayName = currentActionName || "未命名行动";
+  const hasCurrentActionConfigured = Boolean(String(config.active_action_id || "").trim() && currentActionName);
+  const promptSkeletons = useMemo(() => normalizePromptSkeletons(config.prompt_skeletons), [config.prompt_skeletons]);
+  const activePromptSkeleton = useMemo(() => resolveActivePromptSkeleton(config), [config]);
+  const activePromptSkeletonLines = useMemo(() => skeletonContentToLines(activePromptSkeleton.content), [activePromptSkeleton.content]);
+  const previewPromptSkeletonLines = useMemo(() => skeletonContentToLines(previewPromptSkeletonContent), [previewPromptSkeletonContent]);
+
   const getRemotePlanTargetKey = (itemId: string) => `remote:${itemId}`;
+  const batchRemotePlanTargetKey = "remote:batch";
   const manualPlanTargetKey = "manual";
+
+  const resolveRemotePlanTargetKey = (itemId: string) => {
+    if (!itemId) {
+      return ingestPlanMode === "batch" ? batchRemotePlanTargetKey : "";
+    }
+    return ingestPlanMode === "batch" ? batchRemotePlanTargetKey : getRemotePlanTargetKey(itemId);
+  };
 
   const getSelectedAnalysisPlanIds = (targetKey: string) => {
     const selectedIds = analysisPlanSelections[targetKey];
@@ -1467,6 +1866,15 @@ export function CaseFindingSettingsPanel({
   const getSelectedAnalysisPlanOptions = (targetKey: string) => {
     const selectedIds = new Set(getSelectedAnalysisPlanIds(targetKey));
     return ANALYSIS_PLAN_OPTIONS.filter((option) => selectedIds.has(option.id));
+  };
+
+  const buildAnalysisPlanPayload = (targetKey: string) => {
+    const selectedOptions = getSelectedAnalysisPlanOptions(targetKey);
+    return {
+      option_ids: selectedOptions.map((option) => option.id),
+      option_titles: selectedOptions.map((option) => option.title),
+      option_prompts: selectedOptions.map((option) => `${option.title}：${option.prompt}`),
+    };
   };
 
   const setAnalysisPlanTargetSelection = (targetKey: string, optionIds: string[]) => {
@@ -1506,12 +1914,13 @@ export function CaseFindingSettingsPanel({
   const promptPreviewBlueprint = useMemo(() => {
     if (!promptPreviewTarget) return null;
     if (promptPreviewTarget.kind === "remote") {
-      const targetKey = getRemotePlanTargetKey(promptPreviewTarget.item.id);
+      const targetKey = promptPreviewTarget.targetKey || getRemotePlanTargetKey(promptPreviewTarget.item.id);
       return buildPreviewCaseSourceBlueprint(promptPreviewTarget.item, {
         dataSources: selectedDatabaseSourceLabels,
         analysisPrinciples,
         promptThemeWeights,
         selectedPlanOptions: getSelectedAnalysisPlanOptions(targetKey),
+        commonSkeletonLines: promptPreviewTarget ? previewPromptSkeletonLines : activePromptSkeletonLines,
       });
     }
     const targetKey = `local:${promptPreviewTarget.item.id}`;
@@ -1520,29 +1929,202 @@ export function CaseFindingSettingsPanel({
       analysisPrinciples,
       promptThemeWeights,
       selectedPlanOptions: getSelectedAnalysisPlanOptions(targetKey),
+      commonSkeletonLines: promptPreviewTarget ? previewPromptSkeletonLines : activePromptSkeletonLines,
     });
-  }, [analysisPlanSelections, analysisPrinciples, promptPreviewTarget, promptThemeWeights, selectedDatabaseSourceLabels]);
+  }, [activePromptSkeletonLines, analysisPlanSelections, analysisPrinciples, previewPromptSkeletonLines, promptPreviewTarget, promptThemeWeights, selectedDatabaseSourceLabels]);
 
-  const activeFetchConnector = useMemo(
-    () => config.source_connectors.find((connector) => connector.id === CUSTOMS_CONNECTOR_PRESET.id)
-      || config.source_connectors.find((connector) => connector.type === "fetch")
-      || null,
+  const fetchConnectors = useMemo(
+    () => config.source_connectors.filter((connector) => String(connector.type || "") === "fetch"),
     [config.source_connectors],
   );
 
-  const actionSettingsConfig = actionSettingsDraft || config;
+  const activeFetchConnector = useMemo(() => {
+    if (!fetchConnectors.length) return null;
+    if (selectedFetchConnectorId) {
+      const matched = fetchConnectors.find((connector) => connector.id === selectedFetchConnectorId);
+      if (matched) return matched;
+    }
+    return fetchConnectors.find((connector) => connector.enabled) || fetchConnectors[0] || null;
+  }, [fetchConnectors, selectedFetchConnectorId]);
 
-  const actionSettingsFetchConnector = useMemo(
-    () => actionSettingsConfig.source_connectors.find((connector) => connector.id === CUSTOMS_CONNECTOR_PRESET.id)
-      || actionSettingsConfig.source_connectors.find((connector) => connector.type === "fetch")
-      || null,
+  const actionSettingsConfig = actionSettingsDraft || config;
+  const actionSettingsPromptSkeletons = useMemo(
+    () => normalizePromptSkeletons(actionSettingsConfig.prompt_skeletons),
+    [actionSettingsConfig.prompt_skeletons],
+  );
+  const actionSettingsPromptSkeleton = useMemo(
+    () => resolveActivePromptSkeleton(actionSettingsConfig),
+    [actionSettingsConfig],
+  );
+  const hasConnectedQueueDataSource = selectedDatabaseSources.length > 0;
+  const normalizedUsername = useMemo(() => {
+    const text = String(username || "default").trim();
+    const safe = text.replace(/[^A-Za-z0-9_.-]+/g, "_");
+    return safe || "default";
+  }, [username]);
+  const executionMode = normalizeExecutionMode(config.execution_mode);
+  const actionSettingsFetchConnectors = useMemo(
+    () => actionSettingsConfig.source_connectors.filter((connector) => String(connector.type || "") === "fetch"),
     [actionSettingsConfig.source_connectors],
   );
+
+  const actionSettingsFetchConnector = useMemo(() => {
+    if (!actionSettingsFetchConnectors.length) return null;
+    if (actionSettingsFetchConnectorId) {
+      const matched = actionSettingsFetchConnectors.find((connector) => connector.id === actionSettingsFetchConnectorId);
+      if (matched) return matched;
+    }
+    return actionSettingsFetchConnectors.find((connector) => connector.enabled) || actionSettingsFetchConnectors[0] || null;
+  }, [actionSettingsFetchConnectors, actionSettingsFetchConnectorId]);
 
   const actionSettingsWebhookConnector = useMemo(
     () => actionSettingsConfig.source_connectors.find((connector) => connector.type === "webhook") || null,
     [actionSettingsConfig.source_connectors],
   );
+
+  const actionSettingsProfileSelectionValue = useMemo(
+    () => actionProfiles.some((profile) => profile.id === actionSettingsProfileId) ? actionSettingsProfileId : "__new__",
+    [actionProfiles, actionSettingsProfileId],
+  );
+
+  const openDraftForExistingAction = useCallback((profile: CaseFindingActionProfile) => {
+    const nextDraft = cloneCaseFindingConfig({
+      ...cloneCaseFindingRuntimeConfig(profile.config),
+      action_settings_name: profile.name,
+      active_action_id: profile.id,
+      action_profiles: actionProfiles,
+    });
+    setActionSettingsDraft(nextDraft);
+    setActionSettingsName(profile.name);
+    setActionSettingsProfileId(profile.id);
+    setActionDataSourceSelectionDraft({
+      selectedDbSourceIds: [...(profile.selected_db_source_ids || [])],
+      allowFilesOnly: Boolean(profile.allow_files_only),
+      generateContext: profile.generate_context !== false,
+    });
+  }, [actionProfiles]);
+
+  const openDraftForNewAction = useCallback(() => {
+    const nextProfileId = createCaseFindingActionProfileId();
+    setActionSettingsDraft(cloneCaseFindingConfig({
+      ...emptyConfig,
+      active_action_id: nextProfileId,
+      action_profiles: actionProfiles,
+    }));
+    setActionSettingsName("");
+    setActionSettingsProfileId(nextProfileId);
+    setActionDataSourceSelectionDraft({
+      selectedDbSourceIds: [...currentActionDataSourceSelection.selectedDbSourceIds],
+      allowFilesOnly: currentActionDataSourceSelection.allowFilesOnly,
+      generateContext: currentActionDataSourceSelection.generateContext,
+    });
+  }, [actionProfiles, currentActionDataSourceSelection.allowFilesOnly, currentActionDataSourceSelection.generateContext, currentActionDataSourceSelection.selectedDbSourceIds]);
+
+  const openActionSettings = useCallback((options?: { forceSetup?: boolean; createNew?: boolean }) => {
+    const forceSetup = Boolean(options?.forceSetup);
+    setIsActionSetupRequired(forceSetup);
+    if (options?.createNew) {
+      openDraftForNewAction();
+      setIsActionSettingsOpen(true);
+      return;
+    }
+
+    if (currentActionProfile) {
+      openDraftForExistingAction(currentActionProfile);
+      setIsActionSettingsOpen(true);
+      return;
+    }
+
+    const activeActionId = String(config.active_action_id || "").trim() || createCaseFindingActionProfileId();
+    setActionSettingsDraft(cloneCaseFindingConfig({
+      ...config,
+      active_action_id: activeActionId,
+      action_profiles: actionProfiles,
+    }));
+    setActionSettingsName(String(config.action_settings_name || "").trim());
+    setActionSettingsProfileId(activeActionId);
+    setActionDataSourceSelectionDraft({
+      selectedDbSourceIds: [...currentActionDataSourceSelection.selectedDbSourceIds],
+      allowFilesOnly: currentActionDataSourceSelection.allowFilesOnly,
+      generateContext: currentActionDataSourceSelection.generateContext,
+    });
+    setIsActionSettingsOpen(true);
+  }, [actionProfiles, config, currentActionDataSourceSelection.allowFilesOnly, currentActionDataSourceSelection.generateContext, currentActionDataSourceSelection.selectedDbSourceIds, currentActionProfile, openDraftForExistingAction, openDraftForNewAction]);
+
+  const closeActionSettings = useCallback(() => {
+    if (isActionSetupRequired) {
+      return;
+    }
+    setIsActionSettingsOpen(false);
+    setActionSettingsDraft(null);
+    setActionSettingsFetchConnectorId("");
+    setActionSettingsName(currentActionName);
+    setActionSettingsProfileId(String(config.active_action_id || "").trim());
+    setActionDataSourceSelectionDraft({
+      selectedDbSourceIds: [...currentActionDataSourceSelection.selectedDbSourceIds],
+      allowFilesOnly: currentActionDataSourceSelection.allowFilesOnly,
+      generateContext: currentActionDataSourceSelection.generateContext,
+    });
+  }, [config.active_action_id, currentActionDataSourceSelection.allowFilesOnly, currentActionDataSourceSelection.generateContext, currentActionDataSourceSelection.selectedDbSourceIds, currentActionName, isActionSetupRequired]);
+
+  const syncActionDataSourcesFromCurrentSelection = () => {
+    setActionDataSourceSelectionDraft({
+      selectedDbSourceIds: [...currentActionDataSourceSelection.selectedDbSourceIds],
+      allowFilesOnly: currentActionDataSourceSelection.allowFilesOnly,
+      generateContext: currentActionDataSourceSelection.generateContext,
+    });
+  };
+
+  const handleActionProfileSelectionChange = (value: string) => {
+    if (value === "__new__") {
+      openDraftForNewAction();
+      return;
+    }
+    const matchedProfile = actionProfiles.find((profile) => profile.id === value);
+    if (!matchedProfile) {
+      return;
+    }
+    openDraftForExistingAction(matchedProfile);
+  };
+
+  const saveConfig = () => {
+    openActionSettings();
+  };
+
+  const requestQueueDataSourceSelection = useCallback((stageLabel: string) => {
+    if (hasConnectedQueueDataSource) {
+      return false;
+    }
+    const notice = `${stageLabel}前，请先明确此轮队列任务要使用的数据源。`;
+    setMessage(notice);
+    onRequireDatabaseSourceSelection?.(notice);
+    return true;
+  }, [hasConnectedQueueDataSource, onRequireDatabaseSourceSelection]);
+
+  useEffect(() => {
+    if (!fetchConnectors.length) {
+      if (selectedFetchConnectorId) setSelectedFetchConnectorId("");
+      return;
+    }
+    if (selectedFetchConnectorId && fetchConnectors.some((connector) => connector.id === selectedFetchConnectorId)) {
+      return;
+    }
+    const nextConnector = fetchConnectors.find((connector) => connector.enabled) || fetchConnectors[0];
+    if (nextConnector?.id) setSelectedFetchConnectorId(nextConnector.id);
+  }, [fetchConnectors, selectedFetchConnectorId]);
+
+  useEffect(() => {
+    if (!isActionSettingsOpen) return;
+    if (!actionSettingsFetchConnectors.length) {
+      if (actionSettingsFetchConnectorId) setActionSettingsFetchConnectorId("");
+      return;
+    }
+    if (actionSettingsFetchConnectorId && actionSettingsFetchConnectors.some((connector) => connector.id === actionSettingsFetchConnectorId)) {
+      return;
+    }
+    const nextConnector = actionSettingsFetchConnectors.find((connector) => connector.enabled) || actionSettingsFetchConnectors[0];
+    if (nextConnector?.id) setActionSettingsFetchConnectorId(nextConnector.id);
+  }, [actionSettingsFetchConnectorId, actionSettingsFetchConnectors, isActionSettingsOpen]);
 
   const showFlashNotice = (text: string, tone: "info" | "success" | "error" = "info") => {
     if (typeof window === "undefined") return;
@@ -1557,16 +2139,62 @@ export function CaseFindingSettingsPanel({
     }, 2200);
   };
 
-  const openActionSettings = () => {
-    setActionSettingsDraft(cloneCaseFindingConfig(config));
-    setActionSettingsName(config.action_settings_name || "");
-    setIsActionSettingsOpen(true);
+  const resolveWorkspacePathToUrl = (rawPath: string, options: { directory?: boolean } = {}): string => {
+    const input = String(rawPath || "").trim();
+    if (!input) return "";
+    if (/^https?:\/\//i.test(input)) {
+      return input;
+    }
+
+    const toPosix = (value: string) => value.replace(/\\/g, "/");
+    const base = String(API_CONFIG.FILE_SERVER_BASE || "/workspace-files").replace(/\/+$/, "") || "/workspace-files";
+    const normalizedInput = toPosix(input);
+    let relativePath = "";
+
+    if (normalizedInput.startsWith("/workspace-files/")) {
+      relativePath = normalizedInput.replace(/^\/workspace-files\//, "");
+    } else if (normalizedInput.startsWith("workspace-files/")) {
+      relativePath = normalizedInput.replace(/^workspace-files\//, "");
+    } else if (normalizedInput.startsWith("/workspace/")) {
+      relativePath = normalizedInput.replace(/^\/workspace\//, "");
+    } else if (normalizedInput.startsWith("workspace/")) {
+      relativePath = normalizedInput.replace(/^workspace\//, "");
+    } else if (/^[A-Za-z]:\//.test(normalizedInput) || normalizedInput.startsWith("/")) {
+      const marker = "/workspace/";
+      const markerIndex = normalizedInput.indexOf(marker);
+      relativePath = markerIndex >= 0
+        ? normalizedInput.slice(markerIndex + marker.length)
+        : normalizedInput.replace(/^\/+/, "");
+    } else if (normalizedInput.startsWith(`${normalizedUsername}/`)) {
+      relativePath = normalizedInput;
+    } else {
+      relativePath = `${normalizedUsername}/case_finding/${normalizedInput.replace(/^\/+/, "")}`;
+    }
+
+    const finalRelative = options.directory ? getPathDirectory(relativePath) : relativePath;
+    if (!finalRelative) return "";
+
+    const normalizedRelative = finalRelative.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+    return `${base}/${normalizedRelative}`;
   };
 
-  const closeActionSettings = () => {
-    setIsActionSettingsOpen(false);
-    setActionSettingsDraft(null);
-    setActionSettingsName(config.action_settings_name || "");
+  const openWorkspacePath = (
+    rawPath: string,
+    options: {
+      directory?: boolean;
+      emptyMessage?: string;
+      notice?: string;
+    } = {},
+  ) => {
+    const url = resolveWorkspacePathToUrl(rawPath, { directory: options.directory });
+    if (!url) {
+      setMessage(options.emptyMessage || "路径为空，无法打开");
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+    if (options.notice) {
+      showFlashNotice(options.notice, "success");
+    }
   };
 
   const updateActionSettingsDraft = (updater: (current: CaseFindingConfig) => CaseFindingConfig) => {
@@ -1602,19 +2230,11 @@ export function CaseFindingSettingsPanel({
         return false;
       }
 
-      if (screeningTagFilters.length && !screeningTagFilters.some((tag) => (item.quick_tags || []).includes(tag))) {
-        return false;
-      }
-
       if (screeningCustomsFilters.length && !screeningCustomsFilters.some((value) => value === item.customs_level1 || value === item.customs_level2)) {
         return false;
       }
 
       if (screeningCaseTypeFilters.length && !screeningCaseTypeFilters.includes(String(item.case_type || ""))) {
-        return false;
-      }
-
-      if (screeningCaseNatureFilters.length && !screeningCaseNatureFilters.includes(String(item.case_nature || ""))) {
         return false;
       }
 
@@ -1639,7 +2259,7 @@ export function CaseFindingSettingsPanel({
 
       return haystack.includes(keyword);
     });
-  }, [remotePreviewItems, screeningCaseNatureFilters, screeningCaseTypeFilters, screeningCustomsFilters, screeningQuery, screeningSelectedOnly, screeningTagFilters, selectedRemoteIds]);
+  }, [remotePreviewItems, screeningCaseTypeFilters, screeningCustomsFilters, screeningQuery, screeningSelectedOnly, selectedRemoteIds]);
 
   const allScreeningRemoteSelected = useMemo(
     () => screeningRemoteItems.length > 0 && screeningRemoteItems.every((item) => selectedRemoteIds.includes(item.id)),
@@ -1656,10 +2276,21 @@ export function CaseFindingSettingsPanel({
     [remotePreviewItems, selectedRemoteIds],
   );
 
-  const selectedRemoteTags = useMemo(
-    () => normalizeFilterValues(activeFetchConnector?.request_params?.tags ?? [], 12),
-    [activeFetchConnector?.request_params?.tags],
-  );
+  useEffect(() => {
+    if (!selectedRemoteItems.length) {
+      setActivePlanRemoteItemId(null);
+      return;
+    }
+    setActivePlanRemoteItemId((current) => {
+      if (current && selectedRemoteItems.some((item) => item.id === current)) {
+        return current;
+      }
+      if (activeRemoteItemId && selectedRemoteItems.some((item) => item.id === activeRemoteItemId)) {
+        return activeRemoteItemId;
+      }
+      return selectedRemoteItems[0]?.id || null;
+    });
+  }, [activeRemoteItemId, selectedRemoteItems]);
 
   const selectedRemoteCustoms = useMemo(
     () => normalizeFilterValues(activeFetchConnector?.request_params?.customs_level1 ?? [], 12),
@@ -1674,11 +2305,6 @@ export function CaseFindingSettingsPanel({
   const selectedRemoteCaseNatures = useMemo(
     () => normalizeFilterValues(activeFetchConnector?.request_params?.case_nature ?? [], 12),
     [activeFetchConnector?.request_params?.case_nature],
-  );
-
-  const remoteTagOptions = useMemo(
-    () => Array.from(new Set([...(remotePreview?.available_tags || []), ...remotePreviewItems.flatMap((item) => item.quick_tags || []), ...selectedRemoteTags].filter(Boolean))).slice(0, 60),
-    [remotePreview?.available_tags, remotePreviewItems, selectedRemoteTags],
   );
 
   const remoteCustomsOptions = useMemo(
@@ -1699,21 +2325,6 @@ export function CaseFindingSettingsPanel({
     () => collectRemoteFilterOptions(remotePreviewItems, "case_nature", selectedRemoteCaseNatures),
     [remotePreviewItems, selectedRemoteCaseNatures],
   );
-
-  const currentFeatureClues = useMemo(() => {
-    const payload = sourceMode === "remote"
-      ? (activeRemoteItem?.item || {})
-      : (manualAnalysis?.item || {});
-    const values = [
-      firstNonEmptyText(payload["enterprise"], payload["party_name"], payload["importer"]),
-      firstNonEmptyText(payload["commodity"], payload["goods_name"]),
-      firstNonEmptyText(payload["hs_code"]),
-      firstNonEmptyText(payload["origin"], payload["origin_country"], payload["customs_level1"]),
-      firstNonEmptyText(payload["port"], payload["customs_level2"], payload["port_of_discharge"]),
-      ...normalizeStringArray(payload["quick_tags"], 4),
-    ].filter(Boolean);
-    return Array.from(new Set(values)).slice(0, 8);
-  }, [activeRemoteItem?.item, manualAnalysis?.item, sourceMode]);
 
   const buildWebhookGuide = (connector: CaseFindingConnector) => {
     const endpoint = `${runtimeOrigin || "<当前系统地址>"}${connector.endpoint || "/v1/case-finding/ingest"}`;
@@ -1753,7 +2364,7 @@ export function CaseFindingSettingsPanel({
         null,
         2,
       ),
-      "4. 本系统会在入库后自动按当前已连接的数据源字段与定义，生成以案找案目标、假设和任务。",
+      "4. 本系统会在推入队列前按当前已连接的数据源字段与定义，生成以案找案目标、假设和任务。",
     ].join("\n");
   };
 
@@ -1797,7 +2408,19 @@ export function CaseFindingSettingsPanel({
       }
       const normalized = normalizeCaseFindingConfig(payload.config || {});
       const merged = mergePresetConnectors(Array.isArray(normalized.source_connectors) ? normalized.source_connectors : []);
-      const nextConfig = { ...normalized, source_connectors: merged.connectors };
+      const localConnectorState = new Map(config.source_connectors.map((connector) => [connector.id, connector]));
+      const nextConnectors = merged.connectors.map((connector) => {
+        const localConnector = localConnectorState.get(connector.id);
+        if (!localConnector) return connector;
+        return {
+          ...connector,
+          request_params: {
+            ...((connector.request_params && typeof connector.request_params === "object") ? connector.request_params : {}),
+            ...((localConnector.request_params && typeof localConnector.request_params === "object") ? localConnector.request_params : {}),
+          },
+        };
+      });
+      const nextConfig = { ...normalized, source_connectors: nextConnectors };
       setConfig(nextConfig);
       setOverview(payload.overview || null);
       const taskPayload = await tasksResponse.json().catch(() => ({}));
@@ -1826,6 +2449,9 @@ export function CaseFindingSettingsPanel({
       }
     } finally {
       if (!silent) {
+        setHasLoadedInitialOverview(true);
+      }
+      if (!silent) {
         setIsLoading(false);
       }
     }
@@ -1840,6 +2466,9 @@ export function CaseFindingSettingsPanel({
   useEffect(() => () => {
     if (flashTimerRef.current && typeof window !== "undefined") {
       window.clearTimeout(flashTimerRef.current);
+    }
+    if (taskHighlightTimerRef.current && typeof window !== "undefined") {
+      window.clearTimeout(taskHighlightTimerRef.current);
     }
   }, []);
 
@@ -1861,6 +2490,14 @@ export function CaseFindingSettingsPanel({
     if (typeof window === "undefined") return;
     window.localStorage.setItem(promptThemeStorageKey, JSON.stringify(promptThemeWeights));
   }, [promptThemeStorageKey, promptThemeWeights]);
+
+  useEffect(() => {
+    if (!promptPreviewTarget) return;
+    const skeleton = activePromptSkeleton || DEFAULT_PROMPT_SKELETON;
+    setPreviewPromptSkeletonId(skeleton.id);
+    setPreviewPromptSkeletonName(skeleton.name);
+    setPreviewPromptSkeletonContent(skeleton.content);
+  }, [activePromptSkeleton, promptPreviewTarget]);
 
   useEffect(() => {
     hasRestoredWorkbenchStateRef.current = false;
@@ -1888,9 +2525,9 @@ export function CaseFindingSettingsPanel({
       if (snapshot.remotePreview && typeof snapshot.remotePreview === "object") setRemotePreview(snapshot.remotePreview as RemoteCasePreviewResult);
       if (Array.isArray(snapshot.selectedRemoteIds)) setSelectedRemoteIds(snapshot.selectedRemoteIds.map(String).filter(Boolean));
       if (typeof snapshot.activeRemoteItemId === "string") setActiveRemoteItemId(snapshot.activeRemoteItemId);
+      if (typeof snapshot.activePlanRemoteItemId === "string") setActivePlanRemoteItemId(snapshot.activePlanRemoteItemId);
       if (typeof snapshot.screeningQuery === "string") setScreeningQuery(snapshot.screeningQuery);
       if (typeof snapshot.screeningSelectedOnly === "boolean") setScreeningSelectedOnly(snapshot.screeningSelectedOnly);
-      if (Array.isArray(snapshot.screeningTagFilters)) setScreeningTagFilters(snapshot.screeningTagFilters.map(String).filter(Boolean));
       if (Array.isArray(snapshot.screeningCustomsFilters)) setScreeningCustomsFilters(snapshot.screeningCustomsFilters.map(String).filter(Boolean));
       if (Array.isArray(snapshot.screeningCaseTypeFilters)) setScreeningCaseTypeFilters(snapshot.screeningCaseTypeFilters.map(String).filter(Boolean));
       if (Array.isArray(snapshot.screeningCaseNatureFilters)) setScreeningCaseNatureFilters(snapshot.screeningCaseNatureFilters.map(String).filter(Boolean));
@@ -1905,6 +2542,18 @@ export function CaseFindingSettingsPanel({
       if (Array.isArray(snapshot.selectedTaskIds)) setSelectedTaskIds(snapshot.selectedTaskIds.map(String).filter(Boolean));
       if (typeof snapshot.itemQuery === "string") setItemQuery(snapshot.itemQuery);
       if (typeof snapshot.selectedItemId === "string") setSelectedItemId(snapshot.selectedItemId);
+      if (snapshot.foregroundTaskEntry && typeof snapshot.foregroundTaskEntry === "object") {
+        const taskEntry = snapshot.foregroundTaskEntry as Record<string, unknown>;
+        const taskId = String(taskEntry.taskId || "").trim();
+        if (taskId) {
+          setForegroundTaskEntry({
+            taskId,
+            title: String(taskEntry.title || "前台任务"),
+            status: String(taskEntry.status || "queued"),
+            updatedAt: String(taskEntry.updatedAt || ""),
+          });
+        }
+      }
     } catch {
       // 会话态恢复失败不影响工作台正常加载。
     } finally {
@@ -1923,9 +2572,9 @@ export function CaseFindingSettingsPanel({
       remotePreview,
       selectedRemoteIds,
       activeRemoteItemId,
+      activePlanRemoteItemId,
       screeningQuery,
       screeningSelectedOnly,
-      screeningTagFilters,
       screeningCustomsFilters,
       screeningCaseTypeFilters,
       screeningCaseNatureFilters,
@@ -1934,13 +2583,14 @@ export function CaseFindingSettingsPanel({
       selectedTaskIds,
       itemQuery,
       selectedItemId,
+      foregroundTaskEntry,
     };
     try {
       window.sessionStorage.setItem(workbenchStateStorageKey, JSON.stringify(snapshot));
     } catch {
       // 忽略浏览器存储配额或隐私模式限制。
     }
-  }, [activeRemoteItemId, analysisPlanSelections, itemQuery, manualAnalysis, manualCaseInput, manualFeatureText, remotePreview, screeningCaseNatureFilters, screeningCaseTypeFilters, screeningCustomsFilters, screeningQuery, screeningSelectedOnly, screeningTagFilters, selectedItemId, selectedRemoteIds, selectedTaskIds, sourceMode, taskStatusFilter, workbenchStateStorageKey, workflowStep]);
+  }, [activePlanRemoteItemId, activeRemoteItemId, analysisPlanSelections, foregroundTaskEntry, itemQuery, manualAnalysis, manualCaseInput, manualFeatureText, remotePreview, screeningCaseNatureFilters, screeningCaseTypeFilters, screeningCustomsFilters, screeningQuery, screeningSelectedOnly, selectedItemId, selectedRemoteIds, selectedTaskIds, sourceMode, taskStatusFilter, workbenchStateStorageKey, workflowStep]);
 
   useEffect(() => {
     if (!remotePreviewItems.length) {
@@ -1955,15 +2605,25 @@ export function CaseFindingSettingsPanel({
   }, [remotePreviewItems, screeningRemoteItems]);
 
   useEffect(() => {
-    setScreeningTagFilters((current) => current.filter((value) => remoteTagOptions.includes(value)));
     setScreeningCustomsFilters((current) => current.filter((value) => remoteCustomsOptions.includes(value)));
     setScreeningCaseTypeFilters((current) => current.filter((value) => remoteCaseTypeOptions.includes(value)));
     setScreeningCaseNatureFilters((current) => current.filter((value) => remoteCaseNatureOptions.includes(value)));
-  }, [remoteCaseNatureOptions, remoteCaseTypeOptions, remoteCustomsOptions, remoteTagOptions]);
+  }, [remoteCaseNatureOptions, remoteCaseTypeOptions, remoteCustomsOptions]);
 
   useEffect(() => {
     void loadOverview();
   }, [reloadToken, username]);
+
+  useEffect(() => {
+    if (!hasLoadedInitialOverview || hasOpenedActionSetupRef.current) {
+      return;
+    }
+    if (hasCurrentActionConfigured) {
+      return;
+    }
+    hasOpenedActionSetupRef.current = true;
+    openActionSettings({ forceSetup: true });
+  }, [hasCurrentActionConfigured, hasLoadedInitialOverview, openActionSettings]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -1975,7 +2635,7 @@ export function CaseFindingSettingsPanel({
   }, [username, selectedItemId, itemQuery]);
 
   useEffect(() => {
-    setSelectedTaskIds((prev) => prev.filter((taskId) => tasks.some((task) => task.id === taskId && ["draft", "updated", "failed"].includes(String(task.status || "").toLowerCase()))));
+    setSelectedTaskIds((prev) => prev.filter((taskId) => tasks.some((task) => task.id === taskId && String(task.status || "").toLowerCase() !== "running")));
   }, [tasks]);
 
   useEffect(() => {
@@ -2047,36 +2707,65 @@ export function CaseFindingSettingsPanel({
     };
   }, [itemQuery, username]);
 
-  const saveConfig = async () => {
-    setIsSaving(true);
-    setMessage("");
-    try {
-      const merged = mergePresetConnectors(config.source_connectors);
-      const persisted = await persistConfig({ ...config, source_connectors: merged.connectors });
-      setConfig(persisted);
-      showFlashNotice("以案找案配置已保存", "success");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "配置保存失败");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   const saveActionSettings = async () => {
+    const nextName = actionSettingsName.trim();
+    if (!nextName) {
+      setMessage("请先为当前行动输入名称，再保存行动设置。");
+      return;
+    }
+
     const draft = actionSettingsDraft ? cloneCaseFindingConfig(actionSettingsDraft) : cloneCaseFindingConfig(config);
-    const nextConfig = {
+    const profileId = actionSettingsProfileId || String(draft.active_action_id || "").trim() || createCaseFindingActionProfileId();
+    const duplicateProfile = actionProfiles.find((profile) => profile.id !== profileId && profile.name.trim() === nextName);
+    if (duplicateProfile) {
+      setMessage(`行动名称“${nextName}”已存在，请直接切换该行动或换一个名称。`);
+      return;
+    }
+
+    const mergedConnectors = mergePresetConnectors(draft.source_connectors);
+    const runtimeConfig = cloneCaseFindingRuntimeConfig({
       ...draft,
-      action_settings_name: actionSettingsName.trim(),
+      source_connectors: mergedConnectors.connectors,
+    });
+    const nowIso = new Date().toISOString();
+    const existingProfile = actionProfiles.find((profile) => profile.id === profileId) || null;
+    const nextProfile: CaseFindingActionProfile = {
+      id: profileId,
+      name: nextName,
+      selected_db_source_ids: [...actionDataSourceSelectionDraft.selectedDbSourceIds],
+      allow_files_only: actionDataSourceSelectionDraft.allowFilesOnly,
+      generate_context: actionDataSourceSelectionDraft.generateContext,
+      created_at: existingProfile?.created_at || nowIso,
+      updated_at: nowIso,
+      config: runtimeConfig,
     };
+    const nextProfiles = [
+      nextProfile,
+      ...actionProfiles.filter((profile) => profile.id !== profileId),
+    ].sort((left, right) => String(right.updated_at || "").localeCompare(String(left.updated_at || "")));
+    const nextConfig: CaseFindingConfig = {
+      ...runtimeConfig,
+      action_settings_name: nextName,
+      active_action_id: profileId,
+      action_profiles: nextProfiles,
+    };
+
     setIsSaving(true);
     setMessage("");
     try {
-      const merged = mergePresetConnectors(nextConfig.source_connectors);
-      const persisted = await persistConfig({ ...nextConfig, source_connectors: merged.connectors });
+      const persisted = await persistConfig(nextConfig);
       setConfig(persisted);
+      if (onApplyActionDataSourceSelection) {
+        await onApplyActionDataSourceSelection({
+          selectedDbSourceIds: [...actionDataSourceSelectionDraft.selectedDbSourceIds],
+          allowFilesOnly: actionDataSourceSelectionDraft.allowFilesOnly,
+          generateContext: actionDataSourceSelectionDraft.generateContext,
+        });
+      }
+      setIsActionSetupRequired(false);
       setIsActionSettingsOpen(false);
       setActionSettingsDraft(null);
-      showFlashNotice(actionSettingsName.trim() ? `行动方案“${actionSettingsName.trim()}”已保存` : "行动设置已保存", "success");
+      showFlashNotice(`行动“${nextName}”已保存`, "success");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "行动设置保存失败");
     } finally {
@@ -2135,6 +2824,8 @@ export function CaseFindingSettingsPanel({
     setIsIngesting(true);
     setMessage("");
     try {
+      const analysisPlan = buildAnalysisPlanPayload(manualPlanTargetKey);
+      const analysisPrompt = resolveAnalysisPromptDraft(manualPlanTargetKey, buildManualAnalysisPlanPrompt());
       const response = await fetch(API_URLS.CASE_FINDING_INGEST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2143,14 +2834,24 @@ export function CaseFindingSettingsPanel({
           session_id: sessionId || undefined,
           source_id: "manual-text",
           item: manualAnalysis.item,
-          analysis: manualAnalysis,
+          analysis: {
+            ...manualAnalysis,
+            analysis_prompt: analysisPrompt,
+            selected_plan_option_ids: analysisPlan.option_ids,
+            selected_plan_titles: analysisPlan.option_titles,
+            selected_plan_prompts: analysisPlan.option_prompts,
+          },
+          analysis_plan: analysisPlan,
+          analysis_prompt: analysisPrompt,
+          ingest_mode: "individual",
+          force_draft: true,
           selected_database_sources: selectedDatabaseSources,
           prompt_theme_weights: promptThemeWeights,
         }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload?.success === false) {
-        throw new Error(payload?.detail || payload?.message || "案件线索入库失败");
+        throw new Error(payload?.detail || payload?.message || "案件线索推入队列失败");
       }
       setOverview(payload.overview || null);
       if (payload?.item_id) {
@@ -2164,15 +2865,11 @@ export function CaseFindingSettingsPanel({
         .join("、");
       const docStoreStatus = String(payload?.document_store?.status || "").trim();
       const docStoreMessage = docStoreStatus === "stored" ? "已写入文档库" : "文档库未接通";
-      const similarityMessage = similaritySummary ? `，优先比对企业：${similaritySummary}` : "";
-      setMessage(`已入库，生成假设 ${payload.generated_hypotheses || 0} 条、任务 ${payload.generated_tasks || 0} 条，${docStoreMessage}${similarityMessage}`);
-      const nextAnalysisPrompt = String(payload?.analysis_prompt || manualAnalysis.analysis_prompt || "").trim();
-      if (nextAnalysisPrompt) {
-        onApplyManualCaseAnalysis?.(nextAnalysisPrompt);
-      }
+      const similarityMessage = similaritySummary ? `，初筛候选企业：${similaritySummary}（待验证）` : "";
+      setMessage(`已推入队列，生成假设 ${payload.generated_hypotheses || 0} 条、待执行任务 ${payload.generated_tasks || 0} 条，${docStoreMessage}${similarityMessage}`);
       setWorkflowStep("analysis");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "案件线索入库失败");
+      setMessage(error instanceof Error ? error.message : "案件线索推入队列失败");
     } finally {
       setIsIngesting(false);
     }
@@ -2188,10 +2885,18 @@ export function CaseFindingSettingsPanel({
     setIsPreviewingRemote(true);
     setMessage("");
     try {
+      const sanitizedRequestParams = (connector.request_params && typeof connector.request_params === "object")
+        ? { ...connector.request_params }
+        : {};
+      delete sanitizedRequestParams.tags;
+      const sanitizedConnector = {
+        ...connector,
+        request_params: sanitizedRequestParams,
+      };
       const response = await fetch(`${API_URLS.CASE_FINDING_CONNECTORS}/${encodeURIComponent(connector.id)}/preview`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, connector }),
+        body: JSON.stringify({ username, connector: sanitizedConnector }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload?.success === false) {
@@ -2217,7 +2922,6 @@ export function CaseFindingSettingsPanel({
       });
       setScreeningQuery("");
       setScreeningSelectedOnly(false);
-      setScreeningTagFilters([]);
       setScreeningCustomsFilters([]);
       setScreeningCaseTypeFilters([]);
       setScreeningCaseNatureFilters([]);
@@ -2229,7 +2933,7 @@ export function CaseFindingSettingsPanel({
         showFlashNotice(`已获取 ${nextItems.length} 条远端案件`, "success");
       } else {
         setWorkflowStep("source");
-        setMessage("没有符合条件的案件。请调整关键词、海关、类别、标签或页码后重新查询。");
+        setMessage("没有符合条件的案件。请调整关键词、海关、类别或页码后重新查询。");
       }
     } catch (error) {
       setRemotePreview(null);
@@ -2322,6 +3026,95 @@ export function CaseFindingSettingsPanel({
     }));
   };
 
+  const updateActionDraftPromptSkeleton = (patch: Partial<CaseFindingPromptSkeleton>) => {
+    updateActionSettingsDraft((current) => {
+      const currentSkeleton = resolveActivePromptSkeleton(current);
+      return upsertPromptSkeletonInRuntimeConfig(current, {
+        ...currentSkeleton,
+        ...patch,
+        id: currentSkeleton.id,
+        updated_at: new Date().toISOString(),
+      });
+    });
+  };
+
+  const selectActionDraftPromptSkeleton = (skeletonId: string) => {
+    updateActionSettingsDraft((current) => ({
+      ...current,
+      active_prompt_skeleton_id: skeletonId,
+    }));
+  };
+
+  const saveActionDraftPromptSkeletonAsNew = () => {
+    const sourceSkeleton = actionSettingsPromptSkeleton || DEFAULT_PROMPT_SKELETON;
+    const nextSkeleton: CaseFindingPromptSkeleton = {
+      id: createPromptSkeletonId(),
+      name: `${sourceSkeleton.name || "共通分析骨架"} 副本`,
+      content: sourceSkeleton.content || DEFAULT_COMMON_PROMPT_SKELETON_CONTENT,
+      updated_at: new Date().toISOString(),
+    };
+    updateActionSettingsDraft((current) => upsertPromptSkeletonInRuntimeConfig(current, nextSkeleton));
+  };
+
+  const resetActionDraftPromptSkeleton = () => {
+    updateActionDraftPromptSkeleton({
+      name: actionSettingsPromptSkeleton?.name || DEFAULT_PROMPT_SKELETON.name,
+      content: DEFAULT_COMMON_PROMPT_SKELETON_CONTENT,
+    });
+  };
+
+  const buildActionDraftFetchConnector = (displayIndex: number): CaseFindingConnector => ({
+    id: `fetch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    name: `案件来源 ${displayIndex}`,
+    type: "fetch",
+    enabled: true,
+    url: "",
+    interval_minutes: 30,
+    request_method: "GET",
+    pull_mode: "batch",
+    batch_size: 10,
+    item_path: "items",
+    auth_mode: "none",
+    auth_token: "",
+    auth_header_name: "Authorization",
+    request_params: {
+      page: 1,
+      page_size: 20,
+      include_raw_text: 1,
+    },
+    query_fields: ["title", "case_id", "case_type", "customs_level1", "quick_tags", "party_name"],
+    display_fields: ["case_type", "case_nature", "customs_level1", "quick_tags", "publish_date"],
+    last_status: "not_configured",
+    last_run_at: "",
+    last_message: "",
+    last_count: 0,
+  });
+
+  const addActionDraftFetchConnector = () => {
+    const existingFetchConnectors = actionSettingsConfig.source_connectors.filter((connector) => String(connector.type || "") === "fetch");
+    const nextConnector = buildActionDraftFetchConnector(existingFetchConnectors.length + 1);
+    updateActionSettingsDraft((current) => {
+      return {
+        ...current,
+        source_connectors: [...current.source_connectors, nextConnector],
+      };
+    });
+    setActionSettingsFetchConnectorId(nextConnector.id);
+  };
+
+  const removeActionDraftFetchConnector = (connectorId: string) => {
+    updateActionSettingsDraft((current) => {
+      const nextConnectors = current.source_connectors.filter((connector) => connector.id !== connectorId);
+      return {
+        ...current,
+        source_connectors: nextConnectors,
+      };
+    });
+    if (actionSettingsFetchConnectorId === connectorId) {
+      setActionSettingsFetchConnectorId("");
+    }
+  };
+
   const updateConnectorRequestParam = (connectorId: string, key: string, value: string | number | boolean | string[]) => {
     setConfig((prev) => ({
       ...prev,
@@ -2381,6 +3174,40 @@ export function CaseFindingSettingsPanel({
     setPromptPreviewTarget(target);
   };
 
+  const savePreviewPromptSkeleton = async () => {
+    const content = previewPromptSkeletonContent.trim();
+    if (!content) {
+      setMessage("请先填写共通分析骨架内容");
+      return;
+    }
+    const skeleton: CaseFindingPromptSkeleton = {
+      id: previewPromptSkeletonId || createPromptSkeletonId(),
+      name: previewPromptSkeletonName.trim() || "未命名骨架",
+      content,
+      updated_at: new Date().toISOString(),
+    };
+    const nextConfig = updateActiveActionProfileRuntime(config, (runtime) => upsertPromptSkeletonInRuntimeConfig(runtime, skeleton));
+    setIsSavingPromptSkeleton(true);
+    setMessage("");
+    try {
+      const persisted = await persistConfig(nextConfig);
+      setConfig(persisted);
+      setPreviewPromptSkeletonId(skeleton.id);
+      showFlashNotice(`共通分析骨架“${skeleton.name}”已保存`, "success");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "共通分析骨架保存失败");
+    } finally {
+      setIsSavingPromptSkeleton(false);
+    }
+  };
+
+  const loadPreviewPromptSkeleton = (skeletonId: string) => {
+    const skeleton = promptSkeletons.find((item) => item.id === skeletonId) || DEFAULT_PROMPT_SKELETON;
+    setPreviewPromptSkeletonId(skeleton.id);
+    setPreviewPromptSkeletonName(skeleton.name);
+    setPreviewPromptSkeletonContent(skeleton.content);
+  };
+
   const pushPromptToNextStep = (promptText: string, successMessage: string) => {
     if (!onApplyManualCaseAnalysis) {
       setMessage("当前入口未挂载下游回调，暂无法推送案件文本");
@@ -2408,6 +3235,19 @@ export function CaseFindingSettingsPanel({
     });
   };
 
+  const isRemoteItemAlreadyInQueue = (item: RemoteCasePreviewItem) => (
+    importedFingerprintsRef.current.has(caseFingerprint(item))
+  );
+
+  const importSingleRemoteCase = (item: RemoteCasePreviewItem) => {
+    if (isRemoteItemAlreadyInQueue(item)) {
+      setMessage(`该案《${normalizeCaseTitleForDisplay(item.title)}》已经在队列或目标任务清单中，无需重复推入。`);
+      showFlashNotice("该案已经在队列中", "info");
+      return;
+    }
+    void importRemoteCases([item]);
+  };
+
   const toggleSelectAllRemoteCases = (items: RemoteCasePreviewItem[] = remotePreviewItems) => {
     if (!items.length) return;
     const itemIds = items.map((item) => item.id);
@@ -2424,14 +3264,42 @@ export function CaseFindingSettingsPanel({
     setIsReaderDialogOpen(true);
   };
 
-  const applyRemoteCaseAsSource = (item: RemoteCasePreviewItem, blueprint?: PromptBlueprint) => {
-    const nextBlueprint = blueprint || buildPreviewCaseSourceBlueprint(item, {
+  const buildRemotePromptBlueprint = (item: RemoteCasePreviewItem, targetKey = resolveRemotePlanTargetKey(item.id)) => {
+    return buildPreviewCaseSourceBlueprint(item, {
       dataSources: selectedDatabaseSourceLabels,
       analysisPrinciples,
       promptThemeWeights,
-      selectedPlanOptions: getSelectedAnalysisPlanOptions(getRemotePlanTargetKey(item.id)),
+      selectedPlanOptions: getSelectedAnalysisPlanOptions(targetKey),
+      commonSkeletonLines: activePromptSkeletonLines,
     });
-    pushPromptToNextStep(nextBlueprint.promptText, "已将分析方案送入主分析输入框");
+  };
+
+  const buildRemoteImportRequestBody = (item: RemoteCasePreviewItem) => {
+    const targetKey = resolveRemotePlanTargetKey(item.id);
+    const nextBlueprint = buildRemotePromptBlueprint(item, targetKey);
+    const analysisPlan = buildAnalysisPlanPayload(targetKey);
+    const analysisPrompt = ingestPlanMode === "batch"
+      ? nextBlueprint.promptText
+      : resolveAnalysisPromptDraft(targetKey, nextBlueprint.promptText);
+    return {
+      username,
+      session_id: sessionId || undefined,
+      source_id: activeFetchConnector?.id || item.source_id || "remote-preview",
+      item: item.item,
+      analysis: {
+        ...(item.analysis || {}),
+        analysis_prompt: analysisPrompt,
+        selected_plan_option_ids: analysisPlan.option_ids,
+        selected_plan_titles: analysisPlan.option_titles,
+        selected_plan_prompts: analysisPlan.option_prompts,
+      },
+      analysis_plan: analysisPlan,
+      analysis_prompt: analysisPrompt,
+      ingest_mode: ingestPlanMode,
+      force_draft: true,
+      selected_database_sources: selectedDatabaseSources,
+      prompt_theme_weights: promptThemeWeights,
+    };
   };
 
   const importRemoteCases = async (items: RemoteCasePreviewItem[]) => {
@@ -2439,7 +3307,6 @@ export function CaseFindingSettingsPanel({
       setMessage("请先勾选至少 1 条远端案件");
       return;
     }
-
     const seenThisRound = new Set<string>();
     const duplicates: RemoteCasePreviewItem[] = [];
     const itemsToImport: RemoteCasePreviewItem[] = [];
@@ -2455,13 +3322,13 @@ export function CaseFindingSettingsPanel({
 
     if (!itemsToImport.length) {
       const tip = duplicates.length === 1
-        ? `该案《${duplicates[0].title}》已在本地池中，已跳过重复导入。`
-        : `所选 ${items.length} 条案件均已在本地池中，已跳过重复导入。`;
-      setMessage(tip);
+        ? `该案《${duplicates[0].title}》已经在队列或目标任务清单中，已跳过重复推入。`
+        : `所选 ${items.length} 条案件均已在队列或目标任务清单中，已跳过重复推入。`;
+      setMessage(tip.replace(/已在本地池中/g, "已在队列或目标任务清单中"));
       return;
     }
     if (duplicates.length) {
-      setMessage(`检测到 ${duplicates.length} 条重复案件，已自动跳过，仅导入剩余 ${itemsToImport.length} 条。`);
+      setMessage(`检测到 ${duplicates.length} 条案件已在队列或目标任务清单中，已自动跳过，仅推入剩余 ${itemsToImport.length} 条。`);
     }
 
     setIsImportingRemoteCases(true);
@@ -2469,6 +3336,7 @@ export function CaseFindingSettingsPanel({
 
     let importedCount = 0;
     let failedCount = 0;
+    let firstFailureMessage = "";
     let generatedHypotheses = 0;
     let generatedTasks = 0;
     let lastImportedItemId = "";
@@ -2480,27 +3348,22 @@ export function CaseFindingSettingsPanel({
           const response = await fetch(API_URLS.CASE_FINDING_INGEST, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              username,
-              session_id: sessionId || undefined,
-              source_id: activeFetchConnector?.id || item.source_id || "remote-preview",
-              item: item.item,
-              analysis: item.analysis,
-              selected_database_sources: selectedDatabaseSources,
-              prompt_theme_weights: promptThemeWeights,
-            }),
+            body: JSON.stringify(buildRemoteImportRequestBody(item)),
           });
           const payload = await response.json().catch(() => ({}));
           if (!response.ok || payload?.success === false) {
-            throw new Error(payload?.detail || payload?.message || `案件导入失败：${item.title}`);
+            throw new Error(payload?.detail || payload?.message || `案件推入队列失败：${item.title}`);
           }
           importedCount += 1;
           generatedHypotheses += Number(payload?.generated_hypotheses || 0);
           generatedTasks += Number(payload?.generated_tasks || 0);
           lastImportedItemId = String(payload?.item_id || lastImportedItemId);
           importedFingerprintsRef.current.add(caseFingerprint(item));
-        } catch {
+        } catch (error) {
           failedCount += 1;
+          if (!firstFailureMessage) {
+            firstFailureMessage = error instanceof Error ? error.message : `案件推入队列失败：${item.title}`;
+          }
         } finally {
           setRemoteImportProgress({ completed: index + 1, total: itemsToImport.length });
         }
@@ -2513,9 +3376,11 @@ export function CaseFindingSettingsPanel({
       setWorkflowStep("analysis");
       const skipNote = duplicates.length ? `（跳过 ${duplicates.length} 条重复）` : "";
       setMessage("");
-      showFlashNotice(`已导入 ${importedCount} 条案件${skipNote}，失败 ${failedCount} 条`, failedCount ? "info" : "success");
+      showFlashNotice(`已推入队列 ${importedCount} 条案件${skipNote}，失败 ${failedCount} 条`, failedCount ? "info" : "success");
       if (generatedHypotheses || generatedTasks) {
-        setMessage(`新增假设 ${generatedHypotheses} 条、任务 ${generatedTasks} 条，可在分析进度页查看。`);
+        setMessage(`新增假设 ${generatedHypotheses} 条、待执行任务 ${generatedTasks} 条，当前不会立即开始分析；请在“打案”中勾选后执行队列分析。`);
+      } else if (failedCount) {
+        setMessage(firstFailureMessage || `所选案件未能推入队列，失败 ${failedCount} 条。`);
       }
     } finally {
       setIsImportingRemoteCases(false);
@@ -2545,11 +3410,27 @@ export function CaseFindingSettingsPanel({
     selectedPayload["illegal_fact"],
     selectedItemDetail?.summary,
   );
-  const workflowIndex = Math.max(0, WORKFLOW_STEPS.findIndex((step) => step.id === workflowStep));
-
   const monitorTasks = tasks.length ? tasks : (overview?.latest_tasks || []);
+  const completedMonitorTasks = useMemo(
+    () => monitorTasks.filter((task) => String(task.status || "").toLowerCase() === "completed"),
+    [monitorTasks],
+  );
+  const reportTasks = useMemo(
+    () => completedMonitorTasks.filter((task) => {
+      return (
+        Boolean(task.delivery_dir)
+        || Boolean(task.output_path)
+        || (Array.isArray(task.artifacts) && task.artifacts.length > 0)
+      );
+    }),
+    [completedMonitorTasks],
+  );
+  const progressTasks = useMemo(
+    () => monitorTasks.filter((task) => String(task.status || "").toLowerCase() !== "completed"),
+    [monitorTasks],
+  );
   const taskStatusCounts = useMemo(() => {
-    const counts: Record<TaskStatusFilter, number> = { all: monitorTasks.length, draft: 0, queued: 0, running: 0, completed: 0, failed: 0 };
+    const counts: Record<TaskStatusFilter, number> = { all: monitorTasks.length, draft: 0, queued: 0, running: 0, completed: completedMonitorTasks.length, failed: 0 };
     monitorTasks.forEach((task) => {
       const normalized = String(task.status || "").toLowerCase();
       if (normalized === "new") counts.queued += 1;
@@ -2557,37 +3438,457 @@ export function CaseFindingSettingsPanel({
       else if (["draft", "queued", "running", "completed", "failed"].includes(normalized)) counts[normalized as TaskStatusFilter] += 1;
     });
     return counts;
-  }, [monitorTasks]);
+  }, [completedMonitorTasks.length, monitorTasks]);
   const filteredMonitorTasks = useMemo(() => {
     if (taskStatusFilter === "all") return monitorTasks;
-    return monitorTasks.filter((task) => {
+    if (taskStatusFilter === "completed") return completedMonitorTasks;
+    return progressTasks.filter((task) => {
       const normalized = String(task.status || "").toLowerCase();
       if (taskStatusFilter === "queued") return normalized === "queued" || normalized === "new";
       if (taskStatusFilter === "draft") return normalized === "draft" || normalized === "updated";
       return normalized === taskStatusFilter;
     });
-  }, [monitorTasks, taskStatusFilter]);
+  }, [completedMonitorTasks, monitorTasks, progressTasks, taskStatusFilter]);
   const queueSelectableTasks = filteredMonitorTasks.filter((task) => ["draft", "failed", "updated"].includes(String(task.status || "").toLowerCase()));
+  const allTaskMap = useMemo(
+    () => new Map(monitorTasks.map((task) => [task.id, task])),
+    [monitorTasks],
+  );
+  const enqueueReadyTaskIds = useMemo(
+    () => selectedTaskIds.filter((taskId) => {
+      const task = allTaskMap.get(taskId);
+      const normalized = String(task?.status || "").toLowerCase();
+      return ["draft", "updated", "failed"].includes(normalized);
+    }),
+    [allTaskMap, selectedTaskIds],
+  );
+  const deletableTaskIds = useMemo(
+    () => selectedTaskIds.filter((taskId) => {
+      const task = allTaskMap.get(taskId);
+      if (!task) return false;
+      const normalized = String(task.status || "").toLowerCase();
+      return normalized !== "running";
+    }),
+    [allTaskMap, selectedTaskIds],
+  );
 
-  const buildTaskPrompt = (task: CaseFindingTask) => [
-    `# 核查任务：${task.title}`,
-    task.case_title ? `关联案件：${task.case_title}` : "关联案件：未记录",
-    `任务目标：${task.target || "未记录"}`,
-    `执行目标：${task.objective || "未记录"}`,
-    `优先级：${task.priority}`,
-    task.progress_label ? `当前进度：${task.progress_label}` : "",
-    task.result_summary ? `已有结果：${task.result_summary}` : "",
-    "请基于当前已连接数据源继续推进该核查任务，优先输出可执行查询路径、字段抓手、验证阈值、证据表和下一步处置建议。",
-  ].filter(Boolean).join("\n");
+  useEffect(() => {
+    setForegroundTaskEntry((previous) => {
+      if (!previous) return previous;
+      const matchedTask = monitorTasks.find((task) => task.id === previous.taskId);
+      if (!matchedTask) return previous;
+      const nextStatus = String(matchedTask.status || previous.status || "queued");
+      const nextUpdatedAt = String(matchedTask.updated_at || matchedTask.created_at || previous.updatedAt || "");
+      const nextTitle = String(matchedTask.title || previous.title || "前台任务");
+      if (nextStatus === previous.status && nextUpdatedAt === previous.updatedAt && nextTitle === previous.title) {
+        return previous;
+      }
+      return {
+        ...previous,
+        status: nextStatus,
+        updatedAt: nextUpdatedAt,
+        title: nextTitle,
+      };
+    });
+  }, [monitorTasks]);
 
-  const pushTaskToNextStep = (task: CaseFindingTask) => {
+  const loadItemDetailForHandoff = async (itemId: string): Promise<CaseFindingItemDetail | null> => {
+    const normalizedItemId = String(itemId || "").trim();
+    if (!normalizedItemId) {
+      return null;
+    }
+    if (selectedItemDetail && String(selectedItemDetail.id || "").trim() === normalizedItemId) {
+      return selectedItemDetail;
+    }
+    try {
+      const response = await fetch(`${API_URLS.CASE_FINDING_ITEMS}/${encodeURIComponent(normalizedItemId)}?username=${encodeURIComponent(username)}`);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload?.success === false || !payload?.item || typeof payload.item !== "object") {
+        return null;
+      }
+      return payload.item as CaseFindingItemDetail;
+    } catch {
+      return null;
+    }
+  };
+
+  const buildStructuredHandoffPrompt = (sections: Array<{
+    title: string;
+    groups: Array<{
+      title: string;
+      lines: string[];
+    }>;
+  }>) => {
+    const numerals = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"] as const;
+    return sections
+      .map((section, sectionIndex) => {
+        const groups = section.groups
+          .map((group, groupIndex) => {
+            const lines = dedupePromptLines(group.lines, 6);
+            if (!lines.length) return "";
+            return [
+              `（${numerals[groupIndex] || `${groupIndex + 1}` }）${group.title}`,
+              ...lines.map((line, lineIndex) => `${lineIndex + 1}. ${line}`),
+            ].join("\n");
+          })
+          .filter(Boolean);
+        if (!groups.length) return "";
+        return [
+          `${numerals[sectionIndex] || `${sectionIndex + 1}` }、${section.title}`,
+          ...groups,
+        ].join("\n");
+      })
+      .filter(Boolean)
+      .join("\n\n");
+  };
+
+  const buildTaskHandoffPrompt = async (task: CaseFindingTask) => {
+    const normalizedTaskStatus = String(task.status || "").toLowerCase();
+    const canReuseHistoricalOutputs = normalizedTaskStatus === "completed";
+    const itemId = String(task.item_id || "").trim();
+    const detail = itemId ? await loadItemDetailForHandoff(itemId) : null;
+    const detailPayload = detail?.payload || {};
+    const detailAnalysis = detail?.analysis && typeof detail.analysis === "object"
+      ? detail.analysis
+      : null;
+    const sourceContext = detail?.source_meta?.source_context || detailAnalysis?.source_context;
+    const similarityMatches = Array.isArray(detail?.similarity?.matches) ? detail.similarity.matches : [];
+    const artifacts = canReuseHistoricalOutputs && Array.isArray(task.artifacts) ? task.artifacts : [];
+    const artifactLines = artifacts
+      .map((artifact) => {
+        const path = String(artifact.display_path || artifact.path || "").trim();
+        if (!path) return "";
+        const format = String(artifact.format || "file").toUpperCase();
+        return `${path}（${format}）`;
+      })
+      .filter(Boolean)
+      .slice(0, 4);
+
+    const taskTargetKey = detail ? `local:${detail.id}` : "";
+    const blueprint = detail
+      ? buildCaseSourceBlueprint(detail, {
+          dataSources: selectedDatabaseSourceLabels,
+          analysisPrinciples,
+          promptThemeWeights,
+          selectedPlanOptions: taskTargetKey ? getSelectedAnalysisPlanOptions(taskTargetKey) : undefined,
+          commonSkeletonLines: activePromptSkeletonLines,
+        })
+      : null;
+
+    const riskSignals = normalizeStringArray(detailAnalysis?.risk_signals, 4);
+    const behaviorFeatures = normalizeStringArray(detailAnalysis?.behavior_features, 3);
+    const analysisTargets = normalizeStringArray(detailAnalysis?.analysis_targets, 3);
+    const dimensions = normalizeStringArray(detailAnalysis?.dimensions, 3);
+    const detailSummaryRaw = detail
+      ? firstNonEmptyText(detail.summary, detailPayload["summary"], detailPayload["content"])
+      : "";
+    const detailSummary = detailSummaryRaw ? summarizeCaseGist(detailSummaryRaw, 150) : "";
+    const caseType = detail ? firstNonEmptyText(detail.case_type, detailPayload["case_type"]) : "";
+    const caseNature = detail ? firstNonEmptyText(detail.case_nature, detailPayload["case_nature"]) : "";
+    const caseNo = detail ? firstNonEmptyText(detail.case_no, detailPayload["case_no"], detailPayload["case_id"]) : "";
+    const customsLine = detail
+      ? [firstNonEmptyText(detail.customs_level1, detailPayload["customs_level1"]), firstNonEmptyText(detail.customs_level2, detailPayload["customs_level2"])]
+        .filter(Boolean)
+        .join(" / ")
+      : "";
+    const quickTags = normalizeStringArray(detailPayload["quick_tags"] ?? detail?.quick_tags, 6);
+    const illegalGoods = dedupePromptLines([
+      ...normalizeStringArray(detailPayload["illegal_goods"], 4),
+      firstNonEmptyText(detailPayload["goods_name"], detailPayload["commodity"]),
+    ], 4);
+    const subject = firstNonEmptyText(detailPayload["party_name"], detailPayload["enterprise"], detailPayload["importer"], detailPayload["consignee"]);
+    const detailGist = detail
+      ? buildCaseGist({
+          payload: detailPayload,
+          fallbackText: firstNonEmptyText(detail.summary, detailPayload["summary"], detailPayload["content"]),
+          caseType,
+          caseNature,
+        })
+      : "";
+    const taskTitle = normalizeText(task.title) || "未命名任务";
+    const taskCaseTitle = normalizeText(task.case_title);
+    const taskTarget = normalizeText(task.target);
+    const taskObjective = normalizeText(stripPrefilledSimilarityDirective(String(task.objective || "")));
+    const progressPercent = typeof task.progress === "number" ? `${Math.max(0, Math.min(100, task.progress))}%` : "";
+    const activeThemeCandidates = blueprint?.thematicCandidates.filter((candidate) => candidate.active).slice(0, 3) || [];
+    const selectedPlanOptions = taskTargetKey ? getSelectedAnalysisPlanOptions(taskTargetKey).slice(0, 3) : [];
+    const reportFormats = Array.isArray(task.report_formats) ? task.report_formats : [];
+
+    return buildStructuredHandoffPrompt([
+      {
+        title: "任务接管边界",
+        groups: [
+          {
+            title: "任务身份",
+            lines: [
+              `任务标题：${taskTitle}`,
+              taskCaseTitle ? `关联案件：${taskCaseTitle}` : "",
+              `当前状态：${statusLabel(task.status)}${task.stage ? `；当前环节为${task.stage}` : ""}`,
+              `优先级：${task.priority}`,
+            ],
+          },
+          {
+            title: "接管原则",
+            lines: [
+              "立即开启新的分析事务，不沿用上一会话的聊天内容。",
+              "继续使用当前已经连接的数据源，不要求重复配置数据源。",
+              "先接管现有任务目标与证据链，再决定是补证、延伸筛查还是修正结论。",
+              "不要机械复述案件原文，先把任务转写成可执行的核查路径。",
+            ],
+          },
+        ],
+      },
+      {
+        title: "案件核心与本轮目标",
+        groups: [
+          {
+            title: "案件锚点",
+            lines: [
+              caseNo ? `案件编号：${caseNo}` : "",
+              [caseType, caseNature].filter(Boolean).join(" / ") ? `案件类型：${[caseType, caseNature].filter(Boolean).join(" / ")}` : "",
+              customsLine ? `涉关范围：${customsLine}` : "",
+              subject ? `核心主体：${subject}` : "",
+              illegalGoods.length ? `重点商品：${illegalGoods.join("、")}` : "",
+              quickTags.length ? `快速标签：${quickTags.join("、")}` : "",
+              detailGist ? `一句话案情：${detailGist}` : detailSummary ? `案件摘要：${detailSummary}` : "",
+            ],
+          },
+          {
+            title: "本轮目标",
+            lines: [
+              taskObjective ? `优先完成：${taskObjective}` : "",
+              taskTarget && taskTarget !== taskObjective ? `目标补充：${taskTarget}` : "",
+              analysisTargets.length ? `优先方向：${analysisTargets.join("、")}` : "",
+              activeThemeCandidates.length ? `优先主轴：${activeThemeCandidates.map((candidate) => candidate.label).join("、")}` : "",
+              selectedPlanOptions.length ? `执行抓手：${selectedPlanOptions.map((option) => option.title).join("、")}` : "",
+              !taskObjective && !taskTarget ? "先把案件锚点翻译成可执行的分析目标、核查顺序和证据链。" : "",
+            ],
+          },
+          {
+            title: "当前进展",
+            lines: [
+              task.progress_label ? `当前进展：${task.progress_label}` : "",
+              progressPercent ? `当前进度：${progressPercent}` : "",
+              normalizedTaskStatus !== "queued" && normalizedTaskStatus !== "draft" && task.result_summary ? `已有结论：${summarizeCaseGist(task.result_summary, 140)}` : "",
+              normalizedTaskStatus !== "queued" && normalizedTaskStatus !== "draft" && task.last_error ? `待补问题：${summarizeCaseGist(task.last_error, 140)}` : "",
+              !task.progress_label && !progressPercent && !task.result_summary && !task.last_error ? "当前尚未沉淀出足够稳定的阶段性结论，需要先复核现有证据链。" : "",
+            ],
+          },
+        ],
+      },
+      {
+        title: "数据抓手与现有素材",
+        groups: [
+          {
+            title: "可直接使用的数据与抓手",
+            lines: [
+              selectedDatabaseSourceLabels.length
+                ? `当前可直接使用的数据源：${selectedDatabaseSourceLabels.join("、")}`
+                : "当前可直接使用的数据源：沿用 HOME 中已连接的数据源；若字段不足，先明确缺口。",
+              ...extractTargetHintLines(sourceContext, 2).map((line) => `优先抓手：${line}`),
+              dimensions.length ? `重点维度：${dimensions.join("、")}` : "",
+            ],
+          },
+          {
+            title: "风险线索与相似指向",
+            lines: [
+              ...riskSignals.map((line) => `风险信号：${line}`),
+              ...behaviorFeatures.map((line) => `行为特征：${line}`),
+              ...extractSimilarityHintLines(similarityMatches, 2).map((line) => `待验证候选：${line}`),
+            ],
+          },
+          {
+            title: "已有产出素材",
+            lines: artifactLines.length
+              ? artifactLines
+              : dedupePromptLines([
+                  canReuseHistoricalOutputs && task.output_path ? `关键输出路径：${task.output_path}` : "",
+                  canReuseHistoricalOutputs && task.delivery_dir ? `报告目录：${task.delivery_dir}` : "",
+                  "暂未记录可直接复用的报告、图表或附件文件。",
+                ], 3),
+          },
+        ],
+      },
+      {
+        title: "接管后的执行要求",
+        groups: [
+          {
+            title: "首轮输出",
+            lines: [
+              "先输出任务重述、首轮核查路径和拟联查的表与字段，不要直接展开成长报告。",
+              "明确区分已验证事实、待验证假设和待补证空白。",
+              reportFormats.length
+                ? `如需阶段性产出，优先遵循当前任务要求的输出格式：${reportFormats.join(" / ")}。`
+                : "若需要阶段性产出，先给结构化结论，再决定是否生成图表或正式报告。",
+            ],
+          },
+          {
+            title: "核查顺序",
+            lines: dedupePromptLines([
+              ...activeThemeCandidates.map((candidate) => `优先从${candidate.label}切入：${candidate.description}`),
+              ...(blueprint?.methodLines || []).slice(0, 3),
+              !blueprint ? "先做主体识别，再抽象行为指纹，再扩展相似主体，最后回到 SQL 和结构化条件验证。" : "",
+            ], 4),
+          },
+          {
+            title: "证据规则",
+            lines: [
+              "只使用当前已连接数据源中已确认存在的表和字段；字段含义不确定时先核实。",
+              "先复核已有结果和证据链最薄弱的环节，再扩展到更大范围。",
+              "证据不足时必须直接标注“证据不足”，不要补写未经验证的结论。",
+            ],
+          },
+        ],
+      },
+    ]);
+  };
+
+  const pickPrimaryReportArtifact = (task: CaseFindingTask): CaseFindingArtifact | null => {
+    const artifacts = Array.isArray(task.artifacts) ? task.artifacts : [];
+    if (!artifacts.length) return null;
+    const formatPriority = ["pdf", "docx", "pptx", "md", "xlsx", "zip", "dir"];
+    const sorted = [...artifacts].sort((left, right) => {
+      const leftIndex = formatPriority.indexOf(String(left.format || "").toLowerCase());
+      const rightIndex = formatPriority.indexOf(String(right.format || "").toLowerCase());
+      const normalizedLeft = leftIndex < 0 ? Number.MAX_SAFE_INTEGER : leftIndex;
+      const normalizedRight = rightIndex < 0 ? Number.MAX_SAFE_INTEGER : rightIndex;
+      return normalizedLeft - normalizedRight;
+    });
+    return sorted.find((artifact) => String(artifact.display_path || artifact.path || "").trim()) || null;
+  };
+
+  const resolveTaskDirectoryPath = (task: CaseFindingTask): string => {
+    if (task.delivery_dir) {
+      return String(task.delivery_dir);
+    }
+    const primaryArtifact = pickPrimaryReportArtifact(task);
+    const artifactPath = String(primaryArtifact?.display_path || primaryArtifact?.path || "").trim();
+    if (!artifactPath) {
+      return String(task.output_path || "");
+    }
+    return getPathDirectory(artifactPath);
+  };
+
+  const openTaskReportFile = (task: CaseFindingTask) => {
+    const artifact = pickPrimaryReportArtifact(task);
+    const artifactPath = String(artifact?.display_path || artifact?.path || "").trim();
+    if (!artifactPath) {
+      setMessage("当前任务尚未生成可打开的报告文件");
+      return;
+    }
+    openWorkspacePath(artifactPath, {
+      notice: "报告文件已打开",
+      emptyMessage: "未找到报告文件路径，无法打开",
+    });
+  };
+
+  const openTaskReportDirectory = (task: CaseFindingTask) => {
+    const directoryPath = resolveTaskDirectoryPath(task);
+    openWorkspacePath(directoryPath, {
+      directory: true,
+      notice: "报告目录已打开",
+      emptyMessage: "未找到报告目录路径，无法打开",
+    });
+  };
+
+  const handoffTaskToHome = async (task: CaseFindingTask, source: "button" | "double_click" | "quick_entry" | "enqueue_auto" = "button") => {
+    if (typeof window !== "undefined") {
+      const now = Date.now();
+      const previous = handoffTriggerRef.current;
+      if (previous && previous.taskId === task.id && now - previous.triggeredAt < 900) {
+        return;
+      }
+      handoffTriggerRef.current = { taskId: task.id, triggeredAt: now };
+    }
+
+    const prompt = await buildTaskHandoffPrompt(task);
+    const artifactPaths = (Array.isArray(task.artifacts) ? task.artifacts : [])
+      .map((artifact) => String(artifact.display_path || artifact.path || "").trim())
+      .filter(Boolean)
+      .slice(0, 12);
+
+    if (onOpenTaskInHome) {
+      onOpenTaskInHome(prompt, {
+        taskId: task.id,
+        taskTitle: task.title,
+        taskStatus: String(task.status || ""),
+        taskStatusLabel: statusLabel(task.status),
+        caseTitle: String(task.case_title || "").trim(),
+        objective: stripPrefilledSimilarityDirective(String(task.objective || "").trim()),
+        progressLabel: String(task.progress_label || "").trim(),
+        resultSummary: String(task.result_summary || "").trim(),
+        deliveryDir: String(task.delivery_dir || "").trim(),
+        outputPath: String(task.output_path || "").trim(),
+        reportFormats: Array.isArray(task.report_formats) ? task.report_formats : [],
+        artifactPaths,
+        itemId: String(task.item_id || "").trim(),
+        hypothesisId: String(task.hypothesis_id || "").trim(),
+        autoSend: source !== "button",
+      });
+      setMessage("");
+      showFlashNotice(
+        source === "enqueue_auto"
+          ? "已切回 HOME，入队任务已转入新的分析事务。"
+          : source === "double_click"
+            ? "已切回 HOME，执行中任务已转入新的分析事务。"
+            : "已切回 HOME，任务已载入新的分析事务。",
+        "success",
+      );
+      return;
+    }
     if (!onApplyManualCaseAnalysis) {
       setMessage("当前入口未挂载下游回调，暂无法推送任务");
       return;
     }
-    onApplyManualCaseAnalysis(buildTaskPrompt(task));
+    onApplyManualCaseAnalysis(prompt);
     setMessage("");
     showFlashNotice("分析任务已送入主分析输入框", "success");
+  };
+
+  const pushTaskToNextStep = (task: CaseFindingTask) => {
+    if (!onApplyManualCaseAnalysis && !onOpenTaskInHome) {
+      setMessage("当前入口未挂载下游回调，暂无法推送任务");
+      return;
+    }
+    handoffTaskToHome(task, "button");
+  };
+
+  const highlightAndFocusTaskCard = (taskId: string, durationMs = 3200) => {
+    if (!taskId || typeof window === "undefined") return;
+    setTaskStatusFilter("all");
+    setHighlightedTaskId(taskId);
+    window.setTimeout(() => {
+      const cardNode = taskCardRefs.current[taskId];
+      if (cardNode) {
+        cardNode.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 120);
+    if (taskHighlightTimerRef.current) {
+      window.clearTimeout(taskHighlightTimerRef.current);
+    }
+    taskHighlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedTaskId((current) => (current === taskId ? null : current));
+      taskHighlightTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const focusForegroundTask = () => {
+    if (!foregroundTaskEntry) {
+      setWorkflowStep("analysis");
+      return;
+    }
+    setWorkflowStep("analysis");
+    const matchedTask = monitorTasks.find((task) => task.id === foregroundTaskEntry.taskId);
+    if (!matchedTask) {
+      setMessage("未找到该前台任务，请刷新后在分析进度中查看");
+      return;
+    }
+    highlightAndFocusTaskCard(matchedTask.id);
+    if (!onOpenTaskInHome && !onApplyManualCaseAnalysis) {
+      showFlashNotice("已定位到分析进度，可继续查看任务状态", "info");
+      return;
+    }
+    handoffTaskToHome(matchedTask, "quick_entry");
   };
 
   const toggleTaskSelection = (taskId: string, forceChecked?: boolean) => {
@@ -2615,6 +3916,11 @@ export function CaseFindingSettingsPanel({
       setMessage("请先勾选至少 1 个待入队任务");
       return;
     }
+    if (requestQueueDataSourceSelection("任务入队开始分析")) {
+      return;
+    }
+    const firstTaskId = taskIds[0] || "";
+    const firstTaskMeta = monitorTasks.find((task) => task.id === firstTaskId);
     setIsEnqueueingTasks(true);
     setMessage("");
     let succeeded = 0;
@@ -2642,9 +3948,110 @@ export function CaseFindingSettingsPanel({
         void loadItemDetail(selectedItemId, true);
       }
       setMessage("");
-      showFlashNotice(`已推送 ${succeeded} 个任务到作业队列${failed ? `，失败 ${failed} 个` : ""}`, failed ? "info" : "success");
+      if (executionMode === "foreground" && succeeded > 0 && firstTaskId && !homeAnalysisBusy) {
+        const foregroundTask = firstTaskMeta ? {
+          ...firstTaskMeta,
+          status: "queued",
+          updated_at: new Date().toISOString(),
+          progress: 0,
+          progress_label: "已入队，待分析",
+          result_summary: "",
+          last_error: "",
+          completed_at: "",
+          completed_flag: false,
+          delivery_dir: "",
+          artifacts: [],
+          output_path: "",
+        } : null;
+        setForegroundTaskEntry({
+          taskId: firstTaskId,
+          title: String(firstTaskMeta?.title || "前台任务"),
+          status: "queued",
+          updatedAt: new Date().toISOString(),
+        });
+        setWorkflowStep("analysis");
+        if (foregroundTask && (onOpenTaskInHome || onApplyManualCaseAnalysis)) {
+          void handoffTaskToHome(foregroundTask, "enqueue_auto");
+        }
+      } else if (executionMode === "foreground" && succeeded > 0 && homeAnalysisBusy) {
+        setWorkflowStep("analysis");
+        showFlashNotice(`已排队 ${succeeded} 个任务，当前前台分析完成后可继续接管`, failed ? "info" : "success");
+      } else if (executionMode !== "foreground") {
+        setForegroundTaskEntry(null);
+      }
+      if (!(executionMode === "foreground" && succeeded > 0 && homeAnalysisBusy)) {
+        showFlashNotice(`已推送 ${succeeded} 个任务到作业队列${failed ? `，失败 ${failed} 个` : ""}`, failed ? "info" : "success");
+      }
     } finally {
       setIsEnqueueingTasks(false);
+    }
+  };
+
+  const deleteTasks = async (taskIds: string[]) => {
+    if (!taskIds.length) {
+      setMessage("请先勾选至少 1 个任务");
+      return;
+    }
+    setIsDeletingTasks(true);
+    setMessage("");
+    let succeeded = 0;
+    let failed = 0;
+    try {
+      for (const taskId of taskIds) {
+        try {
+          const response = await fetch(
+            `${API_URLS.CASE_FINDING_TASKS}/${encodeURIComponent(taskId)}?username=${encodeURIComponent(username)}`,
+            { method: "DELETE" },
+          );
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || payload?.success === false) {
+            throw new Error(payload?.detail || payload?.message || "任务删除失败");
+          }
+          succeeded += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      setSelectedTaskIds((prev) => prev.filter((taskId) => !taskIds.includes(taskId)));
+      setForegroundTaskEntry((previous) => {
+        if (!previous) return previous;
+        return taskIds.includes(previous.taskId) ? null : previous;
+      });
+      await loadOverview();
+      if (selectedItemId) {
+        void loadItemDetail(selectedItemId, true);
+      }
+      showFlashNotice(`已删除 ${succeeded} 个任务${failed ? `，失败 ${failed} 个` : ""}`, failed ? "info" : "success");
+    } finally {
+      setIsDeletingTasks(false);
+    }
+  };
+
+  const clearCompletedTasks = async () => {
+    if (!completedMonitorTasks.length) {
+      setMessage("当前没有已完成的以案找案分析项目");
+      return;
+    }
+    setIsClearingCompletedTasks(true);
+    setMessage("");
+    try {
+      const response = await fetch(`${API_URLS.CASE_FINDING_TASKS}/completed?username=${encodeURIComponent(username)}`, {
+        method: "DELETE",
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload?.success === false) {
+        throw new Error(payload?.detail || payload?.message || "清空已完成任务失败");
+      }
+      const removedTaskIds = Array.isArray(payload?.removed_task_ids)
+        ? payload.removed_task_ids.map((item: unknown) => String(item || "").trim()).filter(Boolean)
+        : [];
+      setSelectedTaskIds((prev) => prev.filter((taskId) => !removedTaskIds.includes(taskId)));
+      await loadOverview();
+      showFlashNotice(`已清空 ${Number(payload?.removed_count || removedTaskIds.length || 0)} 个已完成项目`, "success");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "清空已完成任务失败");
+    } finally {
+      setIsClearingCompletedTasks(false);
     }
   };
 
@@ -2653,43 +4060,55 @@ export function CaseFindingSettingsPanel({
     showFlashNotice("工作台状态已刷新", "success");
   };
 
-  const applySelectedCaseAsSource = (blueprint?: PromptBlueprint) => {
-    if (!selectedItemDetail) {
-      setMessage("请先选择案件后再发送分析方案");
-      return;
-    }
-    const nextBlueprint = blueprint || buildCaseSourceBlueprint(selectedItemDetail, {
-      dataSources: selectedDatabaseSourceLabels,
-      analysisPrinciples,
-      promptThemeWeights,
-      selectedPlanOptions: getSelectedAnalysisPlanOptions(`local:${selectedItemDetail.id}`),
-    });
-    pushPromptToNextStep(nextBlueprint.promptText, "已将分析方案送入主分析输入框");
-  };
-
-  const applyPromptPreviewTarget = () => {
-    if (!promptPreviewTarget || !promptPreviewBlueprint) return;
-    if (promptPreviewTarget.kind === "remote") {
-      applyRemoteCaseAsSource(promptPreviewTarget.item, promptPreviewBlueprint);
-      return;
-    }
-    applySelectedCaseAsSource(promptPreviewBlueprint);
-  };
-
   const activeRemotePromptBlueprint = activeRemoteItem
     ? buildPreviewCaseSourceBlueprint(activeRemoteItem, {
         dataSources: selectedDatabaseSourceLabels,
         analysisPrinciples,
         promptThemeWeights,
         selectedPlanOptions: getSelectedAnalysisPlanOptions(getRemotePlanTargetKey(activeRemoteItem.id)),
+        commonSkeletonLines: activePromptSkeletonLines,
       })
     : null;
 
   const visibleTargetRemoteItems = selectedRemoteItems.length ? selectedRemoteItems : remotePreviewItems;
 
+  const promptPreviewRemoteItems = useMemo(
+    () => selectedRemoteItems.length ? selectedRemoteItems : remotePreviewItems,
+    [remotePreviewItems, selectedRemoteItems],
+  );
+
+  const promptPreviewRemoteIndex = useMemo(() => {
+    if (!promptPreviewTarget || promptPreviewTarget.kind !== "remote") {
+      return -1;
+    }
+    return promptPreviewRemoteItems.findIndex((item) => item.id === promptPreviewTarget.item.id);
+  }, [promptPreviewRemoteItems, promptPreviewTarget]);
+
+  const movePromptPreview = (direction: -1 | 1) => {
+    if (promptPreviewTarget?.kind !== "remote") {
+      return;
+    }
+    const nextIndex = promptPreviewRemoteIndex + direction;
+    if (nextIndex < 0 || nextIndex >= promptPreviewRemoteItems.length) {
+      return;
+    }
+    const nextItem = promptPreviewRemoteItems[nextIndex];
+    if (!nextItem) {
+      return;
+    }
+    setPromptPreviewTarget({
+      kind: "remote",
+      item: nextItem,
+      targetKey: resolveRemotePlanTargetKey(nextItem.id),
+    });
+  };
+
   const activePlanRemoteItem = useMemo(
-    () => selectedRemoteItems.find((item) => item.id === activeRemoteItem?.id) || selectedRemoteItems[0] || activeRemoteItem,
-    [activeRemoteItem, selectedRemoteItems],
+    () => selectedRemoteItems.find((item) => item.id === activePlanRemoteItemId)
+      || selectedRemoteItems.find((item) => item.id === activeRemoteItem?.id)
+      || selectedRemoteItems[0]
+      || null,
+    [activePlanRemoteItemId, activeRemoteItem, selectedRemoteItems],
   );
 
   const activePlanRemoteBlueprint = activePlanRemoteItem
@@ -2697,9 +4116,24 @@ export function CaseFindingSettingsPanel({
         dataSources: selectedDatabaseSourceLabels,
         analysisPrinciples,
         promptThemeWeights,
-        selectedPlanOptions: getSelectedAnalysisPlanOptions(getRemotePlanTargetKey(activePlanRemoteItem.id)),
+        selectedPlanOptions: getSelectedAnalysisPlanOptions(resolveRemotePlanTargetKey(activePlanRemoteItem.id)),
       })
     : null;
+
+  const currentFeatureClues = useMemo(() => {
+    const payload = sourceMode === "remote"
+      ? ((activePlanRemoteItem?.item || activeRemoteItem?.item) || {})
+      : (manualAnalysis?.item || {});
+    const values = [
+      firstNonEmptyText(payload["enterprise"], payload["party_name"], payload["importer"]),
+      firstNonEmptyText(payload["commodity"], payload["goods_name"]),
+      firstNonEmptyText(payload["hs_code"]),
+      firstNonEmptyText(payload["origin"], payload["origin_country"], payload["customs_level1"]),
+      firstNonEmptyText(payload["port"], payload["customs_level2"], payload["port_of_discharge"]),
+      ...normalizeStringArray(payload["quick_tags"], 4),
+    ].filter(Boolean);
+    return Array.from(new Set(values)).slice(0, 8);
+  }, [activePlanRemoteItem?.item, activeRemoteItem?.item, manualAnalysis?.item, sourceMode]);
 
   const buildManualAnalysisPlanPrompt = () => {
     const basePrompt = firstNonEmptyText(manualAnalysis?.analysis_prompt, manualFeatureText, manualCaseInput);
@@ -2712,8 +4146,110 @@ export function CaseFindingSettingsPanel({
     ].filter((line) => line !== "").join("\n");
   };
 
-  const pushManualAnalysisPlan = () => {
-    pushPromptToNextStep(buildManualAnalysisPlanPrompt(), "已将人工案情分析方案送入主分析输入框");
+  const resolveAnalysisPromptDraft = (targetKey: string, fallback: string) => {
+    if (!targetKey) {
+      return fallback;
+    }
+    return Object.prototype.hasOwnProperty.call(analysisPromptDrafts, targetKey)
+      ? analysisPromptDrafts[targetKey]
+      : fallback;
+  };
+
+  const updateAnalysisPromptDraft = (targetKey: string, value: string) => {
+    if (!targetKey) {
+      return;
+    }
+    setAnalysisPromptDrafts((current) => {
+      if (current[targetKey] === value) {
+        return current;
+      }
+      return {
+        ...current,
+        [targetKey]: value,
+      };
+    });
+  };
+
+  const resetAnalysisPromptDraft = (targetKey: string) => {
+    if (!targetKey) {
+      return;
+    }
+    setAnalysisPromptDrafts((current) => {
+      if (!Object.prototype.hasOwnProperty.call(current, targetKey)) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[targetKey];
+      return next;
+    });
+  };
+
+  const isBatchPlanMode = sourceMode === "remote" && ingestPlanMode === "batch";
+  const activeRemotePlanTargetKey = activePlanRemoteItem ? resolveRemotePlanTargetKey(activePlanRemoteItem.id) : "";
+  const activeRemotePlanAngleCount = activeRemotePlanTargetKey
+    ? getSelectedAnalysisPlanIds(activeRemotePlanTargetKey).length
+    : 0;
+
+  const handleCasePoolQuery = () => {
+    setSourceMode("remote");
+    setWorkflowStep("source");
+    void previewRemoteCases();
+  };
+
+  const handleOpenManualEntry = () => {
+    setSourceMode("manual");
+    setWorkflowStep("source");
+    setIsManualCaseDialogOpen(true);
+  };
+
+  const handleMoveToPlanDesign = () => {
+    if (sourceMode === "remote") {
+      if (!selectedRemoteItems.length) {
+        setMessage("请先在筛案环节勾选目标案件");
+        setWorkflowStep("screening");
+        return;
+      }
+      setIngestPlanMode("individual");
+      const preferredItemId = activeRemoteItemId && selectedRemoteItems.some((item) => item.id === activeRemoteItemId)
+        ? activeRemoteItemId
+        : (selectedRemoteItems[0]?.id || null);
+      setActivePlanRemoteItemId(preferredItemId);
+      if (!activeRemoteItemId || !selectedRemoteItems.some((item) => item.id === activeRemoteItemId)) {
+        setActiveRemoteItemId(selectedRemoteItems[0]?.id || null);
+      }
+      setWorkflowStep("ingest");
+      return;
+    }
+    if (!manualAnalysis?.item) {
+      setMessage("请先人工录入并解析案情");
+      setWorkflowStep("source");
+      return;
+    }
+    setWorkflowStep("ingest");
+  };
+
+  const handleBatchGeneratePlans = () => {
+    if (sourceMode === "remote") {
+      if (!selectedRemoteItems.length) {
+        setMessage("请先在筛案环节勾选目标案件");
+        return;
+      }
+      setIngestPlanMode("batch");
+      const preferredItemId = activeRemoteItemId && selectedRemoteItems.some((item) => item.id === activeRemoteItemId)
+        ? activeRemoteItemId
+        : (selectedRemoteItems[0]?.id || null);
+      setActivePlanRemoteItemId(preferredItemId);
+      if (preferredItemId) {
+        setActiveRemoteItemId(preferredItemId);
+      }
+      setWorkflowStep("ingest");
+      return;
+    }
+    if (!manualAnalysis?.item) {
+      setMessage("请先人工录入并解析案情");
+      return;
+    }
+    void ingestPayload();
   };
 
   const renderAnalysisPlanChecklist = (targetKey: string) => {
@@ -2744,93 +4280,296 @@ export function CaseFindingSettingsPanel({
     );
   };
 
-  const renderWorkflowActions = () => {
-    if (workflowStep === "source") {
-      if (sourceMode === "remote") {
-        return (
-          <>
-            <Button onClick={() => void previewRemoteCases()} disabled={isPreviewingRemote || !activeFetchConnector?.url?.trim()}>
-              {isPreviewingRemote ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Search className="mr-2 h-3.5 w-3.5" />}
-              查询案件
-            </Button>
-            {activeRemoteItem ? (
-              <Button
-                variant="outline"
-                onClick={() => openCaseReader({
-                  title: activeRemoteItem.title,
-                  summary: activeRemoteItem.summary,
-                  content: activeRemoteItem.content || activeRemoteItem.summary,
-                  sourceUrl: activeRemoteItem.source_url,
-                  tags: activeRemoteItem.quick_tags,
-                })}
-              >
-                <Eye className="mr-2 h-3.5 w-3.5" />
-                查看全文
-              </Button>
-            ) : null}
-            <Button variant="outline" onClick={() => setWorkflowStep("screening")} disabled={!remotePreviewItems.length}>
-              形成目标任务
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </Button>
-          </>
-        );
-      }
-      return (
-        <>
-          <Button onClick={analyzeManualCase} disabled={isAnalyzingManualCase || manualCaseInput.trim().length === 0}>
-            {isAnalyzingManualCase ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-2 h-3.5 w-3.5" />}
-            提交解析
-          </Button>
-          <Button variant="outline" onClick={() => setWorkflowStep("screening")} disabled={!manualAnalysis}>
-            形成目标任务
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Button>
-        </>
-      );
-    }
+  const canGoScreening = sourceMode === "remote" ? remotePreviewItems.length > 0 : Boolean(manualAnalysis);
+  const canGoIngest = sourceMode === "remote" ? selectedRemoteItems.length > 0 : Boolean(manualAnalysis?.item);
 
-    if (workflowStep === "screening") {
-      return (
-        <>
-          <Button variant="outline" onClick={() => setWorkflowStep("ingest")} disabled={sourceMode === "remote" ? !selectedRemoteItems.length : !manualAnalysis?.item}>
-            制定分析方案
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Button>
-        </>
-      );
-    }
+  const renderWorkflowToolActions = () => {
+    const isSourceStep = workflowStep === "source";
+    const isScreeningStep = workflowStep === "screening";
+    const isIngestStep = workflowStep === "ingest";
+    const isAnalysisStep = workflowStep === "analysis";
+    const canManualAnalyze = sourceMode === "manual" && manualCaseInput.trim().length > 0;
+    const canIngestOrImport = sourceMode === "remote" ? selectedRemoteItems.length > 0 : Boolean(manualAnalysis?.item);
+    const selectedTaskCount = selectedTaskIds.length;
+    const compactButtonClass = "h-8 px-2.5 text-xs";
+    const availableButtonClass = "border-cyan-300 bg-cyan-50 text-cyan-700 shadow-sm hover:bg-cyan-100 dark:border-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-100 dark:hover:bg-cyan-950/70";
+    const mutedButtonClass = "border-slate-200 bg-white/85 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-300 dark:hover:bg-slate-900";
+    const disabledButtonClass = "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500 dark:hover:bg-slate-900";
 
-    if (workflowStep === "ingest") {
-      return (
-        <>
-          {sourceMode === "remote" ? (
-            <>
-              <Button onClick={() => void importRemoteCases(selectedRemoteItems)} disabled={isImportingRemoteCases || !selectedRemoteItems.length}>
-                <Inbox className="mr-2 h-3.5 w-3.5" />
-                导入本地生成任务
-              </Button>
-            </>
-          ) : (
-            <Button onClick={ingestPayload} disabled={isIngesting || !manualAnalysis?.item}>
-              {isIngesting ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Inbox className="mr-2 h-3.5 w-3.5" />}
-              入库并生成任务
-            </Button>
-          )}
-          <Button variant="outline" onClick={() => setWorkflowStep("analysis")}>
-            查看分析进度
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Button>
-        </>
-      );
-    }
+    const manualAnalyzeReady = isSourceStep && canManualAnalyze && !isAnalyzingManualCase;
+    const ingestReady = isIngestStep && canIngestOrImport && !isImportingRemoteCases && !isIngesting;
+    const selectAllReady = isAnalysisStep && queueSelectableTasks.length > 0 && !isEnqueueingTasks && !isDeletingTasks;
+    const enqueueReady = isAnalysisStep && enqueueReadyTaskIds.length > 0 && !isEnqueueingTasks;
+    const deleteReady = isAnalysisStep && deletableTaskIds.length > 0 && !isDeletingTasks;
+    const clearCompletedReady = isAnalysisStep && completedMonitorTasks.length > 0 && !isClearingCompletedTasks;
+
+    const sourceSummary = sourceMode === "remote"
+      ? remotePreviewItems.length
+        ? `已拉回 ${remotePreviewItems.length} 条候选案件，可继续筛案。`
+        : "可直接执行案池查询，也可随时切换到人工录入补充案情。"
+      : manualAnalysis?.item
+        ? "人工案情已解析完成，可直接进入筛案。"
+        : manualCaseInput.trim().length
+          ? "案情文本已录入，点击解析后生成结构化线索。"
+          : "支持手动录入案情并生成后续识别线索。";
+    const screeningSummary = canGoScreening
+      ? sourceMode === "remote"
+        ? `当前候选 ${remotePreviewItems.length} 条，已锁定 ${selectedRemoteItems.length} 条目标案件。`
+        : "案情画像已具备，可进一步锁定目标任务。"
+      : "先完成查案，再进入筛案锁定目标任务。";
+    const ingestSummary = canGoIngest
+      ? sourceMode === "remote"
+        ? `已准备 ${selectedRemoteItems.length} 条目标案件，可全部推入队列；逐案请在目标任务清单中操作。`
+        : "人工案情已形成待执行任务，可直接推入队列。"
+      : "先在筛案阶段选中目标案件，再进入识案。";
+    const analysisSummary = isAnalysisStep
+      ? `当前已选 ${selectedTaskCount} 项任务，可直接入队或删除。`
+      : (overview?.queued_tasks || 0) > 0
+        ? `当前队列 ${(overview?.queued_tasks || 0)} 项，可随时切入跟踪。`
+        : "识案完成后，可在这里统一入队并跟踪进度。";
+
+    const stageBadgeClass = {
+      source: "inline-flex items-center rounded-full bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm dark:bg-amber-400 dark:text-slate-950",
+      screening: "inline-flex items-center rounded-full bg-cyan-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm dark:bg-cyan-400 dark:text-slate-950",
+      ingest: "inline-flex items-center rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm dark:bg-emerald-400 dark:text-slate-950",
+      analysis: "inline-flex items-center rounded-full bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm dark:bg-rose-400 dark:text-slate-950",
+    } as const;
+
+    const stagePanelClass = {
+      source: "rounded-2xl border border-amber-200 bg-amber-50/80 p-3 shadow-sm dark:border-amber-900/60 dark:bg-amber-950/20",
+      screening: "rounded-2xl border border-cyan-200 bg-cyan-50/80 p-3 shadow-sm dark:border-cyan-900/60 dark:bg-cyan-950/20",
+      ingest: "rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3 shadow-sm dark:border-emerald-900/60 dark:bg-emerald-950/20",
+      analysis: "rounded-2xl border border-rose-200 bg-rose-50/80 p-3 shadow-sm dark:border-rose-900/60 dark:bg-rose-950/20",
+    } as const;
+
+    const stageActiveClass = {
+      source: "ring-2 ring-amber-300 shadow-[0_14px_34px_rgba(245,158,11,0.18)] dark:ring-amber-500/50",
+      screening: "ring-2 ring-cyan-300 shadow-[0_14px_34px_rgba(6,182,212,0.18)] dark:ring-cyan-500/50",
+      ingest: "ring-2 ring-emerald-300 shadow-[0_14px_34px_rgba(16,185,129,0.18)] dark:ring-emerald-500/50",
+      analysis: "ring-2 ring-rose-300 shadow-[0_14px_34px_rgba(244,63,94,0.16)] dark:ring-rose-500/50",
+    } as const;
+
+    const stageChipClass = (active: boolean) => `inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-medium ${active ? "border-white/60 bg-white/85 text-slate-800 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100" : "border-white/70 bg-white/70 text-slate-600 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-300"}`;
+
+    const buildStageCardClass = (step: WorkflowStepId, enabled: boolean) => {
+      const active = workflowStep === step;
+      return `${stagePanelClass[step]} ${active ? stageActiveClass[step] : ""} ${enabled ? "cursor-pointer transition duration-200 hover:-translate-y-[1px] hover:shadow-md" : "opacity-60"}`;
+    };
 
     return (
-      <>
-        <Button onClick={() => void enqueueTasks(selectedTaskIds)} disabled={!selectedTaskIds.length || isEnqueueingTasks}>
-          {isEnqueueingTasks ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <ListChecks className="mr-2 h-3.5 w-3.5" />}
-          推送作业队列
-        </Button>
-      </>
+      <div className="mt-2">
+        <div className="grid gap-2 xl:grid-cols-4">
+          <div className={buildStageCardClass("source", true)} onClick={() => setWorkflowStep("source")}>
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+              <span className={stageBadgeClass.source}>查案</span>
+                <div className="mt-2 text-[10px] text-amber-700 dark:text-amber-200">案池查询 / 人工录入</div>
+              </div>
+              <span className={stageChipClass(isSourceStep)}>{isSourceStep ? "当前环节" : "点击切换"}</span>
+            </div>
+            <div className="min-h-[44px] text-[11px] leading-5 text-amber-900/80 dark:text-amber-50/85">{sourceSummary}</div>
+            <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={`${compactButtonClass} ${availableButtonClass}`}
+              onClick={handleCasePoolQuery}
+            >
+              {isPreviewingRemote ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Search className="mr-1.5 h-3.5 w-3.5" />}
+              案池查询
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={`${compactButtonClass} ${availableButtonClass}`}
+              onClick={handleOpenManualEntry}
+            >
+              <PenSquare className="mr-1.5 h-3.5 w-3.5" />
+              人工录入
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={`${compactButtonClass} ${manualAnalyzeReady ? availableButtonClass : mutedButtonClass} ${!manualAnalyzeReady ? disabledButtonClass : ""}`}
+              onClick={analyzeManualCase}
+              disabled={!manualAnalyzeReady}
+            >
+              {isAnalyzingManualCase ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
+              解析
+            </Button>
+            </div>
+          </div>
+
+          <div className={buildStageCardClass("screening", canGoScreening)} onClick={() => { if (canGoScreening) setWorkflowStep("screening"); }}>
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+              <span className={stageBadgeClass.screening}>筛案</span>
+                <div className="mt-2 text-[10px] text-cyan-700 dark:text-cyan-200">筛选案件 / 锁定任务</div>
+              </div>
+              <span className={stageChipClass(isScreeningStep)}>{isScreeningStep ? "当前环节" : (canGoScreening ? "点击切换" : "待解锁")}</span>
+            </div>
+            <div className="min-h-[44px] text-[11px] leading-5 text-cyan-900/80 dark:text-cyan-50/85">{screeningSummary}</div>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className={`${compactButtonClass} ${availableButtonClass}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setWorkflowStep("screening");
+                }}
+              >
+                筛选
+              </Button>
+              {sourceMode === "remote" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className={`${compactButtonClass} ${selectedRemoteItems.length && !isImportingRemoteCases ? availableButtonClass : mutedButtonClass} ${!selectedRemoteItems.length || isImportingRemoteCases ? disabledButtonClass : ""}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handleBatchGeneratePlans();
+                  }}
+                  disabled={!selectedRemoteItems.length || isImportingRemoteCases}
+                >
+                  {isImportingRemoteCases ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Workflow className="mr-1.5 h-3.5 w-3.5" />}
+                  批量生成方案
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className={`${compactButtonClass} ${canGoIngest ? availableButtonClass : mutedButtonClass} ${!canGoIngest ? disabledButtonClass : ""}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handleMoveToPlanDesign();
+                  }}
+                  disabled={!canGoIngest}
+                >
+                  进入制定方案
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className={buildStageCardClass("ingest", canGoIngest)} onClick={() => { if (canGoIngest) setWorkflowStep("ingest"); }}>
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+              <span className={stageBadgeClass.ingest}>识案</span>
+                <div className="mt-2 text-[10px] text-emerald-700 dark:text-emerald-200">方案制定 / 队列准备</div>
+              </div>
+              <span className={stageChipClass(isIngestStep)}>{isIngestStep ? "当前环节" : (canGoIngest ? "点击切换" : "待解锁")}</span>
+            </div>
+            <div className="min-h-[44px] text-[11px] leading-5 text-emerald-900/80 dark:text-emerald-50/85">{ingestSummary}</div>
+            <div className="flex flex-wrap items-center gap-1.5">
+            {sourceMode === "remote" && activePlanRemoteItem ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className={`${compactButtonClass} ${availableButtonClass}`}
+                onClick={() => openPromptPreview({ kind: "remote", item: activePlanRemoteItem, targetKey: activeRemotePlanTargetKey })}
+              >
+                <CircleHelp className="mr-1.5 h-3.5 w-3.5" />
+                预览 Prompt
+              </Button>
+            ) : null}
+            {sourceMode === "remote" && !isBatchPlanMode && activePlanRemoteItem ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className={`${compactButtonClass} ${availableButtonClass}`}
+                onClick={() => resetAnalysisPromptDraft(activeRemotePlanTargetKey)}
+              >
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                还原默认
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={`${compactButtonClass} ${ingestReady ? availableButtonClass : mutedButtonClass} ${!ingestReady ? disabledButtonClass : ""}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (sourceMode === "remote") {
+                  void importRemoteCases(selectedRemoteItems);
+                  return;
+                }
+                void ingestPayload();
+              }}
+              disabled={!ingestReady}
+            >
+              {(isImportingRemoteCases || isIngesting) ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Inbox className="mr-1.5 h-3.5 w-3.5" />}
+                {sourceMode === "remote" ? "全部推入队列" : "推入队列"}
+            </Button>
+            </div>
+          </div>
+
+          <div className={buildStageCardClass("analysis", true)} onClick={() => setWorkflowStep("analysis")}>
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div>
+              <span className={stageBadgeClass.analysis}>打案</span>
+                <div className="mt-2 text-[10px] text-rose-700 dark:text-rose-200">任务执行 / 进度管控 · 已选 {selectedTaskCount}</div>
+              </div>
+              <span className={stageChipClass(isAnalysisStep)}>{isAnalysisStep ? "当前环节" : "点击切换"}</span>
+            </div>
+            <div className="min-h-[44px] text-[11px] leading-5 text-rose-900/80 dark:text-rose-50/85">{analysisSummary}</div>
+            <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={`${compactButtonClass} ${selectAllReady ? availableButtonClass : mutedButtonClass} ${!selectAllReady ? disabledButtonClass : ""}`}
+              onClick={toggleSelectAllQueueTasks}
+              disabled={!selectAllReady}
+            >
+              {selectedTaskIds.length === queueSelectableTasks.length && queueSelectableTasks.length ? "清空" : "全选"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={`${compactButtonClass} ${enqueueReady ? availableButtonClass : mutedButtonClass} ${!enqueueReady ? disabledButtonClass : ""}`}
+              onClick={() => void enqueueTasks(enqueueReadyTaskIds)}
+              disabled={!enqueueReady}
+            >
+              {isEnqueueingTasks ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <ListChecks className="mr-1.5 h-3.5 w-3.5" />}
+              执行队列分析
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={`${compactButtonClass} ${deleteReady ? availableButtonClass : mutedButtonClass} ${!deleteReady ? disabledButtonClass : ""}`}
+              onClick={() => void deleteTasks(deletableTaskIds)}
+              disabled={!deleteReady}
+            >
+              {isDeletingTasks ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1.5 h-3.5 w-3.5" />}
+              删除
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={`${compactButtonClass} ${clearCompletedReady ? availableButtonClass : mutedButtonClass} ${!clearCompletedReady ? disabledButtonClass : ""}`}
+              onClick={() => void clearCompletedTasks()}
+              disabled={!clearCompletedReady}
+            >
+              {isClearingCompletedTasks ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1.5 h-3.5 w-3.5" />}
+              清空已完成
+            </Button>
+          </div>
+        </div>
+      </div>
+      </div>
     );
   };
 
@@ -2843,190 +4582,370 @@ export function CaseFindingSettingsPanel({
           </div>
         </div>
       ) : null}
-      <div className="shrink-0 px-1 pb-4">
+      <div className="shrink-0 px-1 pb-3">
         <div className="overflow-hidden rounded-[28px] border border-slate-200 bg-[radial-gradient(circle_at_top_left,_rgba(8,145,178,0.18),_transparent_34%),radial-gradient(circle_at_top_right,_rgba(245,158,11,0.14),_transparent_28%),linear-gradient(135deg,#ffffff_0%,#f8fafc_48%,#ecfeff_100%)] dark:border-slate-800 dark:bg-[radial-gradient(circle_at_top_left,_rgba(6,182,212,0.22),_transparent_32%),radial-gradient(circle_at_top_right,_rgba(245,158,11,0.12),_transparent_24%),linear-gradient(135deg,#020617_0%,#0f172a_48%,#082f49_100%)]">
-          <div className="p-4 sm:p-5">
-            <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-              <div className="max-w-4xl min-w-0 flex-1">
+          <div className="p-2.5 sm:p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-cyan-700 dark:text-cyan-300">
-                  <h2 className="flex items-center gap-2 text-2xl font-semibold leading-tight text-slate-950 dark:text-slate-50">
+                  <h2 className="flex items-center gap-2 text-xl font-semibold leading-tight text-slate-950 dark:text-slate-50">
                     <Workflow className="h-5 w-5 text-cyan-600" />
-                    筛案、读案、识案、破案
+                    查案、筛案、识案、打案
                   </h2>
-                  <HintTooltip content="可从远端案件池按标签和字段筛选案件，也可人工录入案情；形成目标任务后，为每个目标选择分析方案并查看队列进度。" />
+                  <Badge variant="outline">当前行动：{currentActionDisplayName}</Badge>
+                  <HintTooltip content="可直接执行案池查询或人工录入案情；筛出目标案件后，进入识案环节分步制定方案、整理 Prompt，再在打案阶段跟踪队列进度与接管分析。" />
                 </div>
-                <div className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
-                  围绕案源查询、目标任务形成、分析方案制定和进度查看，完成案件筛选、阅读、方案选择与后续分析。
+                <div className="mt-1 text-[11px] leading-4 text-slate-600 dark:text-slate-300">
+                  围绕查案、筛案、识案、打案四个环节，完成案件检索、目标锁定、方案制定、Prompt 整理与后续执行分析。
                 </div>
               </div>
-              <div className="w-full xl:max-w-[560px] space-y-3">
-                <div className="flex flex-wrap justify-end gap-2">
-                  <Button variant="outline" size="sm" onClick={() => void refreshOverview()} disabled={isLoading}>
-                    {isLoading ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}
-                    刷新
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={openActionSettings}>
-                    <Settings2 className="mr-2 h-3.5 w-3.5" />
-                    行动设置
-                  </Button>
-                  <Button size="sm" onClick={saveConfig} disabled={isSaving}>
-                    {isSaving ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-2 h-3.5 w-3.5" />}
-                    保存设置
-                  </Button>
-                </div>
-                <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-                  <div className="rounded-2xl border border-white/70 bg-white/80 px-3 py-2.5 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/60">
+              <div className="flex flex-wrap justify-end gap-1.5">
+                <Button variant="outline" size="sm" className="h-8" onClick={() => void refreshOverview()} disabled={isLoading}>
+                  {isLoading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1.5 h-3.5 w-3.5" />}
+                  刷新
+                </Button>
+                <Button variant="outline" size="sm" className="h-8" onClick={() => openActionSettings()}>
+                  <Settings2 className="mr-1.5 h-3.5 w-3.5" />
+                  行动设置
+                </Button>
+                <Button variant="outline" size="sm" className="h-8" onClick={() => openActionSettings({ createNew: true })}>
+                  <Plus className="mr-1.5 h-3.5 w-3.5" />
+                  新建行动
+                </Button>
+                <Button size="sm" className="h-8" onClick={() => saveConfig()} disabled={isSaving}>
+                  <Save className="mr-1.5 h-3.5 w-3.5" />
+                  保存当前行动
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-2 grid grid-cols-2 gap-1.5 xl:grid-cols-4">
+              <div className="rounded-2xl border border-white/70 bg-white/80 px-2.5 py-2 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/60">
                     <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
                       <Inbox className="h-3.5 w-3.5 text-cyan-600" />
                       本地案件
                     </div>
                     <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                      <span className="text-xl font-semibold leading-none text-slate-900 dark:text-slate-50">{overview?.items || 0}</span>
+                      <span className="text-lg font-semibold leading-none text-slate-900 dark:text-slate-50">{overview?.items || 0}</span>
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">已入池</span>
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/70 bg-white/80 px-3 py-2.5 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/60">
+                  <div className="rounded-2xl border border-white/70 bg-white/80 px-2.5 py-2 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/60">
                     <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
                       <Workflow className="h-3.5 w-3.5 text-cyan-600" />
                       待验证假设
                     </div>
                     <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                      <span className="text-xl font-semibold leading-none text-slate-900 dark:text-slate-50">{overview?.hypotheses || 0}</span>
+                      <span className="text-lg font-semibold leading-none text-slate-900 dark:text-slate-50">{overview?.hypotheses || 0}</span>
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">待核查</span>
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/70 bg-white/80 px-3 py-2.5 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/60">
+                  <div className="rounded-2xl border border-white/70 bg-white/80 px-2.5 py-2 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/60">
                     <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
                       <ListChecks className="h-3.5 w-3.5 text-cyan-600" />
                       队列任务
                     </div>
                     <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                      <span className="text-xl font-semibold leading-none text-slate-900 dark:text-slate-50">{overview?.queued_tasks || 0}</span>
+                      <span className="text-lg font-semibold leading-none text-slate-900 dark:text-slate-50">{overview?.queued_tasks || 0}</span>
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">已排队</span>
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/70 bg-white/80 px-3 py-2.5 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/60">
+                  <div className="rounded-2xl border border-white/70 bg-white/80 px-2.5 py-2 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/60">
                     <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
                       <Settings2 className="h-3.5 w-3.5 text-cyan-600" />
                       已启用来源
                     </div>
                     <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                      <span className="text-xl font-semibold leading-none text-slate-900 dark:text-slate-50">{enabledConnectorCount}</span>
+                      <span className="text-lg font-semibold leading-none text-slate-900 dark:text-slate-50">{enabledConnectorCount}</span>
                       <span className="text-[10px] text-slate-500 dark:text-slate-400">当前接入</span>
                     </div>
                   </div>
-                </div>
-              </div>
             </div>
 
             {message ? (
-              <div className="mt-4 rounded-2xl border border-cyan-200 bg-cyan-50/90 px-4 py-3 text-xs leading-6 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-200">
+              <div className="mt-2 rounded-2xl border border-cyan-200 bg-cyan-50/90 px-3 py-2 text-xs leading-5 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-200">
                 {message}
               </div>
             ) : null}
 
-            <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {WORKFLOW_STEPS.map((step, index) => {
-                const isActive = workflowStep === step.id;
-                const isDone = index < workflowIndex;
-                const palette = [
-                  { idle: "border-sky-200 bg-sky-50/70 hover:bg-sky-50", active: "border-sky-700 bg-sky-700 text-white shadow-md ring-2 ring-sky-300", done: "border-sky-300 bg-sky-50", numIdle: "border-sky-200 bg-white text-sky-700", numActive: "border-white/70 bg-white text-sky-700", text: "text-sky-900", activeText: "text-white" },
-                  { idle: "border-amber-200 bg-amber-50/70 hover:bg-amber-50", active: "border-amber-700 bg-amber-700 text-white shadow-md ring-2 ring-amber-300", done: "border-amber-300 bg-amber-50", numIdle: "border-amber-200 bg-white text-amber-700", numActive: "border-white/70 bg-white text-amber-700", text: "text-amber-900", activeText: "text-white" },
-                  { idle: "border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50", active: "border-emerald-700 bg-emerald-700 text-white shadow-md ring-2 ring-emerald-300", done: "border-emerald-300 bg-emerald-50", numIdle: "border-emerald-200 bg-white text-emerald-700", numActive: "border-white/70 bg-white text-emerald-700", text: "text-emerald-900", activeText: "text-white" },
-                  { idle: "border-violet-200 bg-violet-50/70 hover:bg-violet-50", active: "border-violet-700 bg-violet-700 text-white shadow-md ring-2 ring-violet-300", done: "border-violet-300 bg-violet-50", numIdle: "border-violet-200 bg-white text-violet-700", numActive: "border-white/70 bg-white text-violet-700", text: "text-violet-900", activeText: "text-white" },
-                ][index] || { idle: "", active: "", done: "", numIdle: "", numActive: "", text: "", activeText: "" };
-                const cardClass = isActive ? palette.active : isDone ? palette.done : palette.idle;
-                const numClass = isActive ? palette.numActive : isDone ? palette.numActive : palette.numIdle;
-                return (
-                  <button
-                    key={step.id}
-                    type="button"
-                    onClick={() => setWorkflowStep(step.id)}
-                    title={step.hint}
-                    aria-label={`${step.title}，${step.hint}`}
-                    className={`rounded-xl border px-3 py-2.5 text-left transition ${cardClass}`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold ${numClass}`}>
-                        {isDone ? <CheckCircle2 className="h-3.5 w-3.5" /> : String(index + 1).padStart(2, "0")}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className={`truncate text-sm font-semibold ${isActive ? palette.activeText : palette.text}`}>{step.title}</div>
-                      </div>
-                      {isActive ? (
-                        <span className="shrink-0 rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-medium text-white">当前</span>
-                      ) : null}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="mt-3 flex flex-col gap-3 rounded-2xl border border-white/70 bg-white/85 px-3 py-3 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/70 lg:flex-row lg:items-center lg:justify-between">
-              <div className="min-w-0 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                <span className="font-semibold text-slate-800 dark:text-slate-100">当前步骤：</span>
-                {WORKFLOW_STEPS.find((step) => step.id === workflowStep)?.title || "选择案源"}
-                <span className="mx-2 text-slate-300 dark:text-slate-700">/</span>
-                {WORKFLOW_STEPS.find((step) => step.id === workflowStep)?.hint || ""}
-              </div>
-              <div className="flex flex-wrap gap-2 lg:justify-end">{renderWorkflowActions()}</div>
+            <div className="mt-2 rounded-2xl border border-white/70 bg-white/85 px-2.5 py-2 shadow-sm backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/70">
+              {renderWorkflowToolActions()}
             </div>
           </div>
         </div>
       </div>
 
-      <Dialog open={isActionSettingsOpen} onOpenChange={(open) => { if (open) openActionSettings(); else closeActionSettings(); }}>
-        <DialogContent className="flex max-h-[88vh] max-w-none flex-col overflow-hidden p-0" style={{ width: "70vw", maxWidth: "70vw" }}>
+      <Dialog open={isActionSettingsOpen} onOpenChange={(open) => { if (!open) closeActionSettings(); }}>
+        <DialogContent className="flex max-h-[88vh] max-w-none flex-col overflow-hidden p-0" style={{ width: "92vw", maxWidth: "1320px" }}>
           <DialogHeader className="shrink-0 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
             <DialogTitle className="flex items-center gap-2 text-base">
               <Settings2 className="h-4 w-4 text-cyan-600" />
               行动设置
             </DialogTitle>
             <DialogDescription>
-              管理案件接口、外部逐案推送入口、执行策略和交付方式。保存时可填写方案名称；关闭则丢弃本次未保存改动。
+              {isActionSetupRequired
+                ? "进入飓风行动前，必须先确认当前行动名称并保存共享配置。每个行动会绑定自己的数据源、上下文策略、案源接口和执行策略。"
+                : "管理当前行动的共享配置，包括数据源快照、案件池接口、执行策略和交付方式。"}
             </DialogDescription>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <div className="grid gap-4 2xl:grid-cols-[minmax(360px,0.85fr)_minmax(0,1.15fr)]">
+            <div className="space-y-4">
               <div className="space-y-4">
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <Save className="h-4 w-4 text-cyan-600" />
-                    方案名称
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <div className="flex items-center gap-2">
+                      <Save className="h-4 w-4 text-cyan-600" />
+                      当前行动档案
+                    </div>
+                    {isActionSetupRequired ? <Badge>进入前必填</Badge> : <Badge variant="outline">当前行动：{currentActionDisplayName}</Badge>}
                   </div>
-                  <Input className="mt-3 h-9" value={actionSettingsName} onChange={(event) => setActionSettingsName(event.target.value)} placeholder="例如：广州低报风险筛案方案" />
-                  <div className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">不填写名称也可以直接保存为当前默认行动设置。</div>
+                  <div className="mt-4 grid gap-3 xl:grid-cols-[220px_minmax(0,1fr)_auto] xl:items-end">
+                    <div>
+                      <Label className="text-xs">已有行动</Label>
+                      <Select value={actionSettingsProfileSelectionValue} onValueChange={handleActionProfileSelectionChange}>
+                        <SelectTrigger className="mt-1 h-9"><SelectValue placeholder="选择已有行动" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__new__">新建行动</SelectItem>
+                          {actionProfiles.map((profile, index) => (
+                            <SelectItem key={profile.id} value={profile.id}>{profile.name || `未命名行动 ${index + 1}`}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs">当前行动名称</Label>
+                      <Input className="mt-1 h-9" value={actionSettingsName} onChange={(event) => setActionSettingsName(event.target.value)} placeholder="例如：广州低报风险筛案方案" />
+                      <div className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">{isActionSetupRequired ? "必须先命名并保存当前行动，才能开始查案、筛案、识案和打案。" : "行动名称会作为共享配置档案名，关联本行动的数据源、案源接口和执行策略。"}</div>
+                    </div>
+                    <Button type="button" variant="outline" className="h-9" onClick={() => openDraftForNewAction()}>
+                      <Plus className="mr-1.5 h-3.5 w-3.5" />
+                      新建行动
+                    </Button>
+                  </div>
+                  <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50/80 p-4 dark:border-slate-700 dark:bg-slate-900/50">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">行动级数据源与上下文</div>
+                        <div className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                          当前行动已绑定 {actionDataSourceSelectionDraft.selectedDbSourceIds.length} 个数据库数据源；{actionDataSourceSelectionDraft.generateContext ? "进入分析前自动生成上下文" : "不自动生成上下文"}。
+                        </div>
+                      </div>
+                      <label className="flex items-center gap-2 rounded-full border border-slate-200 px-3 py-1.5 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                        自动生成上下文
+                        <Switch
+                          checked={actionDataSourceSelectionDraft.generateContext}
+                          onCheckedChange={(checked) => setActionDataSourceSelectionDraft((current) => ({ ...current, generateContext: Boolean(checked) }))}
+                        />
+                      </label>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={syncActionDataSourcesFromCurrentSelection}>
+                        <Database className="mr-1.5 h-3.5 w-3.5" />
+                        同步当前已选数据源
+                      </Button>
+                      <Button type="button" variant="outline" size="sm" onClick={() => onRequireDatabaseSourceSelection?.("请先为当前行动选择数据源，然后再保存行动设置。")}>
+                        <Settings2 className="mr-1.5 h-3.5 w-3.5" />
+                        选择数据源
+                      </Button>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <Database className="h-4 w-4 text-cyan-600" />
-                    案件接口地址
-                  </div>
-                  {actionSettingsFetchConnector ? (
-                    <div className="mt-3 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <FileText className="mt-0.5 h-4 w-4 text-cyan-600" />
                       <div>
-                        <Label className="text-xs">远端案件池接口</Label>
-                        <Input className="mt-1 h-9" value={actionSettingsFetchConnector.url || ""} onChange={(event) => updateActionDraftConnector(actionSettingsFetchConnector.id, { url: event.target.value })} placeholder="http://localhost:8012/api/integration/deepanalyze/cases" />
+                        <div>共通分析骨架</div>
+                        <div className="mt-1 text-xs font-normal leading-5 text-slate-500 dark:text-slate-400">为当前行动预设可复用的分析骨架；识案与 Prompt 预览会按该骨架生成每案 Prompt。</div>
                       </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div>
-                          <Label className="text-xs">默认页大小</Label>
-                          <Input className="mt-1 h-9" type="number" min={1} max={200} value={String(actionSettingsFetchConnector.request_params?.page_size || 20)} onChange={(event) => setActionDraftFetchConnectorRequestParam("page_size", Math.min(200, Math.max(1, Number(event.target.value || 20))))} />
-                        </div>
-                        <div>
-                          <Label className="text-xs">拉取批量</Label>
-                          <Input className="mt-1 h-9" type="number" min={1} max={100} value={String(actionSettingsFetchConnector.batch_size || 10)} onChange={(event) => updateActionDraftConnector(actionSettingsFetchConnector.id, { batch_size: Math.min(100, Math.max(1, Number(event.target.value || 10))) })} />
-                        </div>
-                      </div>
-                      <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
-                        启用该案件池
-                        <Switch checked={Boolean(actionSettingsFetchConnector.enabled)} onCheckedChange={(checked) => updateActionDraftConnector(actionSettingsFetchConnector.id, { enabled: Boolean(checked) })} />
-                      </label>
                     </div>
-                  ) : (
-                    <div className="mt-3 rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">暂无拉取型连接器。</div>
-                  )}
+                    <Button type="button" variant="outline" size="sm" className="h-8" onClick={saveActionDraftPromptSkeletonAsNew}>
+                      <Plus className="mr-1.5 h-3.5 w-3.5" />
+                      另存骨架
+                    </Button>
+                  </div>
+                  <div className="mt-4 grid gap-3 xl:grid-cols-[220px_minmax(220px,0.45fr)_auto] xl:items-end">
+                    <div>
+                      <Label className="text-xs">已保存骨架</Label>
+                      <Select value={actionSettingsPromptSkeleton.id} onValueChange={selectActionDraftPromptSkeleton}>
+                        <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {actionSettingsPromptSkeletons.map((skeleton) => (
+                            <SelectItem key={skeleton.id} value={skeleton.id}>{skeleton.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs">骨架名称</Label>
+                      <Input className="mt-1 h-9" value={actionSettingsPromptSkeleton.name} onChange={(event) => updateActionDraftPromptSkeleton({ name: event.target.value })} placeholder="例如：进口低报共通骨架" />
+                    </div>
+                    <Button type="button" variant="outline" className="h-9" onClick={resetActionDraftPromptSkeleton}>
+                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                      还原默认
+                    </Button>
+                  </div>
+                  <Textarea
+                    className="mt-3 min-h-[220px] text-xs leading-6"
+                    value={actionSettingsPromptSkeleton.content}
+                    onChange={(event) => updateActionDraftPromptSkeleton({ content: event.target.value })}
+                    placeholder="逐行填写共通分析骨架，例如主体特征、行为指纹、宽匹配召回、数据细节和逻辑断点。"
+                  />
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                  <div className="flex items-start gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    <Database className="h-4 w-4 text-cyan-600" />
+                    <div>
+                      <div>案件池与接口地址</div>
+                      <div className="mt-1 text-xs font-normal leading-5 text-slate-500 dark:text-slate-400">每个案件池单独配置来源地址、工作方式、拉取节奏与批量大小，不再把定期拉取单独拆成一项。</div>
+                    </div>
+                  </div>
+                  <div className="mt-3 space-y-3">
+                    <div className="flex justify-end">
+                      <Button type="button" variant="outline" size="sm" className="h-8" onClick={addActionDraftFetchConnector}>
+                        <Plus className="mr-1.5 h-3.5 w-3.5" />
+                        新增案件来源
+                      </Button>
+                    </div>
+
+                    {actionSettingsFetchConnectors.length ? (
+                      <div className="space-y-3">
+                        <div className="space-y-2">
+                          {actionSettingsFetchConnectors.map((connector) => {
+                            const active = actionSettingsFetchConnector?.id === connector.id;
+                            return (
+                              <div
+                                key={connector.id}
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => setActionSettingsFetchConnectorId(connector.id)}
+                                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActionSettingsFetchConnectorId(connector.id); }}
+                                className={`cursor-pointer rounded-xl border px-3 py-3 transition ${active ? "border-cyan-400 bg-cyan-50 shadow-sm ring-2 ring-cyan-200 dark:border-cyan-800 dark:bg-cyan-950/30 dark:ring-cyan-900/60" : "border-slate-200 bg-white hover:border-cyan-300 hover:bg-cyan-50/50 dark:border-slate-800 dark:bg-slate-950 dark:hover:border-cyan-800 dark:hover:bg-cyan-950/20"}`}
+                              >
+                                <div className="flex items-start gap-3">
+                                  <div className="min-w-0 flex-1 text-left">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{connector.name || "未命名来源"}</span>
+                                      <span className="inline-flex items-center rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[10px] font-medium text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-100">{getFetchConnectorWorkModeLabel(connector)}</span>
+                                      <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">{getFetchConnectorPullModeLabel(connector.pull_mode)}</span>
+                                      {active ? <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100">当前编辑</span> : null}
+                                    </div>
+                                    <div className="mt-1 break-all text-[11px] leading-5 text-slate-500 dark:text-slate-400">{connector.url || "未配置地址"}</div>
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 shrink-0"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      removeActionDraftFetchConnector(connector.id);
+                                    }}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                                  </Button>
+                                </div>
+                                <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-slate-600 dark:bg-slate-900 dark:text-slate-300">{connector.enabled ? `拉取间隔 ${Math.max(1, Number(connector.interval_minutes || 30))} 分钟` : "仅手动触发"}</span>
+                                  <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-slate-600 dark:bg-slate-900 dark:text-slate-300">每批 {Math.max(1, Number(connector.batch_size || 10))} 条</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {actionSettingsFetchConnector ? (
+                          <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">案件池详情</div>
+                                <div className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">每个案件池在这里单独定义工作方式、来源地址、拉取节奏与返回策略。</div>
+                              </div>
+                              <span className="inline-flex items-center rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-[10px] font-medium text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-100">当前编辑：{actionSettingsFetchConnector.name || "未命名来源"}</span>
+                            </div>
+                            <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(280px,0.9fr)_minmax(220px,0.55fr)_minmax(220px,0.55fr)]">
+                              <div>
+                                <Label className="text-xs">来源名称</Label>
+                                <Input className="mt-1 h-9" value={actionSettingsFetchConnector.name || ""} onChange={(event) => updateActionDraftConnector(actionSettingsFetchConnector.id, { name: event.target.value })} placeholder="例如：山东海关案件池" />
+                              </div>
+                              <div>
+                                <Label className="text-xs">案件池工作方式</Label>
+                                <Select value={getFetchConnectorWorkModeValue(actionSettingsFetchConnector)} onValueChange={(value) => updateActionDraftConnector(actionSettingsFetchConnector.id, { enabled: value === "scheduled" })}>
+                                  <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="scheduled">定期拉取</SelectItem>
+                                    <SelectItem value="manual">按需查案</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div>
+                                <Label className="text-xs">拉取方式</Label>
+                                <Select value={String(actionSettingsFetchConnector.pull_mode || "batch") === "single" ? "single" : "batch"} onValueChange={(value) => updateActionDraftConnector(actionSettingsFetchConnector.id, { pull_mode: value })}>
+                                  <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="batch">批量拉取</SelectItem>
+                                    <SelectItem value="single">逐案拉取</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            </div>
+                            <div className="mt-3">
+                              <Label className="text-xs">来源地址</Label>
+                              <Input className="mt-1 h-9 font-mono text-xs" value={actionSettingsFetchConnector.url || ""} onChange={(event) => updateActionDraftConnector(actionSettingsFetchConnector.id, { url: event.target.value })} placeholder="http://localhost:8012/api/integration/deepanalyze/cases" />
+                              <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">建议填写完整接口地址。来源地址较长时也会完整展示，不再压缩到窄侧栏。</div>
+                            </div>
+                            <div className="mt-3 grid gap-3 xl:grid-cols-3">
+                              <div>
+                                <Label className="text-xs">定期拉取间隔（分钟）</Label>
+                                <Input
+                                  className="mt-1 h-9"
+                                  type="number"
+                                  min={1}
+                                  max={720}
+                                  value={String(Math.max(1, Number(actionSettingsFetchConnector.interval_minutes || 30)))}
+                                  disabled={!actionSettingsFetchConnector.enabled}
+                                  onChange={(event) => updateActionDraftConnector(actionSettingsFetchConnector.id, { interval_minutes: Math.min(720, Math.max(1, Number(event.target.value || 30))) })}
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-xs">拉取批量</Label>
+                                <Input className="mt-1 h-9" type="number" min={1} max={100} value={String(actionSettingsFetchConnector.batch_size || 10)} onChange={(event) => updateActionDraftConnector(actionSettingsFetchConnector.id, { batch_size: Math.min(100, Math.max(1, Number(event.target.value || 10))) })} />
+                              </div>
+                              <div>
+                                <Label className="text-xs">默认页大小</Label>
+                                <Input className="mt-1 h-9" type="number" min={1} max={200} value={String(actionSettingsFetchConnector.request_params?.page_size || 20)} onChange={(event) => setActionDraftFetchConnectorRequestParam("page_size", Math.min(200, Math.max(1, Number(event.target.value || 20))))} />
+                              </div>
+                            </div>
+                            <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(220px,0.6fr)_minmax(0,1fr)]">
+                              <div>
+                                <Label className="text-xs">正文模式</Label>
+                                <Select value={String(actionSettingsFetchConnector.request_params?.include_raw_text ?? 1)} onValueChange={(value) => setActionDraftFetchConnectorRequestParam("include_raw_text", value)}>
+                                  <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="1">返回正文全文</SelectItem>
+                                    <SelectItem value="0">仅返回摘要</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-3 dark:border-slate-700 dark:bg-slate-900/60">
+                                <div className="text-xs font-medium text-slate-700 dark:text-slate-200">当前案件池工作画像</div>
+                                <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                                  <span className="inline-flex items-center rounded-full bg-white px-2.5 py-1 text-slate-600 shadow-sm dark:bg-slate-950 dark:text-slate-300">{getFetchConnectorWorkModeLabel(actionSettingsFetchConnector)}</span>
+                                  <span className="inline-flex items-center rounded-full bg-white px-2.5 py-1 text-slate-600 shadow-sm dark:bg-slate-950 dark:text-slate-300">{getFetchConnectorPullModeLabel(actionSettingsFetchConnector.pull_mode)}</span>
+                                  <span className="inline-flex items-center rounded-full bg-white px-2.5 py-1 text-slate-600 shadow-sm dark:bg-slate-950 dark:text-slate-300">每批 {Math.max(1, Number(actionSettingsFetchConnector.batch_size || 10))} 条</span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">暂无拉取型连接器，可点击“新增案件来源”。</div>
+                    )}
+                  </div>
                 </div>
 
                 {actionSettingsWebhookConnector ? (
@@ -3061,8 +4980,29 @@ export function CaseFindingSettingsPanel({
                   </div>
                   <div className={`mt-4 grid gap-3 sm:grid-cols-2 ${!actionSettingsConfig.enabled ? "opacity-60" : ""}`}>
                     <div>
+                      <Label className="text-xs">任务执行模式</Label>
+                      <Select
+                        value={normalizeExecutionMode(actionSettingsConfig.execution_mode)}
+                        onValueChange={(value) => updateActionSettingsDraft((current) => ({ ...current, execution_mode: normalizeExecutionMode(value) }))}
+                      >
+                        <SelectTrigger className="mt-1 h-9" disabled={!actionSettingsConfig.enabled}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="background">后台模式（仅入队）</SelectItem>
+                          <SelectItem value="foreground">前台模式（入队后给主分析入口）</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
                       <Label className="text-xs">执行方式</Label>
-                      <Select value={actionSettingsConfig.automation_mode} onValueChange={(value) => updateActionSettingsDraft((current) => ({ ...current, automation_mode: value }))}>
+                      <Select value={actionSettingsConfig.automation_mode} onValueChange={(value) => updateActionSettingsDraft((current) => ({
+                        ...current,
+                        automation_mode: normalizeAutomationMode(value),
+                        queue: {
+                          ...current.queue,
+                          auto_enqueue: normalizeAutomationMode(value) !== "review_first",
+                          approval_required: normalizeAutomationMode(value) === "review_first",
+                        },
+                      }))}>
                         <SelectTrigger className="mt-1 h-9" disabled={!actionSettingsConfig.enabled}><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="review_first">人工复核后入队</SelectItem>
@@ -3077,11 +5017,45 @@ export function CaseFindingSettingsPanel({
                     </div>
                     <div>
                       <Label className="text-xs">运行输出目录</Label>
-                      <Input className="mt-1 h-9" value={actionSettingsConfig.outputs.output_dir} disabled={!actionSettingsConfig.enabled} onChange={(event) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, output_dir: event.target.value } }))} />
+                      <div className="mt-1 flex gap-2">
+                        <Input className="h-9" value={actionSettingsConfig.outputs.output_dir} disabled={!actionSettingsConfig.enabled} onChange={(event) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, output_dir: event.target.value } }))} />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-9 shrink-0"
+                          disabled={!actionSettingsConfig.outputs.output_dir.trim()}
+                          onClick={() => openWorkspacePath(actionSettingsConfig.outputs.output_dir, {
+                            directory: true,
+                            notice: "运行输出目录已打开",
+                            emptyMessage: "运行输出目录为空，无法打开",
+                          })}
+                        >
+                          <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                          打开
+                        </Button>
+                      </div>
                     </div>
                     <div>
                       <Label className="text-xs">报告保存目录</Label>
-                      <Input className="mt-1 h-9" value={actionSettingsConfig.outputs.delivery_dir} disabled={!actionSettingsConfig.enabled} onChange={(event) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, delivery_dir: event.target.value } }))} />
+                      <div className="mt-1 flex gap-2">
+                        <Input className="h-9" value={actionSettingsConfig.outputs.delivery_dir} disabled={!actionSettingsConfig.enabled} onChange={(event) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, delivery_dir: event.target.value } }))} />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-9 shrink-0"
+                          disabled={!actionSettingsConfig.outputs.delivery_dir.trim()}
+                          onClick={() => openWorkspacePath(actionSettingsConfig.outputs.delivery_dir, {
+                            directory: true,
+                            notice: "报告目录已打开",
+                            emptyMessage: "报告保存目录为空，无法打开",
+                          })}
+                        >
+                          <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                          打开
+                        </Button>
+                      </div>
                     </div>
                     <div>
                       <Label className="text-xs">完成后保存方式</Label>
@@ -3119,15 +5093,11 @@ export function CaseFindingSettingsPanel({
 
                   <div className="mt-4 grid gap-2 text-xs">
                     <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
-                      自动入队
-                      <Switch checked={actionSettingsConfig.queue.auto_enqueue} disabled={!actionSettingsConfig.enabled} onCheckedChange={(checked) => updateActionSettingsDraft((current) => ({ ...current, queue: { ...current.queue, auto_enqueue: Boolean(checked) } }))} />
-                    </label>
-                    <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
                       自动输出任务单
                       <Switch checked={actionSettingsConfig.outputs.auto_export_plan} disabled={!actionSettingsConfig.enabled} onCheckedChange={(checked) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, auto_export_plan: Boolean(checked) } }))} />
                     </label>
                     <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800">
-                      完成后清理当前分析区
+                      每个案件分析完成后清理当前分析区
                       <Switch checked={actionSettingsConfig.outputs.clear_analysis_on_completion} disabled={!actionSettingsConfig.enabled} onCheckedChange={(checked) => updateActionSettingsDraft((current) => ({ ...current, outputs: { ...current.outputs, clear_analysis_on_completion: Boolean(checked) } }))} />
                     </label>
                   </div>
@@ -3163,8 +5133,8 @@ export function CaseFindingSettingsPanel({
           </div>
 
           <DialogFooter className="shrink-0 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-            <Button variant="outline" onClick={closeActionSettings} disabled={isSaving}>不保存关闭</Button>
-            <Button onClick={() => void saveActionSettings()} disabled={isSaving}>
+            <Button variant="outline" onClick={closeActionSettings} disabled={isSaving || isActionSetupRequired}>不保存关闭</Button>
+            <Button onClick={() => void saveActionSettings()} disabled={isSaving || !actionSettingsName.trim()}>
               {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
               保存行动设置
             </Button>
@@ -3208,16 +5178,23 @@ export function CaseFindingSettingsPanel({
       <Dialog open={Boolean(promptPreviewTarget)} onOpenChange={(open) => { if (!open) setPromptPreviewTarget(null); }}>
         <DialogContent className="flex max-h-[90vh] max-w-none flex-col overflow-hidden p-0" style={{ width: "70vw", maxWidth: "70vw", height: "min(90vh, 980px)" }}>
           <DialogHeader className="shrink-0 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <CircleHelp className="h-4 w-4 text-cyan-600" />
-              推送前 Prompt 预览
-            </DialogTitle>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <CircleHelp className="h-4 w-4 text-cyan-600" />
+                推送前 Prompt 预览
+              </DialogTitle>
+              {promptPreviewTarget?.kind === "remote" && promptPreviewRemoteIndex >= 0 ? (
+                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <Badge variant="outline">{promptPreviewRemoteIndex + 1} / {promptPreviewRemoteItems.length}</Badge>
+                </div>
+              ) : null}
+            </div>
             <DialogDescription>
-              {promptPreviewTarget?.kind === "remote" ? "远端案件" : "本地案件"}将在这里按“共通骨架 + 专题增强”展示。可先调节专题权重，再决定是否推送到首页主分析区。
+              {promptPreviewTarget?.kind === "remote" ? "远端案件" : "本地案件"}将在这里核对本案核心要素，并选择或微调当前行动的共通分析骨架。
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid min-h-0 flex-1 gap-0 xl:grid-cols-[minmax(420px,0.58fr)_minmax(0,1.42fr)]">
+          <div className="grid min-h-0 flex-1 gap-0 xl:grid-cols-[minmax(360px,0.48fr)_minmax(0,1.52fr)]">
             <div className="min-h-0 overflow-y-auto border-b border-slate-200 px-5 py-5 dark:border-slate-800 xl:border-b-0 xl:border-r">
               <div className="space-y-4">
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
@@ -3261,38 +5238,6 @@ export function CaseFindingSettingsPanel({
                     ))}
                   </div>
                 </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">专题候选评分</div>
-                  <div className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">
-                    分数由案件信号与当前权重共同决定。高分表示该专题更值得作为增强视角，但不会替代共通骨架。
-                  </div>
-                  <div className="mt-4 space-y-3">
-                    {(promptPreviewBlueprint?.thematicCandidates || []).map((candidate) => (
-                      <div key={candidate.id} className={`rounded-xl border px-3 py-3 ${candidate.active ? "border-cyan-300 bg-cyan-50/70 dark:border-cyan-800 dark:bg-cyan-950/30" : "border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950"}`}>
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-                              {candidate.label}
-                              {candidate.active ? <Badge variant="outline">已入选</Badge> : null}
-                            </div>
-                            <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{candidate.description}</div>
-                          </div>
-                          <div className="text-right text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-                            <div>信号 {candidate.baseScore}</div>
-                            <div>优先级 {candidate.priorityScore}</div>
-                            <div>权重 {candidate.weight}%</div>
-                          </div>
-                        </div>
-                        <div className="mt-3 space-y-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300">
-                          {candidate.matchedSignals.length ? candidate.matchedSignals.map((signal) => (
-                            <div key={`${candidate.id}-${signal}`} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-800 dark:bg-slate-900/70">{signal}</div>
-                          )) : <div className="rounded-md border border-dashed border-slate-200 px-2 py-1 text-slate-400 dark:border-slate-800 dark:text-slate-500">当前未命中明显案件信号，仅保留权重调节影响。</div>}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
               </div>
             </div>
 
@@ -3300,7 +5245,7 @@ export function CaseFindingSettingsPanel({
               {promptPreviewBlueprint ? (
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">共通骨架</div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">本案核心要素</div>
                     <div className="mt-4 grid gap-4 lg:grid-cols-2">
                       <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-gray-950">
                         <div className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">案件锚点</div>
@@ -3329,34 +5274,53 @@ export function CaseFindingSettingsPanel({
                     </div>
                   </div>
 
-                  <div className="grid gap-4 lg:grid-cols-2">
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">共通深挖要求</div>
-                      <div className="mt-3 space-y-2 text-xs leading-6 text-slate-700 dark:text-slate-200">
-                        {numberedLines(promptPreviewBlueprint.commonDeepDiveLines).map((line) => (
-                          <div key={line} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/60">{line}</div>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">执行原则与首轮输出</div>
-                      <div className="mt-3 space-y-2 text-xs leading-6 text-slate-700 dark:text-slate-200">
-                        {numberedLines(promptPreviewBlueprint.executionPrinciples).map((line) => (
-                          <div key={line} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/60">{line}</div>
-                        ))}
-                        {numberedLines(promptPreviewBlueprint.outputLines).map((line) => (
-                          <div key={line} className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 dark:border-cyan-900 dark:bg-cyan-950/30">{line}</div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">最终推送 Prompt</div>
-                    <div className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">
-                      这里展示真正会送进首页主输入框的内容。左侧权重变化后，这里的专题增强视角会实时刷新。
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">共通分析骨架</div>
+                        <div className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">可调出行动设置中保存过的骨架，也可在这里修改并保存为当前行动的通用骨架。</div>
+                      </div>
+                      <Button variant="outline" size="sm" onClick={() => {
+                        const nextId = createPromptSkeletonId();
+                        setPreviewPromptSkeletonId(nextId);
+                        setPreviewPromptSkeletonName(`${previewPromptSkeletonName || "共通分析骨架"} 副本`);
+                      }}>
+                        <Plus className="mr-1.5 h-3.5 w-3.5" />
+                        另存为新骨架
+                      </Button>
                     </div>
-                    <Textarea readOnly value={promptPreviewBlueprint.promptText} className="mt-3 min-h-[520px] text-xs leading-6" />
+                    <div className="mt-4 grid gap-3 xl:grid-cols-[240px_minmax(220px,1fr)_auto] xl:items-end">
+                      <div>
+                        <Label className="text-xs">调用已保存骨架</Label>
+                        <Select value={previewPromptSkeletonId} onValueChange={loadPreviewPromptSkeleton}>
+                          <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            {promptSkeletons.map((skeleton) => (
+                              <SelectItem key={skeleton.id} value={skeleton.id}>{skeleton.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div>
+                        <Label className="text-xs">骨架名称</Label>
+                        <Input className="mt-1 h-9" value={previewPromptSkeletonName} onChange={(event) => setPreviewPromptSkeletonName(event.target.value)} placeholder="例如：低报价格共通骨架" />
+                      </div>
+                      <Button className="h-9" onClick={() => void savePreviewPromptSkeleton()} disabled={isSavingPromptSkeleton || !previewPromptSkeletonContent.trim()}>
+                        {isSavingPromptSkeleton ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+                        保存骨架
+                      </Button>
+                    </div>
+                    <Textarea
+                      value={previewPromptSkeletonContent}
+                      onChange={(event) => setPreviewPromptSkeletonContent(event.target.value)}
+                      className="mt-3 min-h-[300px] text-xs leading-6"
+                      placeholder="逐行填写共通分析骨架。"
+                    />
+                    <div className="mt-3 grid gap-2 lg:grid-cols-2">
+                      {numberedLines(promptPreviewBlueprint.executionPrinciples).slice(0, 4).map((line) => (
+                        <div key={line} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-6 text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200">{line}</div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               ) : null}
@@ -3364,11 +5328,22 @@ export function CaseFindingSettingsPanel({
           </div>
 
           <DialogFooter className="shrink-0 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-            <Button variant="outline" onClick={() => setPromptPreviewTarget(null)}>关闭</Button>
-            <Button onClick={applyPromptPreviewTarget} disabled={!promptPreviewBlueprint || !onApplyManualCaseAnalysis}>
-              <Send className="mr-2 h-4 w-4" />
-              使用当前权重并推送
-            </Button>
+            {promptPreviewTarget?.kind === "remote" ? (
+              <div className="mr-auto flex items-center gap-2">
+                <Button variant="outline" onClick={() => movePromptPreview(-1)} disabled={promptPreviewRemoteIndex <= 0}>
+                  <ChevronLeft className="mr-2 h-4 w-4" />
+                  上一个
+                </Button>
+                <span className="min-w-[72px] rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-center text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                  {promptPreviewRemoteIndex + 1} / {promptPreviewRemoteItems.length}
+                </span>
+                <Button variant="outline" onClick={() => movePromptPreview(1)} disabled={promptPreviewRemoteIndex < 0 || promptPreviewRemoteIndex >= promptPreviewRemoteItems.length - 1}>
+                  下一个
+                  <ChevronRight className="ml-2 h-4 w-4" />
+                </Button>
+              </div>
+            ) : null}
+            <Button onClick={() => setPromptPreviewTarget(null)}>完成</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -3408,33 +5383,12 @@ export function CaseFindingSettingsPanel({
       </Dialog>
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-4 pr-1">
-        <div className="space-y-4">
-          <section className="space-y-4">
+        <div className="space-y-3">
+          <section className="space-y-3">
             {workflowStep === "source" ? (
-            <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => { setSourceMode("remote"); setWorkflowStep("source"); }}
-                  title="按标签、字段、海关和案件类别筛选远端案件。"
-                  className={`rounded-2xl border px-4 py-3 text-left transition ${sourceMode === "remote" ? "border-cyan-500 bg-cyan-700 text-white shadow-md" : "border-slate-200 bg-white/75 dark:border-slate-800 dark:bg-slate-950/40"}`}
-                >
-                  <div className={`flex items-center gap-2 text-sm font-semibold ${sourceMode === "remote" ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>
-                    <CalendarClock className="h-4 w-4" />
-                    远端案件池
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setSourceMode("manual"); setWorkflowStep("source"); setIsManualCaseDialogOpen(true); }}
-                  title="手动粘贴案情原文，生成结构化线索并继续推进。"
-                  className={`rounded-2xl border px-4 py-3 text-left transition ${sourceMode === "manual" ? "border-cyan-500 bg-cyan-700 text-white shadow-md" : "border-slate-200 bg-white/75 dark:border-slate-800 dark:bg-slate-950/40"}`}
-                >
-                  <div className={`flex items-center gap-2 text-sm font-semibold ${sourceMode === "manual" ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>
-                    <PenSquare className="h-4 w-4" />
-                    人工录入案情
-                  </div>
-                </button>
+            <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-3 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
+              <div className="rounded-2xl border border-slate-200 bg-white/85 px-4 py-3 text-xs leading-6 text-slate-600 shadow-sm dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+                当前查案入口：{sourceMode === "remote" ? "案池查询" : "人工录入"}。可直接使用上方“案池查询 / 人工录入”按钮切换，不再需要额外入口卡片。
               </div>
 
               {sourceMode === "remote" ? (
@@ -3452,13 +5406,42 @@ export function CaseFindingSettingsPanel({
                       </div>
                       <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                         <div>
+                          <Label className="text-xs">案件来源</Label>
+                          <Select
+                            value={activeFetchConnector.id}
+                            onValueChange={(value) => {
+                              setSelectedFetchConnectorId(value);
+                              setRemotePreview(null);
+                              setSelectedRemoteIds([]);
+                              setActiveRemoteItemId(null);
+                            }}
+                          >
+                            <SelectTrigger className="mt-1 h-9"><SelectValue placeholder="选择案件来源" /></SelectTrigger>
+                            <SelectContent>
+                              {fetchConnectors.map((connector) => (
+                                <SelectItem key={connector.id} value={connector.id}>{connector.name || "未命名来源"}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
                           <Label className="text-xs">关键词</Label>
-                          <Input className="mt-1 h-9" value={String(activeFetchConnector.request_params?.query || "")} onChange={(event) => setFetchConnectorRequestParam("query", event.target.value)} placeholder="标题、案件号、正文关键词" />
+                          <Input
+                            className="mt-1 h-9"
+                            value={String(activeFetchConnector.request_params?.query || "")}
+                            onChange={(event) => setFetchConnectorRequestParam("query", event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                handleCasePoolQuery();
+                              }
+                            }}
+                            placeholder="标题、案件号、正文关键词，回车即可查询"
+                          />
                         </div>
                         <MultiSelectFilter label="直属海关" options={remoteCustomsOptions} selectedValues={selectedRemoteCustoms} onChange={(values) => setFetchConnectorRequestParam("customs_level1", values)} />
                         <MultiSelectFilter label="案件类型" options={remoteCaseTypeOptions} selectedValues={selectedRemoteCaseTypes} onChange={(values) => setFetchConnectorRequestParam("case_type", values)} />
                         <MultiSelectFilter label="案件性质" options={remoteCaseNatureOptions} selectedValues={selectedRemoteCaseNatures} onChange={(values) => setFetchConnectorRequestParam("case_nature", values)} />
-                        <MultiSelectFilter label="标签筛选" options={remoteTagOptions} selectedValues={selectedRemoteTags} onChange={(values) => setFetchConnectorRequestParam("tags", values)} />
                         <div>
                           <Label className="text-xs">每页条数</Label>
                           <Input className="mt-1 h-9" type="number" min={1} max={200} value={String(activeFetchConnector.request_params?.page_size || 20)} onChange={(event) => setFetchConnectorRequestParam("page_size", Math.min(200, Math.max(1, Number(event.target.value || 20))))} />
@@ -3482,45 +5465,53 @@ export function CaseFindingSettingsPanel({
 
                     {remotePreview ? (
                       <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
-                          <div>第 {remotePreview.page} 页，共 {remotePreview.total} 条，当前显示 {screeningRemoteItems.length} 条；源 {remotePreview.source || activeFetchConnector.name}</div>
-                          <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-3 text-xs text-slate-600 dark:text-slate-300">
+                          <div className="pt-1">第 {remotePreview.page} 页，共 {remotePreview.total} 条，当前显示 {screeningRemoteItems.length} 条；源 {remotePreview.source || activeFetchConnector.name}</div>
+                          <div className="flex flex-wrap items-end justify-end gap-2">
                             <Button variant={screeningSelectedOnly ? "default" : "outline"} size="sm" onClick={() => setScreeningSelectedOnly((prev) => !prev)}>{screeningSelectedOnly ? "显示全部" : "只看已勾选"}</Button>
                             <Button variant="outline" size="sm" onClick={() => toggleSelectAllRemoteCases(screeningRemoteItems)} disabled={!screeningRemoteItems.length}>{allScreeningRemoteSelected ? "清空当前筛选" : "全选当前筛选"}</Button>
                             <Badge variant="outline">已勾选 {selectedRemoteIds.length}</Badge>
+                            <div className="w-[168px]">
+                              <MultiSelectFilter label="结果海关" options={remoteCustomsOptions} selectedValues={screeningCustomsFilters} placeholder="全部海关" onChange={setScreeningCustomsFilters} />
+                            </div>
+                            <div className="w-[168px]">
+                              <MultiSelectFilter label="结果类型" options={remoteCaseTypeOptions} selectedValues={screeningCaseTypeFilters} placeholder="全部类型" onChange={setScreeningCaseTypeFilters} />
+                            </div>
                           </div>
                         </div>
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                           <div className="relative min-w-[240px] flex-1">
                             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                            <Input className="h-8 pl-8 text-xs" value={screeningQuery} onChange={(event) => setScreeningQuery(event.target.value)} placeholder="在当前结果中按标题、摘要、案号、海关或标签筛选" />
+                            <Input className="h-8 pl-8 text-xs" value={screeningQuery} onChange={(event) => setScreeningQuery(event.target.value)} placeholder="在当前结果中按标题、摘要、案号、海关或类别筛选" />
                           </div>
-                          <MultiSelectFilter label="结果标签" options={remoteTagOptions} selectedValues={screeningTagFilters} placeholder="全部标签" onChange={setScreeningTagFilters} />
-                          <MultiSelectFilter label="结果海关" options={remoteCustomsOptions} selectedValues={screeningCustomsFilters} placeholder="全部海关" onChange={setScreeningCustomsFilters} />
-                          <MultiSelectFilter label="结果类型" options={remoteCaseTypeOptions} selectedValues={screeningCaseTypeFilters} placeholder="全部类型" onChange={setScreeningCaseTypeFilters} />
-                          <MultiSelectFilter label="结果性质" options={remoteCaseNatureOptions} selectedValues={screeningCaseNatureFilters} placeholder="全部性质" onChange={setScreeningCaseNatureFilters} />
                         </div>
                         <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(260px,0.78fr)_minmax(0,1.22fr)]">
                           <div className="max-h-[560px] space-y-2 overflow-y-auto pr-1">
                             {remotePreviewItems.length === 0 ? (
                               <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">没有符合条件的案件。请调整查询条件后重新查询。</div>
                             ) : screeningRemoteItems.length === 0 ? (
-                              <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">当前筛选条件下没有案件，可清空关键词、标签或“只看已勾选”。</div>
+                              <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">当前筛选条件下没有案件，可清空关键词、结果条件或“只看已勾选”。</div>
                             ) : screeningRemoteItems.map((item) => {
                               const isActive = activeRemoteItem?.id === item.id;
                               const isChecked = selectedRemoteIds.includes(item.id);
+                              const displayTitle = normalizeCaseTitleForDisplay(item.title);
+                              const displayTags = buildCaseDisplayTags({
+                                caseType: item.case_type,
+                                caseNature: item.case_nature,
+                                customsLevel1: item.customs_level1,
+                                customsLevel2: item.customs_level2,
+                                quickTags: item.quick_tags,
+                              }, 3);
                               return (
                                 <div key={item.id} className={`rounded-2xl border p-3 transition ${isActive ? "border-cyan-700 bg-cyan-100 shadow-sm ring-2 ring-cyan-300 dark:border-cyan-400 dark:bg-cyan-950/50 dark:ring-cyan-800" : "border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950"}`}>
                                   <div className="flex items-start gap-3">
                                     <Checkbox className="mt-0.5 h-5 w-5 rounded border-2 border-slate-600 bg-white shadow-sm data-[state=checked]:border-cyan-700 data-[state=checked]:bg-cyan-700 dark:border-slate-300 dark:bg-slate-950" checked={isChecked} onCheckedChange={(checked) => toggleRemoteSelection(item.id, Boolean(checked))} />
                                     <button type="button" onClick={() => setActiveRemoteItemId(item.id)} className="min-w-0 flex-1 text-left">
-                                      <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100" title={item.title}>{item.title}</div>
-                                      <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                                        {item.case_type ? <Badge variant="outline">{item.case_type}</Badge> : null}
-                                        {item.case_nature ? <Badge variant="outline">{item.case_nature}</Badge> : null}
-                                        {item.customs_level1 ? <Badge variant="outline">{item.customs_level1}</Badge> : null}
-                                        {item.quick_tags?.slice(0, 3).map((tag) => <Badge key={`${item.id}-${tag}`} variant="outline">{tag}</Badge>)}
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <div className="min-w-0 max-w-full truncate text-sm font-semibold text-slate-900 dark:text-slate-100" title={displayTitle}>{displayTitle}</div>
+                                        {displayTags.map((tag) => <Badge key={`${item.id}-${tag}`} variant="outline">{tag}</Badge>)}
                                       </div>
+                                      <div className="mt-2 line-clamp-2 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{item.summary}</div>
                                     </button>
                                   </div>
                                 </div>
@@ -3532,7 +5523,16 @@ export function CaseFindingSettingsPanel({
                               <div className="space-y-4">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                   <div className="min-w-0">
-                                    <div className="text-base font-semibold text-slate-900 dark:text-slate-100">{activeRemoteItem.title}</div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <div className="text-base font-semibold text-slate-900 dark:text-slate-100">{normalizeCaseTitleForDisplay(activeRemoteItem.title)}</div>
+                                      {buildCaseDisplayTags({
+                                        caseType: activeRemoteItem.case_type,
+                                        caseNature: activeRemoteItem.case_nature,
+                                        customsLevel1: activeRemoteItem.customs_level1,
+                                        customsLevel2: activeRemoteItem.customs_level2,
+                                        quickTags: activeRemoteItem.quick_tags,
+                                      }, 4).map((tag) => <Badge key={`detail-title-${activeRemoteItem.id}-${tag}`} variant="outline">{tag}</Badge>)}
+                                    </div>
                                     <div className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">{activeRemoteItem.summary}</div>
                                   </div>
                                   <Badge variant="outline">严重度 {activeRemoteItem.severity}</Badge>
@@ -3541,7 +5541,6 @@ export function CaseFindingSettingsPanel({
                                   {activeRemoteItem.case_no ? <Badge variant="outline">案件号 {activeRemoteItem.case_no}</Badge> : null}
                                   {activeRemoteItem.publish_date ? <Badge variant="outline">发布日期 {activeRemoteItem.publish_date}</Badge> : null}
                                   {activeRemoteItem.source_label ? <Badge variant="outline">{activeRemoteItem.source_label}</Badge> : null}
-                                  {activeRemoteItem.quick_tags?.map((tag) => <Badge key={`detail-${tag}`} variant="outline">{tag}</Badge>)}
                                 </div>
                                 <div>
                                   <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">案件详情</div>
@@ -3555,7 +5554,7 @@ export function CaseFindingSettingsPanel({
                         </div>
                       </div>
                     ) : (
-                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white/80 p-6 text-sm text-slate-500 dark:border-slate-700 dark:bg-gray-950/60 dark:text-slate-400">设置查询条件后，使用上方操作区的“查询案件”获取远端结果。</div>
+                      <div className="rounded-2xl border border-dashed border-slate-300 bg-white/80 p-6 text-sm text-slate-500 dark:border-slate-700 dark:bg-gray-950/60 dark:text-slate-400">设置查询条件后，使用上方操作区的“案池查询”获取远端结果。</div>
                     )}
                   </div>
                 ) : (
@@ -3566,7 +5565,7 @@ export function CaseFindingSettingsPanel({
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
                     <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><PenSquare className="h-4 w-4 text-cyan-600" />案情录入台</div>
                     <div className="mt-3 min-h-[220px] rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-6 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 whitespace-pre-wrap">
-                      {manualCaseInput.trim() ? `${manualCaseInput.slice(0, 1200)}${manualCaseInput.length > 1200 ? "\n\n..." : ""}` : "尚未录入案件原文。点击“人工录入案情”分类即可打开录入框并进入结构化解析。"}
+                      {manualCaseInput.trim() ? `${manualCaseInput.slice(0, 1200)}${manualCaseInput.length > 1200 ? "\n\n..." : ""}` : "尚未录入案件原文。点击上方“人工录入”即可打开录入框并进入结构化解析。"}
                     </div>
                   </div>
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
@@ -3581,16 +5580,24 @@ export function CaseFindingSettingsPanel({
             ) : null}
 
             {workflowStep === "screening" ? (
-            <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
+            <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-3 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                   <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">02</span>
                   <div className="space-y-1">
-                    <div className="text-sm font-semibold">形成目标任务</div>
-                    <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">把已选案件拆成可推送的分析目标，右侧展示最终 Prompt。</div>
+                    <div className="text-sm font-semibold">筛选目标案件</div>
+                    <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">先锁定目标案件，再选择逐案制定方案或按默认方式批量生成方案。</div>
                   </div>
                 </div>
-                <Badge variant="outline">{sourceMode === "remote" ? `已选 ${selectedRemoteIds.length}` : manualAnalysis ? "已完成解析" : "待解析"}</Badge>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline">{sourceMode === "remote" ? `已选 ${selectedRemoteIds.length}` : manualAnalysis ? "已完成解析" : "待解析"}</Badge>
+                  {sourceMode === "manual" ? (
+                    <Button size="sm" className="h-8" onClick={handleMoveToPlanDesign} disabled={!manualAnalysis?.item}>
+                      <Target className="mr-2 h-3.5 w-3.5" />
+                      进入制定方案
+                    </Button>
+                  ) : null}
+                </div>
               </div>
 
               {sourceMode === "remote" ? (
@@ -3605,6 +5612,14 @@ export function CaseFindingSettingsPanel({
                         <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">请先在“选择案源”页勾选目标案件。</div>
                       ) : visibleTargetRemoteItems.map((item) => {
                         const isActive = activeRemoteItem?.id === item.id;
+                        const displayTitle = normalizeCaseTitleForDisplay(item.title);
+                        const displayTags = buildCaseDisplayTags({
+                          caseType: item.case_type,
+                          caseNature: item.case_nature,
+                          customsLevel1: item.customs_level1,
+                          customsLevel2: item.customs_level2,
+                          quickTags: item.quick_tags,
+                        }, 3);
                         return (
                           <div
                             key={`target-${item.id}`}
@@ -3615,19 +5630,32 @@ export function CaseFindingSettingsPanel({
                             className={`cursor-pointer rounded-2xl border p-3 transition ${isActive ? "border-amber-600 bg-amber-100 shadow-md ring-2 ring-amber-300 dark:border-amber-300 dark:bg-amber-950/50 dark:ring-amber-800" : "border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/50 dark:border-slate-800 dark:bg-gray-950 dark:hover:border-amber-800 dark:hover:bg-amber-950/20"}`}
                           >
                             <div className="w-full text-left">
-                              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{item.title}</div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{displayTitle}</div>
+                                {displayTags.map((tag) => <Badge key={`target-${item.id}-${tag}`} variant="outline">{tag}</Badge>)}
+                              </div>
                               <div className="mt-1 line-clamp-2 text-xs leading-6 text-slate-500 dark:text-slate-400">{item.summary}</div>
                             </div>
                             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap gap-1.5">
-                                {item.case_type ? <Badge variant="outline">{item.case_type}</Badge> : null}
-                                {item.customs_level1 ? <Badge variant="outline">{item.customs_level1}</Badge> : null}
-                                <Badge variant="outline">严重度 {item.severity}</Badge>
+                              <Badge variant="outline">严重度 {item.severity}</Badge>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8 text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    toggleRemoteSelection(item.id, false);
+                                  }}
+                                >
+                                  <X className="mr-1.5 h-3.5 w-3.5" />
+                                  移出目标
+                                </Button>
+                                <Button size="sm" variant="outline" onClick={(event) => { event.stopPropagation(); setActiveRemoteItemId(item.id); setActivePlanRemoteItemId(item.id); setWorkflowStep("ingest"); }}>
+                                  <Target className="mr-2 h-3.5 w-3.5" />
+                                  逐案制定方案
+                                </Button>
                               </div>
-                              <Button size="sm" variant="outline" onClick={(event) => { event.stopPropagation(); setActiveRemoteItemId(item.id); setWorkflowStep("ingest"); }}>
-                                <Target className="mr-2 h-3.5 w-3.5" />
-                                制定分析方案
-                              </Button>
                             </div>
                           </div>
                         );
@@ -3637,7 +5665,16 @@ export function CaseFindingSettingsPanel({
                       {activeRemoteItem && activeRemotePromptBlueprint ? (
                         <div className="space-y-4">
                           <div>
-                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{activeRemoteItem.title}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{normalizeCaseTitleForDisplay(activeRemoteItem.title)}</div>
+                              {buildCaseDisplayTags({
+                                caseType: activeRemoteItem.case_type,
+                                caseNature: activeRemoteItem.case_nature,
+                                customsLevel1: activeRemoteItem.customs_level1,
+                                customsLevel2: activeRemoteItem.customs_level2,
+                                quickTags: activeRemoteItem.quick_tags,
+                              }, 4).map((tag) => <Badge key={`active-screening-${activeRemoteItem.id}-${tag}`} variant="outline">{tag}</Badge>)}
+                            </div>
                             <div className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">{activeRemoteItem.summary}</div>
                           </div>
                           <div className="grid gap-2 sm:grid-cols-2">
@@ -3672,18 +5709,18 @@ export function CaseFindingSettingsPanel({
             ) : null}
 
             {workflowStep === "ingest" ? (
-            <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
+            <div className="rounded-2xl border border-cyan-300 bg-cyan-50/40 p-3 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200 bg-cyan-50 text-xs font-semibold text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">03</span>
                     <div className="space-y-1">
                       <div className="text-sm font-semibold">制定分析方案</div>
-                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">为每个目标任务选择分析角度，默认全选；确认后可预览 Prompt 或发送到主分析输入框。</div>
+                      <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">{sourceMode === "remote" ? (isBatchPlanMode ? "先为本批目标统一选择共用分析角度，再全部推入队列生成待执行任务。" : "逐案确认分析角度与 Prompt，再决定逐案或全部推入队列。") : "先确认人工案情的分析角度，再推入队列生成待执行任务。"}</div>
                     </div>
                   </div>
                 </div>
-                <Badge variant="outline">{sourceMode === "remote" ? `${selectedRemoteItems.length} 个目标任务` : manualAnalysis?.item ? "人工案情" : "待解析"}</Badge>
+                <Badge variant="outline">{sourceMode === "remote" ? `${selectedRemoteItems.length} 个目标任务 · ${isBatchPlanMode ? "批量共用方案" : "逐案制定"}` : manualAnalysis?.item ? "人工案情" : "待解析"}</Badge>
               </div>
 
               <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
@@ -3691,26 +5728,75 @@ export function CaseFindingSettingsPanel({
                   {sourceMode === "remote" ? (
                     <div className="space-y-4">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">目标任务清单</div>
-                        <Badge variant="outline">逐案制定</Badge>
+                        <div>
+                          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">目标任务清单</div>
+                          <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{isBatchPlanMode ? "这里用于切换批量方案的预览样本，不会额外追加勾选其他案件。" : "这里是单独切换当前制定对象，不会额外追加勾选其他案件。"}</div>
+                        </div>
+                        <Badge variant="outline">{isBatchPlanMode ? "批量共用方案" : "逐案制定"}</Badge>
                       </div>
                       <div className="max-h-[520px] space-y-2 overflow-y-auto pr-1">
-                        {selectedRemoteItems.length ? selectedRemoteItems.map((item) => (
-                          <button
-                            key={`selected-${item.id}`}
-                            type="button"
-                            onClick={() => setActiveRemoteItemId(item.id)}
-                            className={`w-full rounded-xl border px-3 py-3 text-left text-xs leading-6 transition ${activePlanRemoteItem?.id === item.id ? "border-emerald-600 bg-emerald-100 shadow-md ring-2 ring-emerald-300 dark:border-emerald-300 dark:bg-emerald-950/50 dark:ring-emerald-800" : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/60 dark:border-slate-800 dark:bg-gray-950 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/20"}`}
-                          >
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="min-w-0 flex-1">
-                                <div className="font-semibold text-slate-900 dark:text-slate-100">{item.title}</div>
-                                <div className="mt-1 line-clamp-2 text-slate-600 dark:text-slate-300">{item.summary}</div>
+                        {selectedRemoteItems.length ? selectedRemoteItems.map((item) => {
+                          const isCurrentPlanTarget = activePlanRemoteItem?.id === item.id;
+                          const displayTitle = normalizeCaseTitleForDisplay(item.title);
+                          const displayTags = buildCaseDisplayTags({
+                            caseType: item.case_type,
+                            caseNature: item.case_nature,
+                            customsLevel1: item.customs_level1,
+                            customsLevel2: item.customs_level2,
+                            quickTags: item.quick_tags,
+                          }, 3);
+                          return (
+                            <div
+                              key={`selected-${item.id}`}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => setActivePlanRemoteItemId(item.id)}
+                              onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActivePlanRemoteItemId(item.id); }}
+                              className={`w-full rounded-xl border px-3 py-3 text-left text-xs leading-6 transition ${isCurrentPlanTarget ? "border-emerald-600 bg-emerald-100 shadow-md ring-2 ring-emerald-300 dark:border-emerald-300 dark:bg-emerald-950/50 dark:ring-emerald-800" : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/60 dark:border-slate-800 dark:bg-gray-950 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/20"}`}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <div className="font-semibold text-slate-900 dark:text-slate-100">{displayTitle}</div>
+                                    {displayTags.map((tag) => <Badge key={`plan-${item.id}-${tag}`} variant="outline">{tag}</Badge>)}
+                                  </div>
+                                  <div className="mt-1 line-clamp-2 text-slate-600 dark:text-slate-300">{item.summary}</div>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-end gap-2">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      toggleRemoteSelection(item.id, false);
+                                    }}
+                                  >
+                                    <X className="mr-1 h-3.5 w-3.5" />
+                                    移出
+                                  </Button>
+                                  {isCurrentPlanTarget ? <Badge>{isBatchPlanMode ? "当前预览" : "当前制定"}</Badge> : null}
+                                  <Badge variant="outline">角度 {getSelectedAnalysisPlanIds(resolveRemotePlanTargetKey(item.id)).length}</Badge>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 px-2 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      importSingleRemoteCase(item);
+                                    }}
+                                    disabled={isImportingRemoteCases}
+                                  >
+                                    <Inbox className="mr-1 h-3.5 w-3.5" />
+                                    推入此案
+                                  </Button>
+                                </div>
                               </div>
-                              <Badge variant="outline">已选 {getSelectedAnalysisPlanIds(getRemotePlanTargetKey(item.id)).length}</Badge>
                             </div>
-                          </button>
-                        )) : (
+                          );
+                        }) : (
                           <div className="rounded-2xl border border-dashed border-slate-300 p-5 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
                             先在“选择案源”页勾选目标案件，再进入这里逐案制定分析方案。
                           </div>
@@ -3720,7 +5806,7 @@ export function CaseFindingSettingsPanel({
                       {isImportingRemoteCases ? (
                         <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-gray-950">
                           <div className="flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-                            <span>导入进度</span>
+                            <span>推入进度</span>
                             <span>{remoteImportProgress.completed}/{remoteImportProgress.total}</span>
                           </div>
                           <Progress className="mt-3" value={remoteImportProgress.total ? (remoteImportProgress.completed / remoteImportProgress.total) * 100 : 0} />
@@ -3728,7 +5814,7 @@ export function CaseFindingSettingsPanel({
                       ) : null}
 
                       <div className="rounded-xl border border-dashed border-slate-300 px-3 py-2 text-[11px] leading-5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                        “导入本地生成任务”会将勾选目标写入本地线索池并生成队列任务；发送到主分析输入框只针对当前选中的单个目标方案。
+                        推入队列后只会生成待执行任务，不会立即开跑；请在“打案”中勾选后再执行队列分析。{isBatchPlanMode ? "当前共用方案会应用到本批所有目标案件。" : "逐案推入仅针对当前点击的目标案件。"}
                       </div>
                     </div>
                   ) : (
@@ -3738,7 +5824,7 @@ export function CaseFindingSettingsPanel({
                       <div className="flex flex-wrap gap-2">
                         <Button onClick={ingestPayload} disabled={isIngesting || !manualAnalysis?.item}>
                           {isIngesting ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Inbox className="mr-2 h-3.5 w-3.5" />}
-                          入库并生成任务
+                          推入队列
                         </Button>
                         <Button variant="outline" onClick={() => setIsManualCaseDialogOpen(true)}>
                           <PenSquare className="mr-2 h-3.5 w-3.5" />
@@ -3755,47 +5841,92 @@ export function CaseFindingSettingsPanel({
                       <div className="space-y-4">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{activePlanRemoteItem.title}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">{normalizeCaseTitleForDisplay(activePlanRemoteItem.title)}</div>
+                              {buildCaseDisplayTags({
+                                caseType: activePlanRemoteItem.case_type,
+                                caseNature: activePlanRemoteItem.case_nature,
+                                customsLevel1: activePlanRemoteItem.customs_level1,
+                                customsLevel2: activePlanRemoteItem.customs_level2,
+                                quickTags: activePlanRemoteItem.quick_tags,
+                              }, 4).map((tag) => <Badge key={`active-plan-${activePlanRemoteItem.id}-${tag}`} variant="outline">{tag}</Badge>)}
+                            </div>
                             <div className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">{activePlanRemoteItem.summary}</div>
                           </div>
                           <Badge variant="outline">严重度 {activePlanRemoteItem.severity}</Badge>
                         </div>
-                        {renderAnalysisPlanChecklist(getRemotePlanTargetKey(activePlanRemoteItem.id))}
-                        <div className="rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 dark:border-cyan-900 dark:bg-cyan-950/30">
-                          <div className="text-xs font-medium uppercase tracking-[0.18em] text-cyan-700 dark:text-cyan-300">当前案情已识别抓手</div>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {currentFeatureClues.length ? currentFeatureClues.map((item) => <Badge key={item} variant="outline">{item}</Badge>) : <span className="text-xs text-cyan-800 dark:text-cyan-200">选择目标任务后，这里会列出主体、商品、路径与标签抓手。</span>}
+                        <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+                          <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-[11px] font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">1</span>
+                            <div className="space-y-1">
+                              <div className="text-sm font-semibold">{isBatchPlanMode ? "批量共用方案" : "制定方案"}</div>
+                              <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">{isBatchPlanMode ? "为本批案件统一选择分析角度；右侧标题用于切换预览样本，推入队列时会逐案生成对应 Prompt。" : "按当前目标逐案选择分析角度，保留默认全选，再决定是否需要精细化调整。"}</div>
+                            </div>
+                          </div>
+                          <div className="mt-4">{renderAnalysisPlanChecklist(activeRemotePlanTargetKey)}</div>
+                          <div className="mt-4 rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 dark:border-cyan-900 dark:bg-cyan-950/30">
+                            <div className="text-xs font-medium uppercase tracking-[0.18em] text-cyan-700 dark:text-cyan-300">当前案情已识别抓手</div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              {currentFeatureClues.length ? currentFeatureClues.map((item) => <Badge key={item} variant="outline">{item}</Badge>) : <span className="text-xs text-cyan-800 dark:text-cyan-200">选择目标任务后，这里会列出主体、商品、路径与关键抓手。</span>}
+                            </div>
                           </div>
                         </div>
-                        <div className="flex flex-wrap justify-end gap-2">
-                          <Button variant="outline" size="sm" onClick={() => openPromptPreview({ kind: "remote", item: activePlanRemoteItem })}>
-                            <CircleHelp className="mr-2 h-3.5 w-3.5" />
-                            预览推送 Prompt
-                          </Button>
-                          <Button size="sm" onClick={() => applyRemoteCaseAsSource(activePlanRemoteItem)} disabled={!onApplyManualCaseAnalysis}>
-                            <Send className="mr-2 h-3.5 w-3.5" />
-                            发送到分析界面
-                          </Button>
+                        <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                          <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-[11px] font-semibold text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">2</span>
+                            <div className="space-y-1">
+                              <div className="text-sm font-semibold">{isBatchPlanMode ? "批量 Prompt 预览" : "队列 Prompt 整理"}</div>
+                              <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">{isBatchPlanMode ? "这里展示当前预览样本在共用方案下生成的 Prompt 效果，正式推入队列时会对每个案件分别生成对应 Prompt。" : "在这里整理当前目标的最终分析 Prompt；顶部“识案”功能框提供还原默认、预览和推入队列入口。"}</div>
+                            </div>
+                          </div>
+                          <Textarea
+                            value={isBatchPlanMode ? (activePlanRemoteBlueprint?.promptText || "") : resolveAnalysisPromptDraft(activeRemotePlanTargetKey, activePlanRemoteBlueprint?.promptText || "")}
+                            onChange={(event) => updateAnalysisPromptDraft(activeRemotePlanTargetKey, event.target.value)}
+                            readOnly={isBatchPlanMode}
+                            className="mt-3 min-h-[260px] text-xs leading-6"
+                          />
                         </div>
-                        <Textarea readOnly value={activePlanRemoteBlueprint?.promptText || ""} className="min-h-[260px] text-xs leading-6" />
                       </div>
                     ) : (
                       <div className="flex min-h-[360px] items-center justify-center text-sm text-slate-500 dark:text-slate-400">请选择左侧目标任务制定分析方案。</div>
                     )
                   ) : (
                     <div className="space-y-4">
-                      {renderAnalysisPlanChecklist(manualPlanTargetKey)}
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Button variant="outline" size="sm" onClick={() => setIsManualCaseDialogOpen(true)}>
-                          <PenSquare className="mr-2 h-3.5 w-3.5" />
-                          修改案情
-                        </Button>
-                        <Button size="sm" onClick={pushManualAnalysisPlan} disabled={!manualAnalysis || !onApplyManualCaseAnalysis}>
-                          <Send className="mr-2 h-3.5 w-3.5" />
-                          发送到分析界面
-                        </Button>
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+                        <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          <span className="flex h-8 w-8 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-[11px] font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">1</span>
+                          <div className="space-y-1">
+                            <div className="text-sm font-semibold">制定方案</div>
+                            <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">基于人工案情选择分析角度，形成默认方案骨架。</div>
+                          </div>
+                        </div>
+                        <div className="mt-4">{renderAnalysisPlanChecklist(manualPlanTargetKey)}</div>
                       </div>
-                      <Textarea readOnly value={buildManualAnalysisPlanPrompt()} className="min-h-[360px] text-xs leading-6" placeholder="提交解析并选择分析角度后，这里会展示可推送 Prompt。" />
+                      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                        <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          <span className="flex h-8 w-8 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-[11px] font-semibold text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">2</span>
+                          <div className="space-y-1">
+                            <div className="text-sm font-semibold">队列 Prompt 整理</div>
+                            <div className="text-xs font-medium leading-5 text-slate-600 dark:text-slate-300">在这里预览并整理最终分析 Prompt，可直接修改后推入队列，执行动作统一在“打案”中完成。</div>
+                          </div>
+                        </div>
+                        <div className="mt-4 flex flex-wrap justify-end gap-2">
+                          <Button variant="outline" size="sm" onClick={() => resetAnalysisPromptDraft(manualPlanTargetKey)}>
+                            <RefreshCw className="mr-2 h-3.5 w-3.5" />
+                            还原默认
+                          </Button>
+                          <Button variant="outline" size="sm" onClick={() => setIsManualCaseDialogOpen(true)}>
+                            <PenSquare className="mr-2 h-3.5 w-3.5" />
+                            修改案情
+                          </Button>
+                        </div>
+                        <Textarea
+                          value={resolveAnalysisPromptDraft(manualPlanTargetKey, buildManualAnalysisPlanPrompt())}
+                          onChange={(event) => updateAnalysisPromptDraft(manualPlanTargetKey, event.target.value)}
+                          className="mt-3 min-h-[360px] text-xs leading-6"
+                          placeholder="提交解析并选择分析角度后，这里会展示并允许整理最终 Prompt。"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3804,7 +5935,7 @@ export function CaseFindingSettingsPanel({
             ) : null}
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-3">
             {workflowStep === "analysis" ? (
             <>
             <div className="hidden rounded-2xl border border-cyan-300 bg-cyan-50/40 p-4 shadow-sm dark:border-cyan-800 dark:bg-cyan-950/20">
@@ -3913,11 +6044,7 @@ export function CaseFindingSettingsPanel({
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                           <Button size="sm" variant="outline" onClick={() => openPromptPreview({ kind: "local", item: selectedItemDetail })}>
                             <CircleHelp className="mr-2 h-3.5 w-3.5" />
-                            预览推送 Prompt
-                          </Button>
-                          <Button size="sm" onClick={() => applySelectedCaseAsSource()}>
-                            <Send className="mr-2 h-3.5 w-3.5" />
-                            发送到分析界面
+                            预览 Prompt
                           </Button>
                           {detailContent ? (
                             <Button
@@ -4062,7 +6189,7 @@ export function CaseFindingSettingsPanel({
                                   <span>{hypothesis.title}</span>
                                   <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusClass(hypothesis.status)}`}>{hypothesis.status}</span>
                                 </div>
-                                <div className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300">{hypothesis.objective}</div>
+                                <div className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300">{stripPrefilledSimilarityDirective(hypothesis.objective)}</div>
                               </div>
                             ))}
                           </div>
@@ -4079,7 +6206,7 @@ export function CaseFindingSettingsPanel({
                                   <span>{task.title}</span>
                                   <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusClass(task.status)}`}>{statusLabel(task.status)}</span>
                                 </div>
-                                <div className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300">{task.objective}</div>
+                                <div className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300">{stripPrefilledSimilarityDirective(task.objective)}</div>
                                 {typeof task.progress === "number" ? <Progress value={Math.max(0, Math.min(100, task.progress))} className="mt-2 h-1.5" /> : null}
                                 {task.progress_label ? <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">{task.progress_label}</div> : null}
                               </div>
@@ -4105,41 +6232,50 @@ export function CaseFindingSettingsPanel({
               </div>
             </div>
 
+            {executionMode === "foreground" && foregroundTaskEntry ? (
+              <div className="mb-4 rounded-2xl border border-cyan-200 bg-cyan-50/85 p-3 text-xs dark:border-cyan-900 dark:bg-cyan-950/30">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-cyan-700 dark:text-cyan-200">前台任务入口</div>
+                    <div className="mt-1 truncate text-sm font-semibold text-cyan-900 dark:text-cyan-100" title={foregroundTaskEntry.title}>{foregroundTaskEntry.title}</div>
+                    <div className="mt-1 text-[11px] text-cyan-700 dark:text-cyan-300">
+                      状态：{statusLabel(foregroundTaskEntry.status)}
+                      {foregroundTaskEntry.updatedAt ? ` · 更新时间 ${formatTime(foregroundTaskEntry.updatedAt)}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 lg:justify-end">
+                    <Button size="sm" onClick={focusForegroundTask}>
+                      <PlayCircle className="mr-2 h-3.5 w-3.5" />
+                      打开主分析入口
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setForegroundTaskEntry(null)}>
+                      关闭入口
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-gray-950">
-              <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><FileText className="h-4 w-4 text-cyan-600" />多个案件分析进度</div>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-                  <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">待入队 {overview?.draft_tasks || 0}</span>
-                  <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">已入队待分析 {overview?.queued_tasks || 0}</span>
-                  <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">执行中 {overview?.running_tasks || 0}</span>
-                  <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">已完成 {overview?.completed_tasks || 0}</span>
-                  <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">失败 {overview?.failed_tasks || 0}</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" onClick={toggleSelectAllQueueTasks} disabled={!queueSelectableTasks.length || isEnqueueingTasks}>
-                    {selectedTaskIds.length === queueSelectableTasks.length && queueSelectableTasks.length ? "取消全选" : "全选待入队"}
-                  </Button>
-                  <Button size="sm" onClick={() => void enqueueTasks(selectedTaskIds)} disabled={!selectedTaskIds.length || isEnqueueingTasks}>
-                    {isEnqueueingTasks ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <ListChecks className="mr-2 h-3.5 w-3.5" />}
-                    推送作业队列
-                  </Button>
+              <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><FileText className="h-4 w-4 text-cyan-600" />多个案件分析进度</div>
+                <div className="flex flex-wrap gap-2 xl:justify-end">
+                  {TASK_STATUS_FILTER_OPTIONS.map((option) => {
+                    const isActive = taskStatusFilter === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => setTaskStatusFilter(option.value)}
+                        className={`rounded-full border px-3 py-1.5 text-[11px] font-medium transition ${isActive ? "border-cyan-700 bg-cyan-700 text-white shadow-sm" : "border-slate-200 bg-white text-slate-600 hover:border-cyan-300 hover:bg-cyan-50 dark:border-slate-800 dark:bg-gray-950 dark:text-slate-300 dark:hover:border-cyan-800 dark:hover:bg-cyan-950/30"}`}
+                      >
+                        {option.label} {taskStatusCounts[option.value] || 0}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {TASK_STATUS_FILTER_OPTIONS.map((option) => {
-                  const isActive = taskStatusFilter === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => setTaskStatusFilter(option.value)}
-                      className={`rounded-full border px-3 py-1.5 text-[11px] font-medium transition ${isActive ? "border-cyan-700 bg-cyan-700 text-white shadow-sm" : "border-slate-200 bg-white text-slate-600 hover:border-cyan-300 hover:bg-cyan-50 dark:border-slate-800 dark:bg-gray-950 dark:text-slate-300 dark:hover:border-cyan-800 dark:hover:bg-cyan-950/30"}`}
-                    >
-                      {option.label} {taskStatusCounts[option.value] || 0}
-                    </button>
-                  );
-                })}
-              </div>
+              <div className="mt-2 text-[10px] text-slate-500 dark:text-slate-400">提示：双击“执行中”任务可关闭行动工作台并切回 HOME 进行前台接管。</div>
               <div className="mt-3 rounded-xl border border-slate-200 px-3 py-3 dark:border-slate-800">
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                   <span>任务完成率</span>
@@ -4149,12 +6285,22 @@ export function CaseFindingSettingsPanel({
               </div>
               <div className="mt-3 space-y-2">
                 {filteredMonitorTasks.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">当前状态下暂无任务。</div>
+                  <div className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">当前筛选下暂无任务。</div>
                 ) : filteredMonitorTasks.map((task) => {
-                  const isSelectable = ["draft", "updated", "failed"].includes(String(task.status || "").toLowerCase());
+                  const isSelectable = String(task.status || "").toLowerCase() !== "running";
                   const taskProgress = typeof task.progress === "number" ? Math.max(0, Math.min(100, task.progress)) : 0;
+                  const isHighlighted = highlightedTaskId === task.id;
+                  const normalizedStatus = String(task.status || "").toLowerCase();
+                  const isRunningTask = normalizedStatus === "running";
+                  const canHandoffToHome = Boolean(onOpenTaskInHome || onApplyManualCaseAnalysis);
                   return (
-                    <div key={task.id} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                    <div
+                      key={task.id}
+                      ref={(node) => { taskCardRefs.current[task.id] = node; }}
+                      onDoubleClick={isRunningTask ? () => handoffTaskToHome(task, "double_click") : undefined}
+                      title={isRunningTask ? "双击切回 HOME 并前台接管该任务" : undefined}
+                      className={`rounded-lg border p-3 transition-all duration-300 ${isRunningTask ? "cursor-pointer" : ""} ${isHighlighted ? "border-cyan-400 bg-cyan-50/70 shadow-[0_0_0_1px_rgba(6,182,212,0.35)] dark:border-cyan-700 dark:bg-cyan-950/25" : "border-slate-200 dark:border-slate-800"}`}
+                    >
                       <div className="flex items-start gap-3">
                         <Checkbox className="mt-0.5 h-5 w-5 rounded border-2 border-slate-600 bg-white shadow-sm data-[state=checked]:border-cyan-700 data-[state=checked]:bg-cyan-700 dark:border-slate-300 dark:bg-slate-950" checked={selectedTaskIds.includes(task.id)} disabled={!isSelectable || isEnqueueingTasks} onCheckedChange={(checked) => toggleTaskSelection(task.id, Boolean(checked))} />
                         <div className="min-w-0 flex-1">
@@ -4168,7 +6314,7 @@ export function CaseFindingSettingsPanel({
                               <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusClass(task.status)}`}>{statusLabel(task.status)}</span>
                             </div>
                           </div>
-                          <div className="mt-2 text-[11px] leading-5 text-slate-600 dark:text-slate-300">{task.progress_label || task.objective}</div>
+                          <div className="mt-2 text-[11px] leading-5 text-slate-600 dark:text-slate-300">{task.progress_label || stripPrefilledSimilarityDirective(task.objective)}</div>
                           <Progress value={taskProgress} className="mt-2 h-1.5" />
                           <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
                             <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">{task.target}</span>
@@ -4195,6 +6341,87 @@ export function CaseFindingSettingsPanel({
                             {task.started_at ? <span>开始 {formatTime(task.started_at)}</span> : null}
                             {task.completed_at ? <span>完成 {formatTime(task.completed_at)}</span> : null}
                             {task.updated_at ? <span>更新 {formatTime(task.updated_at)}</span> : null}
+                          </div>
+                          {canHandoffToHome ? (
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                              <Button
+                                variant={isRunningTask ? "default" : "outline"}
+                                size="sm"
+                                className="h-7 px-2 text-[10px]"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handoffTaskToHome(task, "button");
+                                }}
+                              >
+                                <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
+                                前台接管
+                              </Button>
+                              {isRunningTask ? <span className="rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[10px] text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-300">后台执行不中断</span> : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-gray-950">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100"><FileText className="h-4 w-4 text-cyan-600" />查看报告</div>
+                <span className="inline-flex w-fit items-center rounded-full border border-slate-200 px-2.5 py-1 text-[10px] text-slate-500 dark:border-slate-700 dark:text-slate-400">已完成 {reportTasks.length}</span>
+              </div>
+              <div className="mt-3 space-y-2">
+                {reportTasks.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">暂无已完成报告。</div>
+                ) : reportTasks.map((task) => {
+                  const primaryArtifact = pickPrimaryReportArtifact(task);
+                  const reportFilePath = String(primaryArtifact?.display_path || primaryArtifact?.path || "").trim();
+                  const reportDirectoryPath = resolveTaskDirectoryPath(task);
+                  return (
+                    <div key={`report-${task.id}`} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                      <div className="flex items-start gap-3">
+                        <Checkbox className="mt-0.5 h-5 w-5 rounded border-2 border-slate-600 bg-white shadow-sm data-[state=checked]:border-cyan-700 data-[state=checked]:bg-cyan-700 dark:border-slate-300 dark:bg-slate-950" checked={selectedTaskIds.includes(task.id)} disabled={isDeletingTasks} onCheckedChange={(checked) => toggleTaskSelection(task.id, Boolean(checked))} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100" title={task.title}>{task.title}</div>
+                              <div className="mt-1 truncate text-[11px] text-slate-500 dark:text-slate-400" title={task.case_title}>{task.case_title || "未关联案件标题"}</div>
+                            </div>
+                            <span className={`w-fit shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusClass(task.status)}`}>{statusLabel(task.status)}</span>
+                          </div>
+                          {task.result_summary ? <div className="mt-2 text-[11px] leading-5 text-slate-600 dark:text-slate-300">{task.result_summary}</div> : null}
+                          <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                            {task.report_formats?.length ? <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">格式 {task.report_formats.join("/")}</span> : null}
+                            {task.delivery_mode ? <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">{saveModeLabel(task.delivery_mode)}</span> : null}
+                            {task.package_mode ? <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">{packageModeLabel(task.package_mode)}</span> : null}
+                            {task.completed_at ? <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">完成 {formatTime(task.completed_at)}</span> : null}
+                          </div>
+                          {task.artifacts?.length ? (
+                            <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                              {task.artifacts.slice(0, 4).map((artifact) => (
+                                <span key={`${task.id}-${artifact.path}-${artifact.format}`} className="max-w-full truncate rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700" title={artifact.path}>
+                                  {artifact.format.toUpperCase()} · {artifact.display_path || artifact.path}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Button size="sm" onClick={() => openTaskReportFile(task)} disabled={!reportFilePath}>
+                              <Eye className="mr-2 h-3.5 w-3.5" />
+                              打开报告文件
+                            </Button>
+                            <Button variant="outline" size="sm" onClick={() => openTaskReportDirectory(task)} disabled={!reportDirectoryPath}>
+                              <ExternalLink className="mr-2 h-3.5 w-3.5" />
+                              打开目录
+                            </Button>
+                            {onApplyManualCaseAnalysis || onOpenTaskInHome ? (
+                              <Button variant="outline" size="sm" onClick={() => pushTaskToNextStep(task)}>
+                                <Send className="mr-2 h-3.5 w-3.5" />
+                                回填主分析
+                              </Button>
+                            ) : null}
                           </div>
                         </div>
                       </div>

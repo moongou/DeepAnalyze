@@ -79,6 +79,7 @@ import { useProjects } from "@/hooks/useProjects";
 import { useKnowledgeBase } from "@/hooks/useKnowledgeBase";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { isSuperUserUsername } from "@/lib/userRoles";
+import { getStoredAuthToken } from "@/lib/auth";
 import { AgentIntroDialog } from "@/components/dialogs/AgentIntroDialog";
 import { SideGuidanceDialog } from "@/components/dialogs/SideGuidanceDialog";
 import { TaskTreeDialog, type TaskTreeNode, parseTaskTreeContent } from "@/components/dialogs/TaskTreeDialog";
@@ -231,9 +232,65 @@ const RAIN_DROP_STYLES = [
   { left: "84%", delay: "0.28s", duration: "1.03s", height: "17px", opacity: 0.86, blur: "0px" },
 ];
 
+const RAIN_STATUS_SEGMENTS = ["骤雨筛案", "疾笔成卷"] as const;
+
+const RAIN_STATUS_TEXT_COLORS = [
+  { color: "#ef4444", glow: "rgba(239,68,68,0.38)" },
+  { color: "#f97316", glow: "rgba(249,115,22,0.36)" },
+  { color: "#f59e0b", glow: "rgba(245,158,11,0.36)" },
+  { color: "#10b981", glow: "rgba(16,185,129,0.36)" },
+  { color: "#3b82f6", glow: "rgba(59,130,246,0.38)" },
+  { color: "#06b6d4", glow: "rgba(6,182,212,0.36)" },
+  { color: "#6366f1", glow: "rgba(99,102,241,0.38)" },
+  { color: "#8b5cf6", glow: "rgba(139,92,246,0.38)" },
+  { color: "#d946ef", glow: "rgba(217,70,239,0.38)" },
+] as const;
+
+const RAIN_STATUS_MOTION_VARIANTS = [
+  { enterX: 24, enterY: 10, exitX: -28, exitY: -8 },
+  { enterX: -24, enterY: 11, exitX: 30, exitY: -10 },
+  { enterX: 0, enterY: -15, exitX: -22, exitY: 14 },
+  { enterX: 0, enterY: 15, exitX: 24, exitY: -14 },
+  { enterX: 20, enterY: -12, exitX: -26, exitY: 10 },
+  { enterX: -22, enterY: -10, exitX: 26, exitY: 12 },
+] as const;
+
+function pickNextRandomIndex(total: number, current: number) {
+  if (total <= 1) return 0;
+  let next = current;
+  while (next === current) {
+    next = Math.floor(Math.random() * total);
+  }
+  return next;
+}
+
 function RainStatusPill() {
+  const [frameState, setFrameState] = useState({
+    frame: 0,
+    segmentIndex: 0,
+    colorIndex: 0,
+    motionIndex: 0,
+  });
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setFrameState((previous) => ({
+        frame: previous.frame + 1,
+        segmentIndex: (previous.segmentIndex + 1) % RAIN_STATUS_SEGMENTS.length,
+        colorIndex: pickNextRandomIndex(RAIN_STATUS_TEXT_COLORS.length, previous.colorIndex),
+        motionIndex: pickNextRandomIndex(RAIN_STATUS_MOTION_VARIANTS.length, previous.motionIndex),
+      }));
+    }, 1040);
+
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const activeText = RAIN_STATUS_SEGMENTS[frameState.segmentIndex];
+  const activeColor = RAIN_STATUS_TEXT_COLORS[frameState.colorIndex];
+  const activeMotion = RAIN_STATUS_MOTION_VARIANTS[frameState.motionIndex];
+
   return (
-    <div className="relative flex shrink-0 overflow-hidden rounded-[24px] border border-sky-300/80 bg-[linear-gradient(145deg,rgba(239,249,255,0.98),rgba(219,234,254,0.94))] px-3 py-2 text-sky-700 shadow-[0_14px_34px_rgba(14,165,233,0.22)] dark:border-sky-500/45 dark:bg-[linear-gradient(145deg,rgba(8,47,73,0.88),rgba(12,74,110,0.78))] dark:text-sky-100">
+    <div className="relative flex shrink-0 overflow-hidden rounded-[22px] border border-sky-300/80 bg-[linear-gradient(145deg,rgba(239,249,255,0.98),rgba(219,234,254,0.94))] px-3 py-2 text-sky-700 shadow-[0_14px_34px_rgba(14,165,233,0.22)] dark:border-sky-500/45 dark:bg-[linear-gradient(145deg,rgba(8,47,73,0.88),rgba(12,74,110,0.78))] dark:text-sky-100">
       <style jsx>{`
         @keyframes guanyu-rain-fall {
           0% {
@@ -273,32 +330,42 @@ function RainStatusPill() {
           }
         }
 
-        @keyframes guanyu-text-blink {
-          0%,
-          100% {
-            opacity: 0.82;
-            filter: saturate(1) brightness(1);
-            text-shadow: 0 0 0 rgba(125, 211, 252, 0);
+        @keyframes guanyu-text-fly {
+          0% {
+            opacity: 0;
+            transform: translate3d(var(--guanyu-enter-x, 24px), var(--guanyu-enter-y, 10px), 0) scale(0.76);
+            letter-spacing: 0.34em;
+            filter: saturate(0.72) brightness(0.92);
           }
-          33% {
+          18% {
             opacity: 1;
-            filter: hue-rotate(-10deg) saturate(1.45) brightness(1.08);
-            text-shadow: 0 0 12px rgba(56, 189, 248, 0.28);
           }
-          66% {
-            opacity: 0.94;
-            filter: hue-rotate(12deg) saturate(1.7) brightness(1.14);
-            text-shadow: 0 0 18px rgba(34, 211, 238, 0.34);
+          28% {
+            transform: translate3d(0, 0, 0) scale(1.08);
+            letter-spacing: 0.18em;
+            filter: saturate(1.15) brightness(1.04);
+          }
+          68% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+            letter-spacing: 0.16em;
+            filter: saturate(1.08) brightness(1.02);
+          }
+          100% {
+            opacity: 0;
+            transform: translate3d(var(--guanyu-exit-x, -28px), var(--guanyu-exit-y, -8px), 0) scale(0.86);
+            letter-spacing: 0.3em;
+            filter: saturate(1.2) brightness(1.1);
           }
         }
       `}</style>
-      <div className="relative h-[46px] w-[124px] shrink-0">
+      <div className="relative h-[50px] w-[110px] shrink-0">
         <div
-          className="absolute left-1/2 top-[3px] h-4 w-[60px] -translate-x-1/2 rounded-full bg-gradient-to-b from-white/95 via-sky-100/85 to-sky-200/80 shadow-[0_8px_18px_rgba(125,211,252,0.28)] dark:from-sky-100/30 dark:via-sky-200/20 dark:to-sky-400/18"
+          className="absolute left-1/2 top-[3px] h-4 w-[52px] -translate-x-1/2 rounded-full bg-gradient-to-b from-white/95 via-sky-100/85 to-sky-200/80 shadow-[0_8px_18px_rgba(125,211,252,0.28)] dark:from-sky-100/30 dark:via-sky-200/20 dark:to-sky-400/18"
           style={{ animation: "guanyu-cloud-float 4s ease-in-out infinite" }}
         />
-        <div className="absolute left-[28px] top-[7px] h-5 w-5 rounded-full bg-white/90 blur-[1px] dark:bg-sky-100/35" />
-        <div className="absolute right-[30px] top-[8px] h-4 w-4 rounded-full bg-sky-50/85 blur-[1px] dark:bg-sky-100/30" />
+        <div className="absolute left-[24px] top-[7px] h-5 w-5 rounded-full bg-white/90 blur-[1px] dark:bg-sky-100/35" />
+        <div className="absolute right-[24px] top-[8px] h-4 w-4 rounded-full bg-sky-50/85 blur-[1px] dark:bg-sky-100/30" />
         {RAIN_DROP_STYLES.map((drop, index) => (
           <span
             key={`${drop.left}-${index}`}
@@ -313,12 +380,21 @@ function RainStatusPill() {
             }}
           />
         ))}
-        <div className="absolute inset-0 flex items-center justify-center">
+        <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
           <span
-            className="relative whitespace-nowrap px-1 text-xs leading-none font-semibold tracking-normal text-center text-sky-800 dark:text-sky-100"
-            style={{ animation: "guanyu-text-blink 1.8s ease-in-out infinite" }}
+            key={`${activeText}-${frameState.frame}`}
+            className="relative inline-flex min-w-[4.8em] items-center justify-center whitespace-nowrap px-0.5 text-center text-[16px] font-black leading-none tracking-[0.16em]"
+            style={{
+              ["--guanyu-enter-x" as string]: `${activeMotion.enterX}px`,
+              ["--guanyu-enter-y" as string]: `${activeMotion.enterY}px`,
+              ["--guanyu-exit-x" as string]: `${activeMotion.exitX}px`,
+              ["--guanyu-exit-y" as string]: `${activeMotion.exitY}px`,
+              color: activeColor.color,
+              textShadow: `0 0 14px ${activeColor.glow}, 0 4px 16px rgba(15,23,42,0.14)`,
+              animation: "guanyu-text-fly 1.04s cubic-bezier(0.22,1,0.36,1) both",
+            }}
           >
-            嚓擦推演，滴滴入卷
+            {activeText}
           </span>
         </div>
         <span
@@ -383,6 +459,7 @@ interface SavedDatabaseConnection {
 interface DataSourceSelectionState {
   selectedDbSourceIds: string[];
   allowFilesOnly: boolean;
+  generateContext: boolean;
 }
 
 type WorkspaceNode = {
@@ -566,8 +643,8 @@ const DEFAULT_ANALYSIS_HISTORY_SETTINGS: AnalysisHistorySettings = {
   capture_stream_progress: true,
   capture_prompt_preview: true,
   max_runs: 120,
-  stream_progress_chunk_interval: 40,
-  stream_progress_char_interval: 1600,
+  stream_progress_chunk_interval: 12,
+  stream_progress_char_interval: 500,
 };
 
 const createClientId = () =>
@@ -1409,6 +1486,27 @@ const ANALYSIS_PRINCIPLES = [
   { label: "死循环检测", desc: "自动检测并跳出分析死循环，更换分析策略", key: "deadLoopDetectionEnabled" },
 ] as const;
 
+const resolveDefaultModelVersion = (startupMode: StartupMode): "mlx" | "gpu" | "cpu" => {
+  if (startupMode === "cpu_only") {
+    return "cpu";
+  }
+  if (typeof navigator !== "undefined") {
+    const fingerprint = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+    if (/(mac|iphone|ipad)/.test(fingerprint)) {
+      return "mlx";
+    }
+  }
+  return "gpu";
+};
+
+const normalizeModelVersionValue = (value: unknown, startupMode: StartupMode): "mlx" | "gpu" | "cpu" => {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (normalized === "mlx" || normalized === "gpu" || normalized === "cpu") {
+    return normalized;
+  }
+  return resolveDefaultModelVersion(startupMode);
+};
+
 export function ThreePanelInterface() {
   const startupMode = STARTUP_MODE;
   const isCpuOnlyStartupMode = startupMode === "cpu_only";
@@ -1497,7 +1595,7 @@ export function ThreePanelInterface() {
   const [analysisStrategy, setAnalysisStrategy] = useState<string>("聚焦诉求");
   const [temperature, setTemperature] = useState<number | null>(null); // null means auto based on strategy
   const [analysisMode, setAnalysisMode] = useState<string>("full_agent"); // "interactive" or "full_agent"
-  const [modelVersion, setModelVersion] = useState<string>("mlx"); // "mlx" or "gpu"
+  const [modelVersion, setModelVersion] = useState<"mlx" | "gpu" | "cpu">(STARTUP_MODE === "cpu_only" ? "cpu" : "mlx");
   const [showSettingsDialog, setShowSettingsDialog] = useState(false); // 系统设置弹窗
   // 七大原则开关
   const [selfCorrectionEnabled, setSelfCorrectionEnabled] = useState(true);
@@ -1637,10 +1735,12 @@ export function ThreePanelInterface() {
   const [pendingDataSourceSelection, setPendingDataSourceSelection] = useState<DataSourceSelectionState>({
     selectedDbSourceIds: [],
     allowFilesOnly: false,
+    generateContext: true,
   });
   const [dataSourceSelection, setDataSourceSelection] = useState<DataSourceSelectionState>({
     selectedDbSourceIds: [],
     allowFilesOnly: false,
+    generateContext: true,
   });
   const [pendingSendOverrideMessage, setPendingSendOverrideMessage] = useState<string | null>(null);
   const [deletingDbConnectionId, setDeletingDbConnectionId] = useState<string | null>(null);
@@ -2855,16 +2955,30 @@ export function ThreePanelInterface() {
     isDbReady,
   ]);
 
-  const loadAnalysisHistoryDetail = useCallback(async (runId: string, options?: { silent?: boolean }) => {
+  const getAnalysisHistoryAuthHeaders = useCallback((): Record<string, string> => {
+    const authToken = getStoredAuthToken();
+    return authToken ? { Authorization: `Bearer ${authToken}` } : {};
+  }, []);
+
+  const loadAnalysisHistoryDetail = useCallback(async (runId: string, options?: { silent?: boolean; ownerUsername?: string }) => {
     if (!runId) {
+      setSelectedAnalysisHistoryRun(null);
+      setAnalysisHistoryEvents([]);
+      return;
+    }
+    const authHeaders = getAnalysisHistoryAuthHeaders();
+    if (!authHeaders.Authorization) {
       setSelectedAnalysisHistoryRun(null);
       setAnalysisHistoryEvents([]);
       return;
     }
     setIsLoadingAnalysisHistoryDetail(true);
     try {
-      const username = encodeURIComponent((currentUser || "default").trim() || "default");
-      const response = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}/${encodeURIComponent(runId)}?username=${username}`);
+      const username = encodeURIComponent((options?.ownerUsername || currentUser || "default").trim() || "default");
+      const response = await fetch(
+        `${API_URLS.ANALYSIS_HISTORY_LIST}/${encodeURIComponent(runId)}?username=${username}`,
+        { headers: authHeaders },
+      );
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload?.success) {
         throw new Error(payload?.detail || payload?.message || "分析历史详情加载失败");
@@ -2879,13 +2993,24 @@ export function ThreePanelInterface() {
     } finally {
       setIsLoadingAnalysisHistoryDetail(false);
     }
-  }, [currentUser, toast]);
+  }, [currentUser, getAnalysisHistoryAuthHeaders, toast]);
 
   const loadAnalysisHistory = useCallback(async (options?: { preferredRunId?: string; silent?: boolean }) => {
+    const authHeaders = getAnalysisHistoryAuthHeaders();
+    if (!authHeaders.Authorization) {
+      setAnalysisHistoryRuns([]);
+      setAnalysisHistoryEvents([]);
+      setSelectedAnalysisHistoryRun(null);
+      setAnalysisHistoryStats({ total: 0, completed: 0, failed: 0, warning: 0 });
+      return;
+    }
     setIsLoadingAnalysisHistory(true);
     try {
       const username = encodeURIComponent((currentUser || "default").trim() || "default");
-      const response = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}?username=${username}&limit=40`);
+      const response = await fetch(
+        `${API_URLS.ANALYSIS_HISTORY_LIST}?username=${username}&limit=40`,
+        { headers: authHeaders },
+      );
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload?.success) {
         throw new Error(payload?.detail || payload?.message || "分析历史加载失败");
@@ -2895,7 +3020,7 @@ export function ThreePanelInterface() {
         ...DEFAULT_ANALYSIS_HISTORY_SETTINGS,
         ...(payload.settings || {}),
       });
-      const runs = Array.isArray(payload.runs) ? payload.runs : [];
+      const runs: AnalysisHistoryRunSummary[] = Array.isArray(payload.runs) ? payload.runs : [];
       setAnalysisHistoryRuns(runs);
       setAnalysisHistoryStats({
         total: Number(payload.stats?.total || 0),
@@ -2910,8 +3035,13 @@ export function ThreePanelInterface() {
         (runs[0]?.run_id as string | undefined) ||
         "";
 
-      if (preferredRunId) {
-        await loadAnalysisHistoryDetail(preferredRunId, { silent: true });
+      const preferredRun = runs.find((item) => item?.run_id === preferredRunId) || runs[0] || null;
+
+      if (preferredRun?.run_id) {
+        await loadAnalysisHistoryDetail(preferredRun.run_id, {
+          silent: true,
+          ownerUsername: String(preferredRun.username || "").trim(),
+        });
       } else {
         setSelectedAnalysisHistoryRun(null);
         setAnalysisHistoryEvents([]);
@@ -2924,22 +3054,23 @@ export function ThreePanelInterface() {
     } finally {
       setIsLoadingAnalysisHistory(false);
     }
-  }, [currentUser, loadAnalysisHistoryDetail, selectedAnalysisHistoryRun?.run_id, toast]);
+  }, [currentUser, getAnalysisHistoryAuthHeaders, loadAnalysisHistoryDetail, selectedAnalysisHistoryRun?.run_id, toast]);
 
   const handleSelectAnalysisHistoryRun = useCallback((runId: string) => {
     const existingRun = analysisHistoryRuns.find((item) => item.run_id === runId) || null;
     if (existingRun) {
       setSelectedAnalysisHistoryRun(existingRun);
     }
-    void loadAnalysisHistoryDetail(runId);
+    void loadAnalysisHistoryDetail(runId, { ownerUsername: String(existingRun?.username || "").trim() });
   }, [analysisHistoryRuns, loadAnalysisHistoryDetail]);
 
   const handleSaveAnalysisHistorySettings = useCallback(async () => {
     setIsSavingAnalysisHistorySettings(true);
     try {
+      const authHeaders = getAnalysisHistoryAuthHeaders();
       const response = await fetch(API_URLS.CONFIG_ANALYSIS_HISTORY_SAVE, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({
           username: currentUser || "default",
           settings: analysisHistorySettings,
@@ -2961,7 +3092,7 @@ export function ThreePanelInterface() {
     } finally {
       setIsSavingAnalysisHistorySettings(false);
     }
-  }, [analysisHistorySettings, currentUser, loadAnalysisHistory, selectedAnalysisHistoryRun?.run_id, toast]);
+  }, [analysisHistorySettings, currentUser, getAnalysisHistoryAuthHeaders, loadAnalysisHistory, selectedAnalysisHistoryRun?.run_id, toast]);
 
   const handleDeleteAnalysisHistorySessions = useCallback(async (sessionIds: string[]) => {
     const normalizedSessionIds = Array.from(new Set(sessionIds.map((item) => String(item || "").trim()).filter(Boolean)));
@@ -2971,9 +3102,10 @@ export function ThreePanelInterface() {
 
     setIsDeletingAnalysisHistory(true);
     try {
+      const authHeaders = getAnalysisHistoryAuthHeaders();
       const response = await fetch(API_URLS.ANALYSIS_HISTORY_DELETE, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({
           username: currentUser || "default",
           session_ids: normalizedSessionIds,
@@ -2998,7 +3130,7 @@ export function ThreePanelInterface() {
     } finally {
       setIsDeletingAnalysisHistory(false);
     }
-  }, [analysisHistoryRuns, currentUser, loadAnalysisHistory, runtimeAnalysisRun?.session_id, toast]);
+  }, [analysisHistoryRuns, currentUser, getAnalysisHistoryAuthHeaders, loadAnalysisHistory, runtimeAnalysisRun?.session_id, toast]);
 
   useEffect(() => {
     if (showSystemSettings && systemSettingsTab === "history") {
@@ -3359,10 +3491,19 @@ export function ThreePanelInterface() {
       return;
     }
 
+    const authHeaders = getAnalysisHistoryAuthHeaders();
+    if (!authHeaders.Authorization) {
+      setRuntimeAnalysisRun(null);
+      setRuntimeAnalysisEvents([]);
+      return;
+    }
+
     setIsLoadingRuntimeAnalysisTrace(true);
     try {
       const username = encodeURIComponent((currentUser || "default").trim() || "default");
-      const response = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}?username=${username}&limit=20`);
+      const response = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}?username=${username}&limit=20`, {
+        headers: authHeaders,
+      });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload?.success) {
         throw new Error(payload?.detail || payload?.message || "运行态分析历史加载失败");
@@ -3387,7 +3528,9 @@ export function ThreePanelInterface() {
         return;
       }
 
-      const detailResponse = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}/${encodeURIComponent(latestRunForSession.run_id)}?username=${username}`);
+      const detailResponse = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}/${encodeURIComponent(latestRunForSession.run_id)}?username=${username}`, {
+        headers: authHeaders,
+      });
       const detailPayload = await detailResponse.json().catch(() => ({}));
       if (!detailResponse.ok || !detailPayload?.success) {
         throw new Error(detailPayload?.detail || detailPayload?.message || "运行态分析详情加载失败");
@@ -3403,7 +3546,7 @@ export function ThreePanelInterface() {
     } finally {
       setIsLoadingRuntimeAnalysisTrace(false);
     }
-  }, [currentUser, runtimeAnalysisEvents.length, runtimeAnalysisRun?.event_count, runtimeAnalysisRun?.run_id, runtimeAnalysisRun?.updated_at, sessionId, toast]);
+  }, [currentUser, getAnalysisHistoryAuthHeaders, runtimeAnalysisEvents.length, runtimeAnalysisRun?.event_count, runtimeAnalysisRun?.run_id, runtimeAnalysisRun?.updated_at, sessionId, toast]);
 
   const submitPasswordChange = useCallback(async () => {
     if (!currentUser) {
@@ -3469,7 +3612,7 @@ export function ThreePanelInterface() {
     void loadRuntimeAnalysisTrace({ silent: true });
     const timer = window.setInterval(() => {
       void loadRuntimeAnalysisTrace({ silent: true });
-    }, 800);
+    }, 400);
     return () => window.clearInterval(timer);
   }, [isAnalyzing, loadRuntimeAnalysisTrace, runtimeAnalysisRun?.status]);
 
@@ -3563,6 +3706,11 @@ export function ThreePanelInterface() {
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(
     null
   );
+  const pendingCaseFindingAutoSendRef = useRef<{
+    sessionId: string;
+    prompt: string;
+    confirmedSelectedDbSourceIds: string[];
+  } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const exportReportBackendRef = useRef<any>(null); // Initialize as null
   const saveChatTimerRef = useRef<number | null>(null);
@@ -3604,7 +3752,11 @@ export function ThreePanelInterface() {
         setPendingAnalysisLanguage(normalizedLanguage);
       }
       const savedModelVersion = localStorage.getItem("modelVersion");
-      if (savedModelVersion) setModelVersion(savedModelVersion);
+      const resolvedModelVersion = normalizeModelVersionValue(savedModelVersion, startupMode);
+      setModelVersion(resolvedModelVersion);
+      if (!savedModelVersion) {
+        localStorage.setItem("modelVersion", resolvedModelVersion);
+      }
       // 加载七大原则设置
       const loadBoolSetting = (key: string, setter: (v: boolean) => void) => {
         const val = localStorage.getItem(key);
@@ -4447,8 +4599,166 @@ ${analysisContent}
     setInputValue(nextPrompt);
     setIsComposerCollapsed(false);
     setShowSystemSettings(false);
-    toast({ description: "已将案件要素转入分析输入框，可关闭工作台后发送", placement: "system" });
+    toast({ description: "已将案件要素转入分析输入框，可直接发送", placement: "system" });
   }, [toast]);
+
+  const resolveCaseFindingHandoffDbSourceIds = useCallback(() => {
+    const validIds = new Set(savedDbConnections.map((item) => item.id));
+    const explicitIds = effectiveSelectedDbSourceIds.filter((id) => validIds.has(id));
+    if (explicitIds.length) {
+      return explicitIds;
+    }
+    const rememberedIds = (dataSourceSelection.selectedDbSourceIds || []).filter((id) => validIds.has(id));
+    if (rememberedIds.length) {
+      return rememberedIds;
+    }
+    if (savedDbConnections.length === 1) {
+      return [savedDbConnections[0].id];
+    }
+    return [] as string[];
+  }, [dataSourceSelection.selectedDbSourceIds, effectiveSelectedDbSourceIds, savedDbConnections]);
+
+  const resetToFreshAnalysisSession = useCallback(async (options?: { suppressToast?: boolean }) => {
+    if (isTyping) {
+      toast({ description: "执行中，暂时无法开启新会话", variant: "destructive" });
+      return null;
+    }
+
+    pendingCaseFindingAutoSendRef.current = null;
+
+    suppressWorkspaceRefreshCount.current += 1;
+    try {
+      await fetch(`${API_URLS.WORKSPACE_CLEAR}?session_id=${sessionId}&username=${currentUser || "default"}`, {
+        method: "DELETE",
+      });
+    } catch (e) {
+      console.warn("Failed to clear workspace for new session", e);
+    } finally {
+      suppressWorkspaceRefreshCount.current -= 1;
+    }
+
+    setWorkspaceFiles([]);
+    setWorkspaceTree(null);
+    setAttachments([]);
+    setHistoryInputs([]);
+    setCollapsedSections({});
+    setManualLocks({});
+    setProjectName("");
+    setSideGuidanceHistory([]);
+    setSelectedAnalysisHistoryRun(null);
+    setAnalysisHistoryEvents([]);
+    setRuntimeAnalysisRun(null);
+    setRuntimeAnalysisEvents([]);
+    setHasAnalysisCompleted(false);
+    setShowTaskTreeDialog(false);
+    setTaskTreeData(null);
+    setSelectedTasks(new Set());
+    setMessages([createWelcomeMessage()]);
+    localStorage.removeItem(CHAT_STORAGE_KEY);
+    setInputValue("");
+    setCodeEditorContent("");
+    setActiveSection("");
+
+    const newSid = `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    localStorage.setItem("sessionId", newSid);
+    setSessionId(newSid);
+
+    if (!options?.suppressToast) {
+      toast({ description: "已开启全新分析会话" });
+    }
+    return newSid;
+  }, [currentUser, isTyping, sessionId, toast]);
+
+  const handleOpenCaseFindingTaskInHome = useCallback((
+    analysisPrompt: string,
+    meta?: {
+      taskId: string;
+      taskTitle: string;
+      taskStatus: string;
+      taskStatusLabel?: string;
+      caseTitle?: string;
+      objective?: string;
+      progressLabel?: string;
+      resultSummary?: string;
+      deliveryDir?: string;
+      outputPath?: string;
+      reportFormats?: string[];
+      artifactPaths?: string[];
+      itemId?: string;
+      hypothesisId?: string;
+      autoSend?: boolean;
+    },
+  ) => {
+    void (async () => {
+      const nextPrompt = String(analysisPrompt || "").trim();
+      if (!nextPrompt) {
+        return;
+      }
+
+      const artifactPaths = (Array.isArray(meta?.artifactPaths) ? meta?.artifactPaths : [])
+        .map((value) => String(value || "").trim())
+        .filter(Boolean)
+        .slice(0, 12);
+      const candidatePaths = [
+        ...artifactPaths,
+        String(meta?.outputPath || "").trim(),
+        String(meta?.deliveryDir || "").trim(),
+      ].filter(Boolean);
+      const preferredCategory = candidatePaths.reduce<OutputCategoryId | null>((matched, rawPath) => {
+        if (matched) {
+          return matched;
+        }
+        const normalizedPath = String(rawPath || "").replace(/\\/g, "/").trim();
+        if (!normalizedPath) {
+          return null;
+        }
+        const name = normalizedPath.split("/").filter(Boolean).pop() || normalizedPath;
+        const extension = normalizeWorkspaceExtension(name, "");
+        const category = getWorkspaceOutputCategory(name, normalizedPath, extension);
+        return category === "other" ? null : category;
+      }, null) || "reports";
+
+      const nextSessionId = await resetToFreshAnalysisSession({ suppressToast: true });
+      if (!nextSessionId) {
+        return;
+      }
+
+      const confirmedSelectedDbSourceIds = resolveCaseFindingHandoffDbSourceIds();
+      const shouldAutoSend = Boolean(meta?.autoSend) && confirmedSelectedDbSourceIds.length > 0;
+      pendingCaseFindingAutoSendRef.current = shouldAutoSend
+        ? {
+            sessionId: nextSessionId,
+            prompt: nextPrompt,
+            confirmedSelectedDbSourceIds,
+          }
+        : null;
+
+      setShowCaseFindingWorkbench(false);
+      setShowSystemSettings(false);
+      setIsLeftPanelDocked(false);
+      setComposerHeightMode("auto");
+      setInputValue(nextPrompt);
+      setIsComposerCollapsed(false);
+      setActiveWorkspaceOutputCategory(preferredCategory);
+
+      if (Boolean(meta?.autoSend) && !shouldAutoSend) {
+        toast({
+          description: meta?.taskTitle
+            ? `已开启全新分析并载入任务：${meta.taskTitle}。当前未锁定数据库数据源，请确认后再发送。`
+            : "已开启全新分析并载入任务，但当前未锁定数据库数据源，请确认后再发送。",
+          placement: "system",
+        });
+        return;
+      }
+
+      toast({
+        description: shouldAutoSend
+          ? (meta?.taskTitle ? `已开启全新分析并自动接管任务：${meta.taskTitle}` : "已开启全新分析并自动接管当前任务")
+          : (meta?.taskTitle ? `已开启全新分析，接管任务已写入输入框：${meta.taskTitle}` : "已开启全新分析，接管任务已写入输入框"),
+        placement: "system",
+      });
+    })();
+  }, [resetToFreshAnalysisSession, resolveCaseFindingHandoffDbSourceIds, toast]);
 
   const getComposerMaxHeight = useCallback(() => {
     if (typeof window === "undefined") {
@@ -4960,53 +5270,7 @@ ${analysisContent}
 
   // 创建全新 Session
   const createNewSession = async () => {
-    if (isTyping) {
-      toast({ description: "执行中，暂时无法开启新会话", variant: "destructive" });
-      return;
-    }
-
-    // 1. 抑制轮询 + 清空当前工作区文件 (发送 DELETE 请求)
-    suppressWorkspaceRefreshCount.current += 1;
-    try {
-      await fetch(`${API_URLS.WORKSPACE_CLEAR}?session_id=${sessionId}&username=${currentUser || "default"}`, {
-        method: "DELETE",
-      });
-    } catch (e) {
-      console.warn("Failed to clear workspace for new session", e);
-    } finally {
-      suppressWorkspaceRefreshCount.current -= 1;
-    }
-
-    // 2. 重置 UI 状态（在设置新 sessionId 之前，防止轮询干扰）
-    setWorkspaceFiles([]);
-    setWorkspaceTree(null);
-    setAttachments([]);
-    setHistoryInputs([]);
-    setCollapsedSections({});
-    setManualLocks({});
-    setProjectName("");
-    setSideGuidanceHistory([]);
-    setSelectedAnalysisHistoryRun(null);
-    setAnalysisHistoryEvents([]);
-    setRuntimeAnalysisRun(null);
-    setRuntimeAnalysisEvents([]);
-    setHasAnalysisCompleted(false);
-    setShowTaskTreeDialog(false);
-    setTaskTreeData(null);
-    setSelectedTasks(new Set());
-    // 清空聊天区域、输入框、代码编辑器
-    setMessages([createWelcomeMessage()]);
-    localStorage.removeItem(CHAT_STORAGE_KEY);
-    setInputValue("");
-    setCodeEditorContent("");
-    setActiveSection("");
-
-    // 3. 生成新 Session ID（这会触发 useEffect 加载新工作区，但新工作区是空的）
-    const newSid = `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    localStorage.setItem("sessionId", newSid);
-    setSessionId(newSid);
-
-    toast({ description: "已开启全新分析会话" });
+    await resetToFreshAnalysisSession();
   };
 
   useEffect(() => {
@@ -5288,7 +5552,7 @@ ${analysisContent}
         const restoreDataSourceSelection = (connections: SavedDatabaseConnection[]) => {
           if (typeof window === "undefined") {
             setSelectedDbSourceIds([]);
-            setDataSourceSelection({ selectedDbSourceIds: [], allowFilesOnly: false });
+            setDataSourceSelection({ selectedDbSourceIds: [], allowFilesOnly: false, generateContext: true });
             setSourceSelectionExplicit(false);
             return;
           }
@@ -5307,6 +5571,7 @@ ${analysisContent}
                 storedSelection = {
                   selectedDbSourceIds: parsedIds,
                   allowFilesOnly: Boolean(parsed.allowFilesOnly),
+                  generateContext: parsed.generateContext !== false,
                 };
               }
             } catch {
@@ -5321,6 +5586,7 @@ ${analysisContent}
           setDataSourceSelection({
             selectedDbSourceIds: restoredIds,
             allowFilesOnly: Boolean(storedSelection?.allowFilesOnly),
+            generateContext: storedSelection?.generateContext !== false,
           });
           setSourceSelectionExplicit(restoredIds.length > 0 || Boolean(storedSelection?.allowFilesOnly));
         };
@@ -5442,7 +5708,11 @@ ${analysisContent}
         if (prev.selectedDbSourceIds.length === 0 && !prev.allowFilesOnly) {
           return prev;
         }
-        return { selectedDbSourceIds: [], allowFilesOnly: false };
+        return {
+          selectedDbSourceIds: [],
+          allowFilesOnly: false,
+          generateContext: prev.generateContext,
+        };
       });
       setSourceSelectionExplicit(false);
       return;
@@ -5482,6 +5752,7 @@ ${analysisContent}
       JSON.stringify({
         selectedDbSourceIds: dataSourceSelection.selectedDbSourceIds,
         allowFilesOnly: dataSourceSelection.allowFilesOnly,
+        generateContext: dataSourceSelection.generateContext,
       })
     );
   }, [currentUser, dataSourceSelection]);
@@ -7519,10 +7790,80 @@ ${analysisContent}
     toast({ description: "分析语言已切换为中文（简体）" });
   };
 
+  const loadSelectedDatabaseContextsIntoSession = useCallback(async (
+    sourceIds: string[],
+    options?: { silent?: boolean },
+  ) => {
+    const normalizedIds = sourceIds.map((item) => String(item || "").trim()).filter(Boolean);
+    if (!normalizedIds.length || !sessionId) {
+      return { loaded: 0, reused: 0, errors: [] as string[] };
+    }
+
+    const idSet = new Set(normalizedIds);
+    const selectedSources = savedDbConnections.filter((connection) => idSet.has(connection.id));
+    if (!selectedSources.length) {
+      return { loaded: 0, reused: 0, errors: [] as string[] };
+    }
+
+    const errors: string[] = [];
+    let loaded = 0;
+    let reused = 0;
+
+    for (const source of selectedSources) {
+      try {
+        const response = await fetch(API_URLS.DB_CONTEXT_LOAD, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            db_type: source.dbType,
+            config: source.config,
+            session_id: sessionId,
+            username: currentUser || "default",
+          }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload?.success === false) {
+          throw new Error(payload?.detail || payload?.message || "数据库上下文生成失败");
+        }
+        if (payload?.already_loaded) {
+          reused += 1;
+        } else {
+          loaded += 1;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "数据库上下文生成失败";
+        errors.push(`${source.label}: ${message}`);
+      }
+    }
+
+    if (loaded > 0 || reused > 0) {
+      await Promise.all([loadWorkspaceTree(), loadWorkspaceFiles()]);
+    }
+
+    if ((loaded > 0 || reused > 0) && !options?.silent) {
+      toast({
+        description:
+          loaded > 0
+            ? `已为 ${loaded} 个数据源生成上下文${reused > 0 ? `，${reused} 个已复用现有上下文` : ""}`
+            : "所选数据源上下文已就绪",
+      });
+    }
+
+    if (errors.length && !options?.silent) {
+      toast({
+        description: `部分数据源上下文生成失败：${errors[0]}`,
+        variant: "destructive",
+      });
+    }
+
+    return { loaded, reused, errors };
+  }, [currentUser, loadWorkspaceFiles, loadWorkspaceTree, savedDbConnections, sessionId, toast]);
+
   const openDataSourcePicker = (overrideMessage?: string | null) => {
     setPendingDataSourceSelection({
       selectedDbSourceIds: effectiveSelectedDbSourceIds,
       allowFilesOnly: dataSourceSelection.allowFilesOnly || hasWorkspaceDataSource,
+      generateContext: dataSourceSelection.generateContext !== false,
     });
     setPendingSendOverrideMessage(overrideMessage ?? null);
     setShowDataSourceDialog(true);
@@ -7534,7 +7875,7 @@ ${analysisContent}
     setPendingDataSourceSelection(dataSourceSelection);
   };
 
-  const confirmDataSourcePicker = () => {
+  const confirmDataSourcePicker = async () => {
     const validIds = new Set(savedDbConnections.map((item) => item.id));
     const nextIds = pendingDataSourceSelection.selectedDbSourceIds.filter((id) => validIds.has(id));
     const hasAtLeastOneSource = nextIds.length > 0 || hasWorkspaceDataSource;
@@ -7551,12 +7892,30 @@ ${analysisContent}
     setDataSourceSelection({
       selectedDbSourceIds: nextIds,
       allowFilesOnly: pendingDataSourceSelection.allowFilesOnly,
+      generateContext: pendingDataSourceSelection.generateContext,
     });
     setSourceSelectionExplicit(true);
     setShowDataSourceDialog(false);
 
     const queuedOverride = pendingSendOverrideMessage ?? undefined;
     setPendingSendOverrideMessage(null);
+
+    if (pendingDataSourceSelection.generateContext && nextIds.length > 0) {
+      const contextLoadResult = await loadSelectedDatabaseContextsIntoSession(nextIds, { silent: true });
+      if (contextLoadResult.errors.length) {
+        toast({
+          description: `部分数据源上下文生成失败：${contextLoadResult.errors[0]}`,
+          variant: "destructive",
+        });
+      } else if (contextLoadResult.loaded > 0 || contextLoadResult.reused > 0) {
+        toast({
+          description:
+            contextLoadResult.loaded > 0
+              ? `已生成 ${contextLoadResult.loaded} 个数据源上下文`
+              : "所选数据源上下文已就绪",
+        });
+      }
+    }
 
     const shouldSendNow =
       typeof queuedOverride === "string"
@@ -7574,6 +7933,40 @@ ${analysisContent}
       confirmedSelectedDbSourceIds: nextIds,
     });
   };
+
+  const handleRequireCaseFindingDatabaseSourceSelection = (reasonMessage?: string) => {
+    if (reasonMessage) {
+      toast({ description: reasonMessage, placement: "system" });
+    }
+    openDataSourcePicker(null);
+  };
+
+  const applyCaseFindingActionDataSourceSelection = useCallback(async (selection: {
+    selectedDbSourceIds: string[];
+    allowFilesOnly: boolean;
+    generateContext: boolean;
+  }) => {
+    const validIds = new Set(savedDbConnections.map((item) => item.id));
+    const nextIds = selection.selectedDbSourceIds.filter((id) => validIds.has(id));
+
+    setSelectedDbSourceIds(nextIds);
+    setDataSourceSelection({
+      selectedDbSourceIds: nextIds,
+      allowFilesOnly: Boolean(selection.allowFilesOnly),
+      generateContext: selection.generateContext !== false,
+    });
+    setSourceSelectionExplicit(nextIds.length > 0 || Boolean(selection.allowFilesOnly));
+
+    if (selection.generateContext !== false && nextIds.length > 0) {
+      const contextLoadResult = await loadSelectedDatabaseContextsIntoSession(nextIds, { silent: true });
+      if (contextLoadResult.errors.length) {
+        toast({
+          description: `部分数据源上下文生成失败：${contextLoadResult.errors[0]}`,
+          variant: "destructive",
+        });
+      }
+    }
+  }, [loadSelectedDatabaseContextsIntoSession, savedDbConnections, toast]);
 
   const handleSendGuidance = async () => {
     if (!sideGuidanceText.trim()) return;
@@ -7690,9 +8083,23 @@ ${analysisContent}
 
     const databaseSourcesForRequest = selectedSourcesForRequest;
 
+    if (
+      dataSourceSelection.generateContext !== false
+      && selectedSourceIdsForRequest.length > 0
+      && !options?.sourceSelectionConfirmed
+    ) {
+      const contextLoadResult = await loadSelectedDatabaseContextsIntoSession(selectedSourceIdsForRequest, { silent: true });
+      if (contextLoadResult.errors.length) {
+        toast({
+          description: `部分数据源上下文生成失败：${contextLoadResult.errors[0]}`,
+          variant: "destructive",
+        });
+      }
+    }
+
     setIsAnalyzing(true);
-  setRuntimeAnalysisRun(null);
-  setRuntimeAnalysisEvents([]);
+    setRuntimeAnalysisRun(null);
+    setRuntimeAnalysisEvents([]);
     const baseMessageIndex = messages.length;
     const aiMessageIndex = baseMessageIndex + 1;
 
@@ -7975,6 +8382,20 @@ ${analysisContent}
       setStreamingMessageId(null);
     }
   };
+
+  useEffect(() => {
+    const pendingAutoSend = pendingCaseFindingAutoSendRef.current;
+    if (!pendingAutoSend || pendingAutoSend.sessionId !== sessionId) {
+      return;
+    }
+    pendingCaseFindingAutoSendRef.current = null;
+    setInputValue("");
+    void handleSendMessage(pendingAutoSend.prompt, {
+      bypassSourceSelectionDialog: true,
+      sourceSelectionConfirmed: true,
+      confirmedSelectedDbSourceIds: pendingAutoSend.confirmedSelectedDbSourceIds,
+    });
+  }, [handleSendMessage, sessionId]);
 
   const handleConfirmTaskSelection = useCallback(() => {
     if (!taskTreeData || selectedTasks.size === 0) return;
@@ -8836,7 +9257,14 @@ ${analysisContent}
                       variant="outline"
                       size="sm"
                       className="h-7 text-[11px] px-2 gap-1 border-cyan-200 text-cyan-600 hover:bg-cyan-50 dark:border-cyan-900 dark:text-cyan-400"
-                      onClick={() => isLoggedIn ? setShowCaseFindingWorkbench(true) : setShowAuthModal(true)}
+                      onClick={() => {
+                        if (!isLoggedIn) {
+                          setShowAuthModal(true);
+                          return;
+                        }
+                        setShowCaseFindingWorkbench(true);
+                        setCaseFindingConfigReloadToken((value) => value + 1);
+                      }}
                     >
                       <Workflow className="h-3 w-3" />
                       飓风行动
@@ -9864,6 +10292,23 @@ ${analysisContent}
           <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-3 text-xs text-gray-600 dark:text-gray-300">
             文件数据源状态: {hasWorkspaceDataSource ? "已检测到已上传文件，可与数据库联合分析或单独分析。" : "当前未检测到已上传文件。"}
           </div>
+          <label className="flex items-start gap-3 rounded-md border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/30">
+            <Checkbox
+              checked={pendingDataSourceSelection.generateContext}
+              onCheckedChange={(nextChecked) => {
+                setPendingDataSourceSelection((prev) => ({
+                  ...prev,
+                  generateContext: Boolean(nextChecked),
+                }));
+              }}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-sky-900 dark:text-sky-100">生成此数据源的上下文</div>
+              <div className="mt-1 text-xs leading-5 text-sky-700 dark:text-sky-300">
+                确认后会先把所选数据库结构写入当前分析 session，上屏时可直接带上表、字段和关系事实。默认开启。
+              </div>
+            </div>
+          </label>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="outline" onClick={cancelDataSourcePicker}>取消</Button>
             <Button onClick={confirmDataSourcePicker}>开始分析</Button>
@@ -10067,6 +10512,7 @@ ${analysisContent}
         onOpenChange={setShowSettingsDialog}
         modelVersion={modelVersion}
         setModelVersion={setModelVersion}
+        startupDefaultModelVersion={resolveDefaultModelVersion(startupMode)}
         analysisMode={analysisMode}
         setAnalysisMode={setAnalysisMode}
         analysisStrategy={analysisStrategy}
@@ -10144,14 +10590,20 @@ ${analysisContent}
               currentUser={currentUser}
               sessionId={sessionId}
               reloadToken={caseFindingConfigReloadToken}
+              homeAnalysisBusy={isTyping || isAnalyzing}
               manualAnalyzeModelConfigs={{
                 analysis: modelProviderConfig,
                 vector: vectorModelProviderConfig,
                 parsing: parsingModelProviderConfig,
               }}
               selectedDatabaseSources={selectedDatabaseSources}
+              selectedDatabaseSourceIds={effectiveSelectedDbSourceIds}
+              dataSourceSelectionState={dataSourceSelection}
               analysisPrinciples={casePushAnalysisPrinciples}
               onApplyManualCaseAnalysis={handleApplyManualCaseAnalysis}
+              onRequireDatabaseSourceSelection={handleRequireCaseFindingDatabaseSourceSelection}
+              onApplyActionDataSourceSelection={applyCaseFindingActionDataSourceSelection}
+              onOpenTaskInHome={handleOpenCaseFindingTaskInHome}
             />
           </div>
         </DialogContent>

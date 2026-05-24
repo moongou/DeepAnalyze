@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.0.19 - 2026-05-24
+
+### Added (v2.0.19)
+
+- Added reusable named `共通分析骨架` configuration to `行动设置` and the Prompt preview flow, allowing operators to save, recall, edit, and apply shared analysis skeletons across cases.
+- Added `全部推入队列` and per-case `推入此案` controls in the `识案` stage, with duplicate-push warnings so cases already in the target queue are not re-added silently.
+- Added `清空已完成` under `打案`, backed by a new completed-task cleanup API that removes only completed case-finding analysis projects.
+
+### Changed (v2.0.19)
+
+- Changed case query refresh behavior to preserve in-progress dropdown selections such as 直属海关 and 案件性质 when the workbench reloads overview/config state.
+- Changed the Prompt preview from a final text-output inspection surface into a settings surface focused on `本案核心要素` and `共通分析骨架`, removing the redundant generated-result textarea and direct push button.
+- Changed `识案` wording and controls so queue preparation is distinct from execution; automated execution remains a `打案` action.
+
+### Fixed (v2.0.19)
+
+- Fixed the legacy standalone `定期拉取其他项目案件` placeholder by removing it from default config and filtering historical empty `scheduled-fetch` sources during normalization.
+- Fixed sluggish newly added case-source selection by making the whole source card selectable and immediately focusing the new source after creation.
+- Fixed queued/running task re-enqueue attempts so repeated queue pushes now return a clear business error instead of resetting an already queued task.
+
 ## v2.0.18 - 2026-05-22
 
 ### Added (v2.0.18)

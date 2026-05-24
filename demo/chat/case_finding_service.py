@@ -24,6 +24,20 @@ from sqlalchemy.engine import URL
 CASE_FINDING_DEFAULT_CONFIG: Dict[str, Any] = {
     "enabled": True,
     "automation_mode": "review_first",
+    "active_prompt_skeleton_id": "default-common-skeleton",
+    "prompt_skeletons": [
+        {
+            "id": "default-common-skeleton",
+            "name": "默认共通分析骨架",
+            "content": "\n".join([
+                "违法主体特征挖掘：沿地址、法人/股东、联系人、报关行、境外对手、收发货人和口岸习惯追查实际控制链条。",
+                "行为特点挖掘：识别时间节奏、商品组合、价格带、贸易方式、申报习惯、关联主体协同和监管规避伪装。",
+                "宽匹配召回：按商品大类、价格区间、HS 前缀、证件类型、品牌关键词和行为节奏召回相似企业，不使用完全一致约束替代分析。",
+                "数据细节核验：主动寻找缺失字段、贴边值、整数化、重复申报、异常稀疏/集中、时间错位、编码与文本不一致。",
+                "逻辑断点核验：核对单价-总价-数量、品名-税号-监管条件、原产地-路线-贸易救济、贸易方式-许可证-业务场景是否自洽。",
+            ]),
+        }
+    ],
     "source_connectors": [
         {
             "id": "webhook-default",
@@ -36,25 +50,6 @@ CASE_FINDING_DEFAULT_CONFIG: Dict[str, Any] = {
             "interval_minutes": 15,
             "push_mode": "single",
             "last_status": "ready",
-        },
-        {
-            "id": "scheduled-fetch",
-            "name": "定期拉取其他项目案件",
-            "type": "fetch",
-            "enabled": False,
-            "url": "",
-            "interval_minutes": 60,
-            "request_method": "GET",
-            "pull_mode": "single",
-            "batch_size": 1,
-            "item_path": "items",
-            "auth_mode": "none",
-            "auth_token": "",
-            "auth_header_name": "Authorization",
-            "last_run_at": "",
-            "last_message": "",
-            "last_count": 0,
-            "last_status": "not_configured",
         },
         {
             "id": "customs-admin-cases-fetch",
@@ -381,6 +376,43 @@ def _timestamped_task_basename(subject: Any) -> str:
     return f"{datetime.now().strftime('%Y%m%d%H%M')}{_sanitize_task_subject(subject)}"
 
 
+def _normalize_prompt_skeletons(value: Any) -> List[Dict[str, Any]]:
+    candidates = value if isinstance(value, list) else []
+    normalized: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    for raw_item in candidates:
+        if not isinstance(raw_item, dict):
+            continue
+        skeleton_id = str(raw_item.get("id") or "").strip() or f"skeleton-{len(normalized) + 1}"
+        if skeleton_id in seen_ids:
+            continue
+        name = str(raw_item.get("name") or "").strip() or "未命名骨架"
+        content = str(raw_item.get("content") or "").strip()
+        if not content:
+            continue
+        seen_ids.add(skeleton_id)
+        normalized.append({
+            "id": skeleton_id,
+            "name": name,
+            "content": content,
+            "updated_at": str(raw_item.get("updated_at") or "").strip(),
+        })
+
+    default_skeletons = CASE_FINDING_DEFAULT_CONFIG.get("prompt_skeletons", [])
+    default_skeleton = default_skeletons[0] if default_skeletons and isinstance(default_skeletons[0], dict) else {}
+    default_id = str(default_skeleton.get("id") or "default-common-skeleton").strip()
+    if default_id and default_id not in seen_ids and default_skeleton:
+        normalized.insert(0, _clone_json(default_skeleton))
+    return normalized
+
+
+def _is_legacy_scheduled_fetch_placeholder(connector: Dict[str, Any]) -> bool:
+    return (
+        str(connector.get("id") or "").strip() == "scheduled-fetch"
+        and not str(connector.get("url") or "").strip()
+    )
+
+
 def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
     merged = _deep_merge(CASE_FINDING_DEFAULT_CONFIG, config or {})
     automation_mode = str(merged.get("automation_mode") or "review_first").strip() or "review_first"
@@ -400,13 +432,21 @@ def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
             continue
         connector_id = str(raw_connector.get("id") or "").strip()
         default_connector = default_connectors.get(connector_id, {})
-        normalized_connectors.append(_deep_merge(default_connector, raw_connector))
+        normalized_connector = _deep_merge(default_connector, raw_connector)
+        if _is_legacy_scheduled_fetch_placeholder(normalized_connector):
+            continue
+        normalized_connectors.append(normalized_connector)
         if connector_id:
             seen_ids.add(connector_id)
     for connector_id, default_connector in default_connectors.items():
         if connector_id not in seen_ids:
             normalized_connectors.append(_clone_json(default_connector))
     merged["source_connectors"] = normalized_connectors
+    prompt_skeletons = _normalize_prompt_skeletons(merged.get("prompt_skeletons"))
+    merged["prompt_skeletons"] = prompt_skeletons
+    active_prompt_skeleton_id = str(merged.get("active_prompt_skeleton_id") or "").strip()
+    if not any(item.get("id") == active_prompt_skeleton_id for item in prompt_skeletons):
+        merged["active_prompt_skeleton_id"] = str(prompt_skeletons[0].get("id") if prompt_skeletons else "default-common-skeleton")
     outputs = merged.get("outputs") if isinstance(merged.get("outputs"), dict) else {}
     outputs["report_formats"] = _normalize_report_formats(outputs.get("report_formats"))
     outputs["save_mode"] = str(outputs.get("save_mode") or "report_only").strip() or "report_only"
@@ -424,13 +464,11 @@ def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
     merged["outputs"] = outputs
 
     queue = merged.get("queue") if isinstance(merged.get("queue"), dict) else {}
-    queue["auto_enqueue"] = bool(queue.get("auto_enqueue", False))
     queue["enabled"] = bool(queue.get("enabled", True))
-    queue["approval_required"] = bool(queue.get("approval_required", True))
+    queue["auto_enqueue"] = automation_mode in {"auto_queue", "full_auto"}
+    queue["approval_required"] = automation_mode == "review_first"
     if automation_mode in {"auto_queue", "full_auto"}:
         queue["enabled"] = True
-        queue["auto_enqueue"] = True
-        queue["approval_required"] = False
     try:
         queue["concurrency"] = max(1, min(8, int(queue.get("concurrency") or 1)))
     except Exception:
@@ -509,6 +547,19 @@ def _normalize_prompt_theme_weights(raw: Any) -> Dict[str, int]:
         except Exception:
             continue
         normalized[key] = max(0, min(200, value))
+    return normalized
+
+
+def _normalize_selected_database_sources(raw: Any) -> List[Dict[str, Any]]:
+    normalized: List[Dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return normalized
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        copied = _json_loads(_json_dumps(item), {})
+        if isinstance(copied, dict):
+            normalized.append(copied)
     return normalized
 
 
@@ -807,6 +858,11 @@ class CaseFindingService:
             outputs.get("delivery_dir") or outputs.get("output_dir"),
             "deliveries/case-finding",
         )
+
+    def _task_delivery_dir(self, username: str, config: Dict[str, Any], task_id: str) -> Path:
+        path = self._delivery_output_dir(username, config) / _safe_username(task_id)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
 
     def _task_runtime_dir(self, username: str, task_id: str) -> Path:
         path = self._user_case_workspace(username) / "runs" / task_id
@@ -2146,7 +2202,7 @@ class CaseFindingService:
                 lines.append(f"- {line}")
 
         if similarity_hint_lines:
-            lines.append("优先复核候选：")
+            lines.append("待验证候选：")
             for line in similarity_hint_lines[:4]:
                 lines.append(f"- {line}")
 
@@ -2210,7 +2266,9 @@ class CaseFindingService:
         automation_session_id = str(payload.get("session_id") or "").strip()
         item_payload = payload.get("item") if isinstance(payload.get("item"), dict) else payload
         analysis_payload = payload.get("analysis") if isinstance(payload.get("analysis"), dict) else {}
-        selected_database_sources = payload.get("selected_database_sources") if isinstance(payload.get("selected_database_sources"), list) else []
+        selected_database_sources = _normalize_selected_database_sources(payload.get("selected_database_sources"))
+        analysis_plan_payload = payload.get("analysis_plan") if isinstance(payload.get("analysis_plan"), dict) else {}
+        force_draft = bool(payload.get("force_draft") or payload.get("defer_enqueue"))
         if not isinstance(item_payload, dict):
             raise ValueError("案件线索必须是 JSON 对象")
 
@@ -2238,17 +2296,21 @@ class CaseFindingService:
             "entities": analysis_payload.get("entities") if isinstance(analysis_payload.get("entities"), dict) else entities,
             "item": analysis_payload.get("item") if isinstance(analysis_payload.get("item"), dict) else item_payload,
             "prompt_theme_weights": prompt_theme_weights,
+            "selected_plan_option_ids": _normalize_string_list(analysis_payload.get("selected_plan_option_ids") or analysis_plan_payload.get("option_ids"), limit=12),
+            "selected_plan_titles": _normalize_string_list(analysis_payload.get("selected_plan_titles") or analysis_plan_payload.get("option_titles"), limit=12),
+            "selected_plan_prompts": _normalize_string_list(analysis_payload.get("selected_plan_prompts") or analysis_plan_payload.get("option_prompts"), limit=12),
         }
         analysis_context = self.ground_analysis_with_source_context(analysis_context, config, source_context)
         similarity = self.analyze_enterprise_similarity(username, item_payload, selected_database_sources=selected_database_sources)
         document_store = self._store_case_document(username, item_id, source_id, item_payload, analysis_context, similarity)
-        analysis_prompt = self.build_manual_analysis_prompt(
+        default_analysis_prompt = self.build_manual_analysis_prompt(
             analysis_context,
             config,
             similarity=similarity,
             source_context=source_context,
             prompt_theme_weights=prompt_theme_weights,
         )
+        analysis_prompt = str(payload.get("analysis_prompt") or analysis_payload.get("analysis_prompt") or default_analysis_prompt).strip() or default_analysis_prompt
         source_meta = {
             "source_id": source_id,
             "source_context": source_context,
@@ -2312,6 +2374,14 @@ class CaseFindingService:
                 item_payload=item_payload,
                 similarity=similarity,
                 source_context=source_context,
+                force_draft=force_draft,
+                task_meta_extra={
+                    "analysis_plan_ids": _normalize_string_list(analysis_plan_payload.get("option_ids"), limit=12),
+                    "analysis_plan_titles": _normalize_string_list(analysis_plan_payload.get("option_titles"), limit=12),
+                    "analysis_plan_prompts": _normalize_string_list(analysis_plan_payload.get("option_prompts"), limit=12),
+                    "analysis_prompt_draft": analysis_prompt,
+                    "ingest_mode": str(payload.get("ingest_mode") or "individual").strip() or "individual",
+                },
             )
             conn.commit()
 
@@ -2335,10 +2405,12 @@ class CaseFindingService:
         summary: str,
         severity: int,
         automation_session_id: str = "",
-        selected_database_sources: Optional[List[str]] = None,
+        selected_database_sources: Optional[List[Dict[str, Any]]] = None,
         item_payload: Optional[Dict[str, Any]] = None,
         similarity: Optional[Dict[str, Any]] = None,
         source_context: Optional[Dict[str, Any]] = None,
+        force_draft: bool = False,
+        task_meta_extra: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         text = f"{title}\n{summary}".lower()
         supported_targets = {
@@ -2362,7 +2434,7 @@ class CaseFindingService:
         if not matched_templates:
             matched_templates = [HYPOTHESIS_TEMPLATES[-1], HYPOTHESIS_TEMPLATES[0]]
 
-        auto_enqueue = bool(config.get("queue", {}).get("auto_enqueue", True)) and bool(config.get("queue", {}).get("enabled", True))
+        auto_enqueue = (not force_draft) and bool(config.get("queue", {}).get("auto_enqueue", True)) and bool(config.get("queue", {}).get("enabled", True))
         task_status = "queued" if auto_enqueue else "draft"
         task_stage = "queued" if auto_enqueue else "draft"
         target_priorities = {
@@ -2376,6 +2448,7 @@ class CaseFindingService:
         enterprise_name = str(entities.get("enterprise") or (item_payload or {}).get("enterprise") or (item_payload or {}).get("importer") or "").strip()
         similarity_summary = self._build_similarity_summary_line(similarity)
         similarity_source = str((similarity or {}).get("source_label") or "").strip() if isinstance(similarity, dict) else ""
+        extra_meta = task_meta_extra if isinstance(task_meta_extra, dict) else {}
         target_hint_map = {
             str(item.get("id") or "").strip(): item
             for item in (source_context or {}).get("target_hints", [])
@@ -2391,8 +2464,6 @@ class CaseFindingService:
             objective = str(template["objective"])
             if enterprise_name:
                 objective = f"围绕企业“{enterprise_name}”调取单证并开展 {template['title']} 核查。{objective}"
-            if similarity_summary:
-                objective = f"{objective} 优先比对 {similarity_summary}。"
             target_hint = target_hint_map.get(target)
             if target_hint and str(target_hint.get("reason") or "").strip():
                 objective = f"{objective} 必须结合当前数据源中的 {target_hint.get('reason')}。"
@@ -2413,9 +2484,9 @@ class CaseFindingService:
                 generated_hypotheses += 1
 
             priority = max(int(severity), target_priorities.get(target, 60))
-            output_path = ""
+            plan_output_path = ""
             if config.get("outputs", {}).get("auto_export_plan", True):
-                output_path = self._write_task_plan(
+                plan_output_path = self._write_task_plan(
                     username,
                     config,
                     task_id,
@@ -2427,7 +2498,6 @@ class CaseFindingService:
                     objective,
                     source_context=source_context,
                 )
-            delivery_dir = self._display_path(username, self._delivery_output_dir(username, config))
             task_formats = _normalize_report_formats(config.get("outputs", {}).get("report_formats"))
             task_cursor = conn.execute(
                 """
@@ -2446,12 +2516,12 @@ class CaseFindingService:
                     objective,
                     task_status,
                     priority,
-                    output_path,
+                    "",
                     task_stage,
                     0,
                     "已入队，待分析" if auto_enqueue else "等待入队",
                     f"{title} - {template['title']}",
-                    delivery_dir,
+                    "",
                     str(config.get("outputs", {}).get("save_mode") or "report_only"),
                     str(config.get("outputs", {}).get("package_mode") or "separate"),
                     str(config.get("outputs", {}).get("cleanup_mode") or "runtime_only"),
@@ -2463,12 +2533,10 @@ class CaseFindingService:
                             "severity": severity,
                             "automation_mode": str(config.get("automation_mode") or "review_first"),
                             "clear_analysis_on_completion": bool(config.get("outputs", {}).get("clear_analysis_on_completion", False)),
-                            "automation_session_id": str(automation_session_id or "").strip(),
-                            "selected_database_sources": [
-                                str(item).strip()
-                                for item in (selected_database_sources or [])
-                                if str(item).strip()
-                            ],
+                            "source_session_id": str(automation_session_id or "").strip(),
+                            "plan_output_path": str(plan_output_path or "").strip(),
+                            "selected_database_sources": _normalize_selected_database_sources(selected_database_sources),
+                            **extra_meta,
                         }
                     ),
                     now,
@@ -2518,7 +2586,7 @@ class CaseFindingService:
         if similarity_source:
             lines.append(f"- 数据源：{similarity_source}")
         if similarity_matches:
-            lines.extend(["", "## 优先比对企业", ""])
+            lines.extend(["", "## 初筛相似企业候选（待验证）", ""])
             for item in similarity_matches[:5]:
                 reasons = item.get("reasons") if isinstance(item.get("reasons"), list) else []
                 reason_text = "；".join(str(reason).strip() for reason in reasons if str(reason).strip())
@@ -2808,7 +2876,7 @@ class CaseFindingService:
             return None
         item_payload = self._normalize_remote_item_payload(connector, item_payload)
         return {
-            "source_id": str(raw_item.get("source_id") or connector.get("id") or "scheduled-fetch").strip() or "scheduled-fetch",
+            "source_id": str(raw_item.get("source_id") or connector.get("id") or "remote-fetch").strip() or "remote-fetch",
             "item": item_payload,
             "analysis": analysis_payload,
         }
@@ -2836,10 +2904,11 @@ class CaseFindingService:
             item_payload.get("id"),
             digest,
         )
-        preview_id = re.sub(r"[^0-9a-zA-Z_-]+", "-", case_key).strip("-_") or f"remote_{digest}"
+        preview_key = re.sub(r"[^0-9a-zA-Z_-]+", "-", case_key).strip("-_") or "remote"
+        preview_id = f"{preview_key}-{digest}"
         return {
             "id": preview_id,
-            "source_id": str(envelope.get("source_id") or connector.get("id") or "scheduled-fetch").strip() or "scheduled-fetch",
+            "source_id": str(envelope.get("source_id") or connector.get("id") or "remote-fetch").strip() or "remote-fetch",
             "title": _first_non_empty_text(
                 item_payload.get("title"),
                 item_payload.get("case_title"),
@@ -2902,11 +2971,18 @@ class CaseFindingService:
 
         preview_items: List[Dict[str, Any]] = []
         tag_candidates: List[str] = []
+        seen_preview_ids: Dict[str, int] = {}
         for raw_item in raw_items:
             envelope = self._build_remote_item_envelope(connector, raw_item)
             if not envelope:
                 continue
             preview_item = self._build_remote_preview_item(connector, envelope)
+            preview_id = str(preview_item.get("id") or "").strip()
+            if preview_id:
+                next_count = seen_preview_ids.get(preview_id, 0)
+                if next_count:
+                    preview_item["id"] = f"{preview_id}-{next_count + 1}"
+                seen_preview_ids[preview_id] = next_count + 1
             preview_items.append(preview_item)
             tag_candidates.extend(preview_item.get("quick_tags") or [])
 
@@ -3064,14 +3140,25 @@ class CaseFindingService:
     def enqueue_task(self, username: str, task_id: str, session_id: str = "") -> Dict[str, Any]:
         normalized_session_id = str(session_id or "").strip()
         with self._connect(username) as conn:
-            row = conn.execute("SELECT id, meta_json FROM case_tasks WHERE id = ?", (task_id,)).fetchone()
+            row = conn.execute("SELECT id, status, meta_json, output_path FROM case_tasks WHERE id = ?", (task_id,)).fetchone()
             if not row:
                 raise KeyError(task_id)
+            current_status = str(row["status"] or "").strip().lower()
+            if current_status in {"queued", "running"}:
+                raise ValueError("此案件任务已经在队列中，无需重复推入")
             task_meta = _json_loads(row["meta_json"], {}) if isinstance(row["meta_json"], str) else {}
             if not isinstance(task_meta, dict):
                 task_meta = {}
+            legacy_output_path = str(row["output_path"] or "").strip()
+            if legacy_output_path and not str(task_meta.get("plan_output_path") or "").strip():
+                task_meta["plan_output_path"] = legacy_output_path
             if normalized_session_id:
-                task_meta["automation_session_id"] = normalized_session_id
+                task_meta["source_session_id"] = normalized_session_id
+            task_meta.pop("automation_session_id", None)
+            task_meta.pop("last_analysis_summary", None)
+            task_meta.pop("last_analysis_output_path", None)
+            task_meta.pop("last_analysis_run_id", None)
+            task_meta.pop("last_analysis_warning", None)
             conn.execute(
                 """
                 UPDATE case_tasks
@@ -3083,6 +3170,7 @@ class CaseFindingService:
                     last_error = '',
                     result_summary = '',
                     report_title = '',
+                    output_path = '',
                     delivery_dir = '',
                     artifacts_json = '[]',
                     meta_json = ?,
@@ -3100,6 +3188,44 @@ class CaseFindingService:
         except Exception as exc:
             print(f"[CaseFindingQueue] enqueue dispatch failed for {username}/{task_id}: {exc}")
         return {"task_id": task_id, "status": "queued", "overview": self.overview(username)}
+
+    def delete_task(self, username: str, task_id: str) -> Dict[str, Any]:
+        with self._connect(username) as conn:
+            row = conn.execute(
+                "SELECT id, status FROM case_tasks WHERE id = ? LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if not row:
+                raise KeyError(task_id)
+            status = str(row["status"] or "").strip().lower()
+            if status == "running":
+                raise ValueError("任务执行中，暂不可删除")
+            conn.execute("DELETE FROM case_tasks WHERE id = ?", (task_id,))
+            conn.commit()
+        return {
+            "task_id": task_id,
+            "status": "deleted",
+            "overview": self.overview(username),
+        }
+
+    def clear_completed_tasks(self, username: str) -> Dict[str, Any]:
+        with self._connect(username) as conn:
+            rows = conn.execute(
+                """
+                SELECT id
+                FROM case_tasks
+                WHERE status = 'completed' OR completed_flag = 1
+                """
+            ).fetchall()
+            task_ids = [str(row["id"] or "").strip() for row in rows if str(row["id"] or "").strip()]
+            if task_ids:
+                conn.executemany("DELETE FROM case_tasks WHERE id = ?", [(task_id,) for task_id in task_ids])
+                conn.commit()
+        return {
+            "removed_count": len(task_ids),
+            "removed_task_ids": task_ids,
+            "overview": self.overview(username),
+        }
 
     def _row_to_task(self, row: sqlite3.Row) -> Dict[str, Any]:
         task = dict(row)
@@ -3246,7 +3372,10 @@ class CaseFindingService:
         self._requeue_stale_running_tasks(username)
         running_count = self._count_running_tasks(username)
 
-        available_slots = max(0, int(queue_config.get("concurrency") or 1) - running_count)
+        configured_concurrency = int(queue_config.get("concurrency") or 1)
+        if str(config.get("execution_mode") or "background").strip().lower() == "foreground":
+            configured_concurrency = 1
+        available_slots = max(0, configured_concurrency - running_count)
         if max_to_start is not None:
             available_slots = min(available_slots, max(0, int(max_to_start)))
         if available_slots <= 0:
@@ -3281,15 +3410,18 @@ class CaseFindingService:
                     print(f"[CaseFindingQueue] queue loop error for {username}: {exc}")
                     continue
 
+    def _build_task_analysis_session_id(self, task_id: str) -> str:
+        safe_task_id = _safe_username(task_id)
+        return f"case-finding-{safe_task_id}-{time_module.time_ns()}"
+
     def _resolve_task_session_id(self, task: Dict[str, Any], task_id: str) -> str:
-        meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
-        session_id = str(meta.get("automation_session_id") or "").strip()
-        if session_id:
-            return session_id
-        return f"case-finding-{_safe_username(task_id)}"
+        return self._build_task_analysis_session_id(task_id)
 
     def _resolve_task_plan_path(self, username: str, task: Dict[str, Any]) -> Optional[Path]:
-        output_path = str(task.get("output_path") or "").strip()
+        task_meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
+        plan_output_path = str(task_meta.get("plan_output_path") or "").strip()
+        legacy_output_path = str(task.get("output_path") or "").strip()
+        output_path = plan_output_path or legacy_output_path
         if not output_path:
             return None
         candidate = Path(output_path)
@@ -3310,6 +3442,7 @@ class CaseFindingService:
 
     def _build_task_analysis_prompt(self, username: str, task_id: str, bundle: Dict[str, Any]) -> str:
         task = bundle.get("task") if isinstance(bundle.get("task"), dict) else {}
+        meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
         item_payload = bundle.get("item_payload") if isinstance(bundle.get("item_payload"), dict) else {}
         item_analysis = bundle.get("item_analysis") if isinstance(bundle.get("item_analysis"), dict) else {}
         item_similarity = bundle.get("item_similarity") if isinstance(bundle.get("item_similarity"), dict) else {}
@@ -3319,10 +3452,15 @@ class CaseFindingService:
         similarity_matches = item_similarity.get("matches") if isinstance(item_similarity.get("matches"), list) else []
         risk_signals = _normalize_string_list(item_analysis.get("risk_signals"), limit=6)
         analysis_targets = _normalize_string_list(item_analysis.get("analysis_targets"), limit=6)
+        analysis_plan_titles = _normalize_string_list(meta.get("analysis_plan_titles"), limit=12)
+        analysis_plan_prompts = _normalize_string_list(meta.get("analysis_plan_prompts"), limit=12)
+        analysis_prompt_draft = str(meta.get("analysis_prompt_draft") or "").strip()
+        ingest_mode = str(meta.get("ingest_mode") or "individual").strip() or "individual"
 
         lines = [
             f"你正在执行自动化以案找案任务（task_id={task_id}）。",
             "请围绕以下案件线索完成深度分析，并给出结构化可执行结论。",
+            "本轮必须视为新的单案分析事务：除当前 task_id 明确提供的案件线索、字段依据与待验证候选外，不得引用旧 task plan、旧 generated、旧 deliveries 或其他任务历史产物。",
             "",
             f"案件标题：{task.get('case_title') or item_payload.get('title') or '-'}",
             f"案件摘要：{task.get('case_summary') or item_payload.get('summary') or '-'}",
@@ -3336,6 +3474,23 @@ class CaseFindingService:
         if risk_signals:
             lines.append(f"风险信号：{'；'.join(risk_signals[:3])}")
 
+        if analysis_plan_titles or analysis_plan_prompts:
+            lines.extend(["", f"用户确认的分析方案（{ '批量共用方案' if ingest_mode == 'batch' else '逐案方案' }）："])
+            plan_count = max(len(analysis_plan_titles), len(analysis_plan_prompts))
+            for index in range(plan_count):
+                title = analysis_plan_titles[index] if index < len(analysis_plan_titles) else f"方案 {index + 1}"
+                prompt = analysis_plan_prompts[index] if index < len(analysis_plan_prompts) else ""
+                lines.append(f"{index + 1}. {title}{f'：{prompt}' if prompt else ''}")
+
+        if analysis_prompt_draft:
+            lines.extend([
+                "",
+                "用户确认的任务 Prompt 草稿：",
+                analysis_prompt_draft,
+                "",
+                "执行要求：当默认模板与上述用户确认 Prompt 草稿不一致时，以用户确认内容为准，但仍需严格基于当前任务的数据源与证据生成结论。",
+            ])
+
         if schema_lines:
             lines.extend(["", "可用数据源字段（节选）："])
             for line in schema_lines[:8]:
@@ -3348,19 +3503,6 @@ class CaseFindingService:
                 score = int(round(float(match.get("score") or 0)))
                 reasons = _normalize_string_list(match.get("reasons"), limit=3)
                 lines.append(f"- {name}｜相似度 {score}｜{'；'.join(reasons) or '多维特征重合'}")
-
-        task_plan_path = self._resolve_task_plan_path(username, task)
-        if task_plan_path:
-            try:
-                plan_text = task_plan_path.read_text(encoding="utf-8", errors="replace").strip()
-            except Exception:
-                plan_text = ""
-            if plan_text:
-                lines.extend([
-                    "",
-                    "任务计划参考：",
-                    plan_text[:8000],
-                ])
 
         lines.extend([
             "",
@@ -3377,11 +3519,8 @@ class CaseFindingService:
         task = bundle.get("task") if isinstance(bundle.get("task"), dict) else {}
         meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
         session_id = self._resolve_task_session_id(task, task_id)
-        selected_database_sources = [
-            str(item).strip()
-            for item in (meta.get("selected_database_sources") if isinstance(meta.get("selected_database_sources"), list) else [])
-            if str(item).strip()
-        ]
+        self._clear_analysis_workspace(username, session_id)
+        selected_database_sources = _normalize_selected_database_sources(meta.get("selected_database_sources"))
         prompt = self._build_task_analysis_prompt(username, task_id, bundle)
         request_payload = {
             "messages": [{"role": "user", "content": prompt}],
@@ -3641,7 +3780,7 @@ class CaseFindingService:
                     lines.append(f"- {reason}")
 
         if similarity_matches:
-            lines.extend(["", "## 相似企业候选", ""])
+            lines.extend(["", "## 初筛相似企业候选（待验证）", ""])
             for match in similarity_matches[:5]:
                 name = str(match.get("enterprise_name") or "未知企业").strip() or "未知企业"
                 score = int(round(float(match.get("score") or 0)))
@@ -3706,12 +3845,9 @@ class CaseFindingService:
         return True
 
     def _copy_task_plan_if_needed(self, username: str, task: Dict[str, Any], project_dir: Path) -> None:
-        output_path = str(task.get("output_path") or "").strip()
-        if not output_path:
+        source_path = self._resolve_task_plan_path(username, task)
+        if not source_path:
             return
-        source_path = Path(output_path)
-        if not source_path.is_absolute():
-            source_path = self._user_case_workspace(username) / output_path
         if not source_path.exists() or not source_path.is_file():
             return
         target_path = project_dir / source_path.name
@@ -3735,7 +3871,7 @@ class CaseFindingService:
         base_name = _timestamped_task_basename(task_subject)
         report_title = str(task.get("report_title") or f"{task_subject}任务报告").strip() or f"{task_subject}任务报告"
         runtime_dir = self._task_runtime_dir(username, task_id)
-        delivery_dir = self._delivery_output_dir(username, config)
+        delivery_dir = self._task_delivery_dir(username, config, task_id)
         report_formats = _normalize_report_formats(task.get("report_formats") or config.get("outputs", {}).get("report_formats"))
         save_mode = str(task.get("delivery_mode") or config.get("outputs", {}).get("save_mode") or "report_only")
         package_mode = str(task.get("package_mode") or config.get("outputs", {}).get("package_mode") or "separate")
@@ -3880,22 +4016,27 @@ class CaseFindingService:
         if cleanup_mode in {"runtime_only", "runtime_and_workspace_outputs"} and runtime_dir.exists():
             shutil.rmtree(runtime_dir, ignore_errors=True)
         if cleanup_mode == "runtime_and_workspace_outputs":
-            output_path = str(task.get("output_path") or "").strip()
-            if output_path:
-                plan_path = Path(output_path)
-                if not plan_path.is_absolute():
-                    plan_path = self._user_case_workspace(username) / output_path
+            plan_path = self._resolve_task_plan_path(username, task)
+            if plan_path:
                 if plan_path.exists() and plan_path.is_file():
                     try:
                         plan_path.unlink()
                     except Exception:
                         pass
 
+        primary_output_path = ""
+        for artifact in delivered_artifacts:
+            candidate_path = str(artifact.get("display_path") or artifact.get("path") or "").strip()
+            if candidate_path:
+                primary_output_path = candidate_path
+                break
+
         return {
             "base_name": base_name,
             "report_title": report_title,
             "artifacts": delivered_artifacts,
             "failures": failures,
+            "primary_output_path": primary_output_path,
             "delivery_dir": self._display_path(username, delivery_dir),
         }
 
@@ -3987,6 +4128,7 @@ class CaseFindingService:
                 completed_flag=bool(delivered_artifacts),
                 last_error="；".join([str(item) for item in failures[:4]] + ([analysis_warning[:180]] if analysis_warning else [])),
                 report_title=result.get("report_title") or "",
+                output_path=result.get("primary_output_path") or "",
                 delivery_dir=result.get("delivery_dir") or "",
                 artifacts_json=delivered_artifacts,
                 result_summary=summary,

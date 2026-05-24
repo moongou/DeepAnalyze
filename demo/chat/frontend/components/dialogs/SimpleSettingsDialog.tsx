@@ -29,8 +29,9 @@ interface PrincipleStates {
 interface SimpleSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  modelVersion: string;
-  setModelVersion: (v: string) => void;
+  modelVersion: "mlx" | "gpu" | "cpu";
+  setModelVersion: (v: "mlx" | "gpu" | "cpu") => void;
+  startupDefaultModelVersion?: "mlx" | "gpu" | "cpu";
   analysisMode: string;
   setAnalysisMode: (v: string) => void;
   analysisStrategy: string;
@@ -44,10 +45,36 @@ interface SimpleSettingsDialogProps {
 }
 
 export function SimpleSettingsDialog({
-  open, onOpenChange, modelVersion, setModelVersion, analysisMode, setAnalysisMode,
+  open, onOpenChange, modelVersion, setModelVersion, startupDefaultModelVersion, analysisMode, setAnalysisMode,
   analysisStrategy, setAnalysisStrategy, temperature, setTemperature,
   principles, onPrincipleChange, knowledgeBaseEnabled, setKnowledgeBaseEnabled,
 }: SimpleSettingsDialogProps) {
+  const runtimeOptions = [
+    {
+      value: "mlx",
+      title: "Apple (MLX)",
+      description: "适用于 Apple Silicon 芯片",
+      icon: Monitor,
+      activeClass: "border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300",
+    },
+    {
+      value: "gpu",
+      title: "GPU",
+      description: "适用于 NVIDIA / AMD 显卡",
+      icon: Zap,
+      activeClass: "border-green-500 bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300",
+    },
+    {
+      value: "cpu",
+      title: "CPU",
+      description: "适用于纯 CPU 或远程 CPU 推理",
+      icon: Cpu,
+      activeClass: "border-amber-500 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300",
+    },
+  ] as const;
+
+  const startupDefaultLabel = runtimeOptions.find((item) => item.value === startupDefaultModelVersion)?.title || runtimeOptions[0].title;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[550px] max-h-[75vh] overflow-y-auto">
@@ -68,33 +95,37 @@ export function SimpleSettingsDialog({
               <Cpu className="h-4 w-4 text-blue-500" />
               模型运行环境
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => { setModelVersion("mlx"); localStorage.setItem("modelVersion", "mlx"); }}
-                className={cn(
-                  "flex flex-col items-center gap-1 p-3 rounded-lg border-2 transition-all text-xs",
-                  modelVersion === "mlx"
-                    ? "border-blue-500 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300"
-                    : "border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600"
-                )}
-              >
-                <Monitor className="h-5 w-5" />
-                <span className="font-medium">MLX (Apple Silicon)</span>
-                <span className="text-[10px] text-gray-500">适用于 M1/M2/M3/M4 芯片</span>
-              </button>
-              <button
-                onClick={() => { setModelVersion("gpu"); localStorage.setItem("modelVersion", "gpu"); }}
-                className={cn(
-                  "flex flex-col items-center gap-1 p-3 rounded-lg border-2 transition-all text-xs",
-                  modelVersion === "gpu"
-                    ? "border-green-500 bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300"
-                    : "border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600"
-                )}
-              >
-                <Zap className="h-5 w-5" />
-                <span className="font-medium">GPU (CUDA/OpenCL)</span>
-                <span className="text-[10px] text-gray-500">适用于 NVIDIA/AMD 显卡</span>
-              </button>
+            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-300">
+              当前启动默认：{startupDefaultLabel}。这里仍可按实际运行环境临时切换为 Apple、GPU 或 CPU 模式。
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {runtimeOptions.map((option) => {
+                const Icon = option.icon;
+                const isActive = modelVersion === option.value;
+                const isStartupDefault = startupDefaultModelVersion === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    onClick={() => {
+                      setModelVersion(option.value);
+                      localStorage.setItem("modelVersion", option.value);
+                    }}
+                    className={cn(
+                      "flex flex-col items-center gap-1 rounded-lg border-2 p-3 text-xs transition-all",
+                      isActive
+                        ? option.activeClass
+                        : "border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600"
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Icon className="h-5 w-5" />
+                      {isStartupDefault ? <span className="rounded-full bg-black/8 px-1.5 py-0.5 text-[9px] font-medium dark:bg-white/10">启动默认</span> : null}
+                    </div>
+                    <span className="font-medium">{option.title}</span>
+                    <span className="text-center text-[10px] text-gray-500">{option.description}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
