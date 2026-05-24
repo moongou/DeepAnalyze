@@ -21,21 +21,32 @@ from sqlalchemy import bindparam, create_engine, inspect, text
 from sqlalchemy.engine import URL
 
 
+DEFAULT_ANALYSIS_METHOD_SKELETON_LINES: List[str] = [
+    "任务转译：先把案件事实转成可执行的数据分析目标、对象范围、字段抓手、筛查条件、时间窗口和验证顺序，不复述原文，不直接写泛化报告。",
+    "主轴识别：若案情明确指向低报价格、逃避监管证件、知识产权/品牌规避等手法，优先把该手法设为分析主轴，并追查是否存在同类企业、同类商品或同类链路。",
+    "主体画像：归并企业名称、统一社会信用代码、别名、地址、法人/股东、联系人、收发货人、报关行、境外对手与关联主体，构造主体网络并追查实际控制链条。",
+    "行为指纹：把违法手法抽象为可复用字段组合，至少写清商品/HS 前缀、价格区间或偏离带、证件线索、品牌关键词、贸易方式、口岸路径、时间节奏和关系网络条件。",
+    "宽召回策略：相似企业召回采用先宽后严，不要求商品、价格、HS、口岸完全一致；优先按商品大类、价格带、HS 前 2/4/6 位、贸易方式、证件类型、品牌词、行为节奏和关系网络召回。",
+    "证据回归：语义相似只用于候选召回，不能直接作为结论；候选企业必须回到 SQL、结构化过滤条件、字段统计或对比阈值中逐一验证。",
+    "小样本验证：关键假设先用小样本、短时间窗、窄条件或少量主体试查，确认字段含义、数量级和异常方向后再扩展到更大范围。",
+    "价格数量核验：核对单价、总价、数量、币制、完税价格、申报频次和同类商品价格区间，识别低报、高报、贴边值、整数化、异常波动和数量价格不自洽。",
+    "商品路径核验：围绕商品大类、品名、规格型号、HS 前缀、监管条件、检验检疫要求、原产地/目的国、启运港、到达口岸和贸易路线核查归类漂移、转口绕行、换单或路线伪装。",
+    "链路关系核验：沿供应商、进口商、代理、报关行、境外对手、信用等级和上下游共同出现关系扩展，识别协同申报、关联交易、异常代理集中和风险外溢主体。",
+    "数据细节与逻辑断点：主动寻找缺失字段、重复申报、异常稀疏/集中、时间错位、编码与文本不一致，并核对单价-总价-数量、品名-税号-监管条件、原产地-路线-贸易救济、贸易方式-许可证是否自洽。",
+    "结论分层输出：区分可直接验证结论与待核查假设；首轮输出任务定义、执行计划、3-5 条 H 假设、相似企业 Top N 及命中字段/阈值/过滤条件，证据不足必须显式标注。",
+]
+
+
 CASE_FINDING_DEFAULT_CONFIG: Dict[str, Any] = {
     "enabled": True,
     "automation_mode": "review_first",
+    "prompt_theme_weights": {},
     "active_prompt_skeleton_id": "default-common-skeleton",
     "prompt_skeletons": [
         {
             "id": "default-common-skeleton",
-            "name": "默认共通分析骨架",
-            "content": "\n".join([
-                "违法主体特征挖掘：沿地址、法人/股东、联系人、报关行、境外对手、收发货人和口岸习惯追查实际控制链条。",
-                "行为特点挖掘：识别时间节奏、商品组合、价格带、贸易方式、申报习惯、关联主体协同和监管规避伪装。",
-                "宽匹配召回：按商品大类、价格区间、HS 前缀、证件类型、品牌关键词和行为节奏召回相似企业，不使用完全一致约束替代分析。",
-                "数据细节核验：主动寻找缺失字段、贴边值、整数化、重复申报、异常稀疏/集中、时间错位、编码与文本不一致。",
-                "逻辑断点核验：核对单价-总价-数量、品名-税号-监管条件、原产地-路线-贸易救济、贸易方式-许可证-业务场景是否自洽。",
-            ]),
+            "name": "默认分析思路方法核心骨架",
+            "content": "\n".join(DEFAULT_ANALYSIS_METHOD_SKELETON_LINES),
         }
     ],
     "source_connectors": [
@@ -386,8 +397,14 @@ def _normalize_prompt_skeletons(value: Any) -> List[Dict[str, Any]]:
         skeleton_id = str(raw_item.get("id") or "").strip() or f"skeleton-{len(normalized) + 1}"
         if skeleton_id in seen_ids:
             continue
-        name = str(raw_item.get("name") or "").strip() or "未命名骨架"
+        name = str(raw_item.get("name") or "").strip() or "未命名方法骨架"
         content = str(raw_item.get("content") or "").strip()
+        if (
+            skeleton_id == "default-common-skeleton"
+            and (name == "默认共通分析骨架" or "违法主体特征挖掘：沿地址" in content)
+        ):
+            name = "默认分析思路方法核心骨架"
+            content = "\n".join(DEFAULT_ANALYSIS_METHOD_SKELETON_LINES)
         if not content:
             continue
         seen_ids.add(skeleton_id)
@@ -404,6 +421,17 @@ def _normalize_prompt_skeletons(value: Any) -> List[Dict[str, Any]]:
     if default_id and default_id not in seen_ids and default_skeleton:
         normalized.insert(0, _clone_json(default_skeleton))
     return normalized
+
+
+def _resolve_active_prompt_skeleton_lines(config: Optional[Dict[str, Any]]) -> List[str]:
+    runtime_config = config if isinstance(config, dict) else {}
+    skeletons = _normalize_prompt_skeletons(runtime_config.get("prompt_skeletons"))
+    active_id = str(runtime_config.get("active_prompt_skeleton_id") or "").strip()
+    active_skeleton = next((item for item in skeletons if str(item.get("id") or "").strip() == active_id), None)
+    if not active_skeleton:
+        active_skeleton = skeletons[0] if skeletons else {}
+    lines = [line.strip() for line in str(active_skeleton.get("content") or "").splitlines() if line.strip()]
+    return lines or DEFAULT_ANALYSIS_METHOD_SKELETON_LINES
 
 
 def _is_legacy_scheduled_fetch_placeholder(connector: Dict[str, Any]) -> bool:
@@ -442,6 +470,7 @@ def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
         if connector_id not in seen_ids:
             normalized_connectors.append(_clone_json(default_connector))
     merged["source_connectors"] = normalized_connectors
+    merged["prompt_theme_weights"] = _normalize_prompt_theme_weights(merged.get("prompt_theme_weights"))
     prompt_skeletons = _normalize_prompt_skeletons(merged.get("prompt_skeletons"))
     merged["prompt_skeletons"] = prompt_skeletons
     active_prompt_skeleton_id = str(merged.get("active_prompt_skeleton_id") or "").strip()
@@ -2100,12 +2129,7 @@ class CaseFindingService:
                 "若专题特征尚不明显，不要机械套模板，仍要沿主体特征、行为模式、链路关系、数据细节和逻辑断点持续挖掘可归纳的稳定异常。"
             )
 
-        common_deep_dive_lines = [
-            "违法主体特征挖掘：不要停留在表层企业名称，要继续沿地址、法人/股东、联系人、报关行、境外对手、收发货人和口岸习惯向实际控制链条深挖。",
-            "行为特点挖掘：重点识别时间节奏、商品组合、价格带、贸易方式、申报习惯、关联主体协同等稳定模式，以及为规避监管而出现的伪装模式。",
-            "数据细节问题：主动寻找缺失字段、贴边值、整数化、重复申报、异常稀疏/异常集中、时间错位、编码与文本不一致等细节异常。",
-            "逻辑问题核验：核对单价-总价-数量、品名-税号-监管条件、原产地-路线-贸易救济、贸易方式-许可证-业务场景之间是否自洽。",
-        ]
+        common_deep_dive_lines = _resolve_active_prompt_skeleton_lines(config)
 
         source_labels: List[str] = []
         schema_lines: List[str] = []
@@ -2231,7 +2255,7 @@ class CaseFindingService:
             "4. 价格、税号、原产地、口岸、贸易方式、申报频次、证件链、品牌/商标线索、关联方网络等特征要写清如何计算与对比。",
             "5. 风险延伸要判断该模式是否扩散到其他商品、口岸、贸易方式、地区或关联主体。",
             "",
-            "【共通深挖要求】",
+            "【分析思路方法核心骨架】",
         ])
         for index, line in enumerate(common_deep_dive_lines, start=1):
             lines.append(f"{index}. {line}")

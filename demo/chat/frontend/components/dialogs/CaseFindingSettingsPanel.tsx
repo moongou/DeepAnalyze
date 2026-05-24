@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { API_CONFIG, API_URLS, buildApiUrl, type ModelConfigRole, type ModelProviderConfig } from "@/lib/config";
-import { Bot, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Copy, Database, ExternalLink, Eye, FileText, Filter, Inbox, ListChecks, Loader2, PenSquare, PlayCircle, Plus, RefreshCw, Save, Search, Send, Settings2, ShieldCheck, Target, Trash2, Webhook, Workflow, X } from "lucide-react";
+import { Bot, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Copy, Database, ExternalLink, Eye, FileText, Filter, Inbox, ListChecks, Loader2, PenSquare, PlayCircle, Plus, RefreshCw, Save, Search, Send, Settings2, ShieldCheck, SlidersHorizontal, Target, Trash2, Webhook, Workflow, X } from "lucide-react";
 
 type CaseExecutionMode = "foreground" | "background";
 
@@ -55,6 +55,7 @@ interface CaseFindingRuntimeConfig {
   enabled: boolean;
   execution_mode: CaseExecutionMode | string;
   automation_mode: string;
+  prompt_theme_weights?: PromptThemeWeights;
   active_prompt_skeleton_id?: string;
   prompt_skeletons: CaseFindingPromptSkeleton[];
   source_connectors: CaseFindingConnector[];
@@ -456,16 +457,23 @@ const createPromptSkeletonId = () => (
 );
 
 const DEFAULT_COMMON_PROMPT_SKELETON_CONTENT = [
-  "违法主体特征挖掘：沿地址、法人/股东、联系人、报关行、境外对手、收发货人和口岸习惯追查实际控制链条。",
-  "行为特点挖掘：识别时间节奏、商品组合、价格带、贸易方式、申报习惯、关联主体协同和监管规避伪装。",
-  "宽匹配召回：按商品大类、价格区间、HS 前缀、证件类型、品牌关键词和行为节奏召回相似企业，不使用完全一致约束替代分析。",
-  "数据细节核验：主动寻找缺失字段、贴边值、整数化、重复申报、异常稀疏/集中、时间错位、编码与文本不一致。",
-  "逻辑断点核验：核对单价-总价-数量、品名-税号-监管条件、原产地-路线-贸易救济、贸易方式-许可证-业务场景是否自洽。",
+  "任务转译：先把案件事实转成可执行的数据分析目标、对象范围、字段抓手、筛查条件、时间窗口和验证顺序，不复述原文，不直接写泛化报告。",
+  "主轴识别：若案情明确指向低报价格、逃避监管证件、知识产权/品牌规避等手法，优先把该手法设为分析主轴，并追查是否存在同类企业、同类商品或同类链路。",
+  "主体画像：归并企业名称、统一社会信用代码、别名、地址、法人/股东、联系人、收发货人、报关行、境外对手与关联主体，构造主体网络并追查实际控制链条。",
+  "行为指纹：把违法手法抽象为可复用字段组合，至少写清商品/HS 前缀、价格区间或偏离带、证件线索、品牌关键词、贸易方式、口岸路径、时间节奏和关系网络条件。",
+  "宽召回策略：相似企业召回采用先宽后严，不要求商品、价格、HS、口岸完全一致；优先按商品大类、价格带、HS 前 2/4/6 位、贸易方式、证件类型、品牌词、行为节奏和关系网络召回。",
+  "证据回归：语义相似只用于候选召回，不能直接作为结论；候选企业必须回到 SQL、结构化过滤条件、字段统计或对比阈值中逐一验证。",
+  "小样本验证：关键假设先用小样本、短时间窗、窄条件或少量主体试查，确认字段含义、数量级和异常方向后再扩展到更大范围。",
+  "价格数量核验：核对单价、总价、数量、币制、完税价格、申报频次和同类商品价格区间，识别低报、高报、贴边值、整数化、异常波动和数量价格不自洽。",
+  "商品路径核验：围绕商品大类、品名、规格型号、HS 前缀、监管条件、检验检疫要求、原产地/目的国、启运港、到达口岸和贸易路线核查归类漂移、转口绕行、换单或路线伪装。",
+  "链路关系核验：沿供应商、进口商、代理、报关行、境外对手、信用等级和上下游共同出现关系扩展，识别协同申报、关联交易、异常代理集中和风险外溢主体。",
+  "数据细节与逻辑断点：主动寻找缺失字段、重复申报、异常稀疏/集中、时间错位、编码与文本不一致，并核对单价-总价-数量、品名-税号-监管条件、原产地-路线-贸易救济、贸易方式-许可证是否自洽。",
+  "结论分层输出：区分可直接验证结论与待核查假设；首轮输出任务定义、执行计划、3-5 条 H 假设、相似企业 Top N 及命中字段/阈值/过滤条件，证据不足必须显式标注。",
 ].join("\n");
 
 const DEFAULT_PROMPT_SKELETON: CaseFindingPromptSkeleton = {
   id: "default-common-skeleton",
-  name: "默认共通分析骨架",
+  name: "默认分析思路方法核心骨架",
   content: DEFAULT_COMMON_PROMPT_SKELETON_CONTENT,
 };
 
@@ -475,6 +483,7 @@ const emptyConfig: CaseFindingConfig = {
   enabled: true,
   execution_mode: "background",
   automation_mode: "review_first",
+  prompt_theme_weights: { ...DEFAULT_PROMPT_THEME_WEIGHTS },
   active_prompt_skeleton_id: DEFAULT_PROMPT_SKELETON.id,
   prompt_skeletons: [{ ...DEFAULT_PROMPT_SKELETON }],
   source_connectors: [],
@@ -828,12 +837,17 @@ function normalizePromptSkeletons(value: unknown): CaseFindingPromptSkeleton[] {
   const candidates = Array.isArray(value) ? value : [];
   const normalized: CaseFindingPromptSkeleton[] = candidates
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-    .map((item) => ({
-      id: String(item.id || "").trim() || createPromptSkeletonId(),
-      name: String(item.name || "").trim() || "未命名骨架",
-      content: String(item.content || "").trim(),
-      updated_at: String(item.updated_at || "").trim(),
-    }))
+    .map((item) => {
+      const id = String(item.id || "").trim() || createPromptSkeletonId();
+      const name = String(item.name || "").trim() || "未命名方法骨架";
+      const content = String(item.content || "").trim();
+      const updatedAt = String(item.updated_at || "").trim();
+      const isLegacyDefault = id === DEFAULT_PROMPT_SKELETON.id
+        && (name === "默认共通分析骨架" || content.includes("违法主体特征挖掘：沿地址"));
+      return isLegacyDefault
+        ? { ...DEFAULT_PROMPT_SKELETON, updated_at: updatedAt }
+        : { id, name, content, updated_at: updatedAt };
+    })
     .filter((item) => item.content.trim());
   const hasDefault = normalized.some((item) => item.id === DEFAULT_PROMPT_SKELETON.id);
   return hasDefault ? normalized : [{ ...DEFAULT_PROMPT_SKELETON }, ...normalized];
@@ -884,6 +898,7 @@ function normalizeCaseFindingConfig(raw: Partial<CaseFindingConfig> | null | und
       enabled: typeof runtime.enabled === "boolean" ? runtime.enabled : emptyConfig.enabled,
       execution_mode: normalizeExecutionMode(runtime.execution_mode),
       automation_mode: automationMode,
+      prompt_theme_weights: normalizePromptThemeWeights(runtime.prompt_theme_weights),
       active_prompt_skeleton_id: activePromptSkeletonId,
       prompt_skeletons: promptSkeletons,
       source_connectors: (Array.isArray(runtime.source_connectors) ? runtime.source_connectors : emptyConfig.source_connectors)
@@ -934,6 +949,7 @@ function normalizeCaseFindingConfig(raw: Partial<CaseFindingConfig> | null | und
 function cloneCaseFindingRuntimeConfig(source: CaseFindingRuntimeConfig): CaseFindingRuntimeConfig {
   return {
     ...source,
+    prompt_theme_weights: normalizePromptThemeWeights(source.prompt_theme_weights),
     source_connectors: source.source_connectors.map((connector) => ({
       ...connector,
       request_params: connector.request_params ? { ...connector.request_params } : undefined,
@@ -957,7 +973,7 @@ function upsertPromptSkeletonInRuntimeConfig<T extends CaseFindingRuntimeConfig>
 ): T {
   const normalizedSkeleton: CaseFindingPromptSkeleton = {
     id: String(skeleton.id || "").trim() || createPromptSkeletonId(),
-    name: String(skeleton.name || "").trim() || "未命名骨架",
+    name: String(skeleton.name || "").trim() || "未命名方法骨架",
     content: String(skeleton.content || "").trim() || DEFAULT_COMMON_PROMPT_SKELETON_CONTENT,
     updated_at: skeleton.updated_at || new Date().toISOString(),
   };
@@ -971,26 +987,6 @@ function upsertPromptSkeletonInRuntimeConfig<T extends CaseFindingRuntimeConfig>
     active_prompt_skeleton_id: normalizedSkeleton.id,
     prompt_skeletons: nextSkeletons,
   } as T;
-}
-
-function updateActiveActionProfileRuntime(
-  source: CaseFindingConfig,
-  runtimeUpdater: (runtime: CaseFindingRuntimeConfig) => CaseFindingRuntimeConfig,
-): CaseFindingConfig {
-  const activeActionId = String(source.active_action_id || "").trim();
-  if (!activeActionId) {
-    return { ...source, ...runtimeUpdater(source) };
-  }
-  const nextRuntime = runtimeUpdater(source);
-  return {
-    ...source,
-    ...nextRuntime,
-    action_profiles: (source.action_profiles || []).map((profile) => (
-      profile.id === activeActionId
-        ? { ...profile, config: runtimeUpdater(profile.config), updated_at: new Date().toISOString() }
-        : profile
-    )),
-  };
 }
 
 function cloneCaseFindingConfig(source: CaseFindingConfig): CaseFindingConfig {
@@ -1409,7 +1405,7 @@ function composePromptText(blueprint: Omit<PromptBlueprint, "promptText">): stri
     "【分析方法与思路】",
     ...numberedLines(blueprint.methodLines),
     "",
-    "【共通深挖要求】",
+    "【分析思路方法核心骨架】",
     ...numberedLines(blueprint.commonDeepDiveLines),
     "",
     "【专题增强视角（候选，不要机械套用）】",
@@ -1798,12 +1794,7 @@ export function CaseFindingSettingsPanel({
   const [selectedFetchConnectorId, setSelectedFetchConnectorId] = useState("");
   const [actionSettingsFetchConnectorId, setActionSettingsFetchConnectorId] = useState("");
   const [runtimeOrigin, setRuntimeOrigin] = useState("");
-  const [promptThemeWeights, setPromptThemeWeights] = useState<PromptThemeWeights>(DEFAULT_PROMPT_THEME_WEIGHTS);
   const [promptPreviewTarget, setPromptPreviewTarget] = useState<PromptPreviewTarget | null>(null);
-  const [previewPromptSkeletonId, setPreviewPromptSkeletonId] = useState(DEFAULT_PROMPT_SKELETON.id);
-  const [previewPromptSkeletonName, setPreviewPromptSkeletonName] = useState(DEFAULT_PROMPT_SKELETON.name);
-  const [previewPromptSkeletonContent, setPreviewPromptSkeletonContent] = useState(DEFAULT_PROMPT_SKELETON.content);
-  const [isSavingPromptSkeleton, setIsSavingPromptSkeleton] = useState(false);
   const [analysisPromptDrafts, setAnalysisPromptDrafts] = useState<Record<string, string>>({});
   const [foregroundTaskEntry, setForegroundTaskEntry] = useState<{
     taskId: string;
@@ -1842,10 +1833,9 @@ export function CaseFindingSettingsPanel({
   const currentActionName = String(currentActionProfile?.name || config.action_settings_name || "").trim();
   const currentActionDisplayName = currentActionName || "未命名行动";
   const hasCurrentActionConfigured = Boolean(String(config.active_action_id || "").trim() && currentActionName);
-  const promptSkeletons = useMemo(() => normalizePromptSkeletons(config.prompt_skeletons), [config.prompt_skeletons]);
   const activePromptSkeleton = useMemo(() => resolveActivePromptSkeleton(config), [config]);
   const activePromptSkeletonLines = useMemo(() => skeletonContentToLines(activePromptSkeleton.content), [activePromptSkeleton.content]);
-  const previewPromptSkeletonLines = useMemo(() => skeletonContentToLines(previewPromptSkeletonContent), [previewPromptSkeletonContent]);
+  const promptThemeWeights = useMemo(() => normalizePromptThemeWeights(config.prompt_theme_weights), [config.prompt_theme_weights]);
 
   const getRemotePlanTargetKey = (itemId: string) => `remote:${itemId}`;
   const batchRemotePlanTargetKey = "remote:batch";
@@ -1906,11 +1896,6 @@ export function CaseFindingSettingsPanel({
     [selectedDatabaseSources],
   );
 
-  const promptThemeStorageKey = useMemo(
-    () => `case-finding-prompt-theme-weights:${username}`,
-    [username],
-  );
-
   const promptPreviewBlueprint = useMemo(() => {
     if (!promptPreviewTarget) return null;
     if (promptPreviewTarget.kind === "remote") {
@@ -1920,7 +1905,7 @@ export function CaseFindingSettingsPanel({
         analysisPrinciples,
         promptThemeWeights,
         selectedPlanOptions: getSelectedAnalysisPlanOptions(targetKey),
-        commonSkeletonLines: promptPreviewTarget ? previewPromptSkeletonLines : activePromptSkeletonLines,
+        commonSkeletonLines: activePromptSkeletonLines,
       });
     }
     const targetKey = `local:${promptPreviewTarget.item.id}`;
@@ -1929,9 +1914,9 @@ export function CaseFindingSettingsPanel({
       analysisPrinciples,
       promptThemeWeights,
       selectedPlanOptions: getSelectedAnalysisPlanOptions(targetKey),
-      commonSkeletonLines: promptPreviewTarget ? previewPromptSkeletonLines : activePromptSkeletonLines,
+      commonSkeletonLines: activePromptSkeletonLines,
     });
-  }, [activePromptSkeletonLines, analysisPlanSelections, analysisPrinciples, previewPromptSkeletonLines, promptPreviewTarget, promptThemeWeights, selectedDatabaseSourceLabels]);
+  }, [activePromptSkeletonLines, analysisPlanSelections, analysisPrinciples, promptPreviewTarget, promptThemeWeights, selectedDatabaseSourceLabels]);
 
   const fetchConnectors = useMemo(
     () => config.source_connectors.filter((connector) => String(connector.type || "") === "fetch"),
@@ -1955,6 +1940,10 @@ export function CaseFindingSettingsPanel({
   const actionSettingsPromptSkeleton = useMemo(
     () => resolveActivePromptSkeleton(actionSettingsConfig),
     [actionSettingsConfig],
+  );
+  const actionSettingsPromptThemeWeights = useMemo(
+    () => normalizePromptThemeWeights(actionSettingsConfig.prompt_theme_weights),
+    [actionSettingsConfig.prompt_theme_weights],
   );
   const hasConnectedQueueDataSource = selectedDatabaseSources.length > 0;
   const normalizedUsername = useMemo(() => {
@@ -2471,33 +2460,6 @@ export function CaseFindingSettingsPanel({
       window.clearTimeout(taskHighlightTimerRef.current);
     }
   }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem(promptThemeStorageKey);
-      if (!raw) {
-        setPromptThemeWeights(DEFAULT_PROMPT_THEME_WEIGHTS);
-        return;
-      }
-      setPromptThemeWeights(normalizePromptThemeWeights(JSON.parse(raw)));
-    } catch {
-      setPromptThemeWeights(DEFAULT_PROMPT_THEME_WEIGHTS);
-    }
-  }, [promptThemeStorageKey]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem(promptThemeStorageKey, JSON.stringify(promptThemeWeights));
-  }, [promptThemeStorageKey, promptThemeWeights]);
-
-  useEffect(() => {
-    if (!promptPreviewTarget) return;
-    const skeleton = activePromptSkeleton || DEFAULT_PROMPT_SKELETON;
-    setPreviewPromptSkeletonId(skeleton.id);
-    setPreviewPromptSkeletonName(skeleton.name);
-    setPreviewPromptSkeletonContent(skeleton.content);
-  }, [activePromptSkeleton, promptPreviewTarget]);
 
   useEffect(() => {
     hasRestoredWorkbenchStateRef.current = false;
@@ -3049,7 +3011,7 @@ export function CaseFindingSettingsPanel({
     const sourceSkeleton = actionSettingsPromptSkeleton || DEFAULT_PROMPT_SKELETON;
     const nextSkeleton: CaseFindingPromptSkeleton = {
       id: createPromptSkeletonId(),
-      name: `${sourceSkeleton.name || "共通分析骨架"} 副本`,
+      name: `${sourceSkeleton.name || "分析思路方法核心骨架"} 副本`,
       content: sourceSkeleton.content || DEFAULT_COMMON_PROMPT_SKELETON_CONTENT,
       updated_at: new Date().toISOString(),
     };
@@ -3159,53 +3121,25 @@ export function CaseFindingSettingsPanel({
     }));
   };
 
-  const updatePromptThemeWeight = (themeId: PromptThemeKey, value: number) => {
-    setPromptThemeWeights((prev) => ({
-      ...prev,
-      [themeId]: Math.max(0, Math.min(200, Math.round(value))),
+  const updateActionDraftPromptThemeWeight = (themeId: PromptThemeKey, value: number) => {
+    updateActionSettingsDraft((current) => ({
+      ...current,
+      prompt_theme_weights: {
+        ...normalizePromptThemeWeights(current.prompt_theme_weights),
+        [themeId]: Math.max(0, Math.min(200, Math.round(value))),
+      },
     }));
   };
 
-  const resetPromptThemeWeights = () => {
-    setPromptThemeWeights(DEFAULT_PROMPT_THEME_WEIGHTS);
+  const resetActionDraftPromptThemeWeights = () => {
+    updateActionSettingsDraft((current) => ({
+      ...current,
+      prompt_theme_weights: { ...DEFAULT_PROMPT_THEME_WEIGHTS },
+    }));
   };
 
   const openPromptPreview = (target: PromptPreviewTarget) => {
     setPromptPreviewTarget(target);
-  };
-
-  const savePreviewPromptSkeleton = async () => {
-    const content = previewPromptSkeletonContent.trim();
-    if (!content) {
-      setMessage("请先填写共通分析骨架内容");
-      return;
-    }
-    const skeleton: CaseFindingPromptSkeleton = {
-      id: previewPromptSkeletonId || createPromptSkeletonId(),
-      name: previewPromptSkeletonName.trim() || "未命名骨架",
-      content,
-      updated_at: new Date().toISOString(),
-    };
-    const nextConfig = updateActiveActionProfileRuntime(config, (runtime) => upsertPromptSkeletonInRuntimeConfig(runtime, skeleton));
-    setIsSavingPromptSkeleton(true);
-    setMessage("");
-    try {
-      const persisted = await persistConfig(nextConfig);
-      setConfig(persisted);
-      setPreviewPromptSkeletonId(skeleton.id);
-      showFlashNotice(`共通分析骨架“${skeleton.name}”已保存`, "success");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "共通分析骨架保存失败");
-    } finally {
-      setIsSavingPromptSkeleton(false);
-    }
-  };
-
-  const loadPreviewPromptSkeleton = (skeletonId: string) => {
-    const skeleton = promptSkeletons.find((item) => item.id === skeletonId) || DEFAULT_PROMPT_SKELETON;
-    setPreviewPromptSkeletonId(skeleton.id);
-    setPreviewPromptSkeletonName(skeleton.name);
-    setPreviewPromptSkeletonContent(skeleton.content);
   };
 
   const pushPromptToNextStep = (promptText: string, successMessage: string) => {
@@ -4757,18 +4691,18 @@ export function CaseFindingSettingsPanel({
                     <div className="flex items-start gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                       <FileText className="mt-0.5 h-4 w-4 text-cyan-600" />
                       <div>
-                        <div>共通分析骨架</div>
-                        <div className="mt-1 text-xs font-normal leading-5 text-slate-500 dark:text-slate-400">为当前行动预设可复用的分析骨架；识案与 Prompt 预览会按该骨架生成每案 Prompt。</div>
+                        <div>分析思路方法核心骨架</div>
+                        <div className="mt-1 text-xs font-normal leading-5 text-slate-500 dark:text-slate-400">为当前行动预设可复用的分析规则、字段抓手、召回逻辑与验证顺序；识案与 Prompt 预览只调用已保存骨架。</div>
                       </div>
                     </div>
                     <Button type="button" variant="outline" size="sm" className="h-8" onClick={saveActionDraftPromptSkeletonAsNew}>
                       <Plus className="mr-1.5 h-3.5 w-3.5" />
-                      另存骨架
+                      另存方法骨架
                     </Button>
                   </div>
                   <div className="mt-4 grid gap-3 xl:grid-cols-[220px_minmax(220px,0.45fr)_auto] xl:items-end">
                     <div>
-                      <Label className="text-xs">已保存骨架</Label>
+                      <Label className="text-xs">已保存方法骨架</Label>
                       <Select value={actionSettingsPromptSkeleton.id} onValueChange={selectActionDraftPromptSkeleton}>
                         <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
                         <SelectContent>
@@ -4779,8 +4713,8 @@ export function CaseFindingSettingsPanel({
                       </Select>
                     </div>
                     <div>
-                      <Label className="text-xs">骨架名称</Label>
-                      <Input className="mt-1 h-9" value={actionSettingsPromptSkeleton.name} onChange={(event) => updateActionDraftPromptSkeleton({ name: event.target.value })} placeholder="例如：进口低报共通骨架" />
+                      <Label className="text-xs">方法骨架名称</Label>
+                      <Input className="mt-1 h-9" value={actionSettingsPromptSkeleton.name} onChange={(event) => updateActionDraftPromptSkeleton({ name: event.target.value })} placeholder="例如：进口低报分析方法骨架" />
                     </div>
                     <Button type="button" variant="outline" className="h-9" onClick={resetActionDraftPromptSkeleton}>
                       <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
@@ -4791,8 +4725,52 @@ export function CaseFindingSettingsPanel({
                     className="mt-3 min-h-[220px] text-xs leading-6"
                     value={actionSettingsPromptSkeleton.content}
                     onChange={(event) => updateActionDraftPromptSkeleton({ content: event.target.value })}
-                    placeholder="逐行填写共通分析骨架，例如主体特征、行为指纹、宽匹配召回、数据细节和逻辑断点。"
+                    placeholder="逐行填写分析规则，例如任务转译、主轴识别、主体画像、行为指纹、宽召回、证据验证、风险外溢和输出格式。"
                   />
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <SlidersHorizontal className="mt-0.5 h-4 w-4 text-cyan-600" />
+                      <div>
+                        <div>专题视角权重</div>
+                        <div className="mt-1 text-xs font-normal leading-5 text-slate-500 dark:text-slate-400">为当前行动设定候选专题的强化程度；预览阶段仅展示这里保存的权重，不再临时修改。</div>
+                      </div>
+                    </div>
+                    <Button type="button" variant="outline" size="sm" className="h-8" onClick={resetActionDraftPromptThemeWeights}>
+                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                      重置权重
+                    </Button>
+                  </div>
+                  <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                    {PROMPT_THEME_DEFINITIONS.map((theme) => (
+                      <div key={theme.id} className="rounded-xl border border-slate-200 px-3 py-3 dark:border-slate-800">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{theme.label}</div>
+                            <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{theme.description}</div>
+                          </div>
+                          <Badge variant="outline">{actionSettingsPromptThemeWeights[theme.id]}%</Badge>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={200}
+                          step={5}
+                          aria-label={`${theme.label} 权重`}
+                          value={actionSettingsPromptThemeWeights[theme.id]}
+                          onChange={(event) => updateActionDraftPromptThemeWeight(theme.id, Number(event.target.value))}
+                          className="mt-3 h-2 w-full cursor-pointer accent-cyan-600"
+                        />
+                        <div className="mt-1 flex justify-between text-[10px] text-slate-400 dark:text-slate-500">
+                          <span>抑制 0%</span>
+                          <span>基准 100%</span>
+                          <span>强化 200%</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
@@ -5190,141 +5168,75 @@ export function CaseFindingSettingsPanel({
               ) : null}
             </div>
             <DialogDescription>
-              {promptPreviewTarget?.kind === "remote" ? "远端案件" : "本地案件"}将在这里核对本案核心要素，并选择或微调当前行动的共通分析骨架。
+              {promptPreviewTarget?.kind === "remote" ? "远端案件" : "本地案件"}将在这里只读核对专题视角权重、案情核心要素和当前行动调用的分析思路方法核心骨架；如需修改，请回到“行动设置”。
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid min-h-0 flex-1 gap-0 xl:grid-cols-[minmax(360px,0.48fr)_minmax(0,1.52fr)]">
-            <div className="min-h-0 overflow-y-auto border-b border-slate-200 px-5 py-5 dark:border-slate-800 xl:border-b-0 xl:border-r">
-              <div className="space-y-4">
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">专题视角权重</div>
-                      <div className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">
-                        100% 为基准；向下压低可弱化该专题，向上提升可把它作为更积极的候选视角，但不会替代共通的主体挖掘、行为挖掘与逻辑核验。
-                      </div>
-                    </div>
-                    <Button variant="outline" size="sm" onClick={resetPromptThemeWeights}>重置默认</Button>
-                  </div>
-                  <div className="mt-4 space-y-3">
-                    {PROMPT_THEME_DEFINITIONS.map((theme) => (
-                      <div key={theme.id} className="rounded-xl border border-slate-200 bg-white px-3 py-3 dark:border-slate-800 dark:bg-gray-950">
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+            {promptPreviewBlueprint ? (
+              <div className="grid min-h-full gap-4 xl:grid-cols-[minmax(270px,0.76fr)_minmax(330px,1fr)_minmax(420px,1.34fr)]">
+                <section className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">专题视角权重</div>
+                  <div className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">调用当前行动设置中的权重；专题只作为候选增强视角，不替代分析思路方法核心骨架与证据核验。</div>
+                  <div className="mt-4 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-gray-950">
+                    {promptPreviewBlueprint.thematicCandidates.map((candidate) => (
+                      <div key={candidate.id} className="px-3 py-3">
                         <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{theme.label}</div>
-                            <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{theme.description}</div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{candidate.label}</div>
+                            <div className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">{candidate.description}</div>
                           </div>
-                          <Badge variant="outline">{promptThemeWeights[theme.id]}%</Badge>
+                          <Badge variant={candidate.active ? "default" : "outline"}>{candidate.weight}%</Badge>
                         </div>
-                        <div className="mt-3">
-                          <input
-                            type="range"
-                            min={0}
-                            max={200}
-                            step={5}
-                            aria-label={`${theme.label} 权重`}
-                            value={promptThemeWeights[theme.id]}
-                            onChange={(event) => updatePromptThemeWeight(theme.id, Number(event.target.value))}
-                            className="h-2 w-full cursor-pointer accent-cyan-600"
-                          />
-                          <div className="mt-1 flex justify-between text-[10px] text-slate-400 dark:text-slate-500">
-                            <span>抑制 0%</span>
-                            <span>基准 100%</span>
-                            <span>强化 200%</span>
-                          </div>
-                        </div>
+                        {candidate.matchedSignals.length ? (
+                          <div className="mt-2 text-[11px] leading-5 text-cyan-700 dark:text-cyan-200">命中：{candidate.matchedSignals.join("；")}</div>
+                        ) : null}
                       </div>
                     ))}
                   </div>
-                </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">案情核心要素</div>
+                  <div className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">用于确认本案锚点、数据约束和首轮可落地抓手。</div>
+                  <div className="mt-4 divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                    <div className="px-3 py-3">
+                      <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">案件锚点</div>
+                      <div className="mt-2 space-y-1 text-xs leading-6 text-slate-700 dark:text-slate-200">
+                        {promptPreviewBlueprint.anchorLines.map((line) => <div key={line}>{line}</div>)}
+                      </div>
+                    </div>
+                    <div className="px-3 py-3">
+                      <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">数据约束与抓手</div>
+                      <div className="mt-2 space-y-1 text-xs leading-6 text-slate-700 dark:text-slate-200">
+                        {promptPreviewBlueprint.constraintLines.map((line) => <div key={line}>{line}</div>)}
+                      </div>
+                    </div>
+                    <div className="px-3 py-3">
+                      <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">本轮任务目标</div>
+                      <div className="mt-2 space-y-1 text-xs leading-6 text-slate-700 dark:text-slate-200">
+                        {numberedLines(promptPreviewBlueprint.goalLines).map((line) => <div key={line}>{line}</div>)}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">分析思路方法核心骨架</div>
+                      <div className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">当前调用：{activePromptSkeleton.name}。骨架只能在“行动设置”中修改和保存。</div>
+                    </div>
+                    <Badge variant="outline">已保存方法骨架</Badge>
+                  </div>
+                  <div className="mt-4 space-y-2 text-xs leading-6 text-slate-700 dark:text-slate-200">
+                    {numberedLines(promptPreviewBlueprint.commonDeepDiveLines).map((line) => (
+                      <div key={line} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/60">{line}</div>
+                    ))}
+                  </div>
+                </section>
               </div>
-            </div>
-
-            <div className="min-h-0 overflow-y-auto px-5 py-5">
-              {promptPreviewBlueprint ? (
-                <div className="space-y-4">
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">本案核心要素</div>
-                    <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                      <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-gray-950">
-                        <div className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">案件锚点</div>
-                        <div className="mt-2 space-y-1 text-xs leading-6 text-slate-700 dark:text-slate-200">
-                          {promptPreviewBlueprint.anchorLines.map((line) => <div key={line}>{line}</div>)}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-gray-950">
-                        <div className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">本轮任务目标</div>
-                        <div className="mt-2 space-y-1 text-xs leading-6 text-slate-700 dark:text-slate-200">
-                          {numberedLines(promptPreviewBlueprint.goalLines).map((line) => <div key={line}>{line}</div>)}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-gray-950">
-                        <div className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">数据约束与抓手</div>
-                        <div className="mt-2 space-y-1 text-xs leading-6 text-slate-700 dark:text-slate-200">
-                          {promptPreviewBlueprint.constraintLines.map((line) => <div key={line}>{line}</div>)}
-                        </div>
-                      </div>
-                      <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-gray-950">
-                        <div className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">分析方法与思路</div>
-                        <div className="mt-2 space-y-1 text-xs leading-6 text-slate-700 dark:text-slate-200">
-                          {numberedLines(promptPreviewBlueprint.methodLines).map((line) => <div key={line}>{line}</div>)}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-gray-950">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">共通分析骨架</div>
-                        <div className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">可调出行动设置中保存过的骨架，也可在这里修改并保存为当前行动的通用骨架。</div>
-                      </div>
-                      <Button variant="outline" size="sm" onClick={() => {
-                        const nextId = createPromptSkeletonId();
-                        setPreviewPromptSkeletonId(nextId);
-                        setPreviewPromptSkeletonName(`${previewPromptSkeletonName || "共通分析骨架"} 副本`);
-                      }}>
-                        <Plus className="mr-1.5 h-3.5 w-3.5" />
-                        另存为新骨架
-                      </Button>
-                    </div>
-                    <div className="mt-4 grid gap-3 xl:grid-cols-[240px_minmax(220px,1fr)_auto] xl:items-end">
-                      <div>
-                        <Label className="text-xs">调用已保存骨架</Label>
-                        <Select value={previewPromptSkeletonId} onValueChange={loadPreviewPromptSkeleton}>
-                          <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {promptSkeletons.map((skeleton) => (
-                              <SelectItem key={skeleton.id} value={skeleton.id}>{skeleton.name}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div>
-                        <Label className="text-xs">骨架名称</Label>
-                        <Input className="mt-1 h-9" value={previewPromptSkeletonName} onChange={(event) => setPreviewPromptSkeletonName(event.target.value)} placeholder="例如：低报价格共通骨架" />
-                      </div>
-                      <Button className="h-9" onClick={() => void savePreviewPromptSkeleton()} disabled={isSavingPromptSkeleton || !previewPromptSkeletonContent.trim()}>
-                        {isSavingPromptSkeleton ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
-                        保存骨架
-                      </Button>
-                    </div>
-                    <Textarea
-                      value={previewPromptSkeletonContent}
-                      onChange={(event) => setPreviewPromptSkeletonContent(event.target.value)}
-                      className="mt-3 min-h-[300px] text-xs leading-6"
-                      placeholder="逐行填写共通分析骨架。"
-                    />
-                    <div className="mt-3 grid gap-2 lg:grid-cols-2">
-                      {numberedLines(promptPreviewBlueprint.executionPrinciples).slice(0, 4).map((line) => (
-                        <div key={line} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-6 text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200">{line}</div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-            </div>
+            ) : null}
           </div>
 
           <DialogFooter className="shrink-0 border-t border-slate-200 px-6 py-4 dark:border-slate-800">

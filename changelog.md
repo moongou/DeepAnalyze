@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.0.20 - 2026-05-25
+
+### Added (v2.0.20)
+
+- Added a richer default `分析思路方法核心骨架` for case-finding prompts, covering task translation, priority violation-axis selection, subject profiling, behavior fingerprints, wide recall, SQL/structured verification, small-sample validation, price/quantity checks, route checks, relationship expansion, data-quality breakpoints, and evidence-tiered output.
+- Added action-level `专题视角权重` persistence so topic weighting is configured in `行动设置` and reused consistently by 识案、队列任务和 Prompt 预览。
+
+### Changed (v2.0.20)
+
+- Changed `推送前 Prompt 预览` into a read-only three-block review surface showing only `专题视角权重`、`案情核心要素`、`分析思路方法核心骨架`.
+- Changed all user-facing skeleton naming from `共通分析骨架` to `分析思路方法核心骨架`, keeping editing, saving, and selection inside `行动设置`.
+
+### Fixed (v2.0.20)
+
+- Fixed saved legacy default skeletons continuing to override the improved default by migrating old `默认共通分析骨架` content to the new method skeleton during frontend and backend normalization.
+
 ## v2.0.19 - 2026-05-24
 
 ### Added (v2.0.19)
