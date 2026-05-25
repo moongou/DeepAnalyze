@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.0.21 - 2026-05-25
+
+### Added (v2.0.21)
+
+- Added case-finding task metadata for stable case fingerprints, preserved case detail lines, extracted violation/operation methods, and case-specific similarity-search angles.
+- Added screening and ingest-stage surfaces that keep structured case facts, key violation methods, and behavior-based similar-enterprise search angles visible before pushing tasks to 打案。
+
+### Changed (v2.0.21)
+
+- Changed 识案 Prompt generation so the common `分析思路方法核心骨架` is always followed by case-specific analysis angles derived from the reference case behavior and violation method.
+- Changed queued-task objectives to emphasize finding enterprises with similar behavior patterns and violation methods, rather than only matching the same subject.
+
+### Fixed (v2.0.21)
+
+- Fixed false “此案已经在队列中” warnings caused by treating existing local `case_items` records as queued tasks; duplicate checks now use actual task fingerprints.
+- Fixed re-ingest behavior for cases already in the local case pool but missing 打案 tasks, allowing draft tasks to be generated again after prior tasks are cleared.
+
 ## v2.0.20 - 2026-05-25
 
 ### Added (v2.0.20)

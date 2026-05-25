@@ -378,6 +378,9 @@ interface PromptThemeCandidate {
 interface PromptBlueprint {
   introLine: string;
   anchorLines: string[];
+  caseDetailLines: string[];
+  caseMethodLines: string[];
+  caseSpecificAngleLines: string[];
   goalLines: string[];
   constraintLines: string[];
   methodLines: string[];
@@ -1108,6 +1111,142 @@ function buildCaseDisplayTags(
   return dedupePromptLines([...directTags, ...quickTags], limit);
 }
 
+interface CaseInfoRow {
+  label: string;
+  value: string;
+}
+
+const CASE_KEY_INFO_FIELDS: Array<{ label: string; keys: string[]; limit?: number }> = [
+  { label: "案件编号", keys: ["case_no", "case_id", "id", "caseNumber"] },
+  { label: "案件类别", keys: ["case_type", "type"] },
+  { label: "案件性质", keys: ["case_nature", "nature"] },
+  { label: "直属海关", keys: ["customs_level1"] },
+  { label: "隶属海关/口岸", keys: ["customs_level2", "port", "port_of_discharge", "port_of_loading"] },
+  { label: "当事人/企业", keys: ["party_name", "enterprise", "enterprise_name", "importer", "importer_name", "consignee"] },
+  { label: "涉案商品", keys: ["illegal_goods", "commodity", "goods_name", "item_name"] },
+  { label: "HS 编码", keys: ["hs_code"] },
+  { label: "原产地/目的国", keys: ["origin", "origin_country", "destination_country"] },
+  { label: "贸易方式", keys: ["trade_mode", "trade_method"] },
+  { label: "发布时间", keys: ["publish_date", "published_at", "date"] },
+  { label: "决定日期", keys: ["decision_date"] },
+  { label: "违法事实", keys: ["illegal_fact", "raw_text_excerpt"], limit: 520 },
+  { label: "处罚结果", keys: ["penalty_result", "punishment"], limit: 360 },
+  { label: "来源链接", keys: ["source_url", "url", "detail_url"], limit: 240 },
+];
+
+function stringifyCaseValue(value: unknown, limit = 220): string {
+  let text = "";
+  if (Array.isArray(value)) {
+    text = normalizeStringArray(value, 12).join("、");
+  } else if (value && typeof value === "object") {
+    text = JSON.stringify(value);
+  } else {
+    text = normalizeText(value);
+  }
+  if (!text) return "";
+  return text.length > limit ? `${text.slice(0, limit)}...` : text;
+}
+
+function pickCaseValue(payload: Record<string, unknown>, keys: string[], limit?: number): string {
+  for (const key of keys) {
+    const value = payload[key];
+    const text = stringifyCaseValue(value, limit);
+    if (text) return text;
+  }
+  return "";
+}
+
+function buildCaseKeyInfoRows(payload: Record<string, unknown>, fallbacks: Record<string, unknown> = {}, limit = 24): CaseInfoRow[] {
+  const source = { ...payload, ...fallbacks };
+  const rows = CASE_KEY_INFO_FIELDS
+    .map((field) => ({ label: field.label, value: pickCaseValue(source, field.keys, field.limit) }))
+    .filter((row) => row.value);
+  const summary = stringifyCaseValue(firstNonEmptyText(source.summary, source.description, source.content, source.raw_text), 520);
+  if (summary && !rows.some((row) => row.label === "违法事实" && row.value === summary)) {
+    rows.splice(Math.min(3, rows.length), 0, { label: "案情摘要", value: summary });
+  }
+  return rows.slice(0, limit);
+}
+
+function buildCaseKeyInfoLines(payload: Record<string, unknown>, fallbacks: Record<string, unknown> = {}, limit = 18): string[] {
+  return buildCaseKeyInfoRows(payload, fallbacks).slice(0, limit).map((row) => `${row.label}：${row.value}`);
+}
+
+function inferViolationMethodLines(payload: Record<string, unknown>, analysis: Record<string, unknown> = {}, limit = 10): string[] {
+  const explicitSignals = [
+    ...normalizeStringArray(payload["quick_tags"], 12),
+    ...normalizeStringArray(payload["illegal_goods"], 8).map((item) => `涉案商品：${item}`),
+    ...normalizeStringArray(payload["behavior_features"] ?? analysis["behavior_features"], 10),
+    ...normalizeStringArray(payload["risk_signals"] ?? analysis["risk_signals"], 10),
+    ...normalizeStringArray(payload["analysis_targets"] ?? analysis["analysis_targets"], 8),
+  ];
+  const textHaystack = [
+    payload["title"],
+    payload["summary"],
+    payload["content"],
+    payload["raw_text"],
+    payload["raw_text_excerpt"],
+    payload["illegal_fact"],
+    payload["penalty_result"],
+    payload["case_nature"],
+    analysis["analysis_focus"],
+    analysis["summary"],
+  ].map((item) => normalizeText(item)).filter(Boolean).join("\n");
+
+  const inferred: string[] = [];
+  const addIf = (condition: boolean, line: string) => {
+    if (condition) inferred.push(line);
+  };
+  addIf(/低报|低价|价格偏低|审定价格|价格异常|少缴税|漏缴税|偷逃税|完税价格/.test(textHaystack), "低报价格/价格异常：围绕申报单价、完税价格、同类价格带、数量币制和税负差异抽象行为指纹。");
+  addIf(/监管证件|许可证|许可|批件|证书|检验检疫|强制性认证|3c|ccc|逃避监管|未取得|未提供/.test(textHaystack), "逃避监管证件：围绕监管条件、许可证/检验检疫要求、证件缺失和申报品名规避抽象行为指纹。");
+  addIf(/知识产权|商标|品牌|侵权|假冒|仿冒|专利|著作权|logo|授权/.test(textHaystack), "知识产权/品牌规避：围绕品牌词、商标授权、品名弱化、型号描述和权利状态抽象行为指纹。");
+  addIf(/归类|税则号|税号|HS|编码|品名不符|伪报|瞒报|错报/.test(textHaystack), "归类漂移/伪报品名：围绕品名、规格型号、HS 前缀、监管条件和税率差异抽象行为指纹。");
+  addIf(/原产地|目的国|启运|转口|绕行|换单|路线|贸易救济|反倾销|反补贴/.test(textHaystack), "路径与原产地规避：围绕原产地、启运港、到达口岸、贸易救济和路线异常抽象行为指纹。");
+  addIf(/报关行|代理|境外|供应商|收发货人|关联|实际控制|同一地址|联系人/.test(textHaystack), "关联主体协同：围绕报关行、境外对手、收发货人、地址联系人和实际控制链条抽象关系指纹。");
+
+  return dedupePromptLines([...inferred, ...explicitSignals], limit);
+}
+
+function buildCaseSpecificAnalysisAngles(payload: Record<string, unknown>, analysis: Record<string, unknown> = {}, limit = 10): string[] {
+  const methodLines = inferViolationMethodLines(payload, analysis, 8);
+  const enterprise = firstNonEmptyText(payload["enterprise"], payload["party_name"], payload["enterprise_name"], payload["importer"], payload["importer_name"]);
+  const goods = normalizeStringArray(payload["illegal_goods"], 4);
+  const hsCode = firstNonEmptyText(payload["hs_code"]);
+  const customs = firstNonEmptyText(payload["customs_level1"], payload["customs_level2"]);
+  const publishDate = firstNonEmptyText(payload["publish_date"], payload["published_at"], payload["date"]);
+  const angles = [
+    enterprise ? `主体网络角度：以“${enterprise}”为锚点，扩展同地址、同法人/股东、同联系人、同报关行、同境外对手和同收发货人网络。` : "主体网络角度：从企业名称、别名、地址、法人/股东、联系人、报关行、境外对手和收发货人扩展实际控制链条。",
+    goods.length || hsCode ? `商品与编码角度：围绕${goods.length ? `“${goods.join("、")}”` : "涉案商品"}${hsCode ? `、HS ${hsCode} 前 2/4/6 位` : "、HS 前 2/4/6 位"}做宽召回，再验证归类、监管条件和价格区间。` : "商品与编码角度：按商品大类、品名关键词、规格型号、HS 前 2/4/6 位和监管条件召回相似申报。",
+    `行为方式角度：将本案${methodLines.length ? `“${methodLines.slice(0, 3).join("；")}”` : "违规/作案方式"}转成可计算字段组合，优先找使用同类手法而非仅主体相似的企业。`,
+    customs ? `口岸路径角度：以 ${customs} 及相关口岸习惯为起点，比对原产地/目的国、启运港、到达口岸、贸易方式和绕行/换单迹象。` : "口岸路径角度：比对原产地/目的国、启运港、到达口岸、贸易方式和路线伪装迹象。",
+    publishDate ? `时间窗口角度：先围绕 ${publishDate} 前后短窗口验证，再扩展到连续申报批次和异常集中时段。` : "时间窗口角度：先用短窗口和连续批次验证，再扩展到更大时间范围。",
+    "证据验证角度：候选企业必须回到 SQL 或结构化过滤条件中验证命中字段、阈值、价格带、HS 前缀、证件线索和关系网络，不以语义相似直接下结论。",
+  ];
+  return dedupePromptLines(angles, limit);
+}
+
+function buildRemoteCaseFallbacks(item: RemoteCasePreviewItem): Record<string, unknown> {
+  return {
+    title: item.title,
+    summary: item.summary,
+    content: item.content,
+    case_no: item.case_no,
+    case_type: item.case_type,
+    case_nature: item.case_nature,
+    customs_level1: item.customs_level1,
+    customs_level2: item.customs_level2,
+    publish_date: item.publish_date,
+    source_url: item.source_url,
+    quick_tags: item.quick_tags,
+    attachment_count: item.attachment_count,
+    attachment_urls: item.attachment_urls,
+  };
+}
+
+function buildRemoteCasePayloadForAnalysis(item: RemoteCasePreviewItem): Record<string, unknown> {
+  return { ...(item.item || {}), ...buildRemoteCaseFallbacks(item) };
+}
+
 function mergePresetConnectors(connectors: CaseFindingConnector[]): { connectors: CaseFindingConnector[]; added: boolean } {
   const normalized = Array.isArray(connectors)
     ? connectors.map((connector) => ({ ...connector })).filter((connector) => !isLegacyScheduledFetchPlaceholder(connector))
@@ -1396,6 +1535,12 @@ function composePromptText(blueprint: Omit<PromptBlueprint, "promptText">): stri
     "【案件锚点】",
     ...blueprint.anchorLines,
     "",
+    "【案件关键信息保全】",
+    ...blueprint.caseDetailLines,
+    "",
+    "【本案违规/作案手法摘要】",
+    ...numberedLines(blueprint.caseMethodLines),
+    "",
     "【本轮任务目标】",
     ...numberedLines(blueprint.goalLines),
     "",
@@ -1407,6 +1552,9 @@ function composePromptText(blueprint: Omit<PromptBlueprint, "promptText">): stri
     "",
     "【分析思路方法核心骨架】",
     ...numberedLines(blueprint.commonDeepDiveLines),
+    "",
+    "【本案相关分析角度（叠加在核心骨架上）】",
+    ...numberedLines(blueprint.caseSpecificAngleLines),
     "",
     "【专题增强视角（候选，不要机械套用）】",
     ...numberedLines(blueprint.thematicPromptLines),
@@ -1441,6 +1589,9 @@ function buildAnalysisBlueprint({
   promptThemeWeights,
   selectedPlanOptions,
   commonSkeletonLines,
+  caseDetailLines,
+  caseMethodLines,
+  caseSpecificAngleLines,
 }: {
   title: string;
   caseNo?: string;
@@ -1460,6 +1611,9 @@ function buildAnalysisBlueprint({
   promptThemeWeights: PromptThemeWeights;
   selectedPlanOptions?: AnalysisPlanOption[];
   commonSkeletonLines?: string[];
+  caseDetailLines?: string[];
+  caseMethodLines?: string[];
+  caseSpecificAngleLines?: string[];
 }): PromptBlueprint {
   const anchorLines = [
     `案件：${title}`,
@@ -1497,10 +1651,19 @@ function buildAnalysisBlueprint({
   const resolvedCommonSkeletonLines = commonSkeletonLines?.length
     ? commonSkeletonLines
     : skeletonContentToLines(DEFAULT_COMMON_PROMPT_SKELETON_CONTENT);
+  const resolvedCaseMethodLines = caseMethodLines?.length
+    ? dedupePromptLines(caseMethodLines, 10)
+    : ["未从案源字段中提取到明确手法；先回到违法事实、处罚结果、商品、HS、价格、证件、口岸路径和主体关系中逐项确认。"];
+  const resolvedCaseSpecificAngleLines = caseSpecificAngleLines?.length
+    ? dedupePromptLines(caseSpecificAngleLines, 10)
+    : ["在通用骨架基础上，先把本案主体行为、商品/HS、价格/证件/路径、关系网络拆成可计算条件，再找使用类似违规方式的企业。"];
 
   const blueprintBase = {
     introLine: "你现在进入\"以案找案\"的任务定义阶段。请基于以下海关案件锚点，结合当前已连接的业务数据源，先定义分析目标、约束、方法与首轮验证路径，再推进后续 SQL / 关联 / 相似主体挖掘。",
     anchorLines,
+    caseDetailLines: caseDetailLines?.length ? dedupePromptLines(caseDetailLines, 18) : ["案源未提供更多结构化字段；执行前先读取原始案件字段与附件线索。"],
+    caseMethodLines: resolvedCaseMethodLines,
+    caseSpecificAngleLines: resolvedCaseSpecificAngleLines,
     goalLines: [
       "若案件已明确涉及低报价格、逃避监管证件、知识产权/品牌规避等违规手法，要把该手法作为优先分析主轴，并追查是否有其他企业使用同类模式。",
       "把案件事实翻译成可执行的数据分析目标、对象范围、筛查条件与验证顺序。",
@@ -1622,6 +1785,19 @@ function buildCaseSourceBlueprint(
   const similarityMatches = Array.isArray(detail.similarity?.matches) ? detail.similarity.matches : [];
   const caseType = firstNonEmptyText(detail.case_type, payload["case_type"]);
   const caseNature = firstNonEmptyText(detail.case_nature, payload["case_nature"]);
+  const detailFallbacks = {
+    title: detail.title,
+    summary: detail.summary,
+    case_no: detail.case_no,
+    case_type: detail.case_type,
+    case_nature: detail.case_nature,
+    customs_level1: detail.customs_level1,
+    customs_level2: detail.customs_level2,
+    publish_date: detail.publish_date,
+    source_url: detail.source_url,
+    quick_tags: detail.quick_tags,
+  };
+  const analysis = (detail.analysis && typeof detail.analysis === "object") ? detail.analysis : {};
   return buildAnalysisBlueprint({
     title: detail.title,
     caseNo: firstNonEmptyText(detail.case_no, payload["case_no"], payload["case_id"]),
@@ -1641,6 +1817,9 @@ function buildCaseSourceBlueprint(
     promptThemeWeights: options.promptThemeWeights || DEFAULT_PROMPT_THEME_WEIGHTS,
     selectedPlanOptions: options.selectedPlanOptions,
     commonSkeletonLines: options.commonSkeletonLines,
+    caseDetailLines: buildCaseKeyInfoLines(payload, detailFallbacks, 18),
+    caseMethodLines: inferViolationMethodLines(payload, analysis, 10),
+    caseSpecificAngleLines: buildCaseSpecificAnalysisAngles(payload, analysis, 10),
   });
 }
 
@@ -1672,6 +1851,21 @@ function buildPreviewCaseSourceBlueprint(
   const payload = item.item || {};
   const caseType = firstNonEmptyText(item.case_type, payload["case_type"]);
   const caseNature = firstNonEmptyText(item.case_nature, payload["case_nature"]);
+  const itemFallbacks = {
+    title: item.title,
+    summary: item.summary,
+    content: item.content,
+    case_no: item.case_no,
+    case_type: item.case_type,
+    case_nature: item.case_nature,
+    customs_level1: item.customs_level1,
+    customs_level2: item.customs_level2,
+    publish_date: item.publish_date,
+    source_url: item.source_url,
+    quick_tags: item.quick_tags,
+    attachment_count: item.attachment_count,
+  };
+  const analysis = (item.analysis && typeof item.analysis === "object") ? item.analysis : {};
   return buildAnalysisBlueprint({
     title: item.title,
     caseNo: firstNonEmptyText(item.case_no, payload["case_no"], payload["case_id"]),
@@ -1691,6 +1885,9 @@ function buildPreviewCaseSourceBlueprint(
     promptThemeWeights: options.promptThemeWeights || DEFAULT_PROMPT_THEME_WEIGHTS,
     selectedPlanOptions: options.selectedPlanOptions,
     commonSkeletonLines: options.commonSkeletonLines,
+    caseDetailLines: buildCaseKeyInfoLines(payload, itemFallbacks, 18),
+    caseMethodLines: inferViolationMethodLines({ ...payload, ...itemFallbacks }, analysis, 10),
+    caseSpecificAngleLines: buildCaseSpecificAnalysisAngles({ ...payload, ...itemFallbacks }, analysis, 10),
   });
 }
 
@@ -1714,6 +1911,18 @@ function caseFingerprint(raw: { case_no?: string | null; title?: string | null; 
   const title = String(raw.title || payload["title"] || "").trim().toLowerCase();
   const pub = String(raw.publish_date || payload["publish_date"] || payload["published_at"] || "").trim();
   return `tt:${title}|${pub}`;
+}
+
+function taskCaseFingerprint(task: CaseFindingTask): string {
+  const meta = (task.meta && typeof task.meta === "object") ? task.meta : {};
+  const explicit = firstNonEmptyText(meta["case_fingerprint"], meta["item_fingerprint"]);
+  if (explicit) return explicit;
+  return caseFingerprint({
+    case_no: firstNonEmptyText(meta["case_no"], meta["case_id"]),
+    title: firstNonEmptyText(meta["case_title"], task.case_title, meta["title"]),
+    publish_date: firstNonEmptyText(meta["publish_date"], meta["published_at"]),
+    item: (meta["case_payload"] && typeof meta["case_payload"] === "object") ? meta["case_payload"] as Record<string, unknown> : null,
+  });
 }
 
 export function CaseFindingSettingsPanel({
@@ -1802,7 +2011,7 @@ export function CaseFindingSettingsPanel({
     status: string;
     updatedAt: string;
   } | null>(null);
-  const importedFingerprintsRef = useRef<Set<string>>(new Set());
+  const taskFingerprintsRef = useRef<Set<string>>(new Set());
   const flashTimerRef = useRef<number | null>(null);
   const handoffTriggerRef = useRef<{ taskId: string; triggeredAt: number } | null>(null);
   const taskHighlightTimerRef = useRef<number | null>(null);
@@ -2601,36 +2810,14 @@ export function CaseFindingSettingsPanel({
   }, [tasks]);
 
   useEffect(() => {
-    let cancelled = false;
-    const loadImportedFingerprints = async () => {
-      try {
-        const response = await fetch(
-          `${API_URLS.CASE_FINDING_ITEMS}?username=${encodeURIComponent(username)}&limit=500`,
-        );
-        if (!response.ok) return;
-        const payload = await response.json().catch(() => ({}));
-        if (cancelled) return;
-        const items = Array.isArray(payload?.items) ? payload.items : [];
-        const set = new Set<string>();
-        for (const it of items) {
-          const fp = caseFingerprint({
-            case_no: it?.case_no,
-            title: it?.title,
-            publish_date: it?.publish_date,
-            item: (it?.payload && typeof it.payload === "object") ? it.payload : null,
-          });
-          set.add(fp);
-        }
-        importedFingerprintsRef.current = set;
-      } catch {
-        // silently ignore: dedupe is best-effort
-      }
-    };
-    void loadImportedFingerprints();
-    return () => {
-      cancelled = true;
-    };
-  }, [reloadToken, username]);
+    const set = new Set<string>();
+    const sourceTasks = tasks.length ? tasks : (overview?.latest_tasks || []);
+    for (const task of sourceTasks) {
+      const fingerprint = taskCaseFingerprint(task);
+      if (fingerprint) set.add(fingerprint);
+    }
+    taskFingerprintsRef.current = set;
+  }, [overview?.latest_tasks, tasks]);
 
   useEffect(() => {
     const normalizedQuery = itemQuery.trim();
@@ -3170,13 +3357,15 @@ export function CaseFindingSettingsPanel({
   };
 
   const isRemoteItemAlreadyInQueue = (item: RemoteCasePreviewItem) => (
-    importedFingerprintsRef.current.has(caseFingerprint(item))
+    taskFingerprintsRef.current.has(caseFingerprint(item))
   );
 
   const importSingleRemoteCase = (item: RemoteCasePreviewItem) => {
     if (isRemoteItemAlreadyInQueue(item)) {
       setMessage(`该案《${normalizeCaseTitleForDisplay(item.title)}》已经在队列或目标任务清单中，无需重复推入。`);
-      showFlashNotice("该案已经在队列中", "info");
+      showFlashNotice("该案已有目标任务", "info");
+      setWorkflowStep("analysis");
+      setTaskStatusFilter("all");
       return;
     }
     void importRemoteCases([item]);
@@ -3223,6 +3412,9 @@ export function CaseFindingSettingsPanel({
       analysis: {
         ...(item.analysis || {}),
         analysis_prompt: analysisPrompt,
+        case_detail_lines: nextBlueprint.caseDetailLines,
+        case_method_lines: nextBlueprint.caseMethodLines,
+        case_specific_angle_lines: nextBlueprint.caseSpecificAngleLines,
         selected_plan_option_ids: analysisPlan.option_ids,
         selected_plan_titles: analysisPlan.option_titles,
         selected_plan_prompts: analysisPlan.option_prompts,
@@ -3246,7 +3438,7 @@ export function CaseFindingSettingsPanel({
     const itemsToImport: RemoteCasePreviewItem[] = [];
     for (const item of items) {
       const fp = caseFingerprint(item);
-      if (importedFingerprintsRef.current.has(fp) || seenThisRound.has(fp)) {
+      if (taskFingerprintsRef.current.has(fp) || seenThisRound.has(fp)) {
         duplicates.push(item);
         continue;
       }
@@ -3273,6 +3465,7 @@ export function CaseFindingSettingsPanel({
     let firstFailureMessage = "";
     let generatedHypotheses = 0;
     let generatedTasks = 0;
+    let existingTasks = 0;
     let lastImportedItemId = "";
 
     try {
@@ -3291,8 +3484,11 @@ export function CaseFindingSettingsPanel({
           importedCount += 1;
           generatedHypotheses += Number(payload?.generated_hypotheses || 0);
           generatedTasks += Number(payload?.generated_tasks || 0);
+          existingTasks += Number(payload?.existing_tasks || 0);
           lastImportedItemId = String(payload?.item_id || lastImportedItemId);
-          importedFingerprintsRef.current.add(caseFingerprint(item));
+          if (Number(payload?.generated_tasks || 0) > 0 || Number(payload?.existing_tasks || 0) > 0) {
+            taskFingerprintsRef.current.add(caseFingerprint(item));
+          }
         } catch (error) {
           failedCount += 1;
           if (!firstFailureMessage) {
@@ -3308,11 +3504,14 @@ export function CaseFindingSettingsPanel({
         void loadItemDetail(lastImportedItemId);
       }
       setWorkflowStep("analysis");
+      setTaskStatusFilter("all");
       const skipNote = duplicates.length ? `（跳过 ${duplicates.length} 条重复）` : "";
       setMessage("");
       showFlashNotice(`已推入队列 ${importedCount} 条案件${skipNote}，失败 ${failedCount} 条`, failedCount ? "info" : "success");
       if (generatedHypotheses || generatedTasks) {
         setMessage(`新增假设 ${generatedHypotheses} 条、待执行任务 ${generatedTasks} 条，当前不会立即开始分析；请在“打案”中勾选后执行队列分析。`);
+      } else if (existingTasks) {
+        setMessage(`所选案件已存在 ${existingTasks} 个目标任务；已切换到“打案”并显示全部任务，请直接勾选执行或查看历史状态。`);
       } else if (failedCount) {
         setMessage(firstFailureMessage || `所选案件未能推入队列，失败 ${failedCount} 条。`);
       }
@@ -4003,6 +4202,11 @@ export function CaseFindingSettingsPanel({
         commonSkeletonLines: activePromptSkeletonLines,
       })
     : null;
+  const activeRemoteCaseInfoRows = activeRemoteItem
+    ? buildCaseKeyInfoRows(buildRemoteCasePayloadForAnalysis(activeRemoteItem), {}, 18)
+    : [];
+  const activeRemoteMethodLines = activeRemotePromptBlueprint?.caseMethodLines || [];
+  const activeRemoteAngleLines = activeRemotePromptBlueprint?.caseSpecificAngleLines || [];
 
   const visibleTargetRemoteItems = selectedRemoteItems.length ? selectedRemoteItems : remotePreviewItems;
 
@@ -4051,13 +4255,22 @@ export function CaseFindingSettingsPanel({
         analysisPrinciples,
         promptThemeWeights,
         selectedPlanOptions: getSelectedAnalysisPlanOptions(resolveRemotePlanTargetKey(activePlanRemoteItem.id)),
+        commonSkeletonLines: activePromptSkeletonLines,
       })
     : null;
+  const activePlanCaseInfoRows = activePlanRemoteItem
+    ? buildCaseKeyInfoRows(buildRemoteCasePayloadForAnalysis(activePlanRemoteItem), {}, 18)
+    : [];
+  const activePlanMethodLines = activePlanRemoteBlueprint?.caseMethodLines || [];
+  const activePlanAngleLines = activePlanRemoteBlueprint?.caseSpecificAngleLines || [];
 
   const currentFeatureClues = useMemo(() => {
     const payload = sourceMode === "remote"
       ? ((activePlanRemoteItem?.item || activeRemoteItem?.item) || {})
       : (manualAnalysis?.item || {});
+    const analysis = sourceMode === "remote"
+      ? ((activePlanRemoteItem?.analysis || activeRemoteItem?.analysis || {}) as Record<string, unknown>)
+      : ((manualAnalysis || {}) as Record<string, unknown>);
     const values = [
       firstNonEmptyText(payload["enterprise"], payload["party_name"], payload["importer"]),
       firstNonEmptyText(payload["commodity"], payload["goods_name"]),
@@ -4065,9 +4278,10 @@ export function CaseFindingSettingsPanel({
       firstNonEmptyText(payload["origin"], payload["origin_country"], payload["customs_level1"]),
       firstNonEmptyText(payload["port"], payload["customs_level2"], payload["port_of_discharge"]),
       ...normalizeStringArray(payload["quick_tags"], 4),
+      ...inferViolationMethodLines(payload, analysis, 4),
     ].filter(Boolean);
-    return Array.from(new Set(values)).slice(0, 8);
-  }, [activePlanRemoteItem?.item, activeRemoteItem?.item, manualAnalysis?.item, sourceMode]);
+    return Array.from(new Set(values)).slice(0, 10);
+  }, [activePlanRemoteItem?.analysis, activePlanRemoteItem?.item, activeRemoteItem?.analysis, activeRemoteItem?.item, manualAnalysis, sourceMode]);
 
   const buildManualAnalysisPlanPrompt = () => {
     const basePrompt = firstNonEmptyText(manualAnalysis?.analysis_prompt, manualFeatureText, manualCaseInput);
@@ -5589,6 +5803,36 @@ export function CaseFindingSettingsPanel({
                             </div>
                             <div className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">{activeRemoteItem.summary}</div>
                           </div>
+                          <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">案件关键信息</div>
+                            <dl className="mt-2 grid gap-x-3 gap-y-2 text-xs sm:grid-cols-2">
+                              {activeRemoteCaseInfoRows.length ? activeRemoteCaseInfoRows.map((row) => (
+                                <div key={`screen-info-${row.label}`} className="min-w-0">
+                                  <dt className="text-[11px] text-slate-500 dark:text-slate-400">{row.label}</dt>
+                                  <dd className="mt-0.5 break-words leading-5 text-slate-700 dark:text-slate-200">{row.value}</dd>
+                                </div>
+                              )) : (
+                                <div className="min-w-0">
+                                  <dt className="text-[11px] text-slate-500 dark:text-slate-400">信息状态</dt>
+                                  <dd className="mt-0.5 leading-5 text-slate-500 dark:text-slate-400">案源未提供更多结构化字段。</dd>
+                                </div>
+                              )}
+                            </dl>
+                          </div>
+                          <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">关键作案/违规手法</div>
+                            <div className="mt-2 space-y-1 text-xs leading-5 text-slate-700 dark:text-slate-200">
+                              {activeRemoteMethodLines.length ? activeRemoteMethodLines.map((line, index) => (
+                                <div key={`screen-method-${index}`}>{index + 1}. {line}</div>
+                              )) : <div className="text-slate-500 dark:text-slate-400">尚未提取到明确手法，进入识案时会提示先核验违法事实与处罚结果。</div>}
+                            </div>
+                          </div>
+                          <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">相似企业/相似行为查找角度</div>
+                            <div className="mt-2 space-y-1 text-xs leading-5 text-slate-700 dark:text-slate-200">
+                              {activeRemoteAngleLines.map((line, index) => <div key={`screen-angle-${index}`}>{index + 1}. {line}</div>)}
+                            </div>
+                          </div>
                           <div className="grid gap-2 sm:grid-cols-2">
                             {activeRemotePromptBlueprint.thematicCandidates.filter((candidate) => candidate.active).slice(0, 4).map((candidate) => (
                               <div key={`remote-prompt-${candidate.id}`} className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs dark:border-cyan-900 dark:bg-cyan-950/30">
@@ -5766,6 +6010,36 @@ export function CaseFindingSettingsPanel({
                             <div className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">{activePlanRemoteItem.summary}</div>
                           </div>
                           <Badge variant="outline">严重度 {activePlanRemoteItem.severity}</Badge>
+                        </div>
+                        <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">识案保留字段</div>
+                          <dl className="mt-2 grid gap-x-3 gap-y-2 text-xs sm:grid-cols-2">
+                            {activePlanCaseInfoRows.length ? activePlanCaseInfoRows.map((row) => (
+                              <div key={`plan-info-${row.label}`} className="min-w-0">
+                                <dt className="text-[11px] text-slate-500 dark:text-slate-400">{row.label}</dt>
+                                <dd className="mt-0.5 break-words leading-5 text-slate-700 dark:text-slate-200">{row.value}</dd>
+                              </div>
+                            )) : (
+                              <div className="min-w-0">
+                                <dt className="text-[11px] text-slate-500 dark:text-slate-400">信息状态</dt>
+                                <dd className="mt-0.5 leading-5 text-slate-500 dark:text-slate-400">案源未提供更多结构化字段。</dd>
+                              </div>
+                            )}
+                          </dl>
+                        </div>
+                        <div className="grid gap-3 border-t border-slate-200 pt-3 dark:border-slate-800 md:grid-cols-2">
+                          <div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">已总结违规/作案手法</div>
+                            <div className="mt-2 space-y-1 text-xs leading-5 text-slate-700 dark:text-slate-200">
+                              {activePlanMethodLines.map((line, index) => <div key={`plan-method-${index}`}>{index + 1}. {line}</div>)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">向下推理分析角度</div>
+                            <div className="mt-2 space-y-1 text-xs leading-5 text-slate-700 dark:text-slate-200">
+                              {activePlanAngleLines.map((line, index) => <div key={`plan-angle-${index}`}>{index + 1}. {line}</div>)}
+                            </div>
+                          </div>
                         </div>
                         <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
                           <div className="flex items-start gap-3 text-sm font-semibold text-slate-900 dark:text-slate-100">

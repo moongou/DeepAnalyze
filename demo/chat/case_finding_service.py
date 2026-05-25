@@ -2025,6 +2025,111 @@ class CaseFindingService:
             "item": item,
         }
 
+    def _case_fingerprint(self, item: Dict[str, Any], title: str = "", publish_date: str = "") -> str:
+        case_no = _first_non_empty_text(item.get("case_no"), item.get("case_id"), item.get("caseNumber")).lower()
+        if case_no:
+            return f"cn:{case_no}"
+        normalized_title = _first_non_empty_text(title, item.get("title"), item.get("case_title"), item.get("case_name")).lower()
+        normalized_publish_date = _first_non_empty_text(publish_date, item.get("publish_date"), item.get("published_at"))
+        return f"tt:{normalized_title}|{normalized_publish_date}"
+
+    def _build_case_detail_lines(self, item: Dict[str, Any], analysis: Optional[Dict[str, Any]] = None, limit: int = 18) -> List[str]:
+        analysis = analysis if isinstance(analysis, dict) else {}
+        field_specs = [
+            ("案件编号", ["case_no", "case_id", "caseNumber", "id"]),
+            ("案件类别", ["case_type", "type"]),
+            ("案件性质", ["case_nature", "nature"]),
+            ("直属海关", ["customs_level1"]),
+            ("隶属海关/口岸", ["customs_level2", "port", "port_of_discharge", "port_of_loading"]),
+            ("当事人/企业", ["party_name", "enterprise", "enterprise_name", "importer", "importer_name", "consignee"]),
+            ("涉案商品", ["illegal_goods", "commodity", "goods_name", "item_name"]),
+            ("HS 编码", ["hs_code"]),
+            ("原产地/目的国", ["origin", "origin_country", "destination_country"]),
+            ("贸易方式", ["trade_mode", "trade_method"]),
+            ("发布时间", ["publish_date", "published_at", "date"]),
+            ("决定日期", ["decision_date"]),
+            ("违法事实", ["illegal_fact", "raw_text_excerpt"]),
+            ("处罚结果", ["penalty_result", "punishment"]),
+            ("来源链接", ["source_url", "url", "detail_url"]),
+        ]
+        merged = {**item, **{key: value for key, value in analysis.items() if key not in item}}
+        lines: List[str] = []
+        for label, keys in field_specs:
+            value = ""
+            for key in keys:
+                raw_value = merged.get(key)
+                if isinstance(raw_value, list):
+                    value = "、".join(_normalize_string_list(raw_value, limit=12))
+                elif isinstance(raw_value, dict):
+                    value = _json_dumps(raw_value)[:360]
+                else:
+                    value = _first_non_empty_text(raw_value)
+                if value:
+                    break
+            if value:
+                if len(value) > 520:
+                    value = f"{value[:520]}..."
+                lines.append(f"{label}：{value}")
+            if len(lines) >= limit:
+                break
+        summary = _first_non_empty_text(analysis.get("summary"), item.get("summary"), item.get("content"), item.get("raw_text"))
+        if summary and not any(line.startswith("案情摘要：") for line in lines):
+            if len(summary) > 520:
+                summary = f"{summary[:520]}..."
+            lines.insert(min(3, len(lines)), f"案情摘要：{summary}")
+        return lines[:limit]
+
+    def _infer_case_method_lines(self, item: Dict[str, Any], analysis: Optional[Dict[str, Any]] = None, limit: int = 10) -> List[str]:
+        analysis = analysis if isinstance(analysis, dict) else {}
+        explicit_lines = []
+        for key in ["case_method_lines", "behavior_features", "risk_signals", "analysis_targets"]:
+            explicit_lines.extend(_normalize_string_list(analysis.get(key) or item.get(key), limit=10))
+        illegal_goods = _normalize_string_list(item.get("illegal_goods"), limit=6)
+        explicit_lines.extend([f"涉案商品：{name}" for name in illegal_goods])
+        text = "\n".join(
+            _first_non_empty_text(value)
+            for value in [
+                item.get("title"), item.get("summary"), item.get("content"), item.get("raw_text"),
+                item.get("raw_text_excerpt"), item.get("illegal_fact"), item.get("penalty_result"),
+                item.get("case_nature"), analysis.get("analysis_focus"), analysis.get("summary"),
+            ]
+            if _first_non_empty_text(value)
+        )
+        inferred: List[str] = []
+        rules = [
+            (r"低报|低价|价格偏低|审定价格|价格异常|少缴税|漏缴税|偷逃税|完税价格", "低报价格/价格异常：围绕申报单价、完税价格、同类价格带、数量币制和税负差异抽象行为指纹。"),
+            (r"监管证件|许可证|许可|批件|证书|检验检疫|强制性认证|3c|ccc|逃避监管|未取得|未提供", "逃避监管证件：围绕监管条件、许可证/检验检疫要求、证件缺失和申报品名规避抽象行为指纹。"),
+            (r"知识产权|商标|品牌|侵权|假冒|仿冒|专利|著作权|logo|授权", "知识产权/品牌规避：围绕品牌词、商标授权、品名弱化、型号描述和权利状态抽象行为指纹。"),
+            (r"归类|税则号|税号|HS|编码|品名不符|伪报|瞒报|错报", "归类漂移/伪报品名：围绕品名、规格型号、HS 前缀、监管条件和税率差异抽象行为指纹。"),
+            (r"原产地|目的国|启运|转口|绕行|换单|路线|贸易救济|反倾销|反补贴", "路径与原产地规避：围绕原产地、启运港、到达口岸、贸易救济和路线异常抽象行为指纹。"),
+            (r"报关行|代理|境外|供应商|收发货人|关联|实际控制|同一地址|联系人", "关联主体协同：围绕报关行、境外对手、收发货人、地址联系人和实际控制链条抽象关系指纹。"),
+        ]
+        for pattern, line in rules:
+            if re.search(pattern, text, flags=re.IGNORECASE):
+                inferred.append(line)
+        return _top_unique([*inferred, *explicit_lines], limit=limit)
+
+    def _build_case_specific_angle_lines(self, item: Dict[str, Any], analysis: Optional[Dict[str, Any]] = None, limit: int = 10) -> List[str]:
+        analysis = analysis if isinstance(analysis, dict) else {}
+        provided = _normalize_string_list(analysis.get("case_specific_angle_lines"), limit=limit)
+        if provided:
+            return provided
+        methods = self._infer_case_method_lines(item, analysis, limit=8)
+        enterprise = _first_non_empty_text(item.get("enterprise"), item.get("party_name"), item.get("enterprise_name"), item.get("importer"), item.get("importer_name"))
+        goods = _normalize_string_list(item.get("illegal_goods"), limit=4)
+        hs_code = _first_non_empty_text(item.get("hs_code"))
+        customs = _first_non_empty_text(item.get("customs_level1"), item.get("customs_level2"))
+        publish_date = _first_non_empty_text(item.get("publish_date"), item.get("published_at"), item.get("date"))
+        angles = [
+            f"主体网络角度：以“{enterprise}”为锚点，扩展同地址、同法人/股东、同联系人、同报关行、同境外对手和同收发货人网络。" if enterprise else "主体网络角度：从企业名称、别名、地址、法人/股东、联系人、报关行、境外对手和收发货人扩展实际控制链条。",
+            f"商品与编码角度：围绕{'“' + '、'.join(goods) + '”' if goods else '涉案商品'}{f'、HS {hs_code} 前 2/4/6 位' if hs_code else '、HS 前 2/4/6 位'}做宽召回，再验证归类、监管条件和价格区间。",
+            f"行为方式角度：将本案{'“' + '；'.join(methods[:3]) + '”' if methods else '违规/作案方式'}转成可计算字段组合，优先找使用同类手法而非仅主体相似的企业。",
+            f"口岸路径角度：以 {customs} 及相关口岸习惯为起点，比对原产地/目的国、启运港、到达口岸、贸易方式和绕行/换单迹象。" if customs else "口岸路径角度：比对原产地/目的国、启运港、到达口岸、贸易方式和路线伪装迹象。",
+            f"时间窗口角度：先围绕 {publish_date} 前后短窗口验证，再扩展到连续申报批次和异常集中时段。" if publish_date else "时间窗口角度：先用短窗口和连续批次验证，再扩展到更大时间范围。",
+            "证据验证角度：候选企业必须回到 SQL 或结构化过滤条件中验证命中字段、阈值、价格带、HS 前缀、证件线索和关系网络，不以语义相似直接下结论。",
+        ]
+        return _top_unique(angles, limit=limit)
+
     def render_manual_feature_summary(self, analysis: Dict[str, Any]) -> str:
         item = analysis.get("item") if isinstance(analysis.get("item"), dict) else {}
         lines: List[str] = [
@@ -2201,6 +2306,16 @@ class CaseFindingService:
             if entity_lines:
                 lines.append(f"要素：{'；'.join(entity_lines)}")
 
+        case_detail_lines = _normalize_string_list(analysis.get("case_detail_lines"), limit=18) or self._build_case_detail_lines(item, analysis, limit=18)
+        case_method_lines = _normalize_string_list(analysis.get("case_method_lines"), limit=10) or self._infer_case_method_lines(item, analysis, limit=10)
+        case_specific_angle_lines = _normalize_string_list(analysis.get("case_specific_angle_lines"), limit=10) or self._build_case_specific_angle_lines(item, analysis, limit=10)
+        if case_detail_lines:
+            lines.extend(["", "【案件关键信息保全】", *case_detail_lines[:18]])
+        if case_method_lines:
+            lines.extend(["", "【本案违规/作案手法摘要】"])
+            for index, line in enumerate(case_method_lines[:10], start=1):
+                lines.append(f"{index}. {line}")
+
         lines.extend([
             "",
             "【本轮任务目标】",
@@ -2258,6 +2373,13 @@ class CaseFindingService:
             "【分析思路方法核心骨架】",
         ])
         for index, line in enumerate(common_deep_dive_lines, start=1):
+            lines.append(f"{index}. {line}")
+
+        lines.extend([
+            "",
+            "【本案相关分析角度（叠加在核心骨架上）】",
+        ])
+        for index, line in enumerate(case_specific_angle_lines[:10], start=1):
             lines.append(f"{index}. {line}")
 
         lines.extend([
@@ -2335,6 +2457,12 @@ class CaseFindingService:
             prompt_theme_weights=prompt_theme_weights,
         )
         analysis_prompt = str(payload.get("analysis_prompt") or analysis_payload.get("analysis_prompt") or default_analysis_prompt).strip() or default_analysis_prompt
+        case_detail_lines = _normalize_string_list(analysis_context.get("case_detail_lines"), limit=18) or self._build_case_detail_lines(item_payload, analysis_context, limit=18)
+        case_method_lines = _normalize_string_list(analysis_context.get("case_method_lines"), limit=10) or self._infer_case_method_lines(item_payload, analysis_context, limit=10)
+        case_specific_angle_lines = _normalize_string_list(analysis_context.get("case_specific_angle_lines"), limit=10) or self._build_case_specific_angle_lines(item_payload, analysis_context, limit=10)
+        analysis_context["case_detail_lines"] = case_detail_lines
+        analysis_context["case_method_lines"] = case_method_lines
+        analysis_context["case_specific_angle_lines"] = case_specific_angle_lines
         source_meta = {
             "source_id": source_id,
             "source_context": source_context,
@@ -2404,6 +2532,12 @@ class CaseFindingService:
                     "analysis_plan_titles": _normalize_string_list(analysis_plan_payload.get("option_titles"), limit=12),
                     "analysis_plan_prompts": _normalize_string_list(analysis_plan_payload.get("option_prompts"), limit=12),
                     "analysis_prompt_draft": analysis_prompt,
+                    "case_fingerprint": self._case_fingerprint(item_payload, title=title),
+                    "case_no": case_no,
+                    "publish_date": _first_non_empty_text(item_payload.get("publish_date"), item_payload.get("published_at")),
+                    "case_detail_lines": case_detail_lines,
+                    "case_method_lines": case_method_lines,
+                    "case_specific_angle_lines": case_specific_angle_lines,
                     "ingest_mode": str(payload.get("ingest_mode") or "individual").strip() or "individual",
                 },
             )
@@ -2468,11 +2602,17 @@ class CaseFindingService:
         }
         generated_hypotheses = 0
         generated_tasks = 0
+        existing_hypotheses = 0
+        existing_tasks = 0
         entities = self._extract_entities(item_payload or {})
         enterprise_name = str(entities.get("enterprise") or (item_payload or {}).get("enterprise") or (item_payload or {}).get("importer") or "").strip()
         similarity_summary = self._build_similarity_summary_line(similarity)
         similarity_source = str((similarity or {}).get("source_label") or "").strip() if isinstance(similarity, dict) else ""
         extra_meta = task_meta_extra if isinstance(task_meta_extra, dict) else {}
+        case_fingerprint = _first_non_empty_text(extra_meta.get("case_fingerprint")) or self._case_fingerprint(item_payload or {}, title=title)
+        case_detail_lines = _normalize_string_list(extra_meta.get("case_detail_lines"), limit=18) or self._build_case_detail_lines(item_payload or {}, {"title": title, "summary": summary}, limit=18)
+        case_method_lines = _normalize_string_list(extra_meta.get("case_method_lines"), limit=10) or self._infer_case_method_lines(item_payload or {}, {"title": title, "summary": summary}, limit=10)
+        case_specific_angle_lines = _normalize_string_list(extra_meta.get("case_specific_angle_lines"), limit=10) or self._build_case_specific_angle_lines(item_payload or {}, {"title": title, "summary": summary}, limit=10)
         target_hint_map = {
             str(item.get("id") or "").strip(): item
             for item in (source_context or {}).get("target_hints", [])
@@ -2488,6 +2628,8 @@ class CaseFindingService:
             objective = str(template["objective"])
             if enterprise_name:
                 objective = f"围绕企业“{enterprise_name}”调取单证并开展 {template['title']} 核查。{objective}"
+            if case_method_lines:
+                objective = f"{objective} 本任务必须把本案违规/作案手法（{'；'.join(case_method_lines[:2])}）转成可计算条件，优先寻找使用相似行为方式的企业。"
             target_hint = target_hint_map.get(target)
             if target_hint and str(target_hint.get("reason") or "").strip():
                 objective = f"{objective} 必须结合当前数据源中的 {target_hint.get('reason')}。"
@@ -2506,6 +2648,8 @@ class CaseFindingService:
             )
             if hypothesis_cursor.rowcount > 0:
                 generated_hypotheses += 1
+            else:
+                existing_hypotheses += 1
 
             priority = max(int(severity), target_priorities.get(target, 60))
             plan_output_path = ""
@@ -2554,7 +2698,13 @@ class CaseFindingService:
                         {
                             "case_title": title,
                             "case_summary": summary,
+                            "case_fingerprint": case_fingerprint,
+                            "case_no": _first_non_empty_text((item_payload or {}).get("case_no"), (item_payload or {}).get("case_id")),
+                            "publish_date": _first_non_empty_text((item_payload or {}).get("publish_date"), (item_payload or {}).get("published_at")),
                             "severity": severity,
+                            "case_detail_lines": case_detail_lines,
+                            "case_method_lines": case_method_lines,
+                            "case_specific_angle_lines": case_specific_angle_lines,
                             "automation_mode": str(config.get("automation_mode") or "review_first"),
                             "clear_analysis_on_completion": bool(config.get("outputs", {}).get("clear_analysis_on_completion", False)),
                             "source_session_id": str(automation_session_id or "").strip(),
@@ -2569,8 +2719,15 @@ class CaseFindingService:
             )
             if task_cursor.rowcount > 0:
                 generated_tasks += 1
+            else:
+                existing_tasks += 1
 
-        return {"generated_hypotheses": generated_hypotheses, "generated_tasks": generated_tasks}
+        return {
+            "generated_hypotheses": generated_hypotheses,
+            "generated_tasks": generated_tasks,
+            "existing_hypotheses": existing_hypotheses,
+            "existing_tasks": existing_tasks,
+        }
 
     def _write_task_plan(
         self,

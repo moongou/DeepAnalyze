@@ -234,6 +234,70 @@ def test_case_finding_ingest_force_draft_preserves_plan_and_db_sources(tmp_path)
     assert analysis_prompt in prompt
 
 
+def test_case_finding_reingest_existing_item_regenerates_missing_tasks(tmp_path) -> None:
+    config_dir = tmp_path / "configs"
+    workspace_dir = tmp_path / "workspace"
+
+    service = CaseFindingService(str(config_dir), str(workspace_dir))
+    username = "tester"
+
+    item = {
+        "title": "广东进口企业低报价格案",
+        "summary": "企业在进口商品过程中存在价格异常和证件规避线索。",
+        "case_no": "GD-REINGEST-001",
+        "enterprise": "广东样例企业",
+        "illegal_goods": ["机电设备"],
+        "illegal_fact": "当事人以低报价格、未按要求提交监管证件等方式逃避海关监管。",
+        "penalty_result": "依法处罚并追缴税款。",
+        "severity": 86,
+    }
+    analysis = {
+        "risk_signals": ["价格低报嫌疑", "监管证件缺失"],
+        "analysis_targets": ["价格异常", "证件链核查"],
+    }
+
+    first_result = service.ingest(
+        username,
+        {
+            "source_id": "remote-test",
+            "force_draft": True,
+            "item": item,
+            "analysis": analysis,
+        },
+    )
+
+    assert first_result["generated_tasks"] >= 1
+    assert "【本案违规/作案手法摘要】" in first_result["analysis_prompt"]
+    assert "【本案相关分析角度" in first_result["analysis_prompt"]
+    assert "低报价格" in first_result["analysis_prompt"]
+
+    initial_tasks = service.list_tasks(username, limit=20)
+    assert initial_tasks
+    meta = initial_tasks[0].get("meta") or {}
+    assert meta.get("case_fingerprint") == "cn:gd-reingest-001"
+    assert any("低报" in line for line in meta.get("case_method_lines") or [])
+    assert any("相似行为" in line or "同类手法" in line for line in meta.get("case_specific_angle_lines") or [])
+
+    for task in initial_tasks:
+        service.delete_task(username, task["id"])
+    assert service.list_tasks(username, limit=20) == []
+
+    second_result = service.ingest(
+        username,
+        {
+            "source_id": "remote-test",
+            "force_draft": True,
+            "item": item,
+            "analysis": analysis,
+        },
+    )
+
+    assert second_result["status"] == "updated"
+    assert second_result["generated_tasks"] >= 1
+    assert second_result["existing_tasks"] == 0
+    assert service.list_tasks(username, limit=20)
+
+
 def test_case_finding_preview_connector_generates_unique_remote_ids(tmp_path, monkeypatch) -> None:
     config_dir = tmp_path / "configs"
     workspace_dir = tmp_path / "workspace"
