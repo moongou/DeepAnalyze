@@ -2464,14 +2464,29 @@ export function CaseFindingSettingsPanel({
     [screeningRemoteItems, selectedRemoteIds],
   );
 
-  const activeRemoteItem = useMemo(
-    () => remotePreviewItems.find((item) => item.id === activeRemoteItemId) || screeningRemoteItems[0] || null,
-    [activeRemoteItemId, remotePreviewItems, screeningRemoteItems],
-  );
-
   const selectedRemoteItems = useMemo(
     () => remotePreviewItems.filter((item) => selectedRemoteIds.includes(item.id)),
     [remotePreviewItems, selectedRemoteIds],
+  );
+
+  const sourceStageRemoteItems = screeningRemoteItems;
+  const screeningStageRemoteItems = selectedRemoteItems.length ? selectedRemoteItems : remotePreviewItems;
+  const activeRemoteCandidates = useMemo(() => {
+    if (sourceMode !== "remote") {
+      return [] as RemoteCasePreviewItem[];
+    }
+    if (workflowStep === "screening") {
+      return screeningStageRemoteItems;
+    }
+    if (workflowStep === "source") {
+      return sourceStageRemoteItems;
+    }
+    return remotePreviewItems;
+  }, [remotePreviewItems, screeningStageRemoteItems, sourceMode, sourceStageRemoteItems, workflowStep]);
+
+  const activeRemoteItem = useMemo(
+    () => activeRemoteCandidates.find((item) => item.id === activeRemoteItemId) || activeRemoteCandidates[0] || null,
+    [activeRemoteCandidates, activeRemoteItemId],
   );
 
   useEffect(() => {
@@ -2764,16 +2779,20 @@ export function CaseFindingSettingsPanel({
   }, [activePlanRemoteItemId, activeRemoteItemId, analysisPlanSelections, foregroundTaskEntry, itemQuery, manualAnalysis, manualCaseInput, manualFeatureText, remotePreview, screeningCaseNatureFilters, screeningCaseTypeFilters, screeningCustomsFilters, screeningQuery, screeningSelectedOnly, selectedItemId, selectedRemoteIds, selectedTaskIds, sourceMode, taskStatusFilter, workbenchStateStorageKey, workflowStep]);
 
   useEffect(() => {
-    if (!remotePreviewItems.length) {
+    if (sourceMode !== "remote") {
+      setActiveRemoteItemId(null);
+      return;
+    }
+    if (!activeRemoteCandidates.length) {
       setActiveRemoteItemId(null);
       return;
     }
     setActiveRemoteItemId((current) => (
-      current && remotePreviewItems.some((item) => item.id === current)
+      current && activeRemoteCandidates.some((item) => item.id === current)
         ? current
-        : (screeningRemoteItems[0]?.id || remotePreviewItems[0].id)
+        : (activeRemoteCandidates[0]?.id || null)
     ));
-  }, [remotePreviewItems, screeningRemoteItems]);
+  }, [activeRemoteCandidates, sourceMode]);
 
   useEffect(() => {
     setScreeningCustomsFilters((current) => current.filter((value) => remoteCustomsOptions.includes(value)));
@@ -4208,7 +4227,7 @@ export function CaseFindingSettingsPanel({
   const activeRemoteMethodLines = activeRemotePromptBlueprint?.caseMethodLines || [];
   const activeRemoteAngleLines = activeRemotePromptBlueprint?.caseSpecificAngleLines || [];
 
-  const visibleTargetRemoteItems = selectedRemoteItems.length ? selectedRemoteItems : remotePreviewItems;
+  const visibleTargetRemoteItems = screeningStageRemoteItems;
 
   const promptPreviewRemoteItems = useMemo(
     () => selectedRemoteItems.length ? selectedRemoteItems : remotePreviewItems,

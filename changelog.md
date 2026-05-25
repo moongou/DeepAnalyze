@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.0.22 - 2026-05-26
+
+### Changed (v2.0.22)
+
+- Changed remote-case active selection resolution so the right detail pane always resolves from the same candidate set rendered in the current left pane (source/screening), preventing cross-list fallback drift.
+
+### Fixed (v2.0.22)
+
+- Fixed a major screening-stage mismatch where clicking a left target case could still show another case on the right because `activeRemoteItem` was resolved from full `remotePreviewItems` instead of the currently displayed list.
+- Fixed a similar reliability issue in source-stage filtering where an out-of-scope `activeRemoteItemId` could survive filter changes and keep right-pane details stale.
+
 ## v2.0.21 - 2026-05-25
 
 ### Added (v2.0.21)
