@@ -3504,7 +3504,14 @@ export function ThreePanelInterface() {
       }
 
       if (previewType === "pdf") {
-        return <iframe src={previewContent} className="w-full h-full min-h-[320px]" />;
+        return (
+          <iframe
+            src={previewContent}
+            className="w-full h-full min-h-[320px]"
+            title={previewTitle?.trim() || (uiLanguage === "zh" ? "PDF 文件预览" : "PDF preview")}
+            aria-label={previewTitle?.trim() || (uiLanguage === "zh" ? "PDF 文件预览" : "PDF preview")}
+          />
+        );
       }
 
       if (previewType === "markdown") {
@@ -4531,6 +4538,8 @@ export function ThreePanelInterface() {
                     onChange={handleFileUpload}
                     className="hidden"
                     accept={UPLOAD_ACCEPT_TYPES}
+                    aria-label={uiLanguage === "zh" ? "上传文件" : "Upload files"}
+                    title={uiLanguage === "zh" ? "上传文件" : "Upload files"}
                   />
                   <Button
                     variant="ghost"

@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.0.23 - 2026-06-30
+
+### Added (v2.0.23)
+
+- Added 数据源记忆（Data Source Memory）：把分析对话中对齐过的业务口径/指标定义结构化绑定到数据源，下次同一账号在同一数据源提问时在 plan 阶段自动加载，任务结束自动沉淀。
+- Added 找案 Excel 批量导入与目录批量导入接口，支持从本地文件批量沉淀案件线索。
+- Added 找案自主生成（autonomous/generate）接口，支持基于已有案件画像自动派生相似线索任务。
+- Added 案件结构化要素抽取：案件号、案发时间、所属海关、违法行为、违法类型、报关单号、申报/实际 HS 编码，并写入案件画像与推送 Prompt。
+- Added 案件路由线索生成、案件数据特征推断、本地文档监测分析方向匹配等辅助方法。
+
+### Changed (v2.0.23)
+
+- Changed 模型提供商预设：Ollama 云端标签改为「Ollama（云端）」并可直接连接 ollama.com，SiliconFlow 默认模型调整为 Qwen3-32B，移除独立的 DeepSeek 预设条目。
+- Changed 找案面板大幅扩展案件要素展示与导入流程，CaseFindingSettingsPanel 新增 Excel/目录导入与自主生成入口。
+- Changed 识案 Prompt 生成逻辑，案件核心要素与分析视角更紧密地基于案件违法行为与违法类型生成。
+
+### Fixed (v2.0.23)
+
+- Fixed Ollama 云端连通测试失败：`fetch_model_names` 原先会把配置中不存在于远端的默认模型名强行插入列表，导致连通测试用不存在的模型名调用 `chat/completions` 失败；现在只在模型真实存在时排前，并在 `selected_model` 回退到第一个可用模型。
+
 ## v2.0.22 - 2026-05-26
 
 ### Changed (v2.0.22)
@@ -16,7 +36,7 @@
 ### Added (v2.0.21)
 
 - Added case-finding task metadata for stable case fingerprints, preserved case detail lines, extracted violation/operation methods, and case-specific similarity-search angles.
-- Added screening and ingest-stage surfaces that keep structured case facts, key violation methods, and behavior-based similar-enterprise search angles visible before pushing tasks to 打案。
+- Added screening and ingest-stage surfaces that keep structured case facts, key violation methods, and behavior-based similar-enterprise search angles visible before pushing tasks to 找案。
 
 ### Changed (v2.0.21)
 
@@ -26,7 +46,7 @@
 ### Fixed (v2.0.21)
 
 - Fixed false “此案已经在队列中” warnings caused by treating existing local `case_items` records as queued tasks; duplicate checks now use actual task fingerprints.
-- Fixed re-ingest behavior for cases already in the local case pool but missing 打案 tasks, allowing draft tasks to be generated again after prior tasks are cleared.
+- Fixed re-ingest behavior for cases already in the local case pool but missing 找案 tasks, allowing draft tasks to be generated again after prior tasks are cleared.
 
 ## v2.0.20 - 2026-05-25
 
@@ -50,13 +70,13 @@
 
 - Added reusable named `共通分析骨架` configuration to `行动设置` and the Prompt preview flow, allowing operators to save, recall, edit, and apply shared analysis skeletons across cases.
 - Added `全部推入队列` and per-case `推入此案` controls in the `识案` stage, with duplicate-push warnings so cases already in the target queue are not re-added silently.
-- Added `清空已完成` under `打案`, backed by a new completed-task cleanup API that removes only completed case-finding analysis projects.
+- Added `清空已完成` under `找案`, backed by a new completed-task cleanup API that removes only completed case-finding analysis projects.
 
 ### Changed (v2.0.19)
 
 - Changed case query refresh behavior to preserve in-progress dropdown selections such as 直属海关 and 案件性质 when the workbench reloads overview/config state.
 - Changed the Prompt preview from a final text-output inspection surface into a settings surface focused on `本案核心要素` and `共通分析骨架`, removing the redundant generated-result textarea and direct push button.
-- Changed `识案` wording and controls so queue preparation is distinct from execution; automated execution remains a `打案` action.
+- Changed `识案` wording and controls so queue preparation is distinct from execution; automated execution remains a `找案` action.
 
 ### Fixed (v2.0.19)
 

@@ -22,7 +22,7 @@ export function useAuth({ onWorkspaceRefresh, clearMessages, setSessionId }: Use
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [isLoginMode, setIsLoginMode] = useState(true);
-  const [authUsername, setAuthUsername] = useState("");
+  const [authUsername, setAuthUsername] = useState("rfg");
   const [authPassword, setAuthPassword] = useState("");
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
@@ -101,7 +101,7 @@ export function useAuth({ onWorkspaceRefresh, clearMessages, setSessionId }: Use
 
     setCurrentUser(null);
     setIsLoggedIn(false);
-    setAuthUsername("");
+    setAuthUsername("rfg");
     setAuthPassword("");
     localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
     clearMessages();

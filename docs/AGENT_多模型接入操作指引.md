@@ -28,8 +28,8 @@
 ## 3. 启动服务
 
 ```bash
-cd /Users/m3max/IdeaProjects/DeepAnalyze
-/Users/m3max/IdeaProjects/DeepAnalyze/.venv/bin/python API/start_server.py
+cd /Users/m4max/IdeaProjects/DeepAnalyze
+/Users/m4max/IdeaProjects/DeepAnalyze/.venv/bin/python API/start_server.py
 ```
 
 说明：从仓库根目录启动可确保 `workspace/` 指向项目根目录，而不是 `API/workspace/`。

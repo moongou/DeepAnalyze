@@ -4,7 +4,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-REPO_ROOT = Path("/Users/m3max/IdeaProjects/DeepAnalyze")
+REPO_ROOT = Path("/Users/m4max/IdeaProjects/DeepAnalyze")
 CONFIG_ROOT = REPO_ROOT / "demo/chat/configs/rainforgrain"
 MESSAGE = "请分析cus数据库，分析这些企业在各时间段进口金额的分布。给我一个报告。"
 DATABASE_ID = "db_postgresql_localhost_5432_postgres_cus"

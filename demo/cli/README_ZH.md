@@ -1,6 +1,6 @@
-# DeepAnalyze 命令行界面（CLI）
+# 观雨 命令行界面（CLI）
 
-一个基于 Rich 库构建的 DeepAnalyze 命令行界面（CLI），提供直观的方式与 DeepAnalyze 交互，支持文件上传和实时流式响应，适用于数据分析任务。
+一个基于 Rich 库构建的 观雨 命令行界面（CLI），提供直观的方式与 观雨 交互，支持文件上传和实时流式响应，适用于数据分析任务。
 
 ## 🚀 快速开始
 
@@ -8,7 +8,7 @@
 
 请保证vLLM在8000端口正在运行DeepAnalyze-8B
 
-1. **启动 DeepAnalyze API 服务器**：
+1. **启动 观雨 API 服务器**：
 
    ```bash
    cd ../../API
@@ -71,10 +71,10 @@
 
 ### 流式响应
 
-CLI 会自动以流式方式显示响应，在 DeepAnalyze 分析数据并生成洞察时实时展示进度。
+CLI 会自动以流式方式显示响应，在 观雨 分析数据并生成洞察时实时展示进度。
 
 ## 🔧 配置说明
 
-CLI 默认连接到 `http://localhost:8200/v1` 的 DeepAnalyze API 服务器。启动 CLI 前请确保服务器正在运行。
+CLI 默认连接到 `http://localhost:8200/v1` 的 观雨 API 服务器。启动 CLI 前请确保服务器正在运行。
 
 命令历史将分别保存至 `~/.deeppanalyze_history_en`（英文版）或 `~/.deeppanalyze_history_zh`（中文版）。

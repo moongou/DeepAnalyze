@@ -14,7 +14,8 @@ deepanalyze = DeepAnalyzeVLLM(
 answer = deepanalyze.generate(prompt, workspace=workspace)
 print(answer["reasoning"])
 ```
-## DeepAnalyze's Output
+
+## Output from 观雨
 
 ````text
 Based on the successful execution and generated output files, here is the comprehensive analysis of teaching method effectiveness:
@@ -1218,7 +1219,7 @@ Would you like me to provide more detailed breakdowns by department, age group, 
 
 ## Insights
 
-- **Result:** Only **DeepAnalyze** and **Claude Sonnet 4.5 (ExtendedThinking)** reliably detected **Simpson’s paradox**. **GPT5-auto, GPT5-Thinking, DeepSeek,** and **Claude Sonnet 4.5** (standard) failed on the same cases.
+- **Result:** Only **观雨** and **Claude Sonnet 4.5 (ExtendedThinking)** reliably detected **Simpson’s paradox**. **GPT5-auto, GPT5-Thinking, DeepSeek,** and **Claude Sonnet 4.5** (standard) failed on the same cases.
 - **Why models fail:** They skip stratification, conflate correlation with causality, and don’t produce verifiable intermediate outputs (grouped rates, weighted comparisons, CIs).
 - **Implication:** Current LLMs are not yet reliable to run an end-to-end data-science workflow; they work better as **assistants** than **autonomous analysts**.
 - **Minimal guardrails:** Require grouped tables before overall stats, explicit confounder checks, a simple stratified/weighted analysis, at least one group-level plot, and reproducible code or tables.

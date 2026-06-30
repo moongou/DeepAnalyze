@@ -1,10 +1,10 @@
-# DeepAnalyze API Key Usage Guide (English Version)
+# 观雨 API Key Usage Guide (English Version)
 
-This English document demonstrates how to use the DeepAnalyze API for online debugging and local deployment of a Gradio application. If you're in mainland China, you could visit this [Chinese doc](https://heywhale.feishu.cn/wiki/TcVmw314liwCiKkxnttc2CnInfg) instead.
+This English document demonstrates how to use the 观雨 API for online debugging and local deployment of a Gradio application. If you're in mainland China, you could visit this [Chinese doc](https://heywhale.feishu.cn/wiki/TcVmw314liwCiKkxnttc2CnInfg) instead.
 
-You can apply for a 7-day valid DeepAnalyze API key by filling out this Google Form: https://forms.gle/YxVkCzczqq8jeciw9
+You can apply for a 7-day valid 观雨 API key by filling out this Google Form: https://forms.gle/YxVkCzczqq8jeciw9
 
-**🤹♀️ Document Author & Demo Developer**: Li Haoming, currently an AI Data Engineer at Shanghai Hejin Information Technology Co., Ltd. (HeyWhale Technology). Holds a Master's degree in Data Science from City University of Hong Kong. Specializes in large language model (LLM) and agent system development, with extensive experience in end-to-end LLM application deployment. Responsible for model deployment on the ModelWhale platform within the DeepAnalyze ecosystem, frontend interaction, and application iteration. Previously involved in building high-concurrency intelligent programming assistant services, with a tech stack including FastAPI, LangChain, LangGraph, etc., achieving LLM integration, streaming output, and state management. Proficient in the Hadoop/Spark data ecosystem, with experience in large-scale data ETL development and data warehouse operations. Skilled in full-process engineering from algorithm R&D to business delivery, committed to promoting robust deployment and performance optimization of data intelligence systems. GitHub: https://github.com/LHMQ878
+**🤹♀️ Document Author & Demo Developer**: Li Haoming, currently an AI Data Engineer at Shanghai Hejin Information Technology Co., Ltd. (HeyWhale Technology). Holds a Master's degree in Data Science from City University of Hong Kong. Specializes in large language model (LLM) and agent system development, with extensive experience in end-to-end LLM application deployment. Responsible for model deployment on the ModelWhale platform within the 观雨 ecosystem, frontend interaction, and application iteration. Previously involved in building high-concurrency intelligent programming assistant services, with a tech stack including FastAPI, LangChain, LangGraph, etc., achieving LLM integration, streaming output, and state management. Proficient in the Hadoop/Spark data ecosystem, with experience in large-scale data ETL development and data warehouse operations. Skilled in full-process engineering from algorithm R&D to business delivery, committed to promoting robust deployment and performance optimization of data intelligence systems. GitHub: https://github.com/LHMQ878
 
 # 1. API Interface Requests
 
@@ -126,7 +126,7 @@ Enter analysis instruction (blank for default):
 
 # 2. Local Deployment of Gradio Application
 
-**Purpose**: Help you quickly deploy, launch, and experience the DeepAnalyze Gradio frontend application locally.
+**Purpose**: Help you quickly deploy, launch, and experience the 观雨 Gradio frontend application locally.
 
 ## 2.1 Environment and Preparation
 

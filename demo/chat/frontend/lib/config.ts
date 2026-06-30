@@ -4,7 +4,6 @@ export type ModelProviderType =
   | "openai"
   | "anthropic"
   | "google"
-  | "deepseek"
   | "qwen"
   | "zhipu"
   | "moonshot"
@@ -73,7 +72,7 @@ const DEFAULT_PROVIDER_TYPE =
   (process.env.NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE as ModelProviderType) ||
   "deepanalyze";
 const DEFAULT_PROVIDER_LABEL =
-  process.env.NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL || "DeepAnalyze 默认";
+  process.env.NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL || "观雨 默认";
 const DEFAULT_PROVIDER_DESCRIPTION =
   process.env.NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION ||
   "项目默认本地 vLLM 服务";
@@ -107,12 +106,12 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
     supportsOpenAICompatible: true,
   },
   {
-    id: "ollama-cloud-deepseek",
+    id: "ollama-cloud-qwen3-vl",
     providerType: "openai_compatible",
     label: "Ollama（云端）",
-    description: "Ollama 云端兼容接口，默认接入 deepseek-v4-flash",
+    description: "Ollama 云端兼容接口，可直接连接 ollama.com",
     baseUrl: "https://ollama.com/v1",
-    model: "deepseek-v4-flash",
+    model: "qwen3-vl:235b-instruct",
     apiKey: "",
     supportsOpenAICompatible: true,
   },
@@ -143,16 +142,6 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
     description: "Gemini / Vertex 风格模型入口",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     model: "gemini-2.5-pro",
-    apiKey: "",
-    supportsOpenAICompatible: true,
-  },
-  {
-    id: "deepseek-chat",
-    providerType: "deepseek",
-    label: "DeepSeek",
-    description: "DeepSeek 官方 OpenAI 兼容接口",
-    baseUrl: "https://api.deepseek.com/v1",
-    model: "deepseek-chat",
     apiKey: "",
     supportsOpenAICompatible: true,
   },
@@ -212,7 +201,7 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
     label: "SiliconFlow",
     description: "第三方多模型聚合平台",
     baseUrl: "https://api.siliconflow.cn/v1",
-    model: "deepseek-ai/DeepSeek-V3",
+    model: "Qwen/Qwen3-32B",
     apiKey: "",
     supportsOpenAICompatible: true,
   },
@@ -380,6 +369,9 @@ export const API_CONFIG = {
     CASE_FINDING_CONNECTORS: "/v1/case-finding/connectors",
     CASE_FINDING_INGEST: "/v1/case-finding/ingest",
     CASE_FINDING_MANUAL_ANALYZE: "/v1/case-finding/manual-analyze",
+    CASE_FINDING_IMPORT_EXCEL: "/v1/case-finding/import/excel",
+    CASE_FINDING_IMPORT_DIRECTORY: "/v1/case-finding/import/directory",
+    CASE_FINDING_AUTONOMOUS_GENERATE: "/v1/case-finding/autonomous/generate",
 
     // 知识库设置
     KB_SETTINGS_GET: "/v1/knowledge/settings",
@@ -525,6 +517,9 @@ export const API_URLS = {
   CASE_FINDING_CONNECTORS: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_CONNECTORS),
   CASE_FINDING_INGEST: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_INGEST),
   CASE_FINDING_MANUAL_ANALYZE: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_MANUAL_ANALYZE),
+  CASE_FINDING_IMPORT_EXCEL: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_IMPORT_EXCEL),
+  CASE_FINDING_IMPORT_DIRECTORY: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_IMPORT_DIRECTORY),
+  CASE_FINDING_AUTONOMOUS_GENERATE: buildApiUrl(API_CONFIG.ENDPOINTS.CASE_FINDING_AUTONOMOUS_GENERATE),
 
   // 知识库设置
   KB_SETTINGS_GET: buildApiUrl(API_CONFIG.ENDPOINTS.KB_SETTINGS_GET),

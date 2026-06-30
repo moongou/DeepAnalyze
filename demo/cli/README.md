@@ -1,6 +1,6 @@
-# DeepAnalyze CLI
+# 观雨 CLI
 
-A command-line interface for DeepAnalyze, powered by the Rich library. Provides an intuitive way to interact with DeepAnalyze for data analysis tasks with file upload support and real-time streaming responses.
+A command-line interface for 观雨, powered by the Rich library. Provides an intuitive way to interact with 观雨 for data analysis tasks with file upload support and real-time streaming responses.
 
 ## 🚀 Quick Start
 
@@ -8,7 +8,7 @@ A command-line interface for DeepAnalyze, powered by the Rich library. Provides 
 
 Please ensure that the vLLM service is running on port 8000 with the DeepAnalyze-8B model loaded.
 
-1. **Start the DeepAnalyze API Server**:
+1. **Start the 观雨 API Server**:
    ```bash
    cd ../../API
    python start_server.py
@@ -66,11 +66,11 @@ python api_cli.py
 ```
 
 ### Streaming Responses
-The CLI automatically streams responses, showing real-time progress as DeepAnalyze analyzes your data and generates insights.
+The CLI automatically streams responses, showing real-time progress as 观雨 analyzes your data and generates insights.
 
 ## 🔧 Configuration
 
-The CLI connects to the DeepAnalyze API server at `http://localhost:8200/v1` by default. Ensure the server is running before launching the CLI.
+The CLI connects to the 观雨 API server at `http://localhost:8200/v1` by default. Ensure the server is running before launching the CLI.
 
 Command history is saved to `~/.deeppanalyze_history_en` (English) or `~/.deeppanalyze_history_zh` (Chinese).
 

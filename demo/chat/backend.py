@@ -1582,6 +1582,17 @@ def _save_user_config(username: str, filename: str, data) -> str:
     return path
 
 
+# 数据源记忆（Data Source Memory）：把对齐过的业务口径绑定到数据源，
+# plan 阶段自动加载、任务结束自动沉淀。复用每用户 configs 目录。
+try:
+    from datasource_memory import DataSourceMemoryStore as _DataSourceMemoryStore
+
+    DATASOURCE_MEMORY_STORE = _DataSourceMemoryStore(_get_user_config_dir)
+except Exception as _dsm_import_error:  # pragma: no cover - 容错降级
+    DATASOURCE_MEMORY_STORE = None
+    print(f"[datasource-memory] disabled: {_dsm_import_error}")
+
+
 MARKETPLACE_TOOL_FALLBACK_URL = "https://app.infinisynapse.com/tool"
 MARKETPLACE_REPO_HOME_URL = os.environ.get(
     "DEEPANALYZE_MARKETPLACE_REPO_URL",
@@ -2602,6 +2613,14 @@ def _extract_json_object_from_llm_output(raw_text: Any) -> Dict[str, Any]:
 
 _MANUAL_ANALYSIS_EXPECTED_KEYS = {
     "title",
+    "case_no",
+    "case_time",
+    "customs_office",
+    "illegal_behavior",
+    "violation_type",
+    "declaration_numbers",
+    "declared_hs_codes",
+    "actual_hs_codes",
     "summary",
     "severity",
     "analysis_focus",
@@ -2615,6 +2634,9 @@ _MANUAL_ANALYSIS_EXPECTED_KEYS = {
 }
 
 _MANUAL_ANALYSIS_LIST_FIELDS = {
+    "declaration_numbers",
+    "declared_hs_codes",
+    "actual_hs_codes",
     "analysis_targets",
     "dimensions",
     "behavior_features",
@@ -2625,6 +2647,14 @@ _MANUAL_ANALYSIS_LIST_FIELDS = {
 
 _MANUAL_ANALYSIS_FIELD_ALIASES = {
     "title": ("title", "案件标题", "标题", "线索主题", "案件名称", "案情标题"),
+    "case_no": ("case_no", "案件号", "案号", "处罚决定书文号", "案件编号", "caseNumber"),
+    "case_time": ("case_time", "时间", "涉案时间", "案发时间", "发生时间", "期间"),
+    "customs_office": ("customs_office", "海关", "起属海关", "直属海关", "所属海关", "customs_name"),
+    "illegal_behavior": ("illegal_behavior", "违法行为", "违法事实原文", "核心违法行为", "illegal_fact", "violation_fact"),
+    "violation_type": ("violation_type", "违法类型", "作案类型", "行为类型"),
+    "declaration_numbers": ("declaration_numbers", "报关单号", "报关单编号", "单证编号"),
+    "declared_hs_codes": ("declared_hs_codes", "申报商品编号", "申报HS编码", "申报税号"),
+    "actual_hs_codes": ("actual_hs_codes", "实际商品编号", "实际HS编码", "实际税号"),
     "summary": ("summary", "摘要", "案情摘要", "案件摘要", "简要案情", "概述"),
     "severity": ("severity", "风险强度", "风险等级", "严重程度", "risk_score"),
     "analysis_focus": ("analysis_focus", "分析重点", "核查重点", "核心问题", "风险焦点", "priority_focus"),
@@ -4603,8 +4633,10 @@ def fetch_model_names(model_provider: Optional[Dict[str, Any]] = None) -> List[s
                     model_name = (item.get("id") or item.get("name") or "").strip()
                     if model_name:
                         models.append(model_name)
-    if config["model"] and config["model"] not in models:
-        models.insert(0, config["model"])
+    configured_model = (config.get("model") or "").strip()
+    if configured_model and configured_model in models:
+        models.remove(configured_model)
+        models.insert(0, configured_model)
     deduped: List[str] = []
     seen = set()
     for model_name in models:
@@ -5945,6 +5977,11 @@ _V1_REWRITE = {
     "/v1/case-finding/tasks":     "/api/case-finding/tasks",
     "/v1/case-finding/ingest":    "/api/case-finding/ingest",
     "/v1/case-finding/manual-analyze": "/api/case-finding/manual-analyze",
+    "/v1/case-finding/import/excel": "/api/case-finding/import/excel",
+    "/v1/case-finding/import/directory": "/api/case-finding/import/directory",
+    "/v1/case-finding/autonomous/generate": "/api/case-finding/autonomous/generate",
+    "/v1/datasource-memory":      "/api/datasource-memory",
+    "/v1/datasource-memory/rules": "/api/datasource-memory/rules",
     "/v1/chat/guidance":          "/api/chat/guidance",
     "/v1/code/execute":           "/execute",
 }
@@ -5955,6 +5992,7 @@ _V1_PREFIX_REWRITE = {
     "/v1/files/":           "/workspace/",
     "/v1/analysis/history/": "/api/analysis/history/",
     "/v1/case-finding/":     "/api/case-finding/",
+    "/v1/datasource-memory/": "/api/datasource-memory/",
 }
 
 
@@ -6121,10 +6159,12 @@ async def list_model_names(body: dict = Body(...)):
         config = body.get("config") or body.get("model_provider") or {}
         normalized = normalize_model_provider_config(config)
         models = fetch_model_names(normalized)
+        configured_model = (normalized.get("model") or "").strip()
+        selected_model = configured_model if configured_model in models else (models[0] if models else configured_model)
         return {
             "success": True,
             "models": models,
-            "selected_model": normalized["model"],
+            "selected_model": selected_model,
             "message": f"已获取 {len(models)} 个模型名称",
             "tested_at": datetime.now().isoformat(timespec="seconds"),
         }
@@ -8680,6 +8720,17 @@ def bot_stream(
                 "若当前无文件数据，请先要求用户选择至少一个数据库数据源后再深入分析。"
             )
 
+    # 数据源记忆：plan 阶段自动加载本数据源此前确认过的业务口径 / 指标定义。
+    if active_sources and DATASOURCE_MEMORY_STORE is not None:
+        try:
+            datasource_memory_prompt = DATASOURCE_MEMORY_STORE.build_memory_prompt(
+                username, active_sources, language=analysis_language
+            )
+            if datasource_memory_prompt:
+                database_source_prompt += datasource_memory_prompt
+        except Exception as _dsm_load_error:
+            print(f"[datasource-memory] load skipped: {_dsm_load_error}")
+
     loaded_db_context = SESSION_DB_CONTEXT.get(session_id, {})
     loaded_db_source = str(loaded_db_context.get("source_label", "") or "").strip()
     loaded_db_table_count = int(loaded_db_context.get("table_count", 0) or 0)
@@ -9947,6 +9998,42 @@ def bot_stream(
             "generated_dir": GENERATED_DIR,
         },
     )
+
+    # 数据源记忆：任务成功结束的那一刻，自动把本轮对齐过的业务口径沉淀并绑定到数据源，
+    # 下次同账号在同一数据源提问时于 plan 阶段自动加载（零配置）。
+    if (
+        DATASOURCE_MEMORY_STORE is not None
+        and active_sources
+        and final_has_answer
+        and history_final_status == "completed"
+    ):
+        try:
+            harvest_parts: List[str] = []
+            for msg in (messages or []):
+                if isinstance(msg, dict) and msg.get("role") == "user":
+                    harvest_parts.append(str(msg.get("content", "") or ""))
+            harvest_parts.append(assistant_reply or "")
+            harvested_rules = DATASOURCE_MEMORY_STORE.harvest_from_session(
+                username,
+                active_sources,
+                "\n".join(harvest_parts),
+                origin_session=str(session_id or ""),
+            )
+            if harvested_rules:
+                history_recorder.log(
+                    stage="session",
+                    event="datasource_memory_deposited",
+                    status="running",
+                    message=f"已沉淀 {len(harvested_rules)} 条业务口径到数据源记忆",
+                    details={
+                        "rule_count": len(harvested_rules),
+                        "terms": [str(rule.get("term", "")) for rule in harvested_rules][:20],
+                        "source_ids": sorted({str(rule.get("source_id", "")) for rule in harvested_rules}),
+                    },
+                )
+        except Exception as _dsm_harvest_error:
+            print(f"[datasource-memory] harvest skipped: {_dsm_harvest_error}")
+
     os.chdir(original_cwd)
 
 
@@ -16455,6 +16542,90 @@ async def delete_user_db_config(body: dict = Body(...)):
     return {"success": True, "message": "已删除"}
 
 
+# ---------------------------------------------------------------------------
+# 数据源记忆（Data Source Memory）管理 API：查看 / 新增 / 启停 / 删除业务口径。
+# ---------------------------------------------------------------------------
+
+def _resolve_memory_username(request: Request, fallback: Optional[str] = None) -> str:
+    token_user = canonicalize_username(get_current_user_from_token(request))
+    if token_user:
+        return token_user
+    return canonicalize_username(fallback) or "default"
+
+
+@app.get("/api/datasource-memory")
+async def list_datasource_memory(
+    request: Request,
+    source_id: str = Query(""),
+    username: str = Query("default"),
+    only_active: bool = Query(False),
+):
+    """列出某数据源已沉淀的业务口径规则。"""
+    if DATASOURCE_MEMORY_STORE is None:
+        raise HTTPException(status_code=503, detail="datasource memory unavailable")
+    resolved_user = _resolve_memory_username(request, username)
+    source_id = str(source_id or "").strip()
+    if not source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+    rules = DATASOURCE_MEMORY_STORE.list_rules(resolved_user, source_id, only_active=bool(only_active))
+    meta = DATASOURCE_MEMORY_STORE.get_source_meta(resolved_user, source_id)
+    return {"success": True, "source_id": source_id, "meta": meta, "rules": rules}
+
+
+@app.post("/api/datasource-memory/rules")
+async def upsert_datasource_memory_rule(request: Request, body: dict = Body(...)):
+    """新增 / 更新一条业务口径规则。"""
+    if DATASOURCE_MEMORY_STORE is None:
+        raise HTTPException(status_code=503, detail="datasource memory unavailable")
+    resolved_user = _resolve_memory_username(request, body.get("username"))
+    source_id = str(body.get("source_id", "") or "").strip()
+    rule = body.get("rule") if isinstance(body.get("rule"), dict) else body
+    if not source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+    saved = DATASOURCE_MEMORY_STORE.upsert_rule(
+        resolved_user,
+        source_id,
+        rule,
+        source_label=body.get("source_label"),
+        db_type=body.get("db_type"),
+    )
+    if not saved:
+        raise HTTPException(status_code=400, detail="invalid rule (term and definition are required)")
+    return {"success": True, "rule": saved}
+
+
+@app.post("/api/datasource-memory/rules/{rule_id}/status")
+async def set_datasource_memory_rule_status(rule_id: str, request: Request, body: dict = Body(...)):
+    """启用 / 停用一条业务口径规则（ACTIVE / INACTIVE）。"""
+    if DATASOURCE_MEMORY_STORE is None:
+        raise HTTPException(status_code=503, detail="datasource memory unavailable")
+    resolved_user = _resolve_memory_username(request, body.get("username"))
+    source_id = str(body.get("source_id", "") or "").strip()
+    status_value = str(body.get("status", "") or "").strip().upper()
+    if not source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+    ok = DATASOURCE_MEMORY_STORE.set_rule_status(resolved_user, source_id, rule_id, status_value)
+    if not ok:
+        raise HTTPException(status_code=404, detail="rule not found or invalid status")
+    return {"success": True, "rule_id": rule_id, "status": status_value}
+
+
+@app.delete("/api/datasource-memory/rules/{rule_id}")
+async def delete_datasource_memory_rule(rule_id: str, request: Request, body: dict = Body(default={})):
+    """删除一条业务口径规则。"""
+    if DATASOURCE_MEMORY_STORE is None:
+        raise HTTPException(status_code=503, detail="datasource memory unavailable")
+    payload = body if isinstance(body, dict) else {}
+    resolved_user = _resolve_memory_username(request, payload.get("username"))
+    source_id = str(payload.get("source_id", "") or "").strip()
+    if not source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+    ok = DATASOURCE_MEMORY_STORE.delete_rule(resolved_user, source_id, rule_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="rule not found")
+    return {"success": True, "rule_id": rule_id}
+
+
 @app.get("/api/config/knowledge")
 async def get_user_knowledge_settings(username: str = Query("default")):
     """获取用户的知识库设置（与 DB settings 合并）"""
@@ -17004,7 +17175,7 @@ async def get_case_finding_config(username: str = Query("default")):
 async def save_case_finding_config(body: dict = Body(...)):
     username = body.get("username", "default")
     config = case_finding_service.save_config(username, body.get("config", {}))
-    return {"success": True, "config": config, "message": "以案找案配置已保存"}
+    return {"success": True, "config": config, "message": "监测预警配置已保存"}
 
 
 @app.get("/api/case-finding/overview")
@@ -17105,26 +17276,31 @@ async def manual_analyze_case_finding_item(body: dict = Body(...)):
                 if str((hint or {}).get("reason") or "").strip()
             )
         grounded_hint_text = "\n".join(grounded_hint_lines).strip()
-        prompt = (
-            "请将下面的案件文本解析为后续数据分析可直接使用的结构化案件要素。\n"
+        prompt_prefix = (
+            "请将下面的案件文本解析为后续数据分析可直接使用的极简案件卡。\n"
             "你必须只输出一个 JSON 对象，不要输出代码块、解释或其他文字。\n"
             "JSON 字段要求：\n"
             "title: string，案件标题或线索主题；\n"
-            "summary: string，100-180字内的摘要；\n"
+            "case_no: string，完整案件号/文号，必须保留原文全称；\n"
+            "enterprise: string，企业全称；\n"
+            "case_time: string，涉案时间或时间区间；\n"
+            "customs_office: string，海关名称，可包含多个海关；\n"
+            "illegal_behavior: string，只提取最关键的违法行为段原文，不要总结改写，不要混入法条和处罚依据；\n"
             "severity: integer，1-100 风险强度；\n"
-            "analysis_focus: string，概括最值得优先核查的问题；\n"
-            "analysis_targets: string[]，建议优先分析方向；\n"
-            "dimensions: string[]，可用于数据分析的维度、筛查要素或切片角度；\n"
-            "behavior_features: string[]，可反映行为模式的特征；\n"
-            "risk_signals: string[]，可直接作为风险提示的信号；\n"
-            "keywords: string[]，用于检索或聚类的关键词；\n"
-            "recommended_actions: string[]，建议下一步动作；\n"
+            "violation_type: string，可选，用一句话概括违法行为类型；\n"
+            "declaration_numbers: string[]，若出现报关单号则提取；\n"
+            "declared_hs_codes: string[]，若出现“申报商品编号”为某编码则提取；\n"
+            "actual_hs_codes: string[]，若出现“实际商品编号”为某编码则提取；\n"
+            "keywords: string[]，仅保留 3-8 个与检索相关的关键词；\n"
             "entities: object，可包含 enterprise, commodity, hs_code, origin, port, declaration_no, supplier, importer。\n"
             f"系统当前优先方向：{'、'.join(configured_targets[:8]) if configured_targets else '价格异常、归类、证件、原产地、企业关系'}。\n"
-            f"{grounded_hint_text}\n" if grounded_hint_text else ""
-            "如果原文没有明确字段，请基于语义合理提炼，但不要编造具体编号、网址或事实。\n\n"
+        )
+        prompt_suffix = (
+            "如果原文没有明确字段，可留空，但不要编造具体编号、网址或事实。\n"
+            "除 illegal_behavior 外，其余字段尽量简短。illegal_behavior 必须优先提取“经我关调查，当事人有以下违法行为：……”这类核心段落。\n\n"
             f"案件原文：\n{content}"
         )
+        prompt = "".join([prompt_prefix, f"{grounded_hint_text}\n" if grounded_hint_text else "", prompt_suffix])
         candidate_roles = ["analysis", "parsing", "vector"]
 
         def _run_manual_analysis_attempts(active_role_providers: Dict[str, Dict[str, Any]]):
@@ -17172,7 +17348,7 @@ async def manual_analyze_case_finding_item(body: dict = Body(...)):
                                 "messages": [
                                     {
                                         "role": "system",
-                                        "content": "你是海关案件语义解析助手，负责将自由文本整理成结构化案件要素，便于后续数据分析与以案找案。",
+                                        "content": "你是海关监测预警任务解析助手，负责将自由文本整理成结构化任务要素，便于后续拆解分析目标、形成队列任务和独立报告。",
                                     },
                                     {"role": "user", "content": prompt},
                                 ],
@@ -17262,6 +17438,7 @@ async def manual_analyze_case_finding_item(body: dict = Body(...)):
 
         analysis = case_finding_service.normalize_manual_analysis(content, parsed)
         analysis = case_finding_service.ground_analysis_with_source_context(analysis, case_config, source_context)
+        analysis = case_finding_service.enrich_analysis_with_paradigm(analysis, case_config, source_context=source_context)
         feature_text = case_finding_service.render_manual_feature_summary(analysis)
         analysis_prompt = case_finding_service.build_manual_analysis_prompt(analysis, case_config, source_context=source_context)
         analysis["source_context"] = source_context
@@ -17318,6 +17495,36 @@ async def ingest_case_finding_item(request: Request, body: dict = Body(...)):
     return {"success": True, **result}
 
 
+@app.post("/api/case-finding/import/excel")
+async def import_case_finding_excel_tasks(body: dict = Body(...)):
+    username = body.get("username", "default")
+    try:
+        result = case_finding_service.import_specified_excel_tasks(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/import/directory")
+async def import_case_finding_directory_tasks(body: dict = Body(...)):
+    username = body.get("username", "default")
+    try:
+        result = case_finding_service.scan_clue_directory(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/autonomous/generate")
+async def generate_case_finding_autonomous_tasks(body: dict = Body(...)):
+    username = body.get("username", "default")
+    try:
+        result = case_finding_service.generate_autonomous_monitoring_tasks(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
 @app.post("/api/case-finding/connectors/{connector_id}/preview")
 async def preview_case_finding_connector(connector_id: str, body: Optional[dict] = Body(default=None)):
     username = body.get("username", "default") if isinstance(body, dict) else "default"
@@ -17360,7 +17567,19 @@ async def enqueue_case_finding_task(task_id: str, body: Optional[dict] = Body(de
     try:
         result = case_finding_service.enqueue_task(username, task_id, session_id=str(session_id or ""))
     except KeyError:
-        raise HTTPException(status_code=404, detail="以案找案任务不存在")
+        raise HTTPException(status_code=404, detail="监测预警任务不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/tasks/{task_id}/pause")
+async def pause_case_finding_task(task_id: str, body: Optional[dict] = Body(default=None)):
+    username = body.get("username", "default") if isinstance(body, dict) else "default"
+    try:
+        result = case_finding_service.pause_task(username, task_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="监测预警任务不存在")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"success": True, **result}
@@ -17377,7 +17596,7 @@ async def delete_case_finding_task(task_id: str, username: str = Query("default"
     try:
         result = case_finding_service.delete_task(username, task_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail="以案找案任务不存在")
+        raise HTTPException(status_code=404, detail="监测预警任务不存在")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"success": True, **result}

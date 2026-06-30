@@ -77,6 +77,28 @@ function escapeCsvValue(value: unknown): string {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
+function formatTimelineBucketDate(bucket: string): string {
+  if (!bucket) {
+    return "-";
+  }
+  const parsed = new Date(`${bucket}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return bucket;
+  }
+  return parsed.toLocaleDateString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+}
+
+function getTimelineTickStep(total: number): number {
+  if (total <= 10) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(total / 7));
+}
+
 interface UserLoginActivityPanelProps {
   currentUser: string | null;
   configSnapshots: ConfigSnapshotSummary[];
@@ -119,6 +141,7 @@ export function UserLoginActivityPanel({
   const [snapshotName, setSnapshotName] = useState("");
   const [selectedUsername, setSelectedUsername] = useState("");
   const [activityMonths, setActivityMonths] = useState<1 | 2 | 3>(1);
+  const [hoveredTimelineIndex, setHoveredTimelineIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (!isSuperUser || !currentUser) {
@@ -216,6 +239,10 @@ export function UserLoginActivityPanel({
   }, [filteredRecords, selectedUsername]);
 
   const selectedTimeline = selectedRecord?.activity_timeline || [];
+  const hasTimelineActivity = useMemo(
+    () => selectedTimeline.some((item) => Number(item.total_activity || 0) > 0),
+    [selectedTimeline],
+  );
   const timelineMax = useMemo(() => {
     const values = selectedTimeline.flatMap((item) => [
       Number(item.successful_login_count || 0),
@@ -228,6 +255,13 @@ export function UserLoginActivityPanel({
     const maxValue = Math.max(1, timelineMax);
     return Array.from({ length: 5 }, (_item, index) => Math.round((maxValue / 4) * (4 - index)));
   }, [timelineMax]);
+  const timelineTickStep = useMemo(() => getTimelineTickStep(selectedTimeline.length), [selectedTimeline.length]);
+  const timelineChartWidth = useMemo(() => Math.max(720, selectedTimeline.length * 18), [selectedTimeline.length]);
+  const hoveredTimelineItem = hoveredTimelineIndex !== null ? selectedTimeline[hoveredTimelineIndex] || null : null;
+
+  useEffect(() => {
+    setHoveredTimelineIndex(null);
+  }, [activityMonths, selectedUsername, selectedTimeline.length]);
 
   const handleSort = (nextKey: SortKey) => {
     if (sortKey === nextKey) {
@@ -423,27 +457,55 @@ export function UserLoginActivityPanel({
                   <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-indigo-500" />分析运行</span>
                 </div>
                 <div className="rounded-xl border bg-white px-3 py-4 dark:bg-gray-950">
-                  {selectedTimeline.some((item) => Number(item.total_activity || 0) > 0) ? (
+                  {hasTimelineActivity ? (
                     <div className="grid grid-cols-[44px_minmax(0,1fr)] gap-2">
-                      <div className="flex h-40 flex-col justify-between py-2 pr-1 text-right text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                      <div className="flex h-44 flex-col justify-between py-8 pr-1 text-right text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
                         {yAxisTicks.map((tick, index) => <span key={`${tick}-${index}`}>{tick}</span>)}
                       </div>
                       <div className="min-w-0 overflow-x-auto pb-1">
-                        <div className="relative h-40 min-w-max rounded-xl bg-[linear-gradient(180deg,rgba(148,163,184,0.12)_0,rgba(148,163,184,0.06)_1px,transparent_1px,transparent_25%)] px-2 py-2 dark:bg-[linear-gradient(180deg,rgba(71,85,105,0.38)_0,rgba(71,85,105,0.22)_1px,transparent_1px,transparent_25%)]">
-                          <div className="grid h-full items-end gap-2" style={{ gridTemplateColumns: `repeat(${selectedTimeline.length}, minmax(28px, 1fr))` }}>
-                            {selectedTimeline.map((item) => {
+                        <div
+                          className="relative min-w-max rounded-xl bg-[linear-gradient(180deg,rgba(148,163,184,0.12)_0,rgba(148,163,184,0.06)_1px,transparent_1px,transparent_25%)] px-2 pb-1 pt-8 dark:bg-[linear-gradient(180deg,rgba(71,85,105,0.38)_0,rgba(71,85,105,0.22)_1px,transparent_1px,transparent_25%)]"
+                          style={{ width: `${timelineChartWidth}px` }}
+                          onMouseLeave={() => setHoveredTimelineIndex(null)}
+                        >
+                          {hoveredTimelineItem ? (
+                            <div
+                              className="pointer-events-none absolute inset-y-0 z-10"
+                              style={{
+                                left: `${(((hoveredTimelineIndex ?? 0) + 0.5) / Math.max(selectedTimeline.length, 1)) * 100}%`,
+                                transform: "translateX(-50%)",
+                              }}
+                            >
+                              <div className="absolute left-1/2 top-0 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-950 px-2.5 py-1 text-[10px] font-medium text-white shadow-lg dark:bg-slate-100 dark:text-slate-900">
+                                {formatTimelineBucketDate(hoveredTimelineItem.bucket)}
+                              </div>
+                              <div className="absolute bottom-6 left-1/2 top-7 -translate-x-1/2 border-l border-dashed border-slate-400/80 dark:border-slate-500/90" />
+                            </div>
+                          ) : null}
+                          <div className="grid h-44 items-end gap-1.5" style={{ gridTemplateColumns: `repeat(${selectedTimeline.length}, minmax(0, 1fr))` }}>
+                            {selectedTimeline.map((item, index) => {
                               const successHeight = Number(item.successful_login_count || 0) > 0 ? Math.max((Number(item.successful_login_count || 0) / timelineMax) * 124, 8) : 0;
                               const failedHeight = Number(item.failed_login_count || 0) > 0 ? Math.max((Number(item.failed_login_count || 0) / timelineMax) * 124, 8) : 0;
                               const analysisHeight = Number(item.analysis_run_count || 0) > 0 ? Math.max((Number(item.analysis_run_count || 0) / timelineMax) * 124, 8) : 0;
+                              const showTick = index === 0 || index === selectedTimeline.length - 1 || index % timelineTickStep === 0;
+                              const isHovered = hoveredTimelineIndex === index;
                               return (
-                                <div key={item.bucket} className="flex min-w-0 flex-col items-center gap-2">
-                                  <div className="flex h-32 w-full items-end justify-center gap-1 rounded-lg bg-white/70 px-1 py-2 shadow-sm ring-1 ring-slate-100 dark:bg-slate-950/60 dark:ring-slate-800" title={`${item.bucket}｜成功 ${item.successful_login_count}｜失败 ${item.failed_login_count}｜分析 ${item.analysis_run_count}`}>
+                                <button
+                                  key={item.bucket}
+                                  type="button"
+                                  onMouseEnter={() => setHoveredTimelineIndex(index)}
+                                  onFocus={() => setHoveredTimelineIndex(index)}
+                                  onBlur={() => setHoveredTimelineIndex((current) => (current === index ? null : current))}
+                                  className="flex min-w-0 flex-col items-center gap-2 text-left outline-none"
+                                  aria-label={`${formatTimelineBucketDate(item.bucket)}，成功登录 ${item.successful_login_count}，失败尝试 ${item.failed_login_count}，分析运行 ${item.analysis_run_count}`}
+                                >
+                                  <div className={`flex h-32 w-full items-end justify-center gap-1 rounded-lg border px-1 py-2 shadow-sm transition-colors ${isHovered ? "border-slate-300 bg-slate-50 ring-1 ring-slate-200 dark:border-slate-600 dark:bg-slate-900/80 dark:ring-slate-700" : "border-transparent bg-white/70 ring-1 ring-slate-100 dark:bg-slate-950/60 dark:ring-slate-800"}`}>
                                     <span className="w-2.5 rounded-sm bg-orange-500" style={{ height: `${successHeight}px` }} />
                                     <span className="w-2.5 rounded-sm bg-rose-500" style={{ height: `${failedHeight}px` }} />
                                     <span className="w-2.5 rounded-sm bg-indigo-500" style={{ height: `${analysisHeight}px` }} />
                                   </div>
-                                  <div className="text-[10px] text-slate-500 dark:text-slate-400">{item.label}</div>
-                                </div>
+                                  <div className={`h-5 text-[10px] ${showTick ? "text-slate-500 dark:text-slate-400" : "text-transparent select-none"}`}>{item.label}</div>
+                                </button>
                               );
                             })}
                           </div>

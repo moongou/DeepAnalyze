@@ -9267,7 +9267,7 @@ ${analysisContent}
                       }}
                     >
                       <Workflow className="h-3 w-3" />
-                      飓风行动
+                      观天数雨
                     </Button>
                   </div>
                 </div>
@@ -10576,16 +10576,16 @@ ${analysisContent}
 
       <Dialog open={showCaseFindingWorkbench} onOpenChange={setShowCaseFindingWorkbench}>
         <DialogContent className="dialog-page-like max-w-none w-auto h-auto p-0 overflow-hidden flex flex-col">
-          <DialogHeader className="shrink-0 border-b border-slate-200/80 bg-white/90 px-6 py-4 backdrop-blur dark:border-slate-800 dark:bg-gray-950/90">
-            <DialogTitle className="flex items-center gap-2 text-base">
+          <DialogHeader className="sr-only">
+            <DialogTitle>
               <Workflow className="h-4 w-4 text-cyan-600" />
-              飓风行动工作台
+              观天数雨
             </DialogTitle>
-            <DialogDescription className="sr-only">
-              飓风行动工作台，用于远端筛案、人工录案、目标任务、分析方案与进度查看。
+            <DialogDescription>
+              观天数雨工作台，用于海关监测预警任务配置、任务生成、排队执行与报告查看。
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-hidden px-6 py-4">
+          <div className="min-h-0 flex-1 overflow-hidden">
             <CaseFindingSettingsPanel
               currentUser={currentUser}
               sessionId={sessionId}
