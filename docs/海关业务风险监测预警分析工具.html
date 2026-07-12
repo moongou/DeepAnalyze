@@ -1,0 +1,1046 @@
+<!DOCTYPE html>
+<!-- saved from url=(0095)file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html -->
+<html lang="zh-CN"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>海关业务风险监测预警分析工具</title>
+  <style>
+    :root {
+      --ink: #101820;
+      --muted: #5c6a73;
+      --line: #d8e2e7;
+      --paper: #f7faf9;
+      --panel: #ffffff;
+      --navy: #123043;
+      --blue: #1d6f9f;
+      --teal: #058475;
+      --gold: #b7791f;
+      --red: #b42318;
+      --green: #287a4b;
+      --shadow: 0 24px 70px rgba(12, 32, 45, .13);
+      --radius: 8px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      scroll-snap-type: y mandatory;
+      scroll-behavior: smooth;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      min-width: 320px;
+      background:
+        linear-gradient(90deg, rgba(18,48,67,.035) 1px, transparent 1px) 0 0 / 36px 36px,
+        linear-gradient(0deg, rgba(18,48,67,.03) 1px, transparent 1px) 0 0 / 36px 36px,
+        var(--paper);
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(5,132,117,.12), transparent 28%),
+        radial-gradient(circle at 88% 8%, rgba(183,121,31,.10), transparent 32%);
+      z-index: -1;
+    }
+
+    .deck {
+      width: 100%;
+    }
+
+    .slide {
+      min-height: 100vh;
+      scroll-snap-align: start;
+      display: grid;
+      align-items: center;
+      padding: 72px min(6vw, 96px);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .slide-inner {
+      width: min(1280px, 100%);
+      margin: 0 auto;
+    }
+
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--teal);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0;
+      text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+
+    .kicker::before {
+      content: "";
+      width: 34px;
+      height: 2px;
+      background: var(--teal);
+      display: inline-block;
+    }
+
+    h1, h2, h3, p { margin: 0; }
+
+    h1 {
+      font-size: clamp(42px, 7vw, 86px);
+      line-height: 1.02;
+      max-width: 1040px;
+      letter-spacing: 0;
+      color: var(--navy);
+    }
+
+    h2 {
+      font-size: clamp(30px, 4.5vw, 58px);
+      line-height: 1.08;
+      letter-spacing: 0;
+      color: var(--navy);
+      max-width: 960px;
+    }
+
+    h3 {
+      font-size: 21px;
+      line-height: 1.3;
+      color: var(--navy);
+      margin-bottom: 10px;
+    }
+
+    .lead {
+      font-size: clamp(17px, 2vw, 24px);
+      line-height: 1.72;
+      color: #31424d;
+      max-width: 980px;
+      margin-top: 24px;
+    }
+
+    .small {
+      font-size: 13px;
+      line-height: 1.8;
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      gap: 20px;
+    }
+
+    .grid.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .grid.main-aside { grid-template-columns: minmax(0, 1.1fr) minmax(360px, .9fr); }
+
+    .card {
+      background: rgba(255,255,255,.92);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: 0 12px 34px rgba(12, 32, 45, .07);
+    }
+
+    .card.quiet {
+      background: rgba(255,255,255,.70);
+      box-shadow: none;
+    }
+
+    .metric {
+      min-height: 128px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .metric .num {
+      font-size: clamp(34px, 5vw, 58px);
+      font-weight: 800;
+      color: var(--blue);
+      line-height: 1;
+      letter-spacing: 0;
+    }
+
+    .metric .label {
+      margin-top: 12px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 28px;
+    }
+
+    .pill {
+      border: 1px solid rgba(18,48,67,.18);
+      background: rgba(255,255,255,.72);
+      border-radius: 999px;
+      padding: 8px 12px;
+      font-size: 13px;
+      color: #31424d;
+      white-space: nowrap;
+    }
+
+    .hero-panel {
+      margin-top: 42px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(320px, .85fr);
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    .hero-screen {
+      border: 1px solid rgba(18,48,67,.18);
+      background: #0f2430;
+      border-radius: var(--radius);
+      padding: 12px;
+      box-shadow: var(--shadow);
+      min-height: 380px;
+    }
+
+    .hero-screen img,
+    .image-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      border-radius: 5px;
+    }
+
+    .image-frame {
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: var(--radius);
+      padding: 10px;
+      box-shadow: var(--shadow);
+      min-height: 320px;
+      overflow: hidden;
+    }
+
+    .image-frame.contain img { object-fit: contain; background: #fff; }
+
+    .caption {
+      margin-top: 10px;
+      font-size: 12px;
+      line-height: 1.7;
+      color: var(--muted);
+    }
+
+    .timeline {
+      display: grid;
+      gap: 12px;
+      margin-top: 30px;
+    }
+
+    .step {
+      display: grid;
+      grid-template-columns: 46px minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: rgba(255,255,255,.82);
+    }
+
+    .step .idx {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: var(--navy);
+      color: white;
+      font-weight: 800;
+      font-size: 14px;
+    }
+
+    .step p {
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.72;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 34px;
+    }
+
+    .flow .node {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px;
+      min-height: 148px;
+      position: relative;
+    }
+
+    .flow .node::after {
+      content: "→";
+      position: absolute;
+      right: -13px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--teal);
+      font-weight: 800;
+    }
+
+    .flow .node:last-child::after { display: none; }
+
+    .node strong {
+      display: block;
+      color: var(--navy);
+      font-size: 17px;
+      margin-bottom: 10px;
+    }
+
+    .node span {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.65;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: var(--navy);
+      background: #e7f3f1;
+    }
+
+    .architecture {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+      margin-top: 34px;
+    }
+
+    .layer {
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr);
+      gap: 12px;
+      align-items: stretch;
+    }
+
+    .layer-title {
+      border-radius: var(--radius);
+      background: var(--navy);
+      color: #fff;
+      padding: 18px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+    }
+
+    .layer-body {
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: var(--radius);
+      padding: 18px;
+      color: var(--muted);
+      line-height: 1.76;
+      font-size: 14px;
+    }
+
+    .quote {
+      border-left: 4px solid var(--teal);
+      padding: 18px 22px;
+      background: rgba(255,255,255,.75);
+      color: #263842;
+      font-size: 19px;
+      line-height: 1.8;
+      margin-top: 26px;
+    }
+
+    .risk-list {
+      display: grid;
+      gap: 12px;
+      margin-top: 28px;
+    }
+
+    .risk-item {
+      display: grid;
+      grid-template-columns: 128px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px;
+      background: #fff;
+    }
+
+    .risk-level {
+      color: #fff;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: 800;
+      text-align: center;
+      background: var(--red);
+    }
+
+    .risk-level.gold { background: var(--gold); }
+    .risk-level.green { background: var(--green); }
+
+    .nav {
+      position: fixed;
+      right: 18px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 20;
+      display: grid;
+      gap: 7px;
+    }
+
+    .nav a {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: rgba(18,48,67,.25);
+      border: 1px solid rgba(18,48,67,.2);
+      transition: .2s ease-out;
+    }
+
+    .nav a:hover {
+      transform: scale(1.6);
+      background: var(--teal);
+    }
+
+    .toolbar {
+      position: fixed;
+      left: 18px;
+      bottom: 18px;
+      z-index: 30;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      border: 1px solid rgba(18,48,67,.14);
+      background: rgba(255,255,255,.88);
+      backdrop-filter: blur(10px);
+      border-radius: 999px;
+      padding: 8px;
+      box-shadow: 0 16px 34px rgba(12,32,45,.12);
+    }
+
+    .toolbar button {
+      border: 0;
+      border-radius: 999px;
+      padding: 8px 11px;
+      background: var(--navy);
+      color: #fff;
+      cursor: pointer;
+      font-size: 13px;
+    }
+
+    .toolbar span {
+      color: var(--muted);
+      font-size: 12px;
+      padding: 0 8px;
+    }
+
+    .slide-no {
+      position: absolute;
+      right: min(6vw, 96px);
+      bottom: 26px;
+      font-size: 12px;
+      color: rgba(18,48,67,.48);
+    }
+
+    .watermark {
+      position: absolute;
+      right: -40px;
+      top: 28px;
+      font-size: clamp(72px, 14vw, 180px);
+      font-weight: 900;
+      color: rgba(18,48,67,.045);
+      letter-spacing: 0;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .logo-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 26px;
+    }
+
+    .logo-lockup img {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+    }
+
+    .logo-lockup span {
+      color: var(--navy);
+      font-weight: 800;
+      font-size: 16px;
+    }
+
+    .matrix {
+      display: grid;
+      grid-template-columns: 180px repeat(3, minmax(0, 1fr));
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: #fff;
+      margin-top: 28px;
+    }
+
+    .matrix > div {
+      padding: 16px;
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      min-height: 82px;
+      font-size: 14px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+
+    .matrix > div:nth-child(4n) { border-right: 0; }
+    .matrix > div:nth-last-child(-n+4) { border-bottom: 0; }
+    .matrix .head { background: #eef6f5; color: var(--navy); font-weight: 800; }
+    .matrix .rowhead { color: var(--navy); font-weight: 800; background: #fbfcfc; }
+
+    .print-note {
+      display: none;
+    }
+
+    @media (max-width: 920px) {
+      .slide { padding: 56px 20px; }
+      .grid.two, .grid.three, .grid.four, .grid.main-aside, .hero-panel { grid-template-columns: 1fr; }
+      .flow { grid-template-columns: 1fr; }
+      .flow .node::after { display: none; }
+      .layer { grid-template-columns: 1fr; }
+      .matrix { grid-template-columns: 1fr; }
+      .matrix > div { border-right: 0 !important; }
+      .nav { display: none; }
+    }
+
+    @media print {
+      html { scroll-snap-type: none; }
+      body { background: #fff; }
+      .slide {
+        page-break-after: always;
+        min-height: 100vh;
+        padding: 36px;
+      }
+      .nav, .toolbar { display: none; }
+      .print-note { display: block; }
+      .card, .image-frame, .hero-screen { box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav" aria-label="页面导航">
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s1" title="封面"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s2" title="建设定位"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s3" title="业务痛点"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s4" title="能力闭环"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s5" title="系统界面"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s6" title="观天数雨"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s7" title="数据底座"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s8" title="智能体流程"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s9" title="项目案例"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s10" title="案例发现"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s11" title="风险图谱"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s12" title="报告交付"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s13" title="天枢嵌入"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s14" title="内网运行"></a>
+    <a href="file:///Users/m4max/IdeaProjects/DeepAnalyze/generated/customs-risk-monitoring-intro/index.html#s15" title="价值总结"></a>
+  </nav>
+
+  <div class="toolbar">
+    <button type="button" id="prevBtn">上一页</button>
+    <button type="button" id="nextBtn">下一页</button>
+    <button type="button" onclick="window.print()">打印/PDF</button>
+    <span id="pageNow">15 / 15</span>
+  </div>
+
+  <main class="deck">
+    <section class="slide" id="s1">
+      <div class="watermark">天枢 AI+</div>
+      <div class="slide-inner">
+        <div class="logo-lockup">
+          <img src="./海关业务风险监测预警分析工具_files/logo.png" alt="项目标识">
+          <span>观雨听风 · 海关智能分析</span>
+        </div>
+        <div class="kicker">AI+创新应用 / 内网迁移汇报材料</div>
+        <h1>海关业务风险监测预警分析工具</h1>
+        <p class="lead">
+          面向进出口贸易业务数据与海关内部作业结果，构建“数据理解、任务生成、智能分析、风险提示、报告归档”的闭环能力，
+          为海关关员开展风险监测、预警研判、专项核查和决策支持提供可落地的智能体工作台。
+        </p>
+        <div class="pill-row">
+          <span class="pill">拟迁入海关内网</span>
+          <span class="pill">拟植入“天枢”平台</span>
+          <span class="pill">AI+创新应用板块</span>
+          <span class="pill">监测预警 / 深入洞察 / 疾笔成卷</span>
+        </div>
+        <div class="hero-panel">
+          <div class="hero-screen">
+            <img src="./海关业务风险监测预警分析工具_files/workbench-home.png" alt="观雨听风工作台首页截图">
+          </div>
+          <div class="card">
+            <span class="tag">项目主张</span>
+            <h3>让数据分析从“人工取数写报告”升级为“智能体持续监测预警”</h3>
+            <p class="small">
+              系统不是单纯的问答工具，而是围绕海关风险管理职责构建的分析执行环境：能读取数据源、理解字段语义、生成分析任务、
+              执行 SQL/Python/R、沉淀过程证据、输出规范报告，并将风险线索回到业务处置链条。
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-no">01</div>
+    </section>
+
+    <section class="slide" id="s2">
+      <div class="watermark">定位</div>
+      <div class="slide-inner">
+        <div class="kicker">建设定位</div>
+        <h2>服务海关监管决策的监测预警智能体</h2>
+        <p class="lead">
+          项目的核心定位，是将海关业务数据中的异常模式、结构性变化、主体风险、商品风险和税收风险，
+          转化为关员可以理解、复核和处置的监测预警结果。
+        </p>
+        <div class="grid three" style="margin-top:34px">
+          <div class="card">
+            <h3>监测对象</h3>
+            <p class="small">进出口报关单、企业主体、商品归类、贸易方式、原产地、价格、税款、查验与处置结果等业务数据。</p>
+          </div>
+          <div class="card">
+            <h3>预警目标</h3>
+            <p class="small">识别价格异常、归类异常、原产地疑点、税收异常、贸易方式规避、主体行为突变等值得关注的问题。</p>
+          </div>
+          <div class="card">
+            <h3>工作形态</h3>
+            <p class="small">以智能体方式连续推进：先理解任务与数据，再形成分析计划，执行验证，最后输出可归档报告。</p>
+          </div>
+        </div>
+        <div class="quote">
+          “系统要承担的不是替代关员判断，而是把高强度数据探索、证据整理、趋势比对和报告成稿前置完成，让关员把精力集中到风险判断和处置决策。”
+        </div>
+      </div>
+      <div class="slide-no">02</div>
+    </section>
+
+    <section class="slide" id="s3">
+      <div class="slide-inner">
+        <div class="kicker">业务痛点</div>
+        <h2>海关风险分析需要同时处理“数据规模、业务语义、证据链、报告规范”四类复杂性</h2>
+        <div class="grid four" style="margin-top:34px">
+          <div class="card metric">
+            <div class="num">多源</div>
+            <div class="label">业务表、内部作业结果、线索材料、文档报告、知识库定义往往分散在不同系统和目录。</div>
+          </div>
+          <div class="card metric">
+            <div class="num">多维</div>
+            <div class="label">一个风险点通常跨企业、商品、价格、税款、口岸、时间、贸易方式等多个维度。</div>
+          </div>
+          <div class="card metric">
+            <div class="num">多轮</div>
+            <div class="label">分析过程需要不断试探字段、修正 SQL、生成图表、比对结论并沉淀可追溯证据。</div>
+          </div>
+          <div class="card metric">
+            <div class="num">成报</div>
+            <div class="label">最终成果不能只是代码或聊天记录，必须形成层次清晰、证据充分、格式规范的研判报告。</div>
+          </div>
+        </div>
+        <div class="matrix">
+          <div class="head">传统工作</div><div class="head">主要压力</div><div class="head">系统增强</div><div class="head">业务收益</div>
+          <div class="rowhead">人工取数</div><div>字段分散、口径不清、重复试错。</div><div>自动加载数据上下文和字段知识。</div><div>缩短从问题到数据集的距离。</div>
+          <div class="rowhead">人工分析</div><div>代码、SQL、图表和报告割裂。</div><div>智能体按步骤执行并实时展示过程。</div><div>形成可复盘、可追溯的分析链。</div>
+          <div class="rowhead">人工成文</div><div>报告结构、图表引用和证据链整理耗时。</div><div>自动生成 Markdown/PDF/DOCX/PPTX。</div><div>让监测预警结果快速进入处置环节。</div>
+        </div>
+      </div>
+      <div class="slide-no">03</div>
+    </section>
+
+    <section class="slide" id="s4">
+      <div class="slide-inner">
+        <div class="kicker">能力闭环</div>
+        <h2>从任务来源到报告归档的完整监测预警链条</h2>
+        <div class="flow">
+          <div class="node"><strong>任务来源</strong><span>手工输入、Excel 模板、线索材料、目录文档、主题式自主分析。</span></div>
+          <div class="node"><strong>任务生成</strong><span>抽取分析目标、具体要求、优先级、数据口径和输出目录。</span></div>
+          <div class="node"><strong>用户确认</strong><span>在入队前复核数据源、报告格式、任务间隔和队列策略。</span></div>
+          <div class="node"><strong>独立分析</strong><span>每个任务单独工作区运行，SQL-first 取数，过程实时输出。</span></div>
+          <div class="node"><strong>报告归档</strong><span>最终报告归档到指定目录，过程文件留在任务工作区。</span></div>
+        </div>
+        <div class="grid two" style="margin-top:34px">
+          <div class="card">
+            <h3>面向监测预警的任务语言</h3>
+            <p class="small">系统将自然语言问题转化为“监测目标、分析要求、数据口径、风险关注点、交付格式”，便于批量排队和规范执行。</p>
+          </div>
+          <div class="card">
+            <h3>面向监管处置的结果语言</h3>
+            <p class="small">输出强调“发现了什么、证据是什么、风险在哪里、建议怎么核查”，避免停留在技术指标或图表堆砌。</p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-no">04</div>
+    </section>
+
+    <section class="slide" id="s5">
+      <div class="slide-inner">
+        <div class="kicker">工作台界面</div>
+        <h2>一屏完成数据、对话、过程、报告的联合作业</h2>
+        <div class="grid main-aside" style="margin-top:32px">
+          <div class="image-frame">
+            <img src="./海关业务风险监测预警分析工具_files/workbench-home.png" alt="系统主工作台截图">
+          </div>
+          <div class="timeline">
+            <div class="step"><div class="idx">1</div><div><h3>左侧数据与文件</h3><p>展示工作区文件、图表、报告、上下文材料，并支持拖拽上传和工作区清理。</p></div></div>
+            <div class="step"><div class="idx">2</div><div><h3>中部智能分析</h3><p>关员提出任务后，系统实时显示分析过程、代码执行、结果输出和最终回答。</p></div></div>
+            <div class="step"><div class="idx">3</div><div><h3>右侧过程追踪</h3><p>同步记录提示词装配、模型推理、SQL/代码执行和异常定位，支撑复盘。</p></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-no">05</div>
+    </section>
+
+    <section class="slide" id="s6">
+      <div class="slide-inner">
+        <div class="kicker">观天数雨</div>
+        <h2>监测预警专项工作台：用引导式流程把任务变成队列</h2>
+        <div class="grid three" style="margin-top:34px">
+          <div class="card">
+            <span class="tag">指定分析</span>
+            <h3>按用户明确任务执行</h3>
+            <p class="small">支持 Excel 固定模板上传和手工输入，统一形成任务清单；适合专项行动、批量监测、领导交办问题。</p>
+          </div>
+          <div class="card">
+            <span class="tag">线索分析</span>
+            <h3>从材料中生成分析目标</h3>
+            <p class="small">上传 PDF、DOCX、DOC、TXT、MD 等线索材料，系统摘要理解后结合数据源字段形成监测预警任务。</p>
+          </div>
+          <div class="card">
+            <span class="tag">完全自主分析</span>
+            <h3>从主题发散到任务清单</h3>
+            <p class="small">用户只给出“企业进口商品规律与趋势”等大主题，系统结合监管关注点和数据知识生成多个具体分析角度。</p>
+          </div>
+        </div>
+        <div class="quote">
+          观天数雨的关键价值，是把“想分析什么”拆成“可以排队执行、可以独立成报、可以复核归档”的监测预警任务。
+        </div>
+      </div>
+      <div class="slide-no">06</div>
+    </section>
+
+    <section class="slide" id="s7">
+      <div class="slide-inner">
+        <div class="kicker">数据底座</div>
+        <h2>面向内网运行的数据源连接与语义上下文能力</h2>
+        <div class="architecture">
+          <div class="layer">
+            <div class="layer-title">业务数据源</div>
+            <div class="layer-body">PostgreSQL、MySQL、SQLite、ODPS / MaxCompute、DataWorks 等数据源；支持连接测试、元数据加载、字段语义理解和 SQL 执行。</div>
+          </div>
+          <div class="layer">
+            <div class="layer-title">知识与字典</div>
+            <div class="layer-body">沉淀数据字典、字段解释、错误经验、方法模板和海关业务知识，使模型在分析前先理解表字段含义与监管语境。</div>
+          </div>
+          <div class="layer">
+            <div class="layer-title">智能执行层</div>
+            <div class="layer-body">按 SQL-first 策略抽取小数据集，再执行 Python/R 分析、可视化、异常检测、图表生成和报告输出。</div>
+          </div>
+          <div class="layer">
+            <div class="layer-title">审计与归档</div>
+            <div class="layer-body">保留聊天记录、分析过程、代码执行结果、生成文件和最终报告，便于复核、交接和监管工作留痕。</div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-no">07</div>
+    </section>
+
+    <section class="slide" id="s8">
+      <div class="slide-inner">
+        <div class="kicker">智能体过程</div>
+        <h2>分析不是黑箱：每个环节都能实时显示、复核和追溯</h2>
+        <div class="grid two" style="margin-top:32px">
+          <div class="card">
+            <h3>实时过程输出</h3>
+            <p class="small">聊天区以 Analyze、Code、Execute、File、Answer 等结构化块持续展示模型思考、代码、执行结果和文件链接，避免长时间空白等待。</p>
+          </div>
+          <div class="card">
+            <h3>分层过程侧栏</h3>
+            <p class="small">右侧过程面板记录提示词、模型调用、SQL/代码执行、异常修复和输出文件，形成分析过程的运行账本。</p>
+          </div>
+        </div>
+        <div class="timeline">
+          <div class="step"><div class="idx">A</div><div><h3>数据探测</h3><p>识别表结构、字段类型、数据规模、时间覆盖、缺失与异常情况。</p></div></div>
+          <div class="step"><div class="idx">B</div><div><h3>指标构造</h3><p>围绕贸易方式、商品结构、原产国、价格、税款、企业主体构造可验证指标。</p></div></div>
+          <div class="step"><div class="idx">C</div><div><h3>风险识别</h3><p>通过分布、趋势、排名、离群点、归类一致性和税收逻辑发现异常。</p></div></div>
+          <div class="step"><div class="idx">D</div><div><h3>报告生成</h3><p>将数据证据、风险判断、图表和处置建议整合为规范报告。</p></div></div>
+        </div>
+      </div>
+      <div class="slide-no">08</div>
+    </section>
+
+    <section class="slide" id="s9">
+      <div class="slide-inner">
+        <div class="kicker">已保存分析项目</div>
+        <h2>案例：20260704 监测广东企业进口风险（数据为虚拟）</h2>
+        <div class="grid main-aside" style="margin-top:32px">
+          <div class="image-frame">
+            <img src="./海关业务风险监测预警分析工具_files/project-center.png" alt="项目中心目标项目截图">
+          </div>
+          <div class="card">
+            <span class="tag">真实保存项目截图</span>
+            <h3>项目中心中已保存的分析任务</h3>
+            <p class="small">
+              该项目以“请监测广东企业进口特点，分析存在风险，有哪些问题值得关注”为任务入口，
+              对虚拟海关业务数据开展贸易方式、原产国、商品结构、价格异常、税收异常和归类异常等监测分析。
+            </p>
+            <div class="pill-row">
+              <span class="pill">保存用户：rfg</span>
+              <span class="pill">保存时间：2026/7/4 04:33:52</span>
+              <span class="pill">项目体量：约 6.3M</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-no">09</div>
+    </section>
+
+    <section class="slide" id="s10">
+      <div class="slide-inner">
+        <div class="kicker">案例数据概览</div>
+        <h2>从 4051 条报关单中形成可操作的监测预警发现</h2>
+        <div class="grid four" style="margin-top:34px">
+          <div class="card metric"><div class="num">4051</div><div class="label">进口报关单记录</div></div>
+          <div class="card metric"><div class="num">370</div><div class="label">广东注册企业</div></div>
+          <div class="card metric"><div class="num">37</div><div class="label">覆盖 HS 编码</div></div>
+          <div class="card metric"><div class="num">48</div><div class="label">涉及原产国</div></div>
+        </div>
+        <div class="grid two" style="margin-top:30px">
+          <div class="image-frame contain">
+            <img src="./海关业务风险监测预警分析工具_files/gd_trade_type_dist.png" alt="广东企业进口贸易方式分布图">
+          </div>
+          <div class="image-frame contain">
+            <img src="./海关业务风险监测预警分析工具_files/gd_origin_country_dist.png" alt="广东企业进口原产国分布图">
+          </div>
+        </div>
+        <p class="caption">图表来自已保存项目工作区 generated 目录，数据为虚拟演示数据，用于说明监测预警分析流程。</p>
+      </div>
+      <div class="slide-no">10</div>
+    </section>
+
+    <section class="slide" id="s11">
+      <div class="slide-inner">
+        <div class="kicker">风险识别</div>
+        <h2>将统计异常转化为关员可处置的风险事项</h2>
+        <div class="grid two" style="margin-top:32px">
+          <div class="image-frame contain">
+            <img src="./海关业务风险监测预警分析工具_files/gd_price_outlier_scatter.png" alt="价格离群点检测图">
+          </div>
+          <div class="risk-list">
+            <div class="risk-item">
+              <div class="risk-level">重点核查</div>
+              <div><h3>价格异常风险</h3><p class="small">识别 10 条单价显著偏离同类商品正常区间的记录，集中在餐具和电子元件两类商品。</p></div>
+            </div>
+            <div class="risk-item">
+              <div class="risk-level gold">税收关注</div>
+              <div><h3>高金额零关税记录</h3><p class="small">发现 2 条进口金额超 1 万元但关税为零的记录，需核查商品归类与原产地证书真实性。</p></div>
+            </div>
+            <div class="risk-item">
+              <div class="risk-level green">结构研判</div>
+              <div><h3>主体集中度不高</h3><p class="small">进口金额 TOP10 企业合计占比 9.27%，未发现单一主体垄断性风险，但可进一步开展重点主体画像。</p></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-no">11</div>
+    </section>
+
+    <section class="slide" id="s12">
+      <div class="slide-inner">
+        <div class="kicker">报告交付</div>
+        <h2>从过程证据到最终报告：自动成稿、图表引用、文件归档</h2>
+        <div class="grid main-aside" style="margin-top:32px">
+          <div class="image-frame contain">
+            <img src="./海关业务风险监测预警分析工具_files/report-cover.png" alt="广东企业进口特点监测与风险分析报告首页预览">
+          </div>
+          <div>
+            <div class="card">
+              <h3>规范报告结构</h3>
+              <p class="small">报告包含分析概览与范围、核心发现、风险研判、建议与下一步、分析小结等部分，强调证据链和处置建议。</p>
+            </div>
+            <div class="card" style="margin-top:16px">
+              <h3>多格式交付</h3>
+              <p class="small">支持 Markdown、PDF、DOCX、PPTX 等格式；“观天数雨”批量任务可按用户配置将最终报告归档到指定目录。</p>
+            </div>
+            <div class="card" style="margin-top:16px">
+              <h3>过程留痕</h3>
+              <p class="small">SQL 结果、图表、离群点清单、报告正文和 PDF 均保留在工作区，便于内网环境下审计、复核和复用。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="slide-no">12</div>
+    </section>
+
+    <section class="slide" id="s13">
+      <div class="slide-inner">
+        <div class="kicker">天枢平台嵌入</div>
+        <h2>作为“AI+创新应用”板块中的海关风险监测预警应用</h2>
+        <div class="architecture">
+          <div class="layer">
+            <div class="layer-title">入口集成</div>
+            <div class="layer-body">在“天枢”平台 AI+创新应用板块设置统一入口，按用户身份、部门权限和业务职责进入相应分析工作台。</div>
+          </div>
+          <div class="layer">
+            <div class="layer-title">数据接入</div>
+            <div class="layer-body">对接内网数据库、数据仓库、ODPS / MaxCompute、内部作业结果库和文件材料库，优先采用只读连接和最小权限。</div>
+          </div>
+          <div class="layer">
+            <div class="layer-title">模型与工具</div>
+            <div class="layer-body">在内网部署模型服务与执行沙箱，统一管理 SQL、Python/R、报告生成、知识库检索、文件归档等工具能力。</div>
+          </div>
+          <div class="layer">
+            <div class="layer-title">成果回流</div>
+            <div class="layer-body">监测预警报告、风险线索、核查建议和过程证据可回流至天枢平台相关业务模块，形成闭环处置。</div>
+          </div>
+        </div>
+        <div class="quote">
+          嵌入“天枢”后，项目可成为海关业务数据、监管知识、智能分析模型和处置流程之间的 AI 应用连接层。
+        </div>
+      </div>
+      <div class="slide-no">13</div>
+    </section>
+
+    <section class="slide" id="s14">
+      <div class="slide-inner">
+        <div class="kicker">内网稳态运行</div>
+        <h2>迁入内网后需要重点保障的工程能力</h2>
+        <div class="grid three" style="margin-top:34px">
+          <div class="card">
+            <h3>安全边界</h3>
+            <p class="small">数据库只读、密钥环境变量管理、路径访问控制、文件上传校验、执行沙箱隔离、错误信息脱敏。</p>
+          </div>
+          <div class="card">
+            <h3>稳定队列</h3>
+            <p class="small">多任务逐个执行，任务间隔、环境检查、失败策略、独立工作区和最终报告归档均可配置。</p>
+          </div>
+          <div class="card">
+            <h3>可观测性</h3>
+            <p class="small">实时过程输出、全量历史、执行日志、异常定位、文件清单和报告索引，便于运维与审计。</p>
+          </div>
+          <div class="card">
+            <h3>模型可替换</h3>
+            <p class="small">支持服务端可配置的模型 provider，适配内网私有模型、Ollama-compatible 服务或天枢统一模型网关。</p>
+          </div>
+          <div class="card">
+            <h3>数据知识化</h3>
+            <p class="small">将字段字典、业务规则、历史错误、分析范式沉淀为知识库，减少重复解释和反复试错。</p>
+          </div>
+          <div class="card">
+            <h3>报告规范化</h3>
+            <p class="small">统一报告标题、目录、图表引用、证据链、建议表述和归档命名，支撑跨部门共享。</p>
+          </div>
+        </div>
+      </div>
+      <div class="slide-no">14</div>
+    </section>
+
+    <section class="slide" id="s15">
+      <div class="watermark">AI+海关</div>
+      <div class="slide-inner">
+        <div class="kicker">价值总结</div>
+        <h2>把海关数据转化为更早发现、更准研判、更快成报的监管能力</h2>
+        <div class="grid three" style="margin-top:34px">
+          <div class="card metric"><div class="num">早</div><div class="label">在业务数据持续变化中更早发现异常线索与结构性风险。</div></div>
+          <div class="card metric"><div class="num">准</div><div class="label">基于字段语义、SQL 取数、统计验证和图表证据支撑风险判断。</div></div>
+          <div class="card metric"><div class="num">快</div><div class="label">从任务到报告自动推进，缩短专项分析和监测预警成稿周期。</div></div>
+        </div>
+        <p class="lead">
+          “海关业务风险监测预警分析工具”适合作为天枢平台 AI+创新应用板块中的专业分析应用：
+          向上支撑监管决策，向下连接数据资源，向内沉淀知识方法，向外输出可处置的风险线索与分析报告。
+        </p>
+        <div class="pill-row">
+          <span class="pill">监测预警</span>
+          <span class="pill">深入洞察</span>
+          <span class="pill">疾笔成卷</span>
+          <span class="pill">服务国家利益与贸易秩序维护</span>
+        </div>
+        <p class="print-note small">本文件可通过浏览器打印为 PDF，也可在浏览器中按方向键逐页浏览。</p>
+      </div>
+      <div class="slide-no">15</div>
+    </section>
+  </main>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll(".slide"));
+    const pageNow = document.getElementById("pageNow");
+    let current = 0;
+
+    function nearestSlideIndex() {
+      const y = window.scrollY;
+      let best = 0;
+      let bestDistance = Infinity;
+      slides.forEach((slide, index) => {
+        const distance = Math.abs(slide.offsetTop - y);
+        if (distance < bestDistance) {
+          best = index;
+          bestDistance = distance;
+        }
+      });
+      return best;
+    }
+
+    function updatePageLabel() {
+      current = nearestSlideIndex();
+      pageNow.textContent = `${current + 1} / ${slides.length}`;
+    }
+
+    function go(index) {
+      const next = Math.max(0, Math.min(slides.length - 1, index));
+      slides[next].scrollIntoView({ behavior: "smooth", block: "start" });
+      current = next;
+      pageNow.textContent = `${current + 1} / ${slides.length}`;
+    }
+
+    document.getElementById("prevBtn").addEventListener("click", () => go(nearestSlideIndex() - 1));
+    document.getElementById("nextBtn").addEventListener("click", () => go(nearestSlideIndex() + 1));
+
+    window.addEventListener("keydown", (event) => {
+      if (["ArrowDown", "ArrowRight", "PageDown", " "].includes(event.key)) {
+        event.preventDefault();
+        go(nearestSlideIndex() + 1);
+      }
+      if (["ArrowUp", "ArrowLeft", "PageUp"].includes(event.key)) {
+        event.preventDefault();
+        go(nearestSlideIndex() - 1);
+      }
+      if (event.key === "Home") go(0);
+      if (event.key === "End") go(slides.length - 1);
+    });
+
+    let scrollTimer = null;
+    window.addEventListener("scroll", () => {
+      updatePageLabel();
+      window.clearTimeout(scrollTimer);
+      scrollTimer = window.setTimeout(updatePageLabel, 120);
+    }, { passive: true });
+
+    updatePageLabel();
+  </script>
+
+
+</body></html>

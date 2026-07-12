@@ -21,7 +21,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelConfigRole, type ModelProviderConfig, type StartupMode } from "@/lib/config";
+import { API_URLS, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelConfigRole, type ModelProviderConfig, type StartupMode } from "@/lib/config";
 import { isSuperUserUsername } from "@/lib/userRoles";
 import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight } from "lucide-react";
 import {
@@ -53,6 +53,11 @@ interface DbConfig {
   database: string;
   properties?: string;
   region?: string;
+  use_env_credentials?: boolean;
+  tunnel_endpoint?: string;
+  logview_host?: string;
+  quota_name?: string;
+  endpoint_mode?: "public" | "vpc" | "custom" | string;
 }
 
 interface SavedDatabaseConnection {
@@ -67,7 +72,21 @@ interface SavedDatabaseConnection {
     database: string;
     properties?: string;
     region?: string;
+    use_env_credentials?: boolean;
+    tunnel_endpoint?: string;
+    logview_host?: string;
+    quota_name?: string;
+    endpoint_mode?: string;
   };
+}
+
+interface CaseFindingReportOutputConfig {
+  report_root_dir: string;
+  subfolder_template: string;
+  filename_template: string;
+  task_interval_seconds: number;
+  continue_on_failure: boolean;
+  environment_check_required: boolean;
 }
 
 interface OnyxConfig {
@@ -358,7 +377,7 @@ const MODEL_ROLE_RECOMMENDATION_RULES: Record<ModelConfigRole, {
     positive: [
       { keywords: ["chat", "instruct", "assistant"], score: 32, reason: "带有对话或指令跟随特征，适合作为主分析模型" },
       { keywords: ["reason", "thinking", "r1", "sonnet", "opus"], score: 28, reason: "名称显示出推理取向，更适合复杂分析任务" },
-      { keywords: ["gpt", "claude", "gemini", "deepseek", "qwen", "glm", "kimi", "doubao", "ernie"], score: 16, reason: "属于通用分析/生成模型家族，适合作为候选主模型" },
+      { keywords: ["gpt", "claude", "gemini", "qwen", "glm", "kimi", "doubao", "ernie"], score: 16, reason: "属于通用分析/生成模型家族，适合作为候选主模型" },
       { keywords: ["max", "plus", "pro", "turbo", "flash", "128k", "200k", "32k"], score: 10, reason: "通常具备更强能力或更长上下文，更适合主分析链路" },
     ],
     negative: [
@@ -375,7 +394,7 @@ const MODEL_ROLE_RECOMMENDATION_RULES: Record<ModelConfigRole, {
       { keywords: ["multilingual", "large", "base", "small", "v3", "m3"], score: 8, reason: "名称显示为向量系列规格，可作为细分候选" },
     ],
     negative: [
-      { keywords: ["chat", "instruct", "assistant", "reason", "sonnet", "opus", "gpt", "claude", "gemini", "deepseek", "qwen-max"], score: -70, reason: "更像对话/推理模型，不宜优先承担向量检索" },
+      { keywords: ["chat", "instruct", "assistant", "reason", "sonnet", "opus", "gpt", "claude", "gemini", "qwen-max"], score: -70, reason: "更像对话/推理模型，不宜优先承担向量检索" },
       { keywords: ["ocr", "vision", "vl", "parser", "parse", "pdf"], score: -40, reason: "更偏解析或多模态理解，不是典型向量模型" },
     ],
     fallbackReason: "未命中典型 embedding 特征，保留为兜底候选但建议谨慎使用。",
@@ -386,7 +405,7 @@ const MODEL_ROLE_RECOMMENDATION_RULES: Record<ModelConfigRole, {
       { keywords: ["vision", "vl", "ocr", "omni", "doc", "document", "pdf", "parser", "parse", "visual"], score: 42, reason: "名称显示具备文档、OCR 或多模态解析取向" },
       { keywords: ["4o", "gemini", "claude", "sonnet", "qwen-vl", "qvq"], score: 24, reason: "常用于复杂文档/多模态理解，适合作为解析候选" },
       { keywords: ["pro", "max", "turbo", "flash"], score: 8, reason: "通常具备更稳定或更快的解析能力，可优先尝试" },
-      { keywords: ["gpt", "qwen", "deepseek"], score: 6, reason: "可作为通用解析兜底模型，用于纯文本抽取或半结构化清洗" },
+      { keywords: ["gpt", "qwen"], score: 6, reason: "可作为通用解析兜底模型，用于纯文本抽取或半结构化清洗" },
     ],
     negative: [
       { keywords: ["embedding", "embed", "rerank", "bge", "e5", "gte", "m3e", "voyage"], score: -85, reason: "更像向量模型，不适合承担文档解析/OCR" },
@@ -502,10 +521,90 @@ export function SystemSettingsDialog({
   );
   const activeModelRoleState = modelRoleStates[activeModelRole];
   const activeModelProviderConfig = activeModelRoleState.config;
+  const [reportOutputConfig, setReportOutputConfig] = useState<CaseFindingReportOutputConfig>({
+    report_root_dir: "deliveries/case-finding",
+    subfolder_template: "{date}/{mode}",
+    filename_template: "{date}_{task_index}_{task_name}",
+    task_interval_seconds: 15,
+    continue_on_failure: true,
+    environment_check_required: true,
+  });
+  const [isLoadingReportOutputConfig, setIsLoadingReportOutputConfig] = useState(false);
+  const [isSavingReportOutputConfig, setIsSavingReportOutputConfig] = useState(false);
+  const [reportOutputMessage, setReportOutputMessage] = useState("");
   const activeModelRecommendations = useMemo(
     () => buildModelRecommendations(activeModelRole, activeModelRoleState.availableModels),
     [activeModelRole, activeModelRoleState.availableModels]
   );
+
+  useEffect(() => {
+    if (!open || systemSettingsTab !== "database") {
+      return;
+    }
+    let cancelled = false;
+    const username = (currentUser || "default").trim() || "default";
+    setIsLoadingReportOutputConfig(true);
+    fetch(`${API_URLS.CASE_FINDING_REPORT_OUTPUT_CONFIG}?username=${encodeURIComponent(username)}`)
+      .then((response) => response.json())
+      .then((payload) => {
+        if (cancelled || !payload?.success || !payload?.config) {
+          return;
+        }
+        const config = payload.config as Partial<CaseFindingReportOutputConfig>;
+        setReportOutputConfig((prev) => ({
+          ...prev,
+          report_root_dir: String(config.report_root_dir || prev.report_root_dir),
+          subfolder_template: String(config.subfolder_template || prev.subfolder_template),
+          filename_template: String(config.filename_template || prev.filename_template),
+          task_interval_seconds: Number(config.task_interval_seconds ?? prev.task_interval_seconds) || 0,
+          continue_on_failure: Boolean(config.continue_on_failure ?? prev.continue_on_failure),
+          environment_check_required: Boolean(config.environment_check_required ?? prev.environment_check_required),
+        }));
+      })
+      .catch(() => {
+        if (!cancelled) setReportOutputMessage("观天数雨报告输出配置读取失败");
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingReportOutputConfig(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, open, systemSettingsTab]);
+
+  const handleSaveReportOutputConfig = async () => {
+    const username = (currentUser || "default").trim() || "default";
+    setIsSavingReportOutputConfig(true);
+    setReportOutputMessage("");
+    try {
+      const response = await fetch(API_URLS.CASE_FINDING_REPORT_OUTPUT_CONFIG, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, ...reportOutputConfig }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.detail || payload?.message || "保存失败");
+      }
+      if (payload.config) {
+        const config = payload.config as Partial<CaseFindingReportOutputConfig>;
+        setReportOutputConfig((prev) => ({
+          ...prev,
+          report_root_dir: String(config.report_root_dir || prev.report_root_dir),
+          subfolder_template: String(config.subfolder_template || prev.subfolder_template),
+          filename_template: String(config.filename_template || prev.filename_template),
+          task_interval_seconds: Number(config.task_interval_seconds ?? prev.task_interval_seconds) || 0,
+          continue_on_failure: Boolean(config.continue_on_failure ?? prev.continue_on_failure),
+          environment_check_required: Boolean(config.environment_check_required ?? prev.environment_check_required),
+        }));
+      }
+      setReportOutputMessage("观天数雨报告输出配置已保存");
+    } catch (error) {
+      setReportOutputMessage(error instanceof Error ? error.message : "观天数雨报告输出配置保存失败");
+    } finally {
+      setIsSavingReportOutputConfig(false);
+    }
+  };
 
   const formattedDbKnowledgeUpdatedAt = dbKnowledgeUpdatedAt
     ? (() => {
@@ -1062,6 +1161,48 @@ export function SystemSettingsDialog({
                                 />
                               </div>
                             ) : null}
+                            {dbType === "maxcompute" ? (
+                              <div className="col-span-2 rounded-lg border border-cyan-100 bg-cyan-50/50 p-4 dark:border-cyan-900 dark:bg-cyan-950/20">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                  <div>
+                                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">ODPS / MaxCompute 高级连接</div>
+                                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">支持公网、VPC、自定义 Endpoint 与服务端环境变量凭据。</div>
+                                  </div>
+                                  <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                                    <Switch
+                                      checked={Boolean(dbConfig.use_env_credentials)}
+                                      onCheckedChange={(checked) => setDbConfig({ ...dbConfig, use_env_credentials: Boolean(checked), password: checked ? "" : dbConfig.password })}
+                                    />
+                                    使用服务端环境变量凭据
+                                  </label>
+                                </div>
+                                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                                  <div className="space-y-1.5">
+                                    <Label htmlFor="system-db-endpoint-mode">Endpoint 类型</Label>
+                                    <Select value={dbConfig.endpoint_mode || "public"} onValueChange={(value) => setDbConfig({ ...dbConfig, endpoint_mode: value })}>
+                                      <SelectTrigger id="system-db-endpoint-mode"><SelectValue placeholder="选择 Endpoint 类型" /></SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="public">公网 Endpoint</SelectItem>
+                                        <SelectItem value="vpc">VPC Endpoint</SelectItem>
+                                        <SelectItem value="custom">自定义 Endpoint</SelectItem>
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
+                                  <div className="space-y-1.5">
+                                    <Label htmlFor="system-db-quota">Quota Name（可选）</Label>
+                                    <Input id="system-db-quota" value={dbConfig.quota_name || ""} onChange={(event) => setDbConfig({ ...dbConfig, quota_name: event.target.value })} placeholder="默认计算配额" />
+                                  </div>
+                                  <div className="space-y-1.5">
+                                    <Label htmlFor="system-db-tunnel">Tunnel Endpoint（可选）</Label>
+                                    <Input id="system-db-tunnel" value={dbConfig.tunnel_endpoint || ""} onChange={(event) => setDbConfig({ ...dbConfig, tunnel_endpoint: event.target.value })} placeholder="https://dt.cn-hangzhou.maxcompute.aliyun.com" />
+                                  </div>
+                                  <div className="space-y-1.5">
+                                    <Label htmlFor="system-db-logview">Logview Host（可选）</Label>
+                                    <Input id="system-db-logview" value={dbConfig.logview_host || ""} onChange={(event) => setDbConfig({ ...dbConfig, logview_host: event.target.value })} placeholder="https://logview.aliyun.com" />
+                                  </div>
+                                </div>
+                              </div>
+                            ) : null}
                           </div>
                           <div className="flex gap-2 justify-end">
                             <Button
@@ -1203,9 +1344,59 @@ export function SystemSettingsDialog({
                           ) : null}
                         </section>
 
+                        <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <h3 className="text-sm font-semibold flex items-center gap-2">
+                                <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[10px]">2</span>
+                                观天数雨报告输出
+                              </h3>
+                              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">配置多任务自动报告的最终归档位置、命名规则和队列间隔。</div>
+                            </div>
+                            {isLoadingReportOutputConfig ? <RefreshCw className="h-4 w-4 animate-spin text-slate-400" /> : null}
+                          </div>
+                          <div className="grid gap-4 md:grid-cols-2">
+                            <div className="space-y-1.5 md:col-span-2">
+                              <Label htmlFor="case-report-root">最终报告保存根目录</Label>
+                              <Input id="case-report-root" className="font-mono text-sm" value={reportOutputConfig.report_root_dir} onChange={(event) => setReportOutputConfig((prev) => ({ ...prev, report_root_dir: event.target.value }))} placeholder="/opt/deepanalyze/reports/guantianshuyu" />
+                              <div className="text-xs text-amber-600 dark:text-amber-400">该目录必须是后端服务可访问目录；浏览器不能静默写入用户本机任意文件夹。</div>
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label htmlFor="case-report-subfolder">子文件夹名称样式</Label>
+                              <Input id="case-report-subfolder" className="font-mono text-sm" value={reportOutputConfig.subfolder_template} onChange={(event) => setReportOutputConfig((prev) => ({ ...prev, subfolder_template: event.target.value }))} placeholder="{date}/{mode}" />
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label htmlFor="case-report-filename">文件名称格式</Label>
+                              <Input id="case-report-filename" className="font-mono text-sm" value={reportOutputConfig.filename_template} onChange={(event) => setReportOutputConfig((prev) => ({ ...prev, filename_template: event.target.value }))} placeholder="{date}_{task_index}_{task_name}" />
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label htmlFor="case-task-interval">任务间隔秒数</Label>
+                              <Input id="case-task-interval" type="number" min={0} max={3600} value={reportOutputConfig.task_interval_seconds} onChange={(event) => setReportOutputConfig((prev) => ({ ...prev, task_interval_seconds: Math.max(0, Number(event.target.value || 0)) }))} />
+                            </div>
+                            <div className="flex flex-col justify-end gap-3">
+                              <label className="flex items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
+                                <span>开始下一任务前环境检查</span>
+                                <Switch checked={reportOutputConfig.environment_check_required} onCheckedChange={(checked) => setReportOutputConfig((prev) => ({ ...prev, environment_check_required: Boolean(checked) }))} />
+                              </label>
+                              <label className="flex items-center justify-between gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
+                                <span>失败后继续下一任务</span>
+                                <Switch checked={reportOutputConfig.continue_on_failure} onCheckedChange={(checked) => setReportOutputConfig((prev) => ({ ...prev, continue_on_failure: Boolean(checked) }))} />
+                              </label>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="text-xs text-slate-500 dark:text-slate-400">可用变量：{"{date}"}、{"{timestamp}"}、{"{mode}"}、{"{batch_name}"}、{"{task_index}"}、{"{task_name}"}、{"{priority}"}。</div>
+                            <Button size="sm" onClick={handleSaveReportOutputConfig} disabled={isSavingReportOutputConfig}>
+                              {isSavingReportOutputConfig ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
+                              保存报告输出配置
+                            </Button>
+                          </div>
+                          {reportOutputMessage ? <div className="text-xs text-slate-600 dark:text-slate-300">{reportOutputMessage}</div> : null}
+                        </section>
+
                         <section className={`space-y-3 transition-opacity ${!isDbTested ? "opacity-50 pointer-events-none" : ""}`}>
                           <h3 className="text-sm font-semibold flex items-center gap-2">
-                            <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px]">2</span>
+                            <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px]">3</span>
                             智能生成查询语句
                             {!isDbTested && <span className="text-xs font-normal text-amber-600 ml-2">(请先完成步骤 1 测试连接)</span>}
                           </h3>

@@ -159,6 +159,34 @@ interface Message {
 }
 
 const WELCOME_MESSAGE_CONTENT = "您好！很高兴和您一起运用大数据开展海关风险分析。我将按您的分析目标和要求，协助您深入分析进出口业务数据，运用规律分析、统计分析、对比分析、关联分析等方法，开展多角度逻辑推理，协助您挖掘走私违规、逃证逃税及违反安全准入等潜在风险，维护贸易秩序。指定数据源，提出分析目标、要求，让我们开始深度洞察。";
+const STREAM_STARTING_STATUS = "<Analyze>\n已接收分析任务，正在准备数据上下文、模型请求和执行环境。后续每个分析、代码执行、文件生成步骤会在这里持续显示。\n</Analyze>\n";
+const STREAM_EMPTY_FALLBACK = "<Answer>\n本次分析请求已结束，但没有收到可展示的模型输出。请检查模型服务、网络连接和后端分析历史；系统已避免让主显示区域继续保持空白。\n</Answer>\n";
+
+function extractStreamingDelta(line: string): string | null {
+  let payload = String(line || "").trim();
+  if (!payload) return null;
+  if (payload.startsWith(":")) return null;
+  if (payload.startsWith("data:")) {
+    payload = payload.replace(/^data:\s*/i, "").trim();
+  }
+  if (!payload || payload === "[DONE]") return null;
+
+  try {
+    const json = JSON.parse(payload);
+    const choice = Array.isArray(json?.choices) ? json.choices[0] : undefined;
+    const deltaContent = choice?.delta?.content;
+    if (typeof deltaContent === "string") return deltaContent;
+    const messageContent = choice?.message?.content;
+    if (typeof messageContent === "string") return messageContent;
+    if (typeof json?.delta === "string") return json.delta;
+    if (typeof json?.content === "string") return json.content;
+    if (typeof json?.text === "string") return json.text;
+    if (typeof json?.token === "string") return json.token;
+    return null;
+  } catch {
+    return payload;
+  }
+}
 
 function createWelcomeMessage(id = `welcome-${Date.now()}`): Message {
   return {
@@ -232,7 +260,7 @@ const RAIN_DROP_STYLES = [
   { left: "84%", delay: "0.28s", duration: "1.03s", height: "17px", opacity: 0.86, blur: "0px" },
 ];
 
-const RAIN_STATUS_SEGMENTS = ["骤雨筛案", "疾笔成卷"] as const;
+const RAIN_STATUS_SEGMENTS = ["监测预警", "深入洞察", "疾笔成卷"] as const;
 
 const RAIN_STATUS_TEXT_COLORS = [
   { color: "#ef4444", glow: "rgba(239,68,68,0.38)" },
@@ -453,6 +481,11 @@ interface SavedDatabaseConnection {
     database: string;
     properties?: string;
     region?: string;
+    use_env_credentials?: boolean;
+    tunnel_endpoint?: string;
+    logview_host?: string;
+    quota_name?: string;
+    endpoint_mode?: string;
   };
 }
 
@@ -2692,6 +2725,11 @@ export function ThreePanelInterface() {
       database: (dbConfig.database || "").trim(),
       properties: (dbConfig.properties || "").trim(),
       region: (dbConfig.region || "").trim(),
+      use_env_credentials: Boolean(dbConfig.use_env_credentials),
+      tunnel_endpoint: (dbConfig.tunnel_endpoint || "").trim(),
+      logview_host: (dbConfig.logview_host || "").trim(),
+      quota_name: (dbConfig.quota_name || "").trim(),
+      endpoint_mode: (dbConfig.endpoint_mode || "").trim(),
     };
     const connectionId = buildDatabaseConnectionId(
       normalizedType,
@@ -2796,6 +2834,11 @@ export function ThreePanelInterface() {
       database: target.config.database || "",
       properties: target.config.properties || "",
       region: target.config.region || "",
+      use_env_credentials: Boolean(target.config.use_env_credentials),
+      tunnel_endpoint: target.config.tunnel_endpoint || "",
+      logview_host: target.config.logview_host || "",
+      quota_name: target.config.quota_name || "",
+      endpoint_mode: target.config.endpoint_mode || "",
     }));
 
     setSelectedDbSourceIds((prev) => {
@@ -8278,6 +8321,8 @@ ${analysisContent}
         });
       };
 
+      flushAiMessage(STREAM_STARTING_STATUS);
+
       let buffer = "";
 
       while (true) {
@@ -8290,35 +8335,23 @@ ${analysisContent}
         buffer = lines.pop() || "";
 
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          if (trimmed === "data: [DONE]") continue;
-
-          try {
-            const json = JSON.parse(trimmed);
-            const deltaContent = json.choices?.[0]?.delta?.content;
-
-            if (deltaContent) {
-              accumulatedMessage += deltaContent;
-              aiPendingContentRef.current = accumulatedMessage;
-              scheduleFlushAiMessage();
-            }
-          } catch (e) {
-            console.warn("JSON parse error for line:", trimmed, e);
-          }
-        }
-      }
-
-      if (buffer.trim()) {
-        try {
-          const json = JSON.parse(buffer.trim());
-          const deltaContent = json.choices?.[0]?.delta?.content;
-          if (deltaContent) {
+          const deltaContent = extractStreamingDelta(line);
+          if (deltaContent !== null) {
             accumulatedMessage += deltaContent;
             aiPendingContentRef.current = accumulatedMessage;
             scheduleFlushAiMessage();
           }
-        } catch (e) { }
+        }
+      }
+
+      const tail = `${buffer}${decoder.decode()}`;
+      if (tail.trim()) {
+        const deltaContent = extractStreamingDelta(tail);
+        if (deltaContent !== null) {
+          accumulatedMessage += deltaContent;
+          aiPendingContentRef.current = accumulatedMessage;
+          scheduleFlushAiMessage();
+        }
       }
 
       // 流束后，确保最终内容完全显示
@@ -8328,8 +8361,9 @@ ${analysisContent}
         streamRafRef.current = null;
       }
       // 强制同步最后状态
-      aiDisplayedContentRef.current = accumulatedMessage;
-      flushAiMessage(accumulatedMessage);
+      const finalMessage = accumulatedMessage.trim() ? accumulatedMessage : STREAM_EMPTY_FALLBACK;
+      aiDisplayedContentRef.current = finalMessage;
+      flushAiMessage(finalMessage);
       autoCollapseForContent(accumulatedMessage, aiMessageIndex);
 
       // 检测 <TaskTree> 并自动弹出交互式任务选择对话框

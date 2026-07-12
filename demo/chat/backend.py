@@ -25,6 +25,7 @@ import sqlite3
 import hashlib
 import secrets
 import time as time_module
+import queue
 import jwt
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query, Depends, Request
 from fastapi.responses import JSONResponse, Response, FileResponse
@@ -5978,8 +5979,11 @@ _V1_REWRITE = {
     "/v1/case-finding/ingest":    "/api/case-finding/ingest",
     "/v1/case-finding/manual-analyze": "/api/case-finding/manual-analyze",
     "/v1/case-finding/import/excel": "/api/case-finding/import/excel",
+    "/v1/case-finding/import/excel-file": "/api/case-finding/import/excel-file",
     "/v1/case-finding/import/directory": "/api/case-finding/import/directory",
+    "/v1/case-finding/import/files": "/api/case-finding/import/files",
     "/v1/case-finding/autonomous/generate": "/api/case-finding/autonomous/generate",
+    "/v1/case-finding/report-output-config": "/api/case-finding/report-output-config",
     "/v1/datasource-memory":      "/api/datasource-memory",
     "/v1/datasource-memory/rules": "/api/datasource-memory/rules",
     "/v1/chat/guidance":          "/api/chat/guidance",
@@ -8773,7 +8777,7 @@ def bot_stream(
     if str(analysis_mode or "").strip().lower() != "interactive":
         startup_block = (
             "<Analyze>\n"
-            "分析任务已启动，正在准备数据源上下文、知识库线索与执行环境；后续分析内容、代码和执行结果会继续同步显示。\n"
+            "分析任务已启动，正在准备数据源上下文、知识库线索与执行环境；后续模型思考、分析内容、代码执行和文件生成会继续实时同步显示。\n"
             "</Analyze>\n"
         )
         assistant_reply += startup_block
@@ -9155,6 +9159,13 @@ def bot_stream(
                 "workspace_dir": WORKSPACE_DIR,
             },
         )
+        visible_round_block = (
+            "\n<Analyze>\n"
+            f"第 {round_count} 轮分析已启动：正在整理任务目标、数据上下文、工作区文件和模型请求，准备生成下一步分析或执行代码。\n"
+            "</Analyze>\n"
+        )
+        assistant_reply += visible_round_block
+        yield visible_round_block
         # 在每次 LLM 生成前，检查是否有用户提交的“过程指导/Side Task”
         guidance = SESSION_GUIDANCE.pop(session_id, None)
         if guidance:
@@ -9244,38 +9255,75 @@ def bot_stream(
         stream_char_count = 0
         next_chunk_progress = int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
         next_char_progress = int(analysis_history_settings.get("stream_progress_char_interval", 500))
-        llm_first_token_event = threading.Event()
-        llm_heartbeat_stop = threading.Event()
+        llm_first_token_received = False
+        llm_wait_started_at = time_module.time()
+        llm_last_visible_progress_at = llm_wait_started_at
+        llm_status_index = 0
+        llm_stream_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
 
-        def _log_waiting_for_first_token() -> None:
-            heartbeat_index = 0
-            wait_seconds = 45
-            while not llm_heartbeat_stop.wait(wait_seconds):
-                if llm_first_token_event.is_set():
-                    return
-                heartbeat_index += 1
-                history_recorder.log(
-                    stage="llm",
-                    event="llm_waiting_for_first_token",
-                    status="running",
-                    message=f"round {round_count} waiting for first model token ({heartbeat_index})",
-                    details={
-                        "round": round_count,
-                        "provider": runtime_provider,
-                        "model": llm_model,
-                        "wait_seconds": 45 + max(0, heartbeat_index - 1) * 60,
-                    },
-                )
-                wait_seconds = 60
+        def _read_llm_stream() -> None:
+            try:
+                for stream_chunk in response:
+                    llm_stream_queue.put(("chunk", stream_chunk))
+            except Exception as stream_exc:
+                llm_stream_queue.put(("error", stream_exc))
+            finally:
+                llm_stream_queue.put(("done", None))
 
-        llm_heartbeat_thread = threading.Thread(
-            target=_log_waiting_for_first_token,
-            name=f"analysis-llm-first-token-heartbeat-{session_id}-{round_count}",
+        llm_stream_thread = threading.Thread(
+            target=_read_llm_stream,
+            name=f"analysis-llm-stream-reader-{session_id}-{round_count}",
             daemon=True,
         )
-        llm_heartbeat_thread.start()
+        llm_stream_thread.start()
         try:
-            for chunk in response:
+            while True:
+                try:
+                    item_kind, item_payload = llm_stream_queue.get(timeout=5)
+                except queue.Empty:
+                    now_ts = time_module.time()
+                    if now_ts - llm_last_visible_progress_at >= 5:
+                        llm_status_index += 1
+                        waited_seconds = int(now_ts - llm_wait_started_at)
+                        if llm_first_token_received:
+                            status_text = (
+                                f"第 {round_count} 轮模型仍在持续生成，已接收 {stream_char_count} 个字符；"
+                                "系统正在保持流式连接，等待下一段分析内容。"
+                            )
+                            event_name = "llm_stream_waiting_for_next_chunk"
+                        else:
+                            status_text = (
+                                f"第 {round_count} 轮正在等待模型首段输出，已等待 {waited_seconds} 秒；"
+                                "系统正在保持连接并监控模型响应。"
+                            )
+                            event_name = "llm_waiting_for_first_token"
+                        visible_wait_block = f"\n<Analyze>\n{status_text}\n</Analyze>\n"
+                        assistant_reply += visible_wait_block
+                        yield visible_wait_block
+                        history_recorder.log(
+                            stage="llm",
+                            event=event_name,
+                            status="running",
+                            message=status_text,
+                            details={
+                                "round": round_count,
+                                "provider": runtime_provider,
+                                "model": llm_model,
+                                "waited_seconds": waited_seconds,
+                                "heartbeat_index": llm_status_index,
+                                "chunk_count": stream_chunk_count,
+                                "char_count": stream_char_count,
+                            },
+                        )
+                        llm_last_visible_progress_at = now_ts
+                    continue
+
+                if item_kind == "done":
+                    break
+                if item_kind == "error":
+                    raise item_payload
+
+                chunk = item_payload
                 if chunk.choices:
                     choice = chunk.choices[0]
                     last_finish_reason = choice.finish_reason
@@ -9283,7 +9331,8 @@ def bot_stream(
                         delta = choice.delta.content
                         if delta == "":
                             continue
-                        llm_first_token_event.set()
+                        llm_first_token_received = True
+                        llm_last_visible_progress_at = time_module.time()
                         cur_res += delta
                         assistant_reply += delta
                         stream_chunk_count += 1
@@ -9320,7 +9369,7 @@ def bot_stream(
                     finished = True
                     break
         finally:
-            llm_heartbeat_stop.set()
+            pass
         llm_has_tasktree = bool(re.search(r"<tasktree>", cur_res, re.IGNORECASE))
         llm_has_datadictionary = bool(re.search(r"<datadictionary>", cur_res, re.IGNORECASE))
         llm_has_code = bool(re.search(r"<code>|```", cur_res, re.IGNORECASE))
@@ -10102,7 +10151,15 @@ async def chat(body: dict = Body(...)):
         }
         yield json.dumps(end_chunk) + "\n"
 
-    return StreamingResponse(generate(), media_type="text/plain")
+    return StreamingResponse(
+        generate(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 # -------- Export Report (PDF + MD) --------
@@ -13214,6 +13271,17 @@ def format_db_error(exc: Exception, db_type: Optional[str]) -> str:
         return f"缺少数据库驱动，请安装 `{driver_pkg}` 后重试。原始错误: {safe_message}"
     if "password authentication failed" in lower or "access denied" in lower:
         return "数据库账号或密码错误，请检查连接配置"
+    if normalized_type == "maxcompute":
+        if "invalidaccesskeyid" in lower or "signature" in lower or "accessid" in lower:
+            return "ODPS AccessKey ID 或 Secret 校验失败，请检查凭据或服务端环境变量"
+        if "project" in lower and ("not exist" in lower or "not found" in lower or "does not exist" in lower):
+            return "ODPS Project 不存在或当前账号无权访问"
+        if "permission" in lower or "not authorized" in lower or "privilege" in lower:
+            return "ODPS 权限不足，请检查 Project、表或元数据读取权限"
+        if "endpoint" in lower or "service" in lower or "connection" in lower or "timed out" in lower:
+            return "ODPS Endpoint 无法连接，请检查公网/VPC Endpoint 与网络白名单"
+        if "tunnel" in lower:
+            return "ODPS Tunnel 读取失败，请检查 Tunnel Endpoint、InstanceTunnel 设置和结果集权限"
     if "connection refused" in lower or "can't connect" in lower:
         return "无法连接到数据库服务，请确认主机、端口和数据库服务状态"
     if "could not translate host name" in lower or "name or service not known" in lower:
@@ -13227,14 +13295,32 @@ def _build_maxcompute_client(config: dict):
     """构建 PyODPS ODPS 客户端。字段映射：host→endpoint, database→project, user→access_id, password→access_key"""
     try:
         from odps import ODPS  # type: ignore
+        from odps import options as odps_options  # type: ignore
     except ImportError:
         raise ImportError("缺少 MaxCompute 驱动，请安装 `pyodps` 后重试：pip install pyodps")
 
     # 支持显式字段名，也兼容通用 host/database/user/password 映射
+    properties = _parse_connection_properties(config)
     endpoint = str(config.get("endpoint") or config.get("host") or "").strip()
     project = str(config.get("project") or config.get("database") or "").strip()
-    access_id = str(config.get("access_id") or config.get("user") or "").strip()
-    access_key = str(config.get("access_key") or config.get("password") or "").strip()
+    use_env_credentials = _coerce_bool_property(config.get("use_env_credentials") or properties.get("use_env_credentials"))
+    access_id = str(
+        config.get("access_id")
+        or config.get("user")
+        or (os.getenv("ALIBABA_CLOUD_ACCESS_KEY_ID") if use_env_credentials else "")
+        or (os.getenv("ODPS_ACCESS_ID") if use_env_credentials else "")
+        or ""
+    ).strip()
+    access_key = str(
+        config.get("access_key")
+        or config.get("password")
+        or (os.getenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET") if use_env_credentials else "")
+        or (os.getenv("ODPS_ACCESS_KEY") if use_env_credentials else "")
+        or ""
+    ).strip()
+    tunnel_endpoint = str(config.get("tunnel_endpoint") or properties.get("tunnel_endpoint") or "").strip()
+    logview_host = str(config.get("logview_host") or properties.get("logview_host") or "").strip()
+    quota_name = str(config.get("quota_name") or properties.get("quota_name") or "").strip()
 
     if not endpoint:
         raise ValueError("MaxCompute 连接需要提供 Endpoint 地址（如 https://service.cn-hangzhou.maxcompute.aliyun.com/api）")
@@ -13245,7 +13331,30 @@ def _build_maxcompute_client(config: dict):
     if not access_key:
         raise ValueError("MaxCompute 连接需要提供 Access Key Secret")
 
-    return ODPS(access_id, access_key, project, endpoint=endpoint)
+    if tunnel_endpoint:
+        odps_options.tunnel.endpoint = tunnel_endpoint
+    if logview_host:
+        odps_options.logview_host = logview_host
+    if quota_name:
+        odps_options.quota_name = quota_name
+    if _coerce_bool_property(properties.get("use_instance_tunnel") or config.get("use_instance_tunnel")):
+        odps_options.tunnel.use_instance_tunnel = True
+    if _coerce_bool_property(properties.get("limit_instance_tunnel") == "false" or config.get("unlimited_instance_tunnel")):
+        odps_options.tunnel.limit_instance_tunnel = False
+    if isinstance(config.get("sql_settings"), dict):
+        odps_options.sql.settings = config.get("sql_settings")
+
+    odps_kwargs: Dict[str, Any] = {"endpoint": endpoint}
+    if tunnel_endpoint:
+        odps_kwargs["tunnel_endpoint"] = tunnel_endpoint
+    if logview_host:
+        odps_kwargs["logview_host"] = logview_host
+    if quota_name:
+        odps_kwargs["quota_name"] = quota_name
+    schema_name = str(config.get("schema") or properties.get("schema") or "").strip()
+    if schema_name:
+        odps_kwargs["schema"] = schema_name
+    return ODPS(access_id, access_key, project, **odps_kwargs)
 
 
 def _build_dataworks_client(config: dict):
@@ -15469,9 +15578,28 @@ async def test_db_connection(body: dict = Body(...)):
         if normalized_type == "maxcompute":
             odps_client = _build_maxcompute_client(config)
             project = str(odps_client.project or "").strip()
-            # 简单验证：获取 project 对象（会触发实际的认证请求）
             odps_client.get_project(project)
-            return {"success": True, "message": f"MaxCompute 连接成功，Project: {project}"}
+            sampled_tables: List[str] = []
+            try:
+                for index, table in enumerate(odps_client.list_tables()):
+                    if index >= 3:
+                        break
+                    sampled_tables.append(str(getattr(table, "name", "") or "").strip())
+            except Exception as meta_exc:
+                return {
+                    "success": True,
+                    "message": f"MaxCompute 认证成功，Project: {project}；但表元数据读取受限：{format_db_error(meta_exc, normalized_type)}",
+                    "project": project,
+                    "metadata_readable": False,
+                }
+            table_note = f"，可读取表样例：{'、'.join([name for name in sampled_tables if name])}" if sampled_tables else "，当前未读取到表样例"
+            return {
+                "success": True,
+                "message": f"MaxCompute 连接成功，Project: {project}{table_note}",
+                "project": project,
+                "metadata_readable": True,
+                "sampled_tables": sampled_tables,
+            }
 
         if normalized_type == "dataworks":
             message = _test_dataworks_connection(config)
@@ -17505,6 +17633,43 @@ async def import_case_finding_excel_tasks(body: dict = Body(...)):
     return {"success": True, **result}
 
 
+@app.post("/api/case-finding/import/excel-file")
+async def import_case_finding_excel_file_tasks(
+    file: UploadFile = File(...),
+    username: str = Form("default"),
+    session_id: str = Form("default"),
+    selected_database_sources: str = Form("[]"),
+):
+    safe_username = str(username or "default").strip() or "default"
+    safe_session_id = str(session_id or "default").strip() or "default"
+    workspace_dir = Path(get_session_workspace(safe_session_id, safe_username))
+    upload_dir = workspace_dir / "case_finding_uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    original_name = Path(str(file.filename or "specified_tasks.xlsx")).name
+    target_path = uniquify_path(upload_dir / original_name)
+    content = await file.read()
+    if len(content) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Excel 模板文件过大，请控制在 50MB 以内")
+    target_path.write_bytes(content)
+    try:
+        parsed_sources = json.loads(selected_database_sources or "[]")
+    except Exception:
+        parsed_sources = []
+    try:
+        result = case_finding_service.import_specified_excel_tasks(
+            safe_username,
+            {
+                "username": safe_username,
+                "session_id": safe_session_id,
+                "workspace_file_path": target_path.relative_to(workspace_dir).as_posix(),
+                "selected_database_sources": parsed_sources,
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, "uploaded_file": target_path.name, **result}
+
+
 @app.post("/api/case-finding/import/directory")
 async def import_case_finding_directory_tasks(body: dict = Body(...)):
     username = body.get("username", "default")
@@ -17515,11 +17680,74 @@ async def import_case_finding_directory_tasks(body: dict = Body(...)):
     return {"success": True, **result}
 
 
+@app.post("/api/case-finding/import/files")
+async def import_case_finding_uploaded_files_tasks(
+    files: List[UploadFile] = File(...),
+    username: str = Form("default"),
+    session_id: str = Form("default"),
+    selected_database_sources: str = Form("[]"),
+):
+    safe_username = str(username or "default").strip() or "default"
+    safe_session_id = str(session_id or "default").strip() or "default"
+    workspace_dir = Path(get_session_workspace(safe_session_id, safe_username))
+    upload_dir = workspace_dir / "case_finding_clues"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    relative_paths: List[str] = []
+    uploaded_files: List[Dict[str, Any]] = []
+    total_size = 0
+    for file in files[:100]:
+        original_name = Path(str(file.filename or "clue_document")).name
+        target_path = uniquify_path(upload_dir / original_name)
+        content = await file.read()
+        if len(content) > 80 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail=f"线索材料过大：{original_name}，单文件请控制在 80MB 以内")
+        total_size += len(content)
+        if total_size > 300 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="线索材料总大小超过 300MB，请分批上传")
+        target_path.write_bytes(content)
+        relative_path = target_path.relative_to(workspace_dir).as_posix()
+        relative_paths.append(relative_path)
+        uploaded_files.append({"name": target_path.name, "path": relative_path, "size": len(content)})
+    try:
+        parsed_sources = json.loads(selected_database_sources or "[]")
+    except Exception:
+        parsed_sources = []
+    try:
+        result = case_finding_service.scan_clue_files(
+            safe_username,
+            {
+                "username": safe_username,
+                "session_id": safe_session_id,
+                "workspace_file_paths": relative_paths,
+                "selected_database_sources": parsed_sources,
+                "max_files": 100,
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, "uploaded_files": uploaded_files, **result}
+
+
 @app.post("/api/case-finding/autonomous/generate")
 async def generate_case_finding_autonomous_tasks(body: dict = Body(...)):
     username = body.get("username", "default")
     try:
         result = case_finding_service.generate_autonomous_monitoring_tasks(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.get("/api/case-finding/report-output-config")
+async def get_case_finding_report_output_config(username: str = Query("default")):
+    return {"success": True, "config": case_finding_service.get_report_output_config(username)}
+
+
+@app.post("/api/case-finding/report-output-config")
+async def save_case_finding_report_output_config(body: dict = Body(...)):
+    username = str(body.get("username") or "default").strip() or "default"
+    try:
+        result = case_finding_service.save_report_output_config(username, body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"success": True, **result}

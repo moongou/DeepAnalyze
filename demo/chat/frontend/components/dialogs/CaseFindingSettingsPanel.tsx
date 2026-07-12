@@ -63,6 +63,9 @@ interface CaseFindingRuntimeConfig {
     enabled: boolean;
     auto_enqueue: boolean;
     concurrency: number;
+    task_interval_seconds?: number;
+    environment_check_required?: boolean;
+    continue_on_failure?: boolean;
     approval_required: boolean;
     priority_rule: string;
   };
@@ -70,6 +73,9 @@ interface CaseFindingRuntimeConfig {
     project_prefix: string;
     output_dir: string;
     delivery_dir: string;
+    report_root_dir?: string;
+    subfolder_template?: string;
+    filename_template?: string;
     report_formats: string[];
     reader_platform: string;
     auto_export_plan: boolean;
@@ -557,6 +563,9 @@ const emptyConfig: CaseFindingConfig = {
     enabled: true,
     auto_enqueue: false,
     concurrency: 1,
+    task_interval_seconds: 15,
+    environment_check_required: true,
+    continue_on_failure: true,
     approval_required: true,
     priority_rule: "severity_then_target",
   },
@@ -564,6 +573,9 @@ const emptyConfig: CaseFindingConfig = {
     project_prefix: "case-finding",
     output_dir: "generated/case-finding",
     delivery_dir: "deliveries/case-finding",
+    report_root_dir: "deliveries/case-finding",
+    subfolder_template: "{date}/{mode}",
+    filename_template: "{date}_{task_index}_{task_name}",
     report_formats: ["md", "pdf"],
     reader_platform: "",
     auto_export_plan: true,
@@ -2466,7 +2478,9 @@ export function CaseFindingSettingsPanel({
   const [wizardStep, setWizardStep] = useState<MonitoringWizardStepId>("mode");
   const [operationMode, setOperationMode] = useState<MonitoringOperationMode>("specified");
   const [specifiedExcelPath, setSpecifiedExcelPath] = useState("");
+  const [specifiedExcelFile, setSpecifiedExcelFile] = useState<File | null>(null);
   const [clueDirectoryPath, setClueDirectoryPath] = useState("");
+  const [clueFiles, setClueFiles] = useState<File[]>([]);
   const [autonomousTopic, setAutonomousTopic] = useState("");
   const [autonomousFocus, setAutonomousFocus] = useState("价格异常、商品归类、证件监管、原产地与贸易路径");
   const [isLoading, setIsLoading] = useState(false);
@@ -2528,6 +2542,9 @@ export function CaseFindingSettingsPanel({
   const [runtimeOrigin, setRuntimeOrigin] = useState("");
   const [promptPreviewTarget, setPromptPreviewTarget] = useState<PromptPreviewTarget | null>(null);
   const [analysisPromptDrafts, setAnalysisPromptDrafts] = useState<Record<string, string>>({});
+  const specifiedExcelInputRef = useRef<HTMLInputElement | null>(null);
+  const clueFilesInputRef = useRef<HTMLInputElement | null>(null);
+  const clueDirectoryInputRef = useRef<HTMLInputElement | null>(null);
   const [foregroundTaskEntry, setForegroundTaskEntry] = useState<{
     taskId: string;
     title: string;
@@ -2781,10 +2798,8 @@ export function CaseFindingSettingsPanel({
   }, [actionProfiles, config, currentActionDataSourceSelection.allowFilesOnly, currentActionDataSourceSelection.generateContext, currentActionDataSourceSelection.selectedDbSourceIds, currentActionProfile, openDraftForExistingAction, openDraftForNewAction]);
 
   const closeActionSettings = useCallback(() => {
-    if (isActionSetupRequired) {
-      return;
-    }
     setIsActionSettingsOpen(false);
+    setIsActionSetupRequired(false);
     setActionSettingsDraft(null);
     setActionSettingsFetchConnectorId("");
     setActionSettingsName(currentActionName);
@@ -2794,7 +2809,7 @@ export function CaseFindingSettingsPanel({
       allowFilesOnly: currentActionDataSourceSelection.allowFilesOnly,
       generateContext: currentActionDataSourceSelection.generateContext,
     });
-  }, [config.active_action_id, currentActionDataSourceSelection.allowFilesOnly, currentActionDataSourceSelection.generateContext, currentActionDataSourceSelection.selectedDbSourceIds, currentActionName, isActionSetupRequired]);
+  }, [config.active_action_id, currentActionDataSourceSelection.allowFilesOnly, currentActionDataSourceSelection.generateContext, currentActionDataSourceSelection.selectedDbSourceIds, currentActionName]);
 
   const syncActionDataSourcesFromCurrentSelection = () => {
     setActionDataSourceSelectionDraft({
@@ -3598,23 +3613,36 @@ export function CaseFindingSettingsPanel({
 
   const importSpecifiedExcelTasks = async () => {
     const normalizedPath = specifiedExcelPath.trim();
-    if (!normalizedPath) {
-      setMessage("请先填写 Excel 模板文件路径");
+    if (!specifiedExcelFile && !normalizedPath) {
+      setMessage("请先选择 Excel 模板文件");
       return;
     }
     setIsImportingExcelTasks(true);
     setMessage("");
     try {
-      const response = await fetch(API_URLS.CASE_FINDING_IMPORT_EXCEL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username,
-          session_id: sessionId || undefined,
-          file_path: normalizedPath,
-          selected_database_sources: selectedDatabaseSources,
-        }),
-      });
+      let response: Response;
+      if (specifiedExcelFile) {
+        const formData = new FormData();
+        formData.append("file", specifiedExcelFile);
+        formData.append("username", username);
+        formData.append("session_id", sessionId || "default");
+        formData.append("selected_database_sources", JSON.stringify(selectedDatabaseSources || []));
+        response = await fetch(API_URLS.CASE_FINDING_IMPORT_EXCEL_FILE, {
+          method: "POST",
+          body: formData,
+        });
+      } else {
+        response = await fetch(API_URLS.CASE_FINDING_IMPORT_EXCEL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username,
+            session_id: sessionId || undefined,
+            file_path: normalizedPath,
+            selected_database_sources: selectedDatabaseSources,
+          }),
+        });
+      }
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload?.success === false) {
         throw new Error(payload?.detail || payload?.message || "Excel 任务导入失败");
@@ -3635,34 +3663,47 @@ export function CaseFindingSettingsPanel({
 
   const scanClueDirectoryTasks = async () => {
     const normalizedPath = clueDirectoryPath.trim();
-    if (!normalizedPath) {
-      setMessage("请先填写线索文档目录路径");
+    if (!normalizedPath && clueFiles.length === 0) {
+      setMessage("请先选择线索材料文件，或填写高级目录路径");
       return;
     }
     setIsScanningClueDirectory(true);
     setMessage("");
     try {
-      const response = await fetch(API_URLS.CASE_FINDING_IMPORT_DIRECTORY, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username,
-          session_id: sessionId || undefined,
-          directory_path: normalizedPath,
-          max_files: 50,
-          selected_database_sources: selectedDatabaseSources,
-        }),
-      });
+      let response: Response;
+      if (clueFiles.length > 0) {
+        const formData = new FormData();
+        clueFiles.forEach((file) => formData.append("files", file));
+        formData.append("username", username);
+        formData.append("session_id", sessionId || "default");
+        formData.append("selected_database_sources", JSON.stringify(selectedDatabaseSources || []));
+        response = await fetch(API_URLS.CASE_FINDING_IMPORT_FILES, {
+          method: "POST",
+          body: formData,
+        });
+      } else {
+        response = await fetch(API_URLS.CASE_FINDING_IMPORT_DIRECTORY, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username,
+            session_id: sessionId || undefined,
+            directory_path: normalizedPath,
+            max_files: 50,
+            selected_database_sources: selectedDatabaseSources,
+          }),
+        });
+      }
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || payload?.success === false) {
-        throw new Error(payload?.detail || payload?.message || "线索目录扫描失败");
+        throw new Error(payload?.detail || payload?.message || "线索材料解析失败");
       }
       const importedCount = Number(payload?.imported_count || 0);
       const scannedCount = Number(payload?.scanned_count || 0);
-      await adoptGeneratedTaskPayload(payload, `已扫描 ${scannedCount} 个文档，生成 ${importedCount} 个线索分析任务`);
+      await adoptGeneratedTaskPayload(payload, `已解析 ${scannedCount} 个文档，生成 ${importedCount} 个线索分析任务`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "线索目录扫描失败");
-      showFlashNotice(error instanceof Error ? error.message : "线索目录扫描失败", "error");
+      setMessage(error instanceof Error ? error.message : "线索材料解析失败");
+      showFlashNotice(error instanceof Error ? error.message : "线索材料解析失败", "error");
     } finally {
       setIsScanningClueDirectory(false);
     }
@@ -5158,7 +5199,7 @@ export function CaseFindingSettingsPanel({
   const handleOpenManualEntry = () => {
     setSourceMode("manual");
     setWorkflowStep("source");
-    setIsManualCaseDialogOpen(true);
+    setMessage("请在当前来源配置页的手工输入区域直接录入任务内容。");
   };
 
   const handleMoveToPlanDesign = () => {
@@ -5283,14 +5324,19 @@ export function CaseFindingSettingsPanel({
       return [...manualTask, ...remoteTasks];
     }
     if (operationMode === "clue") {
+      const clueSourceLabel = clueFiles.length
+        ? `上传材料：${clueFiles.length} 个文件`
+        : clueDirectoryPath.trim()
+          ? `目录线索扫描：${clueDirectoryPath.trim()}`
+          : "线索材料理解任务";
       return [{
         id: "clue-directory-draft",
-        title: clueDirectoryPath.trim() ? `目录线索扫描：${clueDirectoryPath.trim()}` : "目录线索扫描任务",
+        title: clueSourceLabel,
         target: "从 PDF/DOCX/DOC 文档理解线索并形成监测预警目标",
-        requirement: "点击“扫描目录并生成任务”后，后端会真实读取支持的文档并生成待入队任务。",
+        requirement: "点击“理解材料并生成任务”后，后端会抽取文本摘要，并结合数据源字段知识生成待入队任务。",
         priority: 70,
         outputDir: config.outputs.delivery_dir,
-        status: clueDirectoryPath.trim() ? "待扫描生成" : "待填写目录路径",
+        status: (clueFiles.length || clueDirectoryPath.trim()) ? "待理解生成" : "待选择线索材料",
       }];
     }
     return [{
@@ -5302,9 +5348,25 @@ export function CaseFindingSettingsPanel({
       outputDir: config.outputs.delivery_dir,
       status: autonomousTopic.trim() ? "待生成任务" : "待填写主题引导",
     }];
-  }, [allTaskMap, autonomousFocus, autonomousTopic, clueDirectoryPath, config.outputs.delivery_dir, manualAnalysis, manualCaseInput, manualFeatureText, operationMode, selectedRemoteItems, selectedTaskIds]);
+  }, [allTaskMap, autonomousFocus, autonomousTopic, clueDirectoryPath, clueFiles.length, config.outputs.delivery_dir, manualAnalysis, manualCaseInput, manualFeatureText, operationMode, selectedRemoteItems, selectedTaskIds]);
 
   const canConfirmRealQueue = enqueueReadyTaskIds.length > 0 || (operationMode === "specified" && (Boolean(manualAnalysis?.item) || selectedRemoteItems.length > 0));
+
+  const canGoWizardNext = useMemo(() => {
+    if (wizardStep === "mode") return Boolean(operationMode);
+    if (wizardStep === "source") {
+      if (operationMode === "specified") {
+        return Boolean(specifiedExcelFile || specifiedExcelPath.trim() || manualCaseInput.trim() || remotePreviewItems.length);
+      }
+      if (operationMode === "clue") {
+        return Boolean(clueFiles.length || clueDirectoryPath.trim() || remotePreviewItems.length);
+      }
+      return Boolean(autonomousTopic.trim());
+    }
+    if (wizardStep === "tasks") return guidedDraftTasks.length > 0;
+    if (wizardStep === "confirm") return canConfirmRealQueue;
+    return false;
+  }, [autonomousTopic, canConfirmRealQueue, clueDirectoryPath, clueFiles.length, guidedDraftTasks.length, manualCaseInput, operationMode, remotePreviewItems.length, specifiedExcelFile, specifiedExcelPath, wizardStep]);
 
   const goWizardPrevious = () => {
     setWizardStep((current) => {
@@ -5374,7 +5436,7 @@ export function CaseFindingSettingsPanel({
             <div className="text-sm font-semibold text-slate-950 dark:text-slate-50">选择观天数雨作业模式</div>
             <div className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">工作台以监测预警任务为中心推进，每一步只处理当前环节。</div>
           </div>
-          <Badge variant="outline">UI-first</Badge>
+          <Badge variant="outline">已接入队列</Badge>
         </div>
         <div className="mt-5 grid gap-3 lg:grid-cols-3">
           {operationModes.map((mode) => {
@@ -5392,7 +5454,7 @@ export function CaseFindingSettingsPanel({
                 </div>
                 <div className="mt-4 text-xs leading-6">{mode.detail}</div>
                 <div className="mt-5 rounded-lg border border-white/70 bg-white/70 px-3 py-2 text-[11px] leading-5 text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-300">
-                  {mode.id === "specified" ? "本阶段可继续使用现有手工解析、远端线索选择和队列能力。" : mode.id === "clue" ? "本阶段展示显式本地路径配置，不读取目录、不解析文档。" : "本阶段展示主题草稿与确认流，不调用后端自动生成任务。"}
+                  {mode.id === "specified" ? "支持 Excel 模板上传、手工解析、远端线索选择并进入队列。" : mode.id === "clue" ? "支持上传线索材料或服务器目录扫描，后端抽取文本并生成任务。" : "支持基于主题和数据源上下文生成待确认任务。"}
                 </div>
               </button>
             );
@@ -5419,7 +5481,7 @@ export function CaseFindingSettingsPanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="text-sm font-semibold text-slate-950 dark:text-slate-50">来源配置</div>
-            <div className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">根据当前作业模式配置输入来源；未接入后端的能力只展示草稿状态。</div>
+            <div className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">根据当前作业模式配置输入来源，生成后进入统一任务清单。</div>
           </div>
           <Badge variant="outline">{operationModes.find((mode) => mode.id === operationMode)?.title}</Badge>
         </div>
@@ -5436,9 +5498,9 @@ export function CaseFindingSettingsPanel({
                   <span key={column} className="rounded-md border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-950">{column}</span>
                 ))}
               </div>
-              <Button className="mt-4" variant="outline" disabled>
-                <Inbox className="mr-2 h-4 w-4" />
-                模板导入待后端接入
+              <Button className="mt-4" variant="outline" onClick={importSpecifiedExcelTasks} disabled={(!specifiedExcelFile && !specifiedExcelPath.trim()) || isImportingExcelTasks}>
+                {isImportingExcelTasks ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Inbox className="mr-2 h-4 w-4" />}
+                导入并生成任务
               </Button>
             </div>
             <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
@@ -5446,14 +5508,13 @@ export function CaseFindingSettingsPanel({
                 <PenSquare className="h-4 w-4 text-cyan-600" />
                 手工输入任务
               </div>
-              <div className="mt-3 min-h-[180px] rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-6 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 whitespace-pre-wrap">
-                {manualCaseInput.trim() ? manualCaseInput.slice(0, 900) : "可打开手工输入窗口，录入指定分析任务或线索原文。提交解析后可复用现有任务生成和队列能力。"}
-              </div>
+              <Textarea
+                className="mt-3 min-h-[180px] text-xs leading-6"
+                value={manualCaseInput}
+                onChange={(event) => setManualCaseInput(event.target.value.slice(0, 10000))}
+                placeholder="在当前页直接录入任务名称、分析目标、具体要求或线索原文。"
+              />
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" onClick={handleOpenManualEntry}>
-                  <PenSquare className="mr-2 h-3.5 w-3.5" />
-                  手工输入
-                </Button>
                 <Button size="sm" variant="outline" onClick={analyzeManualCase} disabled={!manualCaseInput.trim() || isAnalyzingManualCase}>
                   {isAnalyzingManualCase ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-2 h-3.5 w-3.5" />}
                   解析任务
@@ -5469,7 +5530,7 @@ export function CaseFindingSettingsPanel({
               <Label className="text-xs">显式本地目录路径</Label>
               <Input className="mt-2 h-10 font-mono text-xs" value={clueDirectoryPath} onChange={(event) => setClueDirectoryPath(event.target.value)} placeholder="/Users/.../线索文档目录" />
               <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-                本阶段仅记录路径草稿，不读取目录。后续接入后端时再处理 PDF、DOCX、DOC 等文档摘要。
+                服务器目录扫描会由后端读取服务可访问路径，并对 PDF、DOCX、DOC、TXT、MD 等材料抽取文本摘要。
               </div>
             </div>
             <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/50">
@@ -5781,7 +5842,7 @@ export function CaseFindingSettingsPanel({
         operationMode === "specified"
           ? "请选择指定分析任务的来源。Excel 模板、手工输入和已配置来源列表都会生成真实待入队任务。"
           : operationMode === "clue"
-            ? "请输入线索文档目录，或读取已配置来源列表。目录扫描由后端读取本机文件并生成真实待入队任务。"
+            ? "请上传线索材料，或使用高级入口扫描服务器可访问目录。系统会理解材料并生成真实待入队任务。"
             : "填写主题式引导和监管关注点，系统会据此生成多个真实待入队任务。"
       )}
 
@@ -5792,18 +5853,50 @@ export function CaseFindingSettingsPanel({
               <FileText className="h-4 w-4 text-cyan-600" />
               Excel 固定模板
             </div>
-            <Input
-              className="mt-4 h-10 font-mono text-sm"
-              value={specifiedExcelPath}
-              onChange={(event) => setSpecifiedExcelPath(event.target.value)}
-              placeholder="/Users/.../观天数雨指定分析任务.xlsx"
+            <input
+              ref={specifiedExcelInputRef}
+              type="file"
+              accept=".xlsx,.xls,.xlsm,.xlsb,.ods"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0] || null;
+                setSpecifiedExcelFile(file);
+                if (file) setSpecifiedExcelPath("");
+              }}
             />
+            <button
+              type="button"
+              onClick={() => specifiedExcelInputRef.current?.click()}
+              className="mt-4 flex min-h-[86px] w-full items-center justify-between gap-4 rounded-lg border border-dashed border-cyan-300 bg-cyan-50/50 px-4 py-3 text-left transition hover:bg-cyan-50 dark:border-cyan-900 dark:bg-cyan-950/20 dark:hover:bg-cyan-950/30"
+            >
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-slate-900 dark:text-slate-100">
+                  {specifiedExcelFile ? specifiedExcelFile.name : "选择 Excel 模板文件"}
+                </span>
+                <span className="mt-1 block text-xs leading-5 text-slate-500 dark:text-slate-400">
+                  选择本机文件后会上传到当前工作区，后端按固定模板列解析。
+                </span>
+              </span>
+              <Inbox className="h-5 w-5 shrink-0 text-cyan-700 dark:text-cyan-300" />
+            </button>
+            <details className="mt-3 rounded-md border border-slate-200 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <summary className="cursor-pointer text-slate-700 dark:text-slate-200">高级：服务器路径导入</summary>
+              <Input
+                className="mt-3 h-9 font-mono text-xs"
+                value={specifiedExcelPath}
+                onChange={(event) => {
+                  setSpecifiedExcelPath(event.target.value);
+                  if (event.target.value.trim()) setSpecifiedExcelFile(null);
+                }}
+                placeholder="/opt/.../观天数雨指定分析任务.xlsx"
+              />
+            </details>
             <div className="mt-4 grid gap-2">
               {["任务名称", "分析目标", "具体要求", "优先级", "数据源/口径", "输出目录"].map((column) => (
                 <div key={`focused-column-${column}`} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">{column}</div>
               ))}
             </div>
-            <Button className="mt-4" variant="outline" onClick={importSpecifiedExcelTasks} disabled={!specifiedExcelPath.trim() || isImportingExcelTasks}>
+            <Button className="mt-4" variant="outline" onClick={importSpecifiedExcelTasks} disabled={(!specifiedExcelFile && !specifiedExcelPath.trim()) || isImportingExcelTasks}>
               {isImportingExcelTasks ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Inbox className="mr-2 h-4 w-4" />}
               导入并生成任务
             </Button>
@@ -5814,14 +5907,13 @@ export function CaseFindingSettingsPanel({
               <PenSquare className="h-4 w-4 text-cyan-600" />
               手工输入任务
             </div>
-            <div className="mt-4 min-h-[176px] rounded-md border border-slate-200 bg-slate-50 px-3 py-3 text-sm leading-6 text-slate-600 whitespace-pre-wrap dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-              {manualCaseInput.trim() ? manualCaseInput.slice(0, 700) : "打开手工输入，录入任务名称、分析目标、具体要求或线索原文。"}
-            </div>
+            <Textarea
+              className="mt-4 min-h-[176px] text-sm leading-6"
+              value={manualCaseInput}
+              onChange={(event) => setManualCaseInput(event.target.value.slice(0, 10000))}
+              placeholder={"任务名称：山东企业进口时间与金额分布\n分析目标：识别进口金额、时间节点和企业行为变化中的异常规律\n具体要求：按月度、企业、商品类别分析金额分布，找出异常峰值、低报风险和需进一步核查的企业。"}
+            />
             <div className="mt-4 flex flex-wrap gap-2">
-              <Button size="sm" onClick={handleOpenManualEntry}>
-                <PenSquare className="mr-2 h-3.5 w-3.5" />
-                手工输入
-              </Button>
               <Button size="sm" variant="outline" onClick={analyzeManualCase} disabled={!manualCaseInput.trim() || isAnalyzingManualCase}>
                 {isAnalyzingManualCase ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-2 h-3.5 w-3.5" />}
                 解析任务
@@ -5836,19 +5928,54 @@ export function CaseFindingSettingsPanel({
       {operationMode === "clue" ? (
         <div className="mt-8 grid gap-4 lg:grid-cols-2">
           <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
-            <Label className="text-sm font-semibold text-slate-900 dark:text-slate-100">本地目录路径</Label>
-            <Input
-              className="mt-3 h-10 font-mono text-sm"
-              value={clueDirectoryPath}
-              onChange={(event) => setClueDirectoryPath(event.target.value)}
-              placeholder="/Users/.../线索文档目录"
+            <Label className="text-sm font-semibold text-slate-900 dark:text-slate-100">上传线索材料</Label>
+            <input
+              ref={clueFilesInputRef}
+              type="file"
+              accept=".pdf,.docx,.doc,.txt,.md,.markdown"
+              multiple
+              className="hidden"
+              onChange={(event) => setClueFiles(Array.from(event.target.files || []))}
             />
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm leading-6 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-              支持 PDF、DOCX、DOC、TXT、MD。后端会读取目录并把可提取文本的文档转成待入队任务。
+            <input
+              ref={clueDirectoryInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              {...{ webkitdirectory: "", directory: "" }}
+              onChange={(event) => setClueFiles(Array.from(event.target.files || []))}
+            />
+            <div className="mt-3 rounded-lg border border-dashed border-cyan-300 bg-cyan-50/50 px-4 py-4 dark:border-cyan-900 dark:bg-cyan-950/20">
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                {clueFiles.length ? `已选择 ${clueFiles.length} 个文件` : "选择 PDF、DOCX、DOC、TXT、MD 线索材料"}
+              </div>
+              <div className="mt-2 max-h-24 overflow-y-auto text-xs leading-5 text-slate-500 dark:text-slate-400">
+                {clueFiles.length ? clueFiles.slice(0, 8).map((file) => file.name).join("、") : "系统会上传材料、抽取文本摘要，并结合数据源字段知识生成监测预警目标。"}
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button size="sm" type="button" onClick={() => clueFilesInputRef.current?.click()}>
+                  选择文件
+                </Button>
+                <Button size="sm" variant="outline" type="button" onClick={() => clueDirectoryInputRef.current?.click()}>
+                  选择文件夹
+                </Button>
+              </div>
             </div>
-            <Button className="mt-4" onClick={scanClueDirectoryTasks} disabled={!clueDirectoryPath.trim() || isScanningClueDirectory}>
+            <details className="mt-3 rounded-md border border-slate-200 px-3 py-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <summary className="cursor-pointer text-slate-700 dark:text-slate-200">高级：服务器目录扫描</summary>
+              <Input
+                className="mt-3 h-9 font-mono text-xs"
+                value={clueDirectoryPath}
+                onChange={(event) => {
+                  setClueDirectoryPath(event.target.value);
+                  if (event.target.value.trim()) setClueFiles([]);
+                }}
+                placeholder="/opt/.../线索文档目录"
+              />
+            </details>
+            <Button className="mt-4" onClick={scanClueDirectoryTasks} disabled={(!clueDirectoryPath.trim() && clueFiles.length === 0) || isScanningClueDirectory}>
               {isScanningClueDirectory ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
-              扫描目录并生成任务
+              理解材料并生成任务
             </Button>
           </section>
           {renderFocusedRemoteSource()}
@@ -5895,7 +6022,7 @@ export function CaseFindingSettingsPanel({
               {operationMode === "specified"
                 ? "请返回来源配置，导入 Excel 模板、提交手工任务，或读取并勾选来源列表。"
                 : operationMode === "clue"
-                  ? "请返回来源配置，填写本地目录路径并执行目录扫描。"
+                  ? "请返回来源配置，上传线索材料或执行服务器目录扫描。"
                   : "请返回来源配置，填写主题式引导后生成任务清单。"}
             </div>
             <Button className="mt-5" variant="outline" onClick={() => setWizardStep("source")}>
@@ -5950,13 +6077,17 @@ export function CaseFindingSettingsPanel({
         <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
           <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">报告交付</div>
           <div className="mt-3 text-sm leading-7 text-slate-600 dark:text-slate-300">
-            格式：{config.outputs.report_formats.join(" / ")}；保存目录：{config.outputs.delivery_dir || "deliveries/case-finding"}。
+            格式：{config.outputs.report_formats.join(" / ")}；保存目录：{config.outputs.report_root_dir || config.outputs.delivery_dir || "deliveries/case-finding"}。
+            <br />
+            子目录：{config.outputs.subfolder_template || "{date}/{mode}"}；文件名：{config.outputs.filename_template || "{date}_{task_index}_{task_name}"}。
           </div>
         </section>
         <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
           <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">队列策略</div>
           <div className="mt-3 text-sm leading-7 text-slate-600 dark:text-slate-300">
-            {config.automation_mode === "review_first" ? "人工复核后入队" : config.automation_mode === "full_auto" ? "自动入队并导出" : "自动入队"}；并发 {config.queue.concurrency}。
+            {config.automation_mode === "review_first" ? "人工复核后入队" : config.automation_mode === "full_auto" ? "自动入队并导出" : "自动入队"}；逐个执行；任务间隔 {config.queue.task_interval_seconds ?? 0} 秒。
+            <br />
+            环境检查：{config.queue.environment_check_required ? "开启" : "关闭"}；失败后：{config.queue.continue_on_failure ? "继续下一任务" : "暂停后续任务"}。
           </div>
         </section>
         <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
@@ -6105,7 +6236,7 @@ export function CaseFindingSettingsPanel({
               已到最后一步
             </Button>
           ) : (
-            <Button onClick={goWizardNext}>
+            <Button onClick={goWizardNext} disabled={!canGoWizardNext}>
               下一步
               <ChevronRight className="ml-2 h-4 w-4" />
             </Button>
@@ -7034,7 +7165,7 @@ export function CaseFindingSettingsPanel({
           </div>
 
           <DialogFooter className="shrink-0 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-            <Button variant="outline" onClick={closeActionSettings} disabled={isSaving || isActionSetupRequired}>不保存关闭</Button>
+            <Button variant="outline" onClick={closeActionSettings} disabled={isSaving}>不保存关闭</Button>
             <Button onClick={() => void saveActionSettings()} disabled={isSaving || !actionSettingsName.trim()}>
               {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
               保存作业设置

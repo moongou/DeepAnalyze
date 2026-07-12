@@ -414,6 +414,9 @@ CASE_FINDING_DEFAULT_CONFIG: Dict[str, Any] = {
         "auto_enqueue": False,
         "concurrency": 1,
         "analysis_timeout_seconds": 420,
+        "task_interval_seconds": 15,
+        "environment_check_required": True,
+        "continue_on_failure": True,
         "priority_rule": "severity_then_target",
         "approval_required": True,
     },
@@ -421,6 +424,9 @@ CASE_FINDING_DEFAULT_CONFIG: Dict[str, Any] = {
         "project_prefix": "case-finding",
         "output_dir": "generated/case-finding",
         "delivery_dir": "deliveries/case-finding",
+        "report_root_dir": "deliveries/case-finding",
+        "subfolder_template": "{date}/{mode}",
+        "filename_template": "{date}_{task_index}_{task_name}",
         "report_formats": ["md", "pdf"],
         "reader_platform": "",
         "auto_export_plan": True,
@@ -842,6 +848,30 @@ def _is_legacy_scheduled_fetch_placeholder(connector: Dict[str, Any]) -> bool:
 
 
 def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
+    raw_outputs = config.get("outputs") if isinstance(config, dict) and isinstance(config.get("outputs"), dict) else {}
+    raw_delivery_dir = str(raw_outputs.get("delivery_dir") or "").strip()
+    raw_report_root_dir = str(raw_outputs.get("report_root_dir") or "").strip()
+    raw_subfolder_template = str(raw_outputs.get("subfolder_template") or "").strip()
+    raw_filename_template = str(raw_outputs.get("filename_template") or "").strip()
+    default_delivery_dir = str(CASE_FINDING_DEFAULT_CONFIG.get("outputs", {}).get("delivery_dir") or "deliveries/case-finding")
+    default_report_root_dir = str(CASE_FINDING_DEFAULT_CONFIG.get("outputs", {}).get("report_root_dir") or "deliveries/case-finding")
+    default_subfolder_template = str(CASE_FINDING_DEFAULT_CONFIG.get("outputs", {}).get("subfolder_template") or "{date}/{mode}")
+    default_filename_template = str(CASE_FINDING_DEFAULT_CONFIG.get("outputs", {}).get("filename_template") or "{date}_{task_index}_{task_name}")
+    legacy_delivery_dir_override = (
+        "delivery_dir" in raw_outputs
+        and raw_delivery_dir
+        and raw_delivery_dir != default_delivery_dir
+        and (
+            "report_root_dir" not in raw_outputs
+            or not raw_report_root_dir
+            or raw_report_root_dir == default_report_root_dir
+        )
+        and (
+            "subfolder_template" not in raw_outputs
+            or not raw_subfolder_template
+            or raw_subfolder_template == default_subfolder_template
+        )
+    )
     merged = _deep_merge(CASE_FINDING_DEFAULT_CONFIG, config or {})
     automation_mode = str(merged.get("automation_mode") or "review_first").strip() or "review_first"
     if automation_mode not in {"review_first", "auto_queue", "full_auto"}:
@@ -878,6 +908,15 @@ def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
         merged["active_prompt_skeleton_id"] = str(prompt_skeletons[0].get("id") if prompt_skeletons else "default-common-skeleton")
     outputs = merged.get("outputs") if isinstance(merged.get("outputs"), dict) else {}
     outputs["report_formats"] = _normalize_report_formats(outputs.get("report_formats"))
+    if legacy_delivery_dir_override:
+        outputs["report_root_dir"] = str(raw_outputs.get("delivery_dir") or outputs.get("delivery_dir") or "deliveries/case-finding").strip() or "deliveries/case-finding"
+        outputs["subfolder_template"] = "{task_id}"
+        if not raw_filename_template or raw_filename_template == default_filename_template:
+            outputs["filename_template"] = "{minute_timestamp}_{task_name}"
+    outputs["report_root_dir"] = str(outputs.get("report_root_dir") or outputs.get("delivery_dir") or "deliveries/case-finding").strip() or "deliveries/case-finding"
+    outputs["delivery_dir"] = str(outputs.get("delivery_dir") or outputs.get("report_root_dir") or "deliveries/case-finding").strip() or "deliveries/case-finding"
+    outputs["subfolder_template"] = str(outputs.get("subfolder_template") or "{date}/{mode}").strip() or "{date}/{mode}"
+    outputs["filename_template"] = str(outputs.get("filename_template") or "{date}_{task_index}_{task_name}").strip() or "{date}_{task_index}_{task_name}"
     outputs["save_mode"] = str(outputs.get("save_mode") or "report_only").strip() or "report_only"
     if outputs["save_mode"] not in {"report_only", "project_only", "report_and_project"}:
         outputs["save_mode"] = "report_only"
@@ -902,6 +941,12 @@ def _normalize_case_finding_config(config: Any) -> Dict[str, Any]:
         queue["concurrency"] = max(1, min(8, int(queue.get("concurrency") or 1)))
     except Exception:
         queue["concurrency"] = 1
+    try:
+        queue["task_interval_seconds"] = max(0, min(3600, int(queue.get("task_interval_seconds") or 0)))
+    except Exception:
+        queue["task_interval_seconds"] = 15
+    queue["environment_check_required"] = bool(queue.get("environment_check_required", True))
+    queue["continue_on_failure"] = bool(queue.get("continue_on_failure", True))
     try:
         queue_timeout_seconds = int(
             queue.get("analysis_timeout_seconds")
@@ -1226,6 +1271,7 @@ class CaseFindingService:
         self._scheduler_stop = threading.Event()
         self._task_runner_stop = threading.Event()
         self._active_task_threads: Dict[str, threading.Thread] = {}
+        self._last_task_finished_at: Dict[str, float] = {}
         self._scheduler_thread = threading.Thread(
             target=self._connector_scheduler_loop,
             name="case-finding-connector-scheduler",
@@ -1284,12 +1330,61 @@ class CaseFindingService:
         outputs = config.get("outputs", {}) if isinstance(config.get("outputs"), dict) else {}
         return self._resolve_user_output_dir(
             username,
-            outputs.get("delivery_dir") or outputs.get("output_dir"),
+            outputs.get("report_root_dir") or outputs.get("delivery_dir") or outputs.get("output_dir"),
             "deliveries/case-finding",
         )
 
-    def _task_delivery_dir(self, username: str, config: Dict[str, Any], task_id: str) -> Path:
-        path = self._delivery_output_dir(username, config) / _safe_username(task_id)
+    def _format_report_template_value(
+        self,
+        template: Any,
+        *,
+        task: Dict[str, Any],
+        task_id: str,
+        mode: str,
+        fallback: str,
+    ) -> str:
+        now = datetime.now()
+        task_name = str(task.get("title") or task.get("case_title") or task_id).strip() or task_id
+        priority = str(task.get("priority") or "")
+        meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
+        task_index = str(meta.get("batch_index") or meta.get("task_index") or "").strip() or "001"
+        batch_name = str(meta.get("batch_name") or meta.get("source_id") or "观天数雨").strip() or "观天数雨"
+        values = {
+            "date": now.strftime("%Y%m%d"),
+            "minute_timestamp": now.strftime("%Y%m%d%H%M"),
+            "timestamp": now.strftime("%Y%m%d_%H%M%S"),
+            "mode": mode or "monitoring",
+            "batch_name": batch_name,
+            "task_index": task_index,
+            "task_name": task_name,
+            "priority": priority,
+            "task_id": task_id,
+        }
+        raw_template = str(template or fallback).strip() or fallback
+        try:
+            rendered = raw_template.format(**values)
+        except Exception:
+            rendered = fallback
+        rendered = rendered.replace("\\", "/")
+        parts = [
+            re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_. -]+", "_", part).strip(" ._") or "未命名"
+            for part in rendered.split("/")
+            if part.strip()
+        ]
+        return "/".join(parts) or fallback
+
+    def _task_delivery_dir(self, username: str, config: Dict[str, Any], task_id: str, task: Optional[Dict[str, Any]] = None) -> Path:
+        outputs = config.get("outputs", {}) if isinstance(config.get("outputs"), dict) else {}
+        task_payload = task if isinstance(task, dict) else {"id": task_id, "title": task_id, "meta": {}}
+        mode = "观天数雨" if str((task_payload.get("meta") or {}).get("task_family") or "") == "monitoring_warning" else "case-finding"
+        subfolder = self._format_report_template_value(
+            outputs.get("subfolder_template"),
+            task=task_payload,
+            task_id=task_id,
+            mode=mode,
+            fallback="{date}/{mode}",
+        )
+        path = self._delivery_output_dir(username, config) / subfolder
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -1438,6 +1533,54 @@ class CaseFindingService:
                 json.dump(merged, handle, ensure_ascii=False, indent=2)
             os.replace(tmp_path, path)
         return merged
+
+    def get_report_output_config(self, username: str) -> Dict[str, Any]:
+        config = self.get_config(username)
+        outputs = config.get("outputs") if isinstance(config.get("outputs"), dict) else {}
+        queue = config.get("queue") if isinstance(config.get("queue"), dict) else {}
+        return {
+            "report_root_dir": outputs.get("report_root_dir") or outputs.get("delivery_dir") or "deliveries/case-finding",
+            "subfolder_template": outputs.get("subfolder_template") or "{date}/{mode}",
+            "filename_template": outputs.get("filename_template") or "{date}_{task_index}_{task_name}",
+            "report_formats": _normalize_report_formats(outputs.get("report_formats")),
+            "task_interval_seconds": int(queue.get("task_interval_seconds") or 0),
+            "continue_on_failure": bool(queue.get("continue_on_failure", True)),
+            "environment_check_required": bool(queue.get("environment_check_required", True)),
+        }
+
+    def save_report_output_config(self, username: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        config = self.get_config(username)
+        outputs = dict(config.get("outputs") if isinstance(config.get("outputs"), dict) else {})
+        queue = dict(config.get("queue") if isinstance(config.get("queue"), dict) else {})
+
+        report_root_dir = str(payload.get("report_root_dir") or payload.get("delivery_dir") or outputs.get("report_root_dir") or outputs.get("delivery_dir") or "").strip()
+        if report_root_dir:
+            outputs["report_root_dir"] = report_root_dir
+            outputs["delivery_dir"] = report_root_dir
+        outputs["subfolder_template"] = str(payload.get("subfolder_template") or outputs.get("subfolder_template") or "{date}/{mode}").strip() or "{date}/{mode}"
+        outputs["filename_template"] = str(payload.get("filename_template") or outputs.get("filename_template") or "{date}_{task_index}_{task_name}").strip() or "{date}_{task_index}_{task_name}"
+        if "report_formats" in payload:
+            outputs["report_formats"] = _normalize_report_formats(payload.get("report_formats"))
+        outputs["save_mode"] = "report_only"
+
+        if "task_interval_seconds" in payload:
+            queue["task_interval_seconds"] = payload.get("task_interval_seconds")
+        if "continue_on_failure" in payload:
+            queue["continue_on_failure"] = bool(payload.get("continue_on_failure"))
+        if "environment_check_required" in payload:
+            queue["environment_check_required"] = bool(payload.get("environment_check_required"))
+        queue["concurrency"] = 1
+
+        next_config = {
+            **config,
+            "outputs": outputs,
+            "queue": queue,
+        }
+        saved = self.save_config(username, next_config)
+        return {
+            "config": self.get_report_output_config(username),
+            "case_finding_config": saved,
+        }
 
     def _load_saved_db_sources(self, username: str) -> List[Dict[str, Any]]:
         path = self._user_settings_path(username, "database_connections.json")
@@ -3082,6 +3225,20 @@ class CaseFindingService:
             raise ValueError(f"文件不存在或不可读取：{path}")
         return path
 
+    def resolve_workspace_upload_path(self, username: str, session_id: str, relative_path: Any) -> Path:
+        rel_text = str(relative_path or "").strip().replace("\\", "/")
+        if not rel_text:
+            raise ValueError("缺少已上传文件路径")
+        if rel_text.startswith("/") or ".." in Path(rel_text).parts:
+            raise ValueError("上传文件路径无效")
+        workspace_root = (self.workspace_base_dir / _safe_username(username) / _safe_username(session_id or "default")).resolve()
+        candidate = (workspace_root / rel_text).resolve()
+        if candidate != workspace_root and workspace_root not in candidate.parents:
+            raise ValueError("上传文件不在当前工作区内")
+        if not candidate.exists() or not candidate.is_file():
+            raise ValueError(f"上传文件不存在：{rel_text}")
+        return candidate
+
     def _extract_local_document_text(self, path: Path, *, max_chars: int = 12000) -> Tuple[str, str]:
         suffix = path.suffix.lower()
         try:
@@ -3334,7 +3491,14 @@ class CaseFindingService:
         )
 
     def import_specified_excel_tasks(self, username: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        file_path = self._resolve_readable_local_path(payload.get("file_path"))
+        if str(payload.get("workspace_file_path") or "").strip():
+            file_path = self.resolve_workspace_upload_path(
+                username,
+                str(payload.get("session_id") or "default"),
+                payload.get("workspace_file_path"),
+            )
+        else:
+            file_path = self._resolve_readable_local_path(payload.get("file_path"))
         if file_path.suffix.lower() not in {".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"}:
             raise ValueError("指定分析模板仅支持 xlsx/xls/xlsm/xlsb/ods 文件")
 
@@ -3422,6 +3586,81 @@ class CaseFindingService:
             "items": imported_items,
             "task_ids": task_ids,
             "skipped_rows": skipped_rows[:50],
+            "overview": self.overview(username),
+        }
+
+    def scan_clue_files(self, username: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        session_id = str(payload.get("session_id") or "default")
+        raw_paths = payload.get("workspace_file_paths") if isinstance(payload.get("workspace_file_paths"), list) else []
+        max_files = max(1, min(_safe_int(payload.get("max_files"), fallback=50), 100))
+        selected_database_sources = _normalize_selected_database_sources(payload.get("selected_database_sources"))
+        source_context = self._build_source_context(
+            username,
+            selected_database_sources=selected_database_sources,
+            seed_payload={"uploaded_files": [str(path) for path in raw_paths[:max_files]]},
+        )
+        supported_suffixes = {".pdf", ".docx", ".doc", ".txt", ".md", ".markdown"}
+        candidates: List[Path] = []
+        skipped_files: List[Dict[str, str]] = []
+        for raw_path in raw_paths[:max_files]:
+            try:
+                path = self.resolve_workspace_upload_path(username, session_id, raw_path)
+            except ValueError as exc:
+                skipped_files.append({"path": str(raw_path), "reason": str(exc)})
+                continue
+            if path.suffix.lower() not in supported_suffixes:
+                skipped_files.append({"path": str(raw_path), "reason": "文件类型不支持"})
+                continue
+            candidates.append(path)
+
+        imported_items: List[Dict[str, Any]] = []
+        task_ids: List[str] = []
+        for path in candidates:
+            text, warning = self._extract_local_document_text(path)
+            if not text:
+                skipped_files.append({"path": path.name, "reason": warning or "未提取到文本"})
+                continue
+            title = f"线索材料：{path.stem}"
+            analysis = self._build_monitoring_analysis_from_text(
+                title,
+                text,
+                focus="从用户上传材料中理解线索，结合海关监管决策和已连接数据源形成监测预警目标。",
+                source_context=source_context,
+            )
+            item = {
+                "title": title,
+                "summary": analysis["summary"],
+                "content": text,
+                "severity": 72,
+                "source": "clue-upload",
+                "source_label": "观天数雨上传线索材料",
+                "source_url": path.name,
+                "case_no": f"upload-{hashlib.sha1(str(path).encode('utf-8')).hexdigest()[:12]}",
+                "document_path": str(path),
+                "document_type": path.suffix.lower().lstrip("."),
+            }
+            ingest_result = self.ingest(
+                username,
+                {
+                    "source_id": "clue-upload",
+                    "session_id": session_id,
+                    "item": item,
+                    "analysis": analysis,
+                    "ingest_mode": "batch",
+                    "force_draft": True,
+                    "task_family": "monitoring_warning",
+                    "selected_database_sources": selected_database_sources,
+                },
+            )
+            task_ids.extend(_normalize_string_list(ingest_result.get("task_ids"), limit=20))
+            imported_items.append({"item_id": ingest_result.get("item_id"), "title": title, "path": path.name})
+
+        return {
+            "scanned_count": len(candidates),
+            "imported_count": len(imported_items),
+            "items": imported_items,
+            "task_ids": task_ids,
+            "skipped_files": skipped_files[:50],
             "overview": self.overview(username),
         }
 
@@ -3678,6 +3917,7 @@ class CaseFindingService:
                 force_draft=force_draft,
                 task_meta_extra={
                     "task_family": str(payload.get("task_family") or analysis_payload.get("task_family") or "").strip(),
+                    "source_id": source_id,
                     "monitoring_tasks": analysis_context.get("monitoring_tasks") if isinstance(analysis_context.get("monitoring_tasks"), list) else [],
                     "analysis_targets": _normalize_string_list(analysis_context.get("analysis_targets"), limit=8),
                     "analysis_plan_ids": _normalize_string_list(analysis_plan_payload.get("option_ids"), limit=12),
@@ -3786,8 +4026,7 @@ class CaseFindingService:
             for item in (source_context or {}).get("target_hints", [])
             if isinstance(item, dict) and str(item.get("id") or "").strip()
         }
-
-        for template in matched_templates[:4]:
+        for template_index, template in enumerate(matched_templates[:4], start=1):
             template_id = str(template["id"])
             target = str(template["target"])
             report_title_suffix = "监测预警" if is_monitoring_warning else template["title"]
@@ -3899,6 +4138,9 @@ class CaseFindingService:
                             "clear_analysis_on_completion": bool(config.get("outputs", {}).get("clear_analysis_on_completion", False)),
                             "source_session_id": str(automation_session_id or "").strip(),
                             "plan_output_path": str(plan_output_path or "").strip(),
+                            "task_index": f"{template_index:03d}",
+                            "batch_index": f"{template_index:03d}",
+                            "batch_name": _first_non_empty_text(extra_meta.get("batch_name"), extra_meta.get("source_id"), "观天数雨"),
                             "selected_database_sources": _normalize_selected_database_sources(selected_database_sources),
                             **extra_meta,
                         }
@@ -4804,8 +5046,22 @@ class CaseFindingService:
 
         self._requeue_stale_running_tasks(username)
         running_count = self._count_running_tasks(username)
+        if running_count <= 0:
+            interval_seconds = max(0, int(queue_config.get("task_interval_seconds") or 0))
+            last_finished_at = float(self._last_task_finished_at.get(_safe_username(username), 0) or 0)
+            if interval_seconds and last_finished_at and time_module.time() - last_finished_at < interval_seconds:
+                remaining = int(interval_seconds - (time_module.time() - last_finished_at))
+                self._mark_next_queued_task_waiting(username, f"等待任务间隔 {max(1, remaining)} 秒后启动")
+                return 0
+            if bool(queue_config.get("environment_check_required", True)):
+                ready, message = self._queue_environment_ready(username, config)
+                if not ready:
+                    self._mark_next_queued_task_waiting(username, message)
+                    return 0
 
         configured_concurrency = int(queue_config.get("concurrency") or 1)
+        if int(queue_config.get("task_interval_seconds") or 0) > 0 or bool(queue_config.get("environment_check_required", True)):
+            configured_concurrency = 1
         if str(config.get("execution_mode") or "background").strip().lower() == "foreground":
             configured_concurrency = 1
         available_slots = max(0, configured_concurrency - running_count)
@@ -4828,6 +5084,72 @@ class CaseFindingService:
             worker.start()
             started += 1
         return started
+
+    def _queue_environment_ready(self, username: str, config: Dict[str, Any]) -> Tuple[bool, str]:
+        try:
+            delivery_root = self._delivery_output_dir(username, config)
+            delivery_root.mkdir(parents=True, exist_ok=True)
+            probe = delivery_root / ".deepanalyze_write_probe"
+            probe.write_text(_now_iso(), encoding="utf-8")
+            probe.unlink(missing_ok=True)
+        except Exception as exc:
+            return False, f"输出目录不可写，暂不启动下一任务：{exc}"
+
+        model_provider = self._load_saved_analysis_model_provider(username)
+        if not model_provider:
+            return True, "未找到用户侧分析模型配置，将使用服务端默认模型配置"
+        return True, "环境检查通过"
+
+    def _mark_next_queued_task_waiting(self, username: str, message: str) -> None:
+        now = _now_iso()
+        with self._connect(username) as conn:
+            row = conn.execute(
+                """
+                SELECT id
+                FROM case_tasks
+                WHERE status = 'queued'
+                ORDER BY priority DESC, updated_at ASC
+                LIMIT 1
+                """
+            ).fetchone()
+            if not row:
+                return
+            conn.execute(
+                """
+                UPDATE case_tasks
+                SET stage = 'waiting',
+                    progress_label = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (message, now, str(row[0] or "")),
+            )
+            conn.commit()
+
+    def _pause_remaining_queued_tasks(self, username: str, reason: str) -> int:
+        now = _now_iso()
+        with self._connect(username) as conn:
+            rows = conn.execute("SELECT id, meta_json FROM case_tasks WHERE status = 'queued'").fetchall()
+            for row in rows:
+                task_meta = _json_loads(row["meta_json"], {}) if isinstance(row["meta_json"], str) else {}
+                if not isinstance(task_meta, dict):
+                    task_meta = {}
+                task_meta["paused_by_queue_policy"] = reason
+                conn.execute(
+                    """
+                    UPDATE case_tasks
+                    SET status = 'draft',
+                        stage = 'draft',
+                        progress = 0,
+                        progress_label = ?,
+                        meta_json = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (reason, _json_dumps(task_meta), now, str(row["id"] or "")),
+                )
+            conn.commit()
+        return len(rows)
 
     def _task_queue_loop(self) -> None:
         while not self._task_runner_stop.wait(2):
@@ -5255,6 +5577,15 @@ class CaseFindingService:
         return True
 
     def _load_saved_analysis_model_provider(self, username: str) -> Dict[str, Any]:
+        def _is_disallowed_provider(provider: Any) -> bool:
+            if not isinstance(provider, dict):
+                return True
+            blob = " ".join(
+                str(provider.get(key) or "")
+                for key in ("id", "label", "providerType", "model", "baseUrl")
+            ).lower()
+            return "deepseek" in blob
+
         path = self._user_settings_path(username, "model_providers.json")
         if not path.exists():
             return {}
@@ -5273,10 +5604,10 @@ class CaseFindingService:
 
         if selected_id:
             for provider in providers:
-                if isinstance(provider, dict) and str(provider.get("id") or "").strip() == selected_id:
+                if isinstance(provider, dict) and str(provider.get("id") or "").strip() == selected_id and not _is_disallowed_provider(provider):
                     return dict(provider)
         for provider in providers:
-            if isinstance(provider, dict):
+            if isinstance(provider, dict) and not _is_disallowed_provider(provider):
                 return dict(provider)
         return {}
 
@@ -5493,10 +5824,19 @@ class CaseFindingService:
         item_source_meta = bundle["item_source_meta"] if isinstance(bundle["item_source_meta"], dict) else {}
 
         task_subject = task.get("title") or task.get("case_title") or item_payload.get("title") or task_id
-        base_name = _timestamped_task_basename(task_subject)
         report_title = str(task.get("report_title") or f"{task_subject}任务报告").strip() or f"{task_subject}任务报告"
         runtime_dir = self._task_runtime_dir(username, task_id)
-        delivery_dir = self._task_delivery_dir(username, config, task_id)
+        delivery_dir = self._task_delivery_dir(username, config, task_id, task)
+        outputs = config.get("outputs", {}) if isinstance(config.get("outputs"), dict) else {}
+        task_meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
+        mode = "观天数雨" if str(task_meta.get("task_family") or "") == "monitoring_warning" else "case-finding"
+        base_name = self._format_report_template_value(
+            outputs.get("filename_template"),
+            task=task,
+            task_id=task_id,
+            mode=mode,
+            fallback=_timestamped_task_basename(task_subject),
+        )
         report_formats = _normalize_report_formats(task.get("report_formats") or config.get("outputs", {}).get("report_formats"))
         save_mode = str(task.get("delivery_mode") or config.get("outputs", {}).get("save_mode") or "report_only")
         package_mode = str(task.get("package_mode") or config.get("outputs", {}).get("package_mode") or "separate")
@@ -5759,6 +6099,8 @@ class CaseFindingService:
                 result_summary=summary,
                 meta_json=task_meta,
             )
+            if not delivered_artifacts and not bool(config.get("queue", {}).get("continue_on_failure", True)):
+                self._pause_remaining_queued_tasks(username, "上一任务未生成最终报告，已按队列策略暂停后续任务")
         except Exception as exc:
             self._update_task_fields(
                 username,
@@ -5772,7 +6114,12 @@ class CaseFindingService:
                 last_error=str(exc)[:300],
                 result_summary="任务执行失败",
             )
+            config = self.get_config(username)
+            queue_config = config.get("queue") if isinstance(config.get("queue"), dict) else {}
+            if not bool(queue_config.get("continue_on_failure", True)):
+                self._pause_remaining_queued_tasks(username, "上一任务失败，已按队列策略暂停后续任务")
         finally:
+            self._last_task_finished_at[_safe_username(username)] = time_module.time()
             with self._task_runner_lock:
                 self._active_task_threads.pop(thread_key, None)
 
