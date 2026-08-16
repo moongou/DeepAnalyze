@@ -1,88 +1,51 @@
-# 观雨 Docker Environment
+# DeepAnalyze Docker 环境
 
-A production-ready Docker environment for 观雨, featuring vLLM for high-performance LLM inference with CUDA 12.1 support.
+本目录提供 DeepAnalyze 的 Docker 镜像打包、部署、管理全套脚本与文档。
 
-## 🚀 Quick Start
+## 文件
 
-### Prerequisites
+| 文件 | 作用 |
+| ---- | ---- |
+| `Dockerfile.local` | **CPU 全栈镜像**（推荐，python:3.11 基础，约 3–4GB） |
+| `Dockerfile` | GPU 镜像（nvidia/cuda + vLLM，约 17GB，需 NVIDIA Container Toolkit） |
+| `build_image.sh` | **打包脚本**：构建镜像 + 自动打 tag + 可选导出离线分发包 |
+| `deploy.sh` | **一键部署/管理脚本**（在目标机运行） |
+| `deploy.env.example` | 部署环境变量模板（端口、镜像、模型 API、数据目录） |
+| `docker-compose.yml` | 可选：GPU + MongoDB 的 compose 编排 |
+| `local-entrypoint.sh` | CPU 镜像容器入口（自动起 backend + frontend） |
+| `.dockerignore` | 构建时排除的文件 |
+| `DEPLOYMENT_GUIDE.md` | **完整部署指南**（端口、镜像管理、排障，必读） |
 
-- Docker installed
-- NVIDIA GPU with CUDA support (for GPU acceleration)
-- NVIDIA Container Toolkit (for GPU support)
+## 快速开始
 
-## 📦 Deployment Options
-
-### Option 1: Pull from Docker Hub (Recommended)
-
-The easiest way to get started - pull the pre-built image:
-
+### 1. 打包（开发机）
 ```bash
-# Pull the image
-docker pull facdbe/deepanalyze-env:latest
-
-# Run with GPU support
-docker run --gpus all -it --rm \
-  -p 8000:8000 \
-  facdbe/deepanalyze-env:latest
-
+bash docker/build_image.sh --export      # CPU 镜像 + 离线分发包 -> dist/
+bash docker/build_image.sh --gpu --export # GPU 版
 ```
 
-### Option 2: Build from Dockerfile
-
-Build the image from source for customization:
-
+### 2. 部署（目标机）
+把 `dist/` 整个目录拷到目标机，然后：
 ```bash
-# Clone the repository
-git clone https://github.com/moongou/DeepAnalyze.git
-cd DeepAnalyze/docker
+cp deploy.env.example deploy.env && vi deploy.env
+bash deploy.sh setup          # 导入镜像 + 启动 + 健康检查
+```
+访问 `http://<目标机IP>:4000`。
 
-# Build the image
-docker build -t deepanalyze-env:latest .
-
-# Run the container
-docker run --gpus all -it --rm \
-  -p 8000:8000 \
-  deepanalyze-env:latest
+### 3. 管理
+```bash
+bash deploy.sh status | logs -f | stop | start | restart | upgrade <new.tar.gz> | uninstall
 ```
 
-## 🔧 vLLM Server Deployment
+详细说明见 [`DEPLOYMENT_GUIDE.md`](./DEPLOYMENT_GUIDE.md)。
 
-### Start vLLM OpenAI-Compatible API Server
+## 镜像与端口
 
-```bash
-docker run --gpus all -d \
-  -p 8000:8000 \
-  -v /path/to/models:/models \
-  --name deepanalyze-vllm \
-  deepanalyze-env:latest \
-  python3 -m vllm.entrypoints.openai.api_server \
-    --model /models/your-model-name \
-    --host 0.0.0.0 \
-    --port 8000
-```
+| 服务 | 容器端口 | 默认宿主端口 |
+| ---- | -------- | ------------ |
+| 前端 Web UI | 4000 | 4000 |
+| 后端 API（`/health`） | 8200 | 8200 |
+| 文件服务 | 8100 | 8100 |
+| 本地模型 API（仅 GPU） | 8000 | 8000 |
 
-### API Endpoints
-
-Once the vLLM server is running, you can access:
-
-- **Base URL**: `http://localhost:8000`
-- **OpenAI-compatible endpoint**: `http://localhost:8000/v1/completions`
-- **Chat endpoint**: `http://localhost:8000/v1/chat/completions`
-- **Models endpoint**: `http://localhost:8000/v1/models`
-
-
-## 📦 Image Size
-
-- **Total Size**: ~17GB
-- **Base CUDA**: ~5GB
-- **vLLM + PyTorch**: ~10GB
-- **Data Science Tools**: ~2GB
-
-
-## 🤝 Contributing
-
-Issues and pull requests are welcome!
-
-## 📧 Support
-
-For questions and support, please open an issue on GitHub.
+CPU 模式下推理走远程 OpenAI 兼容 API（在 `deploy.env` 配 `MODEL_API_KEY`）。

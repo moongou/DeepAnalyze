@@ -88,6 +88,26 @@ export function useAuth({ onWorkspaceRefresh, clearMessages, setSessionId }: Use
     if (!authMutation.isPending) authMutation.mutate();
   }, [authUsername, authMutation, toast]);
 
+  const loginAsHaiSeeHandoffUser = useCallback(async () => {
+    const response = await fetch(API_URLS.AUTH_LOGIN, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "rfg", password: "" }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token || !data.username) {
+      const detail = typeof data.detail === "string" ? data.detail : "认证失败";
+      throw new Error(`无法自动登录 DeepAnalyze：${detail}`);
+    }
+    localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, String(data.access_token));
+    setAuthUsername("rfg");
+    setAuthPassword("");
+    setCurrentUser(String(data.username));
+    setIsLoggedIn(true);
+    setShowAuthModal(false);
+    await onWorkspaceRefresh(data.session_id || "", String(data.username));
+  }, [onWorkspaceRefresh]);
+
   const performLogout = useCallback(async (sessionId: string) => {
     const oldUsername = currentUser || "default";
     try {
@@ -129,6 +149,7 @@ export function useAuth({ onWorkspaceRefresh, clearMessages, setSessionId }: Use
     registeredUsers,
     showLogoutConfirm, setShowLogoutConfirm,
     handleAuth, handleLogout, performLogout,
+    loginAsHaiSeeHandoffUser,
     loadRegisteredUsers,
     userRef,
   };

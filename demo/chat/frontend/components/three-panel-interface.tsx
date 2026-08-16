@@ -1540,6 +1540,8 @@ const normalizeModelVersionValue = (value: unknown, startupMode: StartupMode): "
   return resolveDefaultModelVersion(startupMode);
 };
 
+const isLoopbackHandoffOrigin = (hostname: string) => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(hostname.toLowerCase());
+
 export function ThreePanelInterface() {
   const startupMode = STARTUP_MODE;
   const isCpuOnlyStartupMode = startupMode === "cpu_only";
@@ -1572,6 +1574,7 @@ export function ThreePanelInterface() {
     registeredUsers,
     showLogoutConfirm, setShowLogoutConfirm,
     handleAuth, handleLogout, performLogout: performLogoutRaw,
+    loginAsHaiSeeHandoffUser,
     loadRegisteredUsers,
     userRef,
   } = useAuth({
@@ -3754,6 +3757,8 @@ export function ThreePanelInterface() {
     prompt: string;
     confirmedSelectedDbSourceIds: string[];
   } | null>(null);
+  const appliedHaiSeeHandoffRef = useRef<string | null>(null);
+  const attemptedHaiSeeAutoLoginRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const exportReportBackendRef = useRef<any>(null); // Initialize as null
   const saveChatTimerRef = useRef<number | null>(null);
@@ -4802,6 +4807,60 @@ ${analysisContent}
       });
     })();
   }, [resetToFreshAnalysisSession, resolveCaseFindingHandoffDbSourceIds, toast]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || isLoggedIn || !isLoopbackHandoffOrigin(window.location.hostname)) return;
+    const handoffId = new URLSearchParams(window.location.search).get("haisee_handoff");
+    if (!handoffId || attemptedHaiSeeAutoLoginRef.current === handoffId) return;
+    attemptedHaiSeeAutoLoginRef.current = handoffId;
+    void loginAsHaiSeeHandoffUser().catch((error) => {
+      const message = error instanceof Error ? error.message : "无法自动登录 DeepAnalyze";
+      setShowAuthModal(true);
+      toast({ description: `${message}，请手动登录后继续接收任务。`, variant: "destructive", placement: "system" });
+    });
+  }, [isLoggedIn, loginAsHaiSeeHandoffUser, setShowAuthModal, toast]);
+
+  useEffect(() => {
+    if (!isLoggedIn || !sessionId || typeof window === "undefined") return;
+    const handoffId = new URLSearchParams(window.location.search).get("haisee_handoff");
+    if (!handoffId || appliedHaiSeeHandoffRef.current === handoffId) return;
+    appliedHaiSeeHandoffRef.current = handoffId;
+    void (async () => {
+      try {
+        const response = await fetch(`${API_URLS.HAISEE_HANDOFFS}/${encodeURIComponent(handoffId)}`);
+        const handoff = await response.json().catch(() => ({}));
+        const prompt = String(handoff?.prompt || "").trim();
+        if (!response.ok || !prompt) {
+          throw new Error(handoff?.detail || "未能读取 HaiSee 交接任务");
+        }
+        const nextSessionId = await resetToFreshAnalysisSession({ suppressToast: true });
+        if (!nextSessionId) {
+          appliedHaiSeeHandoffRef.current = null;
+          return;
+        }
+        setShowCaseFindingWorkbench(false);
+        setShowSystemSettings(false);
+        setComposerHeightMode("auto");
+        setInputValue(prompt);
+        setIsComposerCollapsed(false);
+        const consumeResponse = await fetch(`${API_URLS.HAISEE_HANDOFFS}/${encodeURIComponent(handoffId)}/consume`, { method: "POST" });
+        if (!consumeResponse.ok) {
+          const payload = await consumeResponse.json().catch(() => ({}));
+          throw new Error(payload?.detail || "HaiSee 交接任务确认失败");
+        }
+        window.history.replaceState({}, "", window.location.pathname);
+        const title = String(handoff?.title || "").trim();
+        toast({
+          description: title ? `已开启全新分析会话，HaiSee 任务已写入输入框：${title}` : "已开启全新分析会话，HaiSee 任务已写入输入框",
+          placement: "system",
+        });
+      } catch (error) {
+        appliedHaiSeeHandoffRef.current = null;
+        const message = error instanceof Error ? error.message : "HaiSee 交接任务加载失败";
+        toast({ description: message, variant: "destructive", placement: "system" });
+      }
+    })();
+  }, [isLoggedIn, resetToFreshAnalysisSession, sessionId, toast]);
 
   const getComposerMaxHeight = useCallback(() => {
     if (typeof window === "undefined") {

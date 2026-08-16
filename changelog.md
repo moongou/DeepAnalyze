@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.0.23 - 2026-08-16
+
+### Added (v2.0.23)
+
+- Added HaiSee 一次性交接（Handoff）：新增 `demo/chat/haisee_handoff.py` 后端交接接口，前端通过同源代理 `/v1/integrations/haisee/handoffs` 读取并消费交接令牌；新增 `e2e/haisee-handoff.spec.ts` 端到端测试与 `test_haisee_handoff.py` 单测。
+- Added Docker 部署方案：新增 `docker/build_image.sh`、`docker/deploy.sh`、`docker/deploy.env.example` 与 `docker/DEPLOYMENT_GUIDE.md`，支持一键构建并部署容器化版本。
+- Added `AGENTS.md` 项目指南，记录 ECS 部署、验证清单与 HaiSee 交接约定。
+
+### Changed (v2.0.23)
+
+- Changed 三栏工作台（three-panel-interface）与 useAuth 鉴权流程，支持带 `haisee_handoff` 查询参数启动时自动登录并消费交接令牌。
+- Changed `yutu_zhanyilu.html` 大幅更新工作流布局与交互。
+- Changed `docker/README.md` 重写为容器化部署说明。
+
+### Fixed (v2.0.23)
+
+- Fixed HaiSee 交接流程：先以内建账号自动登录验证，成功后才清空旧会话并填入提示词与消费令牌，避免会话状态错乱。
+
 ## v2.0.23 - 2026-06-30
 
 ### Added (v2.0.23)

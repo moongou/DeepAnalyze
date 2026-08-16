@@ -92,6 +92,7 @@ from pdf_utils import (
 )
 from marketplace_runtime import execute_marketplace_code_safe
 from case_finding_service import CaseFindingService
+from haisee_handoff import HaiSeeHandoffStore, is_loopback_client
 
 from docx_utils import (
     generate_docx as generate_docx_module,
@@ -1420,6 +1421,7 @@ PROJECTS_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pr
 CONFIG_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs")
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deepanalyze.db")
 case_finding_service = CaseFindingService(CONFIG_BASE_DIR, WORKSPACE_BASE_DIR)
+haisee_handoff_store = HaiSeeHandoffStore()
 
 # Built-in superuser credentials can be configured via environment variables.
 # Default keeps backward compatibility with existing empty-password local setups,
@@ -5987,6 +5989,7 @@ _V1_REWRITE = {
     "/v1/datasource-memory":      "/api/datasource-memory",
     "/v1/datasource-memory/rules": "/api/datasource-memory/rules",
     "/v1/chat/guidance":          "/api/chat/guidance",
+    "/v1/integrations/haisee/handoffs": "/api/integrations/haisee/handoffs",
     "/v1/code/execute":           "/execute",
 }
 _V1_PREFIX_REWRITE = {
@@ -5997,6 +6000,7 @@ _V1_PREFIX_REWRITE = {
     "/v1/analysis/history/": "/api/analysis/history/",
     "/v1/case-finding/":     "/api/case-finding/",
     "/v1/datasource-memory/": "/api/datasource-memory/",
+    "/v1/integrations/haisee/handoffs/": "/api/integrations/haisee/handoffs/",
 }
 
 
@@ -17297,6 +17301,43 @@ async def delete_analysis_history_entries(request: Request, body: dict = Body(..
 async def get_case_finding_config(username: str = Query("default")):
     config = case_finding_service.get_config(username)
     return {"success": True, "config": config}
+
+
+def _require_local_handoff_client(request: Request) -> None:
+    client_host = request.client.host if request.client else None
+    if not is_loopback_client(client_host):
+        raise HTTPException(status_code=403, detail="HaiSee 交接接口仅允许本机访问")
+
+
+@app.post("/api/integrations/haisee/handoffs", status_code=201)
+async def receive_haisee_handoff(request: Request, body: dict = Body(...)):
+    _require_local_handoff_client(request)
+    try:
+        handoff_id = haisee_handoff_store.create(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"handoff_id": handoff_id}
+
+
+@app.get("/api/integrations/haisee/handoffs/{handoff_id}")
+async def get_haisee_handoff(handoff_id: str, request: Request):
+    _require_local_handoff_client(request)
+    handoff = haisee_handoff_store.get(handoff_id)
+    if handoff is None:
+        raise HTTPException(status_code=404, detail="交接任务不存在或已过期")
+    return {
+        "source_task_id": handoff.source_task_id,
+        "title": handoff.title,
+        "prompt": handoff.prompt,
+    }
+
+
+@app.post("/api/integrations/haisee/handoffs/{handoff_id}/consume")
+async def consume_haisee_handoff(handoff_id: str, request: Request):
+    _require_local_handoff_client(request)
+    if not haisee_handoff_store.consume(handoff_id):
+        raise HTTPException(status_code=404, detail="交接任务不存在或已过期")
+    return {"success": True}
 
 
 @app.post("/api/case-finding/config")

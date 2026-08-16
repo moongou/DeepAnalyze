@@ -337,6 +337,7 @@ export const API_CONFIG = {
 
     // 过程指导
     CHAT_GUIDANCE: "/v1/chat/guidance",
+    HAISEE_HANDOFFS: "/v1/integrations/haisee/handoffs",
 
     // 用户本地配置持久化
     CONFIG_MODELS_GET: "/v1/config/models",
@@ -488,6 +489,7 @@ export const API_URLS = {
 
   // 过程指导
   CHAT_GUIDANCE: buildApiUrl(API_CONFIG.ENDPOINTS.CHAT_GUIDANCE),
+  HAISEE_HANDOFFS: buildApiUrl(API_CONFIG.ENDPOINTS.HAISEE_HANDOFFS),
 
   // 用户本地配置持久化
   CONFIG_MODELS_GET: buildApiUrl(API_CONFIG.ENDPOINTS.CONFIG_MODELS_GET),
