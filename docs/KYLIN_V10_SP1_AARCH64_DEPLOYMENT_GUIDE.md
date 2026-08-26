@@ -195,6 +195,13 @@ docker run -d --name deepanalyze --restart unless-stopped \
 
 浏览器打开 `http://<麒麟IP>:18400` → 系统设置 → 数据源，填写主机（内网 IP 或 `host.docker.internal`）、端口、账号密码，点「测试连接」。
 
+### 7.6 大模型与阿里云 ODPS 专项配置
+
+- 宿主机上的**大模型**（Ollama / vLLM / llama.cpp 等）：baseUrl 必须写 `http://host.docker.internal:<端口>/v1`（不能写 `localhost`），且服务需监听 `0.0.0.0`。
+- 阿里云 **ODPS（MaxCompute）**：云端服务，填 `endpoint + project + AccessKey` 即可，容器能出网就行，无需访问宿主机。
+
+两个场景的完整配置、端口速查、endpoint 对照表与排查，见同目录《DOCKER_ACCESS_HOST_LLM_AND_ODPS.md》。
+
 ---
 
 ## 八、端口配置详解 ⭐
