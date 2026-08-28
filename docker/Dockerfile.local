@@ -58,6 +58,8 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debia
     graphviz \
     libgraphviz-dev \
     pandoc \
+    antiword \
+    libreoffice-calc \
     poppler-utils \
     ghostscript \
     libcairo2 \

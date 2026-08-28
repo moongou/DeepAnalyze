@@ -42,6 +42,7 @@ import {
   type MarketplaceSkillDraft,
 } from "./MarketplaceSettingsPanel";
 import { UserLoginActivityPanel } from "./UserLoginActivityPanel";
+import { BusinessKnowledgePanel } from "./BusinessKnowledgePanel";
 
 export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "loginActivity";
 
@@ -1536,7 +1537,16 @@ export function SystemSettingsDialog({
               />
             </TabsContent>
 
-            <TabsContent value="dictionary" className="mt-0 flex-1 overflow-hidden">
+            <TabsContent value="dictionary" className="mt-0 flex-1 min-h-0 overflow-hidden">
+              <Tabs defaultValue="offline" className="h-full min-h-0">
+                <TabsList className="mt-3 grid w-full grid-cols-2">
+                  <TabsTrigger value="offline">离线业务知识库</TabsTrigger>
+                  <TabsTrigger value="confirmed">已确认数据字典</TabsTrigger>
+                </TabsList>
+                <TabsContent value="offline" className="min-h-0 overflow-y-auto">
+                  <BusinessKnowledgePanel currentUser={currentUser} />
+                </TabsContent>
+                <TabsContent value="confirmed" className="min-h-0 overflow-hidden">
               <DataDictionarySettingsPanel
                 entries={dataDictionaryEntries}
                 total={dataDictionaryTotal}
@@ -1548,6 +1558,8 @@ export function SystemSettingsDialog({
                 onSaveUnderstanding={handleSaveDataDictionaryEntry}
                 onImportFile={handleImportDataDictionaryFile}
               />
+                </TabsContent>
+              </Tabs>
             </TabsContent>
 
             <TabsContent value="knowledge" className="mt-4 flex-1 overflow-y-auto space-y-6">

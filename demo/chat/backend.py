@@ -93,6 +93,10 @@ from pdf_utils import (
 from marketplace_runtime import execute_marketplace_code_safe
 from case_finding_service import CaseFindingService
 from haisee_handoff import HaiSeeHandoffStore, is_loopback_client
+from business_knowledge.api import create_router as create_knowledge_router, BusinessKnowledgeBodyLimitMiddleware
+from business_knowledge.context import (
+    KnowledgeContext, attach_knowledge_context, build_knowledge_context, resolve_knowledge_identity,
+)
 
 from docx_utils import (
     generate_docx as generate_docx_module,
@@ -5850,14 +5854,40 @@ HTTP_SERVER_BASE = (
 )
 
 
+def _validate_workspace_component(value: str) -> str:
+    """A user, session or upload filename is a single path component."""
+    if not isinstance(value, str) or not value or value in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid workspace path")
+    if any(char in "/\\:" or ord(char) < 32 or ord(char) == 127 for char in value):
+        raise HTTPException(status_code=400, detail="Invalid workspace path")
+    return value
+
+
 def get_session_workspace(session_id: str, username: str = "default") -> str:
-    """返回指定 user 和 session 的 workspace 路径（workspace/{username}/{session_id}/）。"""
-    username = canonicalize_username(username) or "default"
-    if not session_id:
-        session_id = "default"
-    session_dir = os.path.join(WORKSPACE_BASE_DIR, username, session_id)
-    os.makedirs(session_dir, exist_ok=True)
-    return session_dir
+    """Keep normal sessions inside workspace, never adjacent account configs."""
+    if username is not None and not isinstance(username, str):
+        raise HTTPException(status_code=400, detail="Invalid workspace path")
+    user = _validate_workspace_component(canonicalize_username(username) or "default")
+    session = _validate_workspace_component(session_id if session_id not in (None, "") else "default")
+    root = Path(WORKSPACE_BASE_DIR).resolve()
+    user_dir = root / user
+    session_dir = user_dir / session
+    if user_dir.is_symlink() or session_dir.is_symlink():
+        raise HTTPException(status_code=400, detail="Invalid workspace path")
+    resolved = session_dir.resolve()
+    if user_dir.resolve().parent != root or resolved.parent != user_dir:
+        raise HTTPException(status_code=400, detail="Invalid workspace path")
+    resolved.mkdir(parents=True, exist_ok=True)
+    return str(resolved)
+
+
+def _workspace_upload_destination(directory: Path, filename: str) -> Path:
+    name = _validate_workspace_component(filename)
+    root = Path(directory).resolve()
+    candidate = uniquify_path(root / name)
+    if candidate.is_symlink() or candidate.resolve().parent != root:
+        raise HTTPException(status_code=400, detail="Invalid upload filename")
+    return candidate
 
 
 def build_download_url(rel_path: str) -> str:
@@ -5884,6 +5914,7 @@ def _resolve_workspace_public_file(file_path: str) -> Path:
 
 # FastAPI app
 app = FastAPI()
+app.add_middleware(BusinessKnowledgeBodyLimitMiddleware)
 
 # Add CORS middleware
 app.add_middleware(
@@ -5993,6 +6024,7 @@ _V1_REWRITE = {
     "/v1/code/execute":           "/execute",
 }
 _V1_PREFIX_REWRITE = {
+    "/v1/business-knowledge/": "/api/business-knowledge/",
     "/v1/config/snapshots/": "/api/config/snapshots/",
     "/v1/knowledge/yutu/":  "/api/yutu/",
     "/v1/projects/":        "/api/projects/",
@@ -6621,6 +6653,9 @@ def get_current_user_from_token(request: Request) -> str | None:
         if payload:
             return canonicalize_username(payload.get("sub")) or payload.get("sub")
     return None
+
+
+app.include_router(create_knowledge_router(_get_user_config_dir, get_current_user_from_token))
 
 
 def _get_request_client_ip(request: Optional[Request]) -> str:
@@ -7491,7 +7526,7 @@ async def upload_files(
 
     for file in files:
         # 唯一化文件名，避免覆盖
-        dst = uniquify_path(Path(workspace_dir) / file.filename)
+        dst = _workspace_upload_destination(Path(workspace_dir), file.filename)
         with open(dst, "wb") as buffer:
             content = await file.read()
             buffer.write(content)
@@ -7567,7 +7602,7 @@ async def upload_to_dir(
     saved = []
     encoding_report = []
     for f in files:
-        dst = uniquify_path(target_dir / f.filename)
+        dst = _workspace_upload_destination(target_dir, f.filename)
         try:
             with open(dst, "wb") as buffer:
                 content = await f.read()
@@ -8470,6 +8505,7 @@ def bot_stream(
     analysis_language="zh-CN",
     selected_database_sources=None,
     source_selection_explicit=False,
+    knowledge_username=None,
 ):
     analysis_language = normalize_analysis_language(analysis_language)
 
@@ -8807,6 +8843,23 @@ def bot_stream(
             latest_user_query = str(msg.get("content", "") or "")
             break
 
+    project_knowledge_context = KnowledgeContext()
+    if knowledge_username:
+        project_knowledge_context = build_knowledge_context(
+            Path(CONFIG_BASE_DIR) / knowledge_username / "business_knowledge",
+            latest_user_query,
+            preferred_namespaces=preferred_source_labels,
+            language=analysis_language,
+        )
+        history_recorder.log(
+            stage="knowledge", event="offline_business_knowledge_prepared",
+            status="warning" if project_knowledge_context.status == "unavailable" else "running",
+            message=("离线业务知识暂不可用，本轮保留原分析流程" if project_knowledge_context.status == "unavailable"
+                     else "offline business knowledge retrieval: " + project_knowledge_context.status),
+            details={"context_chars": len(project_knowledge_context.text),
+                     "references": list(project_knowledge_context.references)},
+        )
+
     loaded_session_db_context = build_loaded_session_database_context(
         loaded_db_context=loaded_db_context,
         user_query=latest_user_query,
@@ -9125,6 +9178,8 @@ def bot_stream(
             ] = f"# Instruction\n{user_message}\n\n# Data\n{merged_data_sections}"
         else:
             messages[-1]["content"] = f"# Instruction\n{user_message}"
+        # A separate bounded section preserves the existing data/report prompt budget.
+        messages = attach_knowledge_context(messages, project_knowledge_context)
         history_recorder.log(
             stage="prompt",
             event="user_message_prepared",
@@ -10091,11 +10146,15 @@ def bot_stream(
 
 
 @app.post("/chat/completions")
-async def chat(body: dict = Body(...)):
+async def chat(request: Request, body: dict = Body(...)):
     messages = body.get("messages", [])
     workspace = body.get("workspace", [])
     session_id = body.get("session_id", "default")
     username = body.get("username", "default")
+    knowledge_username = resolve_knowledge_identity(
+        get_current_user_from_token(request),
+        canonicalize_username(username) if isinstance(username, str) else "",
+    )
     strategy = body.get("strategy", "聚焦诉求")
     temperature = body.get("temperature", None)  # Optional: user can override temperature
     analysis_mode = body.get("analysis_mode", "full_agent")
@@ -10125,6 +10184,7 @@ async def chat(body: dict = Body(...)):
             analysis_language,
             selected_database_sources,
             source_selection_explicit,
+            knowledge_username=knowledge_username,
         ):
             # print(delta_content)
             chunk = {

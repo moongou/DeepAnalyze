@@ -19,8 +19,14 @@ demo/jupyter/.venv/
 node_modules/
 demo/chat/frontend/node_modules/
 demo/chat/frontend/.next/
+demo/chat/frontend/test-results/
+demo/chat/frontend/playwright-report/
 
 # Local runtime data
+exports/
+generated/
+**/*.sqlite3
+**/*.sqlite3-*
 logs/
 demo/chat/logs/
 demo/chat/deepanalyze.db
@@ -32,6 +38,12 @@ demo/chat/yutu_zhanyilu.html
 demo/chat/yutu_backups/
 
 # Temporary validation artifacts
+.coverage*
+.pytest_cache/
+.codebuddy/
+.playwright-cli/
+.workbuddy/
+save_memory.md
 demo/chat/tmp_validation_markdown2pdf/
 
 # Large local model/training assets

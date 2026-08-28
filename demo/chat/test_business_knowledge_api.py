@@ -1,0 +1,421 @@
+"""Authenticated offline knowledge imports, isolation, limits and lifecycle."""
+
+import asyncio
+from io import BytesIO
+import json
+from pathlib import Path
+import sqlite3
+import sys
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from business_knowledge import api, api_limits  # noqa: E402
+from business_knowledge.store import KnowledgeStore  # noqa: E402
+
+
+PREFIX = "/api/business-knowledge"
+CSV = (
+    "表名,字段名,字段含义,数据类型,代码含义\n"
+    "CUSTOMS_DECL,DECL_ID,报关单编号,VARCHAR(18),唯一编号\n"
+    "CUSTOMS_DECL,TRADE_MODE,贸易方式,VARCHAR(4),0110=一般贸易\n"
+).encode("utf-8")
+AUTH = {"Authorization": "Bearer alice-token"}
+
+
+@pytest.fixture
+def service(tmp_path):
+    def resolve_user(request):
+        return {"Bearer alice-token": "alice", "Bearer bob-token": "bob"}.get(
+            request.headers.get("Authorization")
+        )
+
+    app = FastAPI()
+    app.add_middleware(api.BusinessKnowledgeBodyLimitMiddleware)
+    app.include_router(api.create_router(lambda user: tmp_path / user, resolve_user))
+    with TestClient(app) as client:
+        yield client, tmp_path
+
+
+def upload(client, files=None, **kwargs):
+    return client.post(
+        PREFIX + "/import",
+        files=files or [("files", ("dictionary.csv", CSV, "text/csv"))],
+        headers=AUTH, **kwargs,
+    )
+
+
+@pytest.mark.parametrize("method,path", [
+    ("get", "/stats"), ("get", "/documents"), ("get", "/search?q=DECL_ID"),
+    ("post", "/import"), ("post", "/settings"),
+    ("delete", "/documents/unknown"), ("get", "/export"), ("post", "/restore"),
+])
+def test_all_endpoints_require_authentication(service, method, path):
+    client, root = service
+    assert client.request(method, PREFIX + path).status_code == 401
+    assert not (root / "default").exists()
+
+
+def test_uploaded_knowledge_belongs_only_to_token_owner(service):
+    client, root = service
+    response = upload(client, data={"username": "bob", "namespace": "海关"})
+    assert response.status_code == 200
+    assert response.json()["summary"]["imported"] == 1
+    assert client.get(PREFIX + "/stats?username=bob", headers=AUTH).json()["stats"]["documents"] == 1
+    other = client.get(PREFIX + "/stats", headers={"Authorization": "Bearer bob-token"})
+    assert other.json()["stats"]["documents"] == 0
+    assert (root / "alice" / "business_knowledge").exists()
+
+
+def test_import_search_pagination_and_settings(service):
+    client, _ = service
+    imported = upload(client).json()
+    assert imported["summary"] == {
+        "total": 1, "imported": 1, "updated": 0, "unchanged": 0,
+        "failed": 0, "needs_conversion": 0,
+    }
+    assert upload(client).json()["summary"]["unchanged"] == 1
+    assert client.get(PREFIX + "/stats", headers=AUTH).json()["stats"]["fields"] >= 2
+    listed = client.get(PREFIX + "/documents?limit=1&offset=0", headers=AUTH).json()
+    assert listed["total"] == 1 and len(listed["documents"]) == 1
+    assert client.get(PREFIX + "/documents?offset=1", headers=AUTH).json()["documents"] == []
+    found = client.get(PREFIX + "/search?q=DECL_ID", headers=AUTH).json()["results"]
+    assert found and "DECL_ID" in json.dumps(found)
+    response = client.post(PREFIX + "/settings", json={"enabled": False}, headers=AUTH)
+    assert response.json() == {"success": True, "enabled": False}
+    assert client.get(PREFIX + "/stats", headers=AUTH).json()["stats"]["enabled"] is False
+
+
+def test_export_cleans_only_temporary_copy_and_delete_is_scoped(service, monkeypatch):
+    client, root = service
+    identifier = upload(client).json()["results"][0]["document_id"]
+    export_dir = root / "exports"
+    export_dir.mkdir()
+    monkeypatch.setattr(api.tempfile, "tempdir", str(export_dir))
+    (root / "alice" / "credentials.json").write_text("TOP_SECRET", encoding="utf-8")
+    response = client.get(PREFIX + "/export", headers=AUTH)
+    assert response.status_code == 200 and response.content.startswith(b"SQLite format 3")
+    assert b"TOP_SECRET" not in response.content
+    assert "attachment" in response.headers["content-disposition"]
+    assert list(export_dir.iterdir()) == []
+    backup = root / "backup.sqlite3"
+    backup.write_bytes(response.content)
+    with sqlite3.connect(backup) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    other = {"Authorization": "Bearer bob-token"}
+    assert client.delete(PREFIX + "/documents/" + str(identifier), headers=other).status_code == 404
+    assert client.delete(PREFIX + "/documents/" + str(identifier), headers=AUTH).status_code == 200
+    assert client.delete(PREFIX + "/documents/" + str(identifier), headers=AUTH).status_code == 404
+    assert client.get(PREFIX + "/stats", headers=AUTH).json()["stats"]["documents"] == 0
+
+
+def test_restore_merges_uploaded_sqlite_without_overwriting_different_source_versions(service):
+    client, _ = service
+    original = upload(client)
+    assert original.json()["summary"]["imported"] == 1
+    backup = client.get(PREFIX + "/export", headers=AUTH).content
+    changed = "表名,字段名,字段含义,数据类型\nCUSTOMS_DECL,DECL_ID,当前版本,VARCHAR(18)\n".encode("utf-8")
+    response = upload(client, files=[("files", ("dictionary.csv", changed, "text/csv"))])
+    assert response.json()["summary"]["updated"] == 1
+
+    restored = client.post(
+        PREFIX + "/restore", files={"backup": ("business-knowledge.sqlite3", backup, "application/vnd.sqlite3")}, headers=AUTH,
+    )
+
+    assert restored.status_code == 200
+    assert restored.json()["restore"]["appended"] == 1
+    listed = client.get(PREFIX + "/documents?limit=10", headers=AUTH).json()["documents"]
+    assert any(item["source_path"].startswith("dictionary [备份-") for item in listed)
+    descriptions = {hit["description"] for hit in client.get(PREFIX + "/search?q=DECL_ID&limit=10", headers=AUTH).json()["results"]}
+    assert {"当前版本", "报关单编号"}.issubset(descriptions)
+
+
+def test_xlsx_upload_preserves_folder_identity_and_namespace(service):
+    client, _ = service
+    workbook = Workbook()
+    for row in (("表名", "字段名", "字段含义", "数据类型"), ("TAX", "TAX_ID", "税单编号", "VARCHAR(20)")):
+        workbook.active.append(row)
+    content = BytesIO()
+    workbook.save(content)
+    response = upload(
+        client, files=[("files", ("tax.xlsx", content.getvalue()))],
+        data={"namespace": "税务", "relative_paths": json.dumps(["税务/税单/tax.xlsx"])},
+    )
+    assert response.status_code == 200
+    result = response.json()["results"][0]
+    assert result["source_path"] == "税务/税单/tax.xlsx" and result["namespace"] == "税务"
+    assert result["status"] == "imported"
+    assert client.get(PREFIX + "/documents?namespace=missing", headers=AUTH).json()["total"] == 0
+
+
+def test_one_bad_file_does_not_cancel_other_files(service):
+    client, _ = service
+    response = upload(client, files=[
+        ("files", ("good.csv", CSV)), ("files", ("empty.csv", b"")),
+        ("files", ("program.exe", b"MZ")), ("files", ("invalid.xlsx", b"not a workbook")),
+    ])
+    assert response.status_code == 200
+    summary = response.json()["summary"]
+    assert summary["total"] == 4 and summary["imported"] == 1 and summary["failed"] == 3
+    assert all(result["error"] for result in response.json()["results"][1:])
+
+
+@pytest.mark.parametrize("relative_path", [
+    "../secret.csv", "/tmp/secret.csv", "x/../../secret.csv", "C:\\secret.csv",
+    "C:secret.csv", "x\\..\\secret.csv", "x\x00.csv", "", "//server/share/file.csv",
+])
+def test_rejects_unsafe_relative_paths_without_importing(service, relative_path):
+    client, _ = service
+    assert upload(client, data={"relative_paths": json.dumps([relative_path])}).status_code == 422
+    assert client.get(PREFIX + "/stats", headers=AUTH).json()["stats"]["documents"] == 0
+
+
+@pytest.mark.parametrize("relative_paths", ["not-json", "{}", "[]", '[1]', '["a.csv", "b.csv"]'])
+def test_validates_relative_path_schema(service, relative_paths):
+    client, _ = service
+    assert upload(client, data={"relative_paths": relative_paths}).status_code == 422
+
+
+@pytest.mark.parametrize("payload", [{}, {"enabled": "false"}, {"enabled": 1}, {"enabled": True, "username": "bob"}])
+def test_settings_requires_a_strict_boolean_schema(service, payload):
+    client, _ = service
+    assert client.post(PREFIX + "/settings", json=payload, headers=AUTH).status_code == 422
+
+
+@pytest.mark.parametrize("path", [
+    "/documents?limit=101", "/documents?offset=-1", "/documents?status=unknown", "/search?q=x&limit=51",
+    "/search?q=", "/search?q=" + "x" * 1001, "/documents?namespace=" + "x" * 101,
+])
+def test_query_parameters_are_bounded(service, path):
+    client, _ = service
+    assert client.get(PREFIX + path, headers=AUTH).status_code == 422
+
+
+def test_request_file_and_file_count_limits_are_enforced(service, monkeypatch):
+    client, _ = service
+    monkeypatch.setattr(api_limits, "MAX_FILE_BYTES", 8)
+    assert upload(client).status_code == 413
+    monkeypatch.setattr(api_limits, "MAX_FILES_PER_BATCH", 1)
+    assert upload(client, files=[("files", ("a.csv", b"1")), ("files", ("b.csv", b"1"))]).status_code == 413
+    monkeypatch.setattr(api_limits, "MAX_REQUEST_BYTES", 100)
+    assert upload(client).status_code == 413
+
+
+def test_upload_requires_multipart_and_namespace_is_bounded(service):
+    client, _ = service
+    assert client.post(PREFIX + "/import", data={"files": "data"}, headers=AUTH).status_code == 415
+    assert upload(client, data={"namespace": "x" * 101}).status_code == 422
+    assert upload(client, data={"namespace": " "}).status_code == 422
+
+
+@pytest.mark.parametrize("username", ["", ".", "..", "../alice", "a/b", "a\\b", "C:alice", "a\x00b"])
+def test_invalid_authenticated_username_cannot_select_a_directory(tmp_path, username):
+    app = FastAPI()
+    app.include_router(api.create_router(lambda user: tmp_path / user, lambda request: username))
+    with TestClient(app) as client:
+        assert client.get(PREFIX + "/stats").status_code == 401
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_resolver_errors_do_not_disclose_internal_paths(tmp_path):
+    def broken_resolver(request):
+        raise ValueError("/private/token/secret")
+
+    app = FastAPI()
+    app.include_router(api.create_router(lambda user: tmp_path / user, broken_resolver))
+    with TestClient(app) as client:
+        response = client.get(PREFIX + "/stats")
+    assert response.status_code == 401 and "/private" not in response.text
+
+
+def test_rate_limit_is_per_user_and_returns_retry_after(service, monkeypatch):
+    client, _ = service
+    monkeypatch.setattr(api_limits, "READ_REQUESTS_PER_MINUTE", 2)
+    assert client.get(PREFIX + "/stats", headers=AUTH).status_code == 200
+    assert client.get(PREFIX + "/stats", headers=AUTH).status_code == 200
+    limited = client.get(PREFIX + "/stats", headers=AUTH)
+    assert limited.status_code == 429 and int(limited.headers["retry-after"]) > 0
+    assert client.get(PREFIX + "/stats", headers={"Authorization": "Bearer bob-token"}).status_code == 200
+
+
+def test_store_failure_is_reported_without_exposing_details(service, monkeypatch):
+    client, _ = service
+
+    def broken_stats(self):
+        raise OSError("/private/secret.sqlite")
+
+    monkeypatch.setattr(KnowledgeStore, "stats", broken_stats)
+    response = client.get(PREFIX + "/stats", headers=AUTH)
+    assert response.status_code == 503 and "/private" not in response.text
+
+
+def test_chunked_body_limit_works_without_content_length(monkeypatch):
+    monkeypatch.setattr(api_limits, "MAX_REQUEST_BYTES", 5)
+    sent = ()
+    chunks = iter((b"abc", b"def"))
+
+    async def receive():
+        chunk = next(chunks)
+        return {"type": "http.request", "body": chunk, "more_body": chunk == b"abc"}
+
+    async def send(message):
+        nonlocal sent
+        sent = (*sent, message)
+
+    async def app(scope, receive, send):
+        await receive()
+        await receive()
+
+    scope = {"type": "http", "method": "POST", "path": PREFIX + "/import", "headers": []}
+    asyncio.run(api.BusinessKnowledgeBodyLimitMiddleware(app)(scope, receive, send))
+    assert sent[0]["status"] == 413
+
+
+def test_body_middleware_does_not_change_existing_analysis_endpoints(monkeypatch):
+    monkeypatch.setattr(api_limits, "MAX_REQUEST_BYTES", 1)
+    app = FastAPI()
+    app.add_middleware(api.BusinessKnowledgeBodyLimitMiddleware)
+
+    @app.post("/api/analysis")
+    async def analysis():
+        return {"success": True}
+
+    with TestClient(app) as client:
+        assert client.post("/api/analysis", content=b"existing analysis input").status_code == 200
+
+
+def test_anonymous_upload_is_rejected_before_multipart_parsing(service, monkeypatch):
+    client, _ = service
+
+    async def unexpected_parse(request):
+        raise AssertionError("anonymous body must not be parsed")
+
+    monkeypatch.setattr(api, "_upload_form", unexpected_parse)
+    response = client.post(PREFIX + "/import", files=[("files", ("dictionary.csv", CSV))])
+    assert response.status_code == 401
+
+
+def test_real_chunked_multipart_is_rejected_with_413(service, monkeypatch):
+    client, _ = service
+    monkeypatch.setattr(api_limits, "MAX_REQUEST_BYTES", 180)
+    body = (
+        b'--boundary\r\nContent-Disposition: form-data; name="files"; filename="sample.csv"\r\n'
+        b'Content-Type: text/csv\r\n\r\n' + CSV + b"\r\n--boundary--\r\n"
+    )
+    chunks = (body[index:index + 50] for index in range(0, len(body), 50))
+    response = client.post(
+        PREFIX + "/import", content=chunks,
+        headers={**AUTH, "Content-Type": "multipart/form-data; boundary=boundary"},
+    )
+    assert response.status_code == 413
+    assert client.get(PREFIX + "/stats", headers=AUTH).json()["stats"]["documents"] == 0
+
+
+def test_stream_copy_bounds_files_even_without_size_metadata(tmp_path, monkeypatch):
+    from starlette.datastructures import UploadFile
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(api_limits, "MAX_FILE_BYTES", 5)
+    file = UploadFile(BytesIO(b"oversized"), filename="unknown.csv")
+    with pytest.raises(HTTPException) as error:
+        api._copy_upload(file, tmp_path / "copy.csv")
+    assert error.value.status_code == 413
+
+
+def test_unexpected_import_error_is_redacted_and_batch_continues(service, monkeypatch):
+    client, _ = service
+    original = KnowledgeStore.ingest_file
+
+    def ingest_file(self, path, source_path="", namespace="default"):
+        if source_path == "broken.csv":
+            raise OSError("/private/secret/internal.sqlite")
+        return original(self, path, source_path=source_path, namespace=namespace)
+
+    monkeypatch.setattr(KnowledgeStore, "ingest_file", ingest_file)
+    response = upload(client, files=[
+        ("files", ("broken.csv", CSV)), ("files", ("good.csv", CSV)),
+    ])
+    assert response.status_code == 200
+    assert response.json()["summary"]["failed"] == 1
+    assert response.json()["summary"]["imported"] == 1
+    assert "/private" not in response.text
+
+
+def test_invalid_and_oversized_json_settings_are_rejected(service):
+    client, _ = service
+    assert client.post(PREFIX + "/settings", content=b"{}", headers=AUTH).status_code == 422
+    headers = {**AUTH, "Content-Type": "application/json"}
+    assert client.post(PREFIX + "/settings", content=b"not-json", headers=headers).status_code == 422
+    assert client.post(PREFIX + "/settings", content=b"x" * 4097, headers=headers).status_code == 413
+
+
+def test_export_failure_cleans_temporary_directory(service, monkeypatch):
+    client, root = service
+    export_dir = root / "exports"
+    export_dir.mkdir()
+    monkeypatch.setattr(api.tempfile, "tempdir", str(export_dir))
+
+    def broken_backup(self, destination):
+        raise OSError("/private/secret.sqlite")
+
+    monkeypatch.setattr(KnowledgeStore, "backup", broken_backup)
+    response = client.get(PREFIX + "/export", headers=AUTH)
+    assert response.status_code == 503 and "/private" not in response.text
+    assert list(export_dir.iterdir()) == []
+
+
+def test_import_requests_have_an_independent_user_quota(service, monkeypatch):
+    client, _ = service
+    monkeypatch.setattr(api_limits, "IMPORT_REQUESTS_PER_MINUTE", 1)
+    assert upload(client).status_code == 200
+    assert upload(client).status_code == 429
+    assert client.get(PREFIX + "/stats", headers=AUTH).status_code == 200
+
+
+def test_rate_limiter_reclaims_expired_users_and_serializes_concurrent_requests(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(api_limits, "MAX_RATE_KEYS", 1)
+    limiter = api_limits.make_rate_limiter()
+    with patch.object(api_limits.time, "monotonic", side_effect=(0, 0, 61)):
+        limiter("alice", 10)
+        with pytest.raises(HTTPException) as error:
+            limiter("bob", 10)
+        assert error.value.status_code == 429
+        limiter("bob", 10)
+    concurrent_limiter = api_limits.make_rate_limiter()
+
+    def attempt(_):
+        try:
+            concurrent_limiter("alice", 5)
+            return True
+        except HTTPException:
+            return False
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(attempt, range(30))) == 5
+
+
+@pytest.mark.parametrize("content_length", ["-1", "invalid", "1" * 21])
+def test_invalid_content_length_is_rejected_before_processing(service, content_length):
+    client, _ = service
+    headers = {**AUTH, "Content-Length": content_length}
+    assert client.post(PREFIX + "/import", content=b"", headers=headers).status_code == 400
+
+
+def test_upload_temp_copy_preserves_safe_original_basename():
+    from types import SimpleNamespace
+
+    def ingest(path, **kwargs):
+        assert path.name == "CUSTOMS.csv"
+        return {"status": "imported"}
+
+    store = SimpleNamespace(ingest_file=ingest)
+    file = api.UploadFile(BytesIO(CSV), filename="tables/CUSTOMS.csv")
+    assert api._ingest_upload(store, file, "tables/CUSTOMS.csv", "default")["status"] == "imported"

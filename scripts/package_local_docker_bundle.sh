@@ -13,6 +13,8 @@ IMAGE_TAG="$VERSION"
 PLATFORM=""
 SKIP_BUILD=0
 OUTPUT_DIR=""
+KNOWLEDGE_ROOT=""
+KNOWLEDGE_METADATA="null"
 
 usage() {
   cat <<'EOF'
@@ -24,12 +26,14 @@ Options:
   --image-tag <tag>        Docker image tag. Default: VERSION file content
   --platform <platform>    Optional single target platform, e.g. linux/amd64 or linux/arm64
   --output-dir <path>      Output directory. Default: exports/docker-bundles/<image>-<tag>
+  --knowledge-root <path> Include a consistent knowledge.sqlite3 backup, without account credentials
   --skip-build             Export the existing local image instead of rebuilding it first
   -h, --help               Show this help message
 
 Examples:
   bash scripts/package_local_docker_bundle.sh --skip-build
   bash scripts/package_local_docker_bundle.sh --platform linux/amd64
+  bash scripts/package_local_docker_bundle.sh --knowledge-root demo/chat/configs/rfg/business_knowledge
 EOF
 }
 
@@ -49,6 +53,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --output-dir)
       OUTPUT_DIR="$2"
+      shift 2
+      ;;
+    --knowledge-root)
+      KNOWLEDGE_ROOT="${2:?--knowledge-root requires a directory}"
       shift 2
       ;;
     --skip-build)
@@ -74,6 +82,27 @@ if [[ -z "$OUTPUT_DIR" ]]; then
 fi
 
 mkdir -p "$OUTPUT_DIR"
+
+if [[ -e "$OUTPUT_DIR/knowledge.sqlite3" ]]; then
+  echo "Output directory already contains a knowledge backup. Choose a new --output-dir to preserve it." >&2
+  exit 1
+fi
+
+if [[ -n "$KNOWLEDGE_ROOT" ]]; then
+  if [[ ! -f "$KNOWLEDGE_ROOT/knowledge.sqlite3" ]]; then
+    echo "--knowledge-root must contain an existing knowledge.sqlite3 database." >&2
+    exit 1
+  fi
+  KNOWLEDGE_PYTHON="${DEEPANALYZE_PYTHON_BIN:-$REPO_ROOT/.venv/bin/python}"
+  if [[ ! -x "$KNOWLEDGE_PYTHON" ]]; then
+    KNOWLEDGE_PYTHON="python3"
+  fi
+  echo "Backing up extracted business knowledge (original files and credentials are not included)"
+  PYTHONPATH="$REPO_ROOT/demo/chat${PYTHONPATH:+:$PYTHONPATH}" "$KNOWLEDGE_PYTHON" \
+    -m business_knowledge --root "$KNOWLEDGE_ROOT" backup "$OUTPUT_DIR/knowledge.sqlite3"
+  (cd "$OUTPUT_DIR" && shasum -a 256 knowledge.sqlite3 > knowledge.sqlite3.sha256)
+  KNOWLEDGE_METADATA='"knowledge.sqlite3"'
+fi
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   BUILD_ARGS=(
@@ -115,13 +144,14 @@ echo "[2/4] Exporting image archive to $ARCHIVE_PATH"
 docker save "$IMAGE_REF" | gzip -c > "$ARCHIVE_PATH"
 
 echo "[3/4] Writing checksum and metadata"
-shasum -a 256 "$ARCHIVE_PATH" > "$CHECKSUM_PATH"
+(cd "$OUTPUT_DIR" && shasum -a 256 "$ARCHIVE_BASENAME" > "${ARCHIVE_BASENAME}.sha256")
 cat > "$METADATA_PATH" <<EOF
 {
   "image_ref": "$IMAGE_REF",
   "version": "$IMAGE_TAG",
   "platform": "$IMAGE_OS/$IMAGE_ARCH",
   "archive": "$ARCHIVE_BASENAME",
+  "knowledge_backup": $KNOWLEDGE_METADATA,
   "frontend_port": 18400,
   "backend_port": 18200,
   "file_port": 18100,
@@ -150,6 +180,7 @@ docker run -d \
   -p 18400:4000 \
   -p 18200:8200 \
   -p 18100:8100 \
+  --mount type=volume,source=deepanalyze-configs,target=/app/demo/chat/configs \
   "\$IMAGE_REF"
 
 echo "DeepAnalyze is starting."
@@ -177,6 +208,7 @@ docker run -d `
   -p 18400:4000 `
   -p 18200:8200 `
   -p 18100:8100 `
+  --mount type=volume,source=deepanalyze-configs,target=/app/demo/chat/configs `
   $ImageRef | Out-Null
 
 Write-Host "DeepAnalyze is starting."
@@ -193,6 +225,7 @@ rm -f "$POWERSHELL_RUN_SCRIPT_PATH.bak"
 if [[ -f "$GUIDE_SRC" ]]; then
   cp "$GUIDE_SRC" "$GUIDE_DEST"
 fi
+cp "$REPO_ROOT/docs/项目专用业务知识库设计.md" "$OUTPUT_DIR/BUSINESS_KNOWLEDGE_GUIDE.md"
 
 echo "[4/4] Bundle ready"
 echo "Output directory: $OUTPUT_DIR"
@@ -200,3 +233,6 @@ echo "Archive: $ARCHIVE_PATH"
 echo "Checksum: $CHECKSUM_PATH"
 echo "Run helper: $RUN_SCRIPT_PATH"
 echo "Windows run helper: $POWERSHELL_RUN_SCRIPT_PATH"
+if [[ -n "$KNOWLEDGE_ROOT" ]]; then
+  echo "Knowledge backup: $OUTPUT_DIR/knowledge.sqlite3 (restore instructions: BUSINESS_KNOWLEDGE_GUIDE.md)"
+fi

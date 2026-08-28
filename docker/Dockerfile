@@ -51,6 +51,8 @@ RUN apt-get update && apt-get install -y \
     ghostscript \
     # pandoc for document conversion
     pandoc \
+    antiword \
+    libreoffice-calc \
     # Graphviz for graph visualization
     graphviz \
     libgraphviz-dev \

@@ -26,3 +26,11 @@
 
 - HaiSee 一次性交接使用本机 `http://127.0.0.1:8200/api/integrations/haisee/handoffs`；前端通过 `/v1/integrations/haisee/handoffs` 同源代理读取并消费令牌。
 - 带 `haisee_handoff` 查询参数启动时，先以本机内建 `rfg` 空密码自动登录并验证成功，之后才清空旧会话、填入提示词和消费令牌；后续分析必须由用户手动发送。
+
+## Offline Business Knowledge
+
+- 内置业务知识库位于 `demo/chat/business_knowledge/`，数据为 `demo/chat/configs/<username>/business_knowledge/knowledge.sqlite3`；SQLite FTS5 本地检索不依赖 embedding 或外部知识服务。设计及操作见 `docs/项目专用业务知识库设计.md`。
+- Web 入口为系统设置的数据字典页内“离线业务知识库”，接口 `/api/business-knowledge/*`（同源 `/v1/business-knowledge/*`）必须从令牌解析账户；聊天只有令牌与请求账户匹配才注入知识，不能因旧接口接受 username 就读取私有知识。
+- 保留原人工确认字典和分析/报告链路；新上下文有固定预算，无命中/禁用/故障不改变旧分析。失败更新保留旧知识时必须标记旧版本；推测表名不能当已验证事实，代码前导零不可丢失。
+- 2 万文件优先用 `PYTHONPATH=demo/chat .venv/bin/python -m business_knowledge --root <知识目录> import <资料目录> --namespace <知识域>`；增量标识为知识域+相对路径。HTTP 不提供任意服务器目录导入。
+- JSON 配置快照不包含业务知识 SQLite；用专用 backup/export。Docker 打包支持 `--knowledge-root`，运行脚本持久化 `deepanalyze-configs` 卷；restore 对完全一致来源覆盖，对不同版本追加为可追溯备份来源。离线分析仍需内网/本机模型；ET 先直接读取，不兼容的专有格式由内置 LibreOffice 自动转 XLSX 后解析。

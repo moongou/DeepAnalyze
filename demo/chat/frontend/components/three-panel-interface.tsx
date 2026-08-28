@@ -4089,7 +4089,7 @@ ${analysisContent}
 
       const response = await fetch(API_URLS.CHAT_COMPLETIONS, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getAnalysisHistoryAuthHeaders() },
         body: JSON.stringify({
           messages: [
             { role: "user", content: prompt }
@@ -8244,6 +8244,7 @@ ${analysisContent}
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...getAnalysisHistoryAuthHeaders(),
         },
         signal: controller.signal,
         body: JSON.stringify({
