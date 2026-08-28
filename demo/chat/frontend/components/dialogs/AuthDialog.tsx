@@ -56,6 +56,11 @@ export function AuthDialog({
               onKeyDown={(e) => { if (e.key === "Enter") onAuth(); }}
               placeholder={isLoginMode ? "请输入密码（可为空）" : "最少 8 位密码"}
             />
+            {isLoginMode ? (
+              <div className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+                超级管理员 rfg 可直接留空密码登录。
+              </div>
+            ) : null}
           </div>
           <Button className="w-full" onClick={onAuth}>
             {isLoginMode ? "登录" : "注册"}

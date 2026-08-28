@@ -1,15 +1,15 @@
-# DeepAnalyze General
+# 观雨 General
 **设计了专用提示词，让通用大模型可以仿照DeepAnalyze-8b `<Analyze>`-> `<Code>` -> `<Execute>`的执行轨迹，完成数据分析任务**
 
 
 ## 🚀 快速体验支持
 
-提供专用 `system prompt`，并全面兼容 OpenAI API（如阿里云百炼等平台），让用户能够基于通用大模型快速上手 DeepAnalyze 的 Agentic 范式，无需复杂配置即可体验DeepAnalyze。
+提供专用 `system prompt`，并全面兼容 OpenAI API（如阿里云百炼等平台），让用户能够基于通用大模型快速上手 观雨 的 Agentic 范式，无需复杂配置即可体验观雨。
 
 ## 💬 新增 `<Ask>` 交互模式
 
 在原有 `<Action>` 标签体系基础上，新增可选的 `<Ask>` 标签。  
-DeepAnalyze 可在任务执行过程中主动向用户提问，以获取其无法自行推断的关键背景信息：从而：
+观雨 可在任务执行过程中主动向用户提问，以获取其无法自行推断的关键背景信息：从而：
 
 - 提升任务完成质量  
 - 避免因信息缺失导致的方向性错误  
@@ -25,23 +25,23 @@ DeepAnalyze 可在任务执行过程中主动向用户提问，以获取其无�
 
 ## 🧪 模拟场景示例
 
-在 [`example/financial_insights_and_api_usage_analytics`](./example/financial_insights_and_api_usage_analytics) 目录下，我们提供了两个贴近真实使用场景的测试文件，帮助开发者快速理解、验证和集成 DeepAnalyze 的各项功能。
+在 [`example/financial_insights_and_api_usage_analytics`](./example/financial_insights_and_api_usage_analytics) 目录下，我们提供了两个贴近真实使用场景的测试文件，帮助开发者快速理解、验证和集成 观雨 的各项功能。
 
 
 ## 具体使用方式
 
-# DeepAnalyze General
+# 观雨 General
 **设计了专用提示词，让通用大模型可以仿照DeepAnalyze-8b `<Analyze>`-> `<Code>` -> `<Execute>`的执行轨迹，完成数据分析任务**
 
 
 ## 🚀 快速体验支持
 
-提供专用 `system prompt`，并全面兼容 OpenAI API（如阿里云百炼等平台），让用户能够基于通用大模型快速上手 DeepAnalyze 的 Agentic 范式，无需复杂配置即可体验核心能力。
+提供专用 `system prompt`，并全面兼容 OpenAI API（如阿里云百炼等平台），让用户能够基于通用大模型快速上手 观雨 的 Agentic 范式，无需复杂配置即可体验核心能力。
 
 ## 💬 新增 `<Ask>` 交互模式
 
 在原有 `<Action>` 标签体系基础上，新增可选的 `<Ask>` 标签。  
-DeepAnalyze 可在任务执行过程中主动向用户提问，以获取其无法自行推断的关键背景信息：从而：
+观雨 可在任务执行过程中主动向用户提问，以获取其无法自行推断的关键背景信息：从而：
 
 - 提升任务完成质量  
 - 避免因信息缺失导致的方向性错误  
@@ -57,7 +57,7 @@ DeepAnalyze 可在任务执行过程中主动向用户提问，以获取其无�
 
 ## 🧪 模拟场景示例
 
-在 [`example/financial_insights_and_api_usage_analytics`](./example/financial_insights_and_api_usage_analytics) 目录下，我们提供了两个贴近真实使用场景的测试文件，帮助开发者快速理解、验证和集成 DeepAnalyze 的各项功能。
+在 [`example/financial_insights_and_api_usage_analytics`](./example/financial_insights_and_api_usage_analytics) 目录下，我们提供了两个贴近真实使用场景的测试文件，帮助开发者快速理解、验证和集成 观雨 的各项功能。
 
 
 ## 具体使用方式

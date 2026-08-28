@@ -1,5 +1,181 @@
 # Changelog
 
+## v2.0.23 - 2026-08-16
+
+### Added (v2.0.23)
+
+- Added HaiSee 一次性交接（Handoff）：新增 `demo/chat/haisee_handoff.py` 后端交接接口，前端通过同源代理 `/v1/integrations/haisee/handoffs` 读取并消费交接令牌；新增 `e2e/haisee-handoff.spec.ts` 端到端测试与 `test_haisee_handoff.py` 单测。
+- Added Docker 部署方案：新增 `docker/build_image.sh`、`docker/deploy.sh`、`docker/deploy.env.example` 与 `docker/DEPLOYMENT_GUIDE.md`，支持一键构建并部署容器化版本。
+- Added `AGENTS.md` 项目指南，记录 ECS 部署、验证清单与 HaiSee 交接约定。
+
+### Changed (v2.0.23)
+
+- Changed 三栏工作台（three-panel-interface）与 useAuth 鉴权流程，支持带 `haisee_handoff` 查询参数启动时自动登录并消费交接令牌。
+- Changed `yutu_zhanyilu.html` 大幅更新工作流布局与交互。
+- Changed `docker/README.md` 重写为容器化部署说明。
+
+### Fixed (v2.0.23)
+
+- Fixed HaiSee 交接流程：先以内建账号自动登录验证，成功后才清空旧会话并填入提示词与消费令牌，避免会话状态错乱。
+
+## v2.0.23 - 2026-06-30
+
+### Added (v2.0.23)
+
+- Added 数据源记忆（Data Source Memory）：把分析对话中对齐过的业务口径/指标定义结构化绑定到数据源，下次同一账号在同一数据源提问时在 plan 阶段自动加载，任务结束自动沉淀。
+- Added 找案 Excel 批量导入与目录批量导入接口，支持从本地文件批量沉淀案件线索。
+- Added 找案自主生成（autonomous/generate）接口，支持基于已有案件画像自动派生相似线索任务。
+- Added 案件结构化要素抽取：案件号、案发时间、所属海关、违法行为、违法类型、报关单号、申报/实际 HS 编码，并写入案件画像与推送 Prompt。
+- Added 案件路由线索生成、案件数据特征推断、本地文档监测分析方向匹配等辅助方法。
+
+### Changed (v2.0.23)
+
+- Changed 模型提供商预设：Ollama 云端标签改为「Ollama（云端）」并可直接连接 ollama.com，SiliconFlow 默认模型调整为 Qwen3-32B，移除独立的 DeepSeek 预设条目。
+- Changed 找案面板大幅扩展案件要素展示与导入流程，CaseFindingSettingsPanel 新增 Excel/目录导入与自主生成入口。
+- Changed 识案 Prompt 生成逻辑，案件核心要素与分析视角更紧密地基于案件违法行为与违法类型生成。
+
+### Fixed (v2.0.23)
+
+- Fixed Ollama 云端连通测试失败：`fetch_model_names` 原先会把配置中不存在于远端的默认模型名强行插入列表，导致连通测试用不存在的模型名调用 `chat/completions` 失败；现在只在模型真实存在时排前，并在 `selected_model` 回退到第一个可用模型。
+
+## v2.0.22 - 2026-05-26
+
+### Changed (v2.0.22)
+
+- Changed remote-case active selection resolution so the right detail pane always resolves from the same candidate set rendered in the current left pane (source/screening), preventing cross-list fallback drift.
+
+### Fixed (v2.0.22)
+
+- Fixed a major screening-stage mismatch where clicking a left target case could still show another case on the right because `activeRemoteItem` was resolved from full `remotePreviewItems` instead of the currently displayed list.
+- Fixed a similar reliability issue in source-stage filtering where an out-of-scope `activeRemoteItemId` could survive filter changes and keep right-pane details stale.
+
+## v2.0.21 - 2026-05-25
+
+### Added (v2.0.21)
+
+- Added case-finding task metadata for stable case fingerprints, preserved case detail lines, extracted violation/operation methods, and case-specific similarity-search angles.
+- Added screening and ingest-stage surfaces that keep structured case facts, key violation methods, and behavior-based similar-enterprise search angles visible before pushing tasks to 找案。
+
+### Changed (v2.0.21)
+
+- Changed 识案 Prompt generation so the common `分析思路方法核心骨架` is always followed by case-specific analysis angles derived from the reference case behavior and violation method.
+- Changed queued-task objectives to emphasize finding enterprises with similar behavior patterns and violation methods, rather than only matching the same subject.
+
+### Fixed (v2.0.21)
+
+- Fixed false “此案已经在队列中” warnings caused by treating existing local `case_items` records as queued tasks; duplicate checks now use actual task fingerprints.
+- Fixed re-ingest behavior for cases already in the local case pool but missing 找案 tasks, allowing draft tasks to be generated again after prior tasks are cleared.
+
+## v2.0.20 - 2026-05-25
+
+### Added (v2.0.20)
+
+- Added a richer default `分析思路方法核心骨架` for case-finding prompts, covering task translation, priority violation-axis selection, subject profiling, behavior fingerprints, wide recall, SQL/structured verification, small-sample validation, price/quantity checks, route checks, relationship expansion, data-quality breakpoints, and evidence-tiered output.
+- Added action-level `专题视角权重` persistence so topic weighting is configured in `行动设置` and reused consistently by 识案、队列任务和 Prompt 预览。
+
+### Changed (v2.0.20)
+
+- Changed `推送前 Prompt 预览` into a read-only three-block review surface showing only `专题视角权重`、`案情核心要素`、`分析思路方法核心骨架`.
+- Changed all user-facing skeleton naming from `共通分析骨架` to `分析思路方法核心骨架`, keeping editing, saving, and selection inside `行动设置`.
+
+### Fixed (v2.0.20)
+
+- Fixed saved legacy default skeletons continuing to override the improved default by migrating old `默认共通分析骨架` content to the new method skeleton during frontend and backend normalization.
+
+## v2.0.19 - 2026-05-24
+
+### Added (v2.0.19)
+
+- Added reusable named `共通分析骨架` configuration to `行动设置` and the Prompt preview flow, allowing operators to save, recall, edit, and apply shared analysis skeletons across cases.
+- Added `全部推入队列` and per-case `推入此案` controls in the `识案` stage, with duplicate-push warnings so cases already in the target queue are not re-added silently.
+- Added `清空已完成` under `找案`, backed by a new completed-task cleanup API that removes only completed case-finding analysis projects.
+
+### Changed (v2.0.19)
+
+- Changed case query refresh behavior to preserve in-progress dropdown selections such as 直属海关 and 案件性质 when the workbench reloads overview/config state.
+- Changed the Prompt preview from a final text-output inspection surface into a settings surface focused on `本案核心要素` and `共通分析骨架`, removing the redundant generated-result textarea and direct push button.
+- Changed `识案` wording and controls so queue preparation is distinct from execution; automated execution remains a `找案` action.
+
+### Fixed (v2.0.19)
+
+- Fixed the legacy standalone `定期拉取其他项目案件` placeholder by removing it from default config and filtering historical empty `scheduled-fetch` sources during normalization.
+- Fixed sluggish newly added case-source selection by making the whole source card selectable and immediately focusing the new source after creation.
+- Fixed queued/running task re-enqueue attempts so repeated queue pushes now return a clear business error instead of resetting an already queued task.
+
+## v2.0.18 - 2026-05-22
+
+### Added (v2.0.18)
+
+- Added enqueue-time opportunistic dispatch in the case-finding backend so pushed tasks can attempt immediate execution without waiting for the periodic queue polling loop.
+- Added queue-level `analysis_timeout_seconds` normalization and runtime application, allowing automated analysis timeout behavior to be configured from action settings and environment fallback.
+- Added explicit per-user queue-loop exception isolation and safe fallback user enumeration, preventing one user/config failure from stalling queue progression for others.
+
+### Changed (v2.0.18)
+
+- Changed re-enqueue semantics to clear stale execution artifacts (`result_summary`, `delivery_dir`, `artifacts`, `started_at`) so queued tasks no longer show previous-run outputs before new execution begins.
+- Changed case-finding queue slot calculation to derive active load from database `running` task records instead of only in-memory worker handles, improving restart consistency.
+- Changed case-finding enqueue API and frontend workbench request payloads to carry `session_id`, enabling homepage runtime-analysis trace views to follow background queue-triggered runs.
+
+### Fixed (v2.0.18)
+
+- Fixed queue tasks occasionally remaining in `queued` state after backend restarts due to runner-state drift, by unifying dispatch logic and DB-backed running-state accounting.
+- Fixed stale report metadata appearing immediately after task push/requeue in `飓风行动` progress views.
+- Fixed gaps where background queue-triggered analysis runs were harder to correlate with homepage analysis history because session linkage was not propagated end-to-end.
+
+## v2.0.17 - 2026-05-21
+
+### Added (v2.0.17)
+
+- Added ready-only marketplace catalog handling so the private-environment Tools and Skills lists expose only fully integrated capabilities and mark those entries installed, enabled, and locally connected by default.
+- Added 1/2/3-month range controls and y-axis tick labels to the login management `用户活动趋势` chart, with horizontally scrollable grouped bars for longer activity windows.
+- Added session persistence for the `飓风行动工作台`, preserving remote query results, selected cases, filters, workflow step, manual case text, analysis-plan selections, and progress filters after closing and reopening the workbench.
+- Added task-status filter chips to `分析进度`, allowing operators to isolate pending, queued, running, completed, and failed case-finding tasks.
+- Added an independent `原始参考案件` section at the beginning of generated case-finding reports so downstream deliverables explicitly trace the analysis back to the reference case.
+
+### Changed (v2.0.17)
+
+- Changed the login activity chart title from `用户时间使用图` to `用户活动趋势`, changed successful-login bars from green to orange, and adjusted the analysis series color for stronger contrast.
+- Changed the `飓风行动` action settings dialog to a wider workbench layout while preserving its height, giving source connectors, queue policy, and report strategy controls more room.
+- Changed the push-before-analysis Prompt preview into a larger two-pane review surface with a wider final-Prompt text area.
+- Changed `auto_queue` and `full_auto` case-finding modes to force queue enablement, auto-enqueue, and no manual approval so pushed queue tasks can enter automated analysis and report export according to action settings.
+- Changed queued task wording from generic queue language to `已入队、待分析` across backend task progress and the workbench UI.
+
+### Fixed (v2.0.17)
+
+- Fixed `选择案源` multi-select filters that could remain stuck open by replacing the native details dropdown behavior with a controlled closable panel, outside-click handling, Escape handling, and an explicit completion action.
+- Fixed marketplace catalog leakage of partial or not-ready capabilities during private-environment preparation by filtering incomplete tool and skill entries before they reach the UI.
+- Fixed case-finding report context gaps by embedding the original reference case title, case number, source, severity, and summary near the top of generated reports.
+
+## v2.0.16 - 2026-05-21
+
+### Added (v2.0.16)
+
+- Added a dedicated `行动设置` dialog in the `飓风行动` workbench, collecting shared execution policy, remote case API endpoint settings, external single-case push entrypoint configuration, queue concurrency, delivery directories, report formats, save mode, packaging mode, cleanup mode, and automation switches in one public strategy surface.
+- Added named action-setting schemes so operators can save the current `行动设置` with a user-provided方案名称, or close the dialog without persisting draft changes and return directly to the workbench.
+- Added local floating flash notifications for refresh/save/copy/push/import operations, replacing persistent status banners for success feedback such as `以案找案配置已保存` while preserving durable inline messages for errors and empty-result guidance.
+- Added a workflow-level dynamic action bar directly below `01 选择案源 / 02 形成目标任务 / 03 导入落地 / 04 核查推进`, so the available actions change with the active stage instead of being scattered through each content panel.
+- Added per-target `直接推送下一环节` actions for remote target tasks and generated local tasks, plus batch push controls for selected remote targets and selected local task records.
+
+### Changed (v2.0.16)
+
+- Changed the outer `飓风行动` dialog title back to `飓风行动工作台`, and moved `筛案、读案、识案、破案` into the workbench body as the larger primary page signal.
+- Changed the workbench intro copy to focus only on the functional flow: case-source querying, target-task formation, local landing, and downstream verification/push.
+- Changed the active workflow-step visual state to use deeper colored backgrounds, stronger rings, white active text, and a clearer `当前` badge so the selected step is easier to recognize at a glance.
+- Changed `选择案源` into a full-width query-first page: remote API URL is no longer edited inside the source page, query fields use the available width, and the lower area now shows case titles on the left and the selected case details on the right.
+- Changed remote-case checkbox selection to live inside `选择案源`, keeping selection, current-result filtering, selected-only filtering, tag filtering, and case detail reading in the same stage.
+- Changed remote search behavior so an empty query result stays on `选择案源` and shows `没有符合条件的案件`, instead of jumping to the next workflow step with an empty screening surface.
+- Changed `筛选查案` into `形成目标任务`; this stage now presents brief target-case information on the left and the decomposed, push-ready Prompt on the right.
+- Changed `导入落地` so selected target tasks are shown as a clear landing list, while bulk import and bulk downstream push live in the stage action bar and per-item downstream push lives on each target row.
+- Changed `核查推进` task handling so the local task list supports both batch queue push and per-task direct downstream push, making the final workflow stage align with the same single/batch action model.
+
+### Fixed (v2.0.16)
+
+- Fixed the confusing split between source selection and screening by preventing query results and selection actions from being separated across different workflow pages.
+- Fixed persistent success notices that remained in the workbench after refresh/save/copy/push operations, reducing visual clutter during repeated operator workflows.
+- Fixed the overly pale selected-step state that made the active `01/02/03/04` stage difficult to distinguish in dense workbench layouts.
+- Fixed empty remote search results incorrectly advancing the workflow into the next stage even though there was no case to review, select, import, or push.
+- Fixed scattered case actions such as `查看全文`, `推送当前案情`, `直接导入已勾选`, and next-step controls by consolidating primary actions into the workflow action bar and keeping row-level direct push where it belongs.
+
 ## v2.0.15 - 2026-05-21
 
 ### Added (v2.0.15)

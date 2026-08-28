@@ -56,7 +56,7 @@ def get_fonts_dir():
         return project_root / "assets" / "fonts"
 
     # Fallback to absolute known path for this specific environment
-    fallback = Path("/Users/m3max/IdeaProjects/DeepAnalyze/assets/fonts")
+    fallback = Path("/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts")
     if fallback.exists():
         return fallback
 

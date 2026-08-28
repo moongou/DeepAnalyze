@@ -28,7 +28,7 @@ answer = deepanalyze.generate(prompt, workspace=workspace)
 print(answer["reasoning"])
 ```
 
-## DeepAnalyze's Output
+## Output from 观雨
 
 ````text
 <Analyze>
@@ -914,10 +914,10 @@ Future research should build on these findings by incorporating additional insti
 ## Other LLMs's Output
 
 - You can also test closed-source LLMs such as ChatGPT, Gemini, and Claude, and share the results here for comparison.
-- DeepAnalyze only has 8B parameters, so we also welcome examples where DeepAnalyze performs slightly worse than the closed-source LLMs (screenshots of the results are also acceptable) — this will help us improve DeepAnalyze.
+- 观雨 only has 8B parameters, so we also welcome examples where 观雨 performs slightly worse than the closed-source LLMs (screenshots of the results are also acceptable) — this will help us improve 观雨.
 
 
 ## Insights
 
-- DeepAnalyze is capable of processing a wide range of file types and conducting open-ended data research, ultimately generating a comprehensive analytical report. 
+- 观雨 is capable of processing a wide range of file types and conducting open-ended data research, ultimately generating a comprehensive analytical report.
 - The report covers sections such as Introduction, Enrollment Patterns and Temporal Trends, Institutional Transfer Networks and Mobility Patterns, Financial and Employment Status Correlates, Institutional Comparisons and Policy Implications, and Conclusion and Future Research Directions, making it both thorough and highly informative.

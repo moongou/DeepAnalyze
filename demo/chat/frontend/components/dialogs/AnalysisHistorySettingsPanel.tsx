@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { Activity, AlertTriangle, Clock3, Database, History, Loader2, RefreshCw, ShieldCheck, Trash2, Workflow } from "lucide-react";
+import { Activity, AlertTriangle, Clock3, History, Loader2, RefreshCw, ShieldCheck, Trash2, Workflow } from "lucide-react";
 
 export interface AnalysisHistorySettings {
   enabled: boolean;
@@ -102,6 +102,11 @@ interface DetailRow {
   value: string;
 }
 
+interface FilteredEventGroup {
+  group: AnalysisEventGroup;
+  events: AnalysisHistoryEvent[];
+}
+
 const statusTone: Record<string, string> = {
   completed: "text-emerald-700 bg-emerald-50 border-emerald-200 dark:text-emerald-300 dark:bg-emerald-950/40 dark:border-emerald-900",
   failed: "text-rose-700 bg-rose-50 border-rose-200 dark:text-rose-300 dark:bg-rose-950/40 dark:border-rose-900",
@@ -179,6 +184,27 @@ function parseTimestamp(value?: string) {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+function buildGroupSelectionKey(group: AnalysisEventGroup) {
+  return `${group.id}-${group.firstEvent.sequence}`;
+}
+
+function computeGroupDurationMs(events: AnalysisHistoryEvent[]) {
+  if (events.length === 0) return 0;
+
+  const sumElapsed = events.reduce((total, event) => {
+    const value = Number(event.elapsed_ms || 0);
+    if (!Number.isFinite(value) || value <= 0) return total;
+    return total + value;
+  }, 0);
+
+  if (sumElapsed > 0) return sumElapsed;
+
+  const start = parseTimestamp(events[0]?.timestamp);
+  const end = parseTimestamp(events[events.length - 1]?.timestamp);
+  if (end > start) return end - start;
+  return 0;
+}
+
 function formatDetailJson(details?: Record<string, unknown>) {
   if (!details || Object.keys(details).length === 0) return "";
   try {
@@ -198,9 +224,9 @@ function truncateText(value: string | undefined, maxLength: number) {
 function getRoundLabel(event: AnalysisHistoryEvent) {
   const round = event.details?.round;
   if (typeof round === "number" || typeof round === "string") {
-    return `round ${String(round)}`;
+    return `第 ${String(round)} 轮`;
   }
-  return "系统事件";
+  return "系统流程";
 }
 
 function mergeStatus(current: string, next: string) {
@@ -411,20 +437,18 @@ export function AnalysisHistorySettingsPanel({
   onSelectRun,
   onDeleteSessions,
 }: AnalysisHistorySettingsPanelProps) {
-  const [selectedGroup, setSelectedGroup] = useState<AnalysisEventGroup | null>(null);
+  const [activeMoreSessionId, setActiveMoreSessionId] = useState<string | null>(null);
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
   const [detailKeyword, setDetailKeyword] = useState("");
   const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
 
   const recentSessions = useMemo(() => buildRecentSessions(runs), [runs]);
   const groupedEvents = useMemo(() => buildEventGroups(events), [events]);
   const visibleEventCount = useMemo(() => groupedEvents.reduce((total, group) => total + group.events.length, 0), [groupedEvents]);
-  const hiddenEventCount = Math.max(events.length - visibleEventCount, 0);
-  const selectedRequestSummary = selectedRun?.request_summary;
   const selectedSession = useMemo(() => {
     if (!selectedRun) return recentSessions[0] || null;
     return recentSessions.find((item) => item.sessionId === (selectedRun.session_id || selectedRun.run_id)) || recentSessions[0] || null;
   }, [recentSessions, selectedRun]);
-  const selectedRunMeta = useMemo(() => (selectedRun ? buildRunMeta(selectedRun) : []), [selectedRun]);
   const allSessionIds = useMemo(() => recentSessions.map((item) => item.sessionId), [recentSessions]);
   const allSessionsSelected = allSessionIds.length > 0 && selectedSessionIds.length === allSessionIds.length;
 
@@ -440,33 +464,58 @@ export function AnalysisHistorySettingsPanel({
   }, [allSessionIds]);
 
   useEffect(() => {
-    if (!selectedRun || groupedEvents.length === 0) {
-      setSelectedGroup(null);
-      return;
+    if (!activeMoreSessionId) return;
+    if (!allSessionIds.includes(activeMoreSessionId)) {
+      setActiveMoreSessionId(null);
     }
+  }, [activeMoreSessionId, allSessionIds]);
 
-    setSelectedGroup((previous) => {
-      if (!previous) return groupedEvents[0];
-      const next = groupedEvents.find((group) => group.id === previous.id && group.firstEvent.sequence === previous.firstEvent.sequence);
-      return next || groupedEvents[0];
-    });
-  }, [groupedEvents, selectedRun]);
-
-  const currentGroup = selectedGroup || groupedEvents[0] || null;
-
-  const selectedGroupEvents = useMemo(() => {
-    if (!currentGroup) return [];
+  const filteredGroups = useMemo<FilteredEventGroup[]>(() => {
     const keyword = detailKeyword.trim().toLowerCase();
-    if (!keyword) return currentGroup.events;
-
-    return currentGroup.events.filter((event) => {
+    const filterEvents = (eventList: AnalysisHistoryEvent[]) => eventList.filter((event) => {
       const detailJson = formatDetailJson(event.details as Record<string, unknown> | undefined);
       const haystack = [event.event, event.stage, event.status, event.message, detailJson]
         .map((item) => String(item || "").toLowerCase())
         .join("\n");
       return haystack.includes(keyword);
     });
-  }, [currentGroup, detailKeyword]);
+
+    return groupedEvents
+      .map((group) => ({
+        group,
+        events: keyword ? filterEvents(group.events) : group.events,
+      }))
+      .filter((item) => item.events.length > 0);
+  }, [groupedEvents, detailKeyword]);
+
+  const filteredEventCount = useMemo(
+    () => filteredGroups.reduce((total, item) => total + item.events.length, 0),
+    [filteredGroups],
+  );
+
+  useEffect(() => {
+    if (filteredGroups.length === 0) {
+      setSelectedGroupKey(null);
+      return;
+    }
+
+    setSelectedGroupKey((previous) => {
+      if (previous && filteredGroups.some((item) => buildGroupSelectionKey(item.group) === previous)) {
+        return previous;
+      }
+      return buildGroupSelectionKey(filteredGroups[0].group);
+    });
+  }, [filteredGroups]);
+
+  const currentGroupEntry = useMemo(() => {
+    if (filteredGroups.length === 0) return null;
+    if (!selectedGroupKey) return filteredGroups[0];
+    return filteredGroups.find((item) => buildGroupSelectionKey(item.group) === selectedGroupKey) || filteredGroups[0];
+  }, [filteredGroups, selectedGroupKey]);
+
+  const currentGroup = currentGroupEntry?.group || null;
+  const selectedGroupEvents = currentGroupEntry?.events || [];
+  const currentGroupDurationMs = useMemo(() => computeGroupDurationMs(selectedGroupEvents), [selectedGroupEvents]);
 
   const toggleSessionSelection = (sessionId: string) => {
     setSelectedSessionIds((previous) => (
@@ -550,34 +599,31 @@ export function AnalysisHistorySettingsPanel({
         </div>
       </section>
 
-      <section className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[280px_240px_minmax(0,1fr)]">
+      <section className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[280px_250px_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-            <div>
-              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">Session 列表</div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">点击 session 后，在右侧查看当前 run；勾选后可批量删除。</div>
-            </div>
+            <div className="text-sm font-medium text-slate-900 dark:text-slate-100">Session 列表</div>
             <div className="flex items-center gap-2">
               {recentSessions.length > 0 ? (
-                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={toggleAllSessions}>
+                <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={toggleAllSessions}>
                   {allSessionsSelected ? "清空" : "全选"}
                 </Button>
               ) : null}
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 px-2 text-xs border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
+                className="h-7 px-2 text-[11px] border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
                 onClick={handleDeleteSelectedSessions}
                 disabled={selectedSessionIds.length === 0 || Boolean(isDeleting)}
               >
-                {isDeleting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1.5 h-3.5 w-3.5" />}
-                删除所选
+                {isDeleting ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 h-3.5 w-3.5" />}
+                删除
               </Button>
               {isLoading ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : null}
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 space-y-2 overflow-y-auto p-3">
+          <div className="flex-1 min-h-0 space-y-2 overflow-y-auto p-2">
             {recentSessions.length === 0 ? (
               <div className="text-xs leading-6 text-slate-500 dark:text-slate-400">暂无分析历史。启用后，从下一次分析开始会持续记录关键过程。</div>
             ) : (
@@ -585,34 +631,78 @@ export function AnalysisHistorySettingsPanel({
                 const active = selectedSession?.sessionId === session.sessionId;
                 const checked = selectedSessionIds.includes(session.sessionId);
                 const run = session.latestRun;
+                const sessionMeta = buildRunMeta(run);
+                const completedFlag = run.status === "completed" ? "true" : "false";
+                const showMore = activeMoreSessionId === session.sessionId;
+
                 return (
                   <div
                     key={session.sessionId}
-                    className={`w-full rounded-lg border p-3 text-left transition-colors ${active ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/20" : "border-slate-200 hover:border-cyan-300 dark:border-slate-800 dark:hover:border-cyan-900"}`}
+                    onClick={() => onSelectRun(run.run_id)}
+                    className={`w-full cursor-pointer rounded-md border p-2 text-left transition-colors ${active ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/20" : "border-slate-200 hover:border-cyan-300 dark:border-slate-800 dark:hover:border-cyan-900"}`}
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-2">
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleSessionSelection(session.sessionId)}
-                        className="mt-1 h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
+                        onClick={(event) => event.stopPropagation()}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
                         aria-label={`选择 ${session.sessionId}`}
                       />
-                      <button type="button" onClick={() => onSelectRun(run.run_id)} className="min-w-0 flex-1 text-left">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="truncate text-[12px] font-semibold text-slate-900 dark:text-slate-100" title={session.sessionId}>{truncateText(session.sessionId, 44) || session.sessionId}</div>
-                            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{formatDateTime(run.started_at)} · 最近 {session.runs.length} 次 run</div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1 text-left">
+                            <div className="truncate text-[11px] font-semibold text-slate-900 dark:text-slate-100" title={session.sessionId}>
+                              {truncateText(session.sessionId, 34) || session.sessionId}
+                            </div>
                           </div>
-                          <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[run.status] || statusTone.info}`}>{run.status}</span>
+                          <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] ${statusTone[run.status] || statusTone.info}`}>{run.status}</span>
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-                          <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">耗时 {formatDuration(run.duration_ms)}</span>
-                          <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">事件 {run.event_count || 0}</span>
-                          <span className="rounded-full border border-slate-200 px-2 py-0.5 dark:border-slate-700">{run.request_summary?.model_provider?.model || run.request_summary?.model_provider?.label || "未标注模型"}</span>
+
+                        <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">时间 {formatDateTime(run.started_at)}</div>
+                        <div className="mt-1 flex flex-wrap gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                          <span className="rounded-full border border-slate-200 px-1.5 py-0.5 dark:border-slate-700">completed {completedFlag}</span>
+                          <span className="rounded-full border border-slate-200 px-1.5 py-0.5 dark:border-slate-700">耗时 {formatDuration(run.duration_ms)}</span>
                         </div>
-                        <div className="mt-2 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{session.summary}</div>
-                      </button>
+
+                        <div className="mt-1.5 flex items-center justify-between gap-2">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">{session.runs.length} 次 run</div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-6 px-1.5 text-[10px]"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setActiveMoreSessionId(showMore ? null : session.sessionId);
+                            }}
+                          >
+                            更多
+                          </Button>
+                        </div>
+
+                        {showMore ? (
+                          <div className="mt-2 rounded-md border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900/40" onClick={(event) => event.stopPropagation()}>
+                            <div className="text-[11px] font-medium text-slate-700 dark:text-slate-200">运行元信息</div>
+                            {run.username ? (
+                              <div className="mt-1.5 text-[10px] text-slate-600 dark:text-slate-300">
+                                发起用户：<span className="font-medium text-slate-800 dark:text-slate-100">{run.username}</span>
+                              </div>
+                            ) : null}
+                            <div className="mt-1.5 grid gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                              {sessionMeta.map((item) => (
+                                <span key={item} className="truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900" title={item}>
+                                  {item}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="mt-1.5 max-h-20 overflow-y-auto rounded-md border border-slate-200 bg-slate-50/80 px-2 py-1.5 text-[10px] leading-5 text-slate-700 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-200">
+                              {run.last_problem || run.last_message || session.summary || "暂无重要提示"}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 );
@@ -621,46 +711,55 @@ export function AnalysisHistorySettingsPanel({
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-col rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
-          <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
+          <div className="border-b border-slate-200 px-3 py-3 dark:border-slate-800">
             <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
               <Workflow className="h-4 w-4 text-cyan-600" />
-              关键阶段
+              阶段时间轴
             </div>
-            <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">按阶段聚合同类事件，先看关键过程，再展开细节。</div>
+            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">按阶段紧凑浏览，快速定位耗时与异常状态。</div>
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto p-2">
             {!selectedRun ? (
-              <div className="flex h-full items-center justify-center px-4 text-center text-xs leading-6 text-slate-500 dark:text-slate-400">
-                先在左侧选择一个 session。
-              </div>
+              <div className="flex h-full items-center justify-center px-3 text-center text-xs leading-6 text-slate-500 dark:text-slate-400">先在左侧选择一个 session。</div>
             ) : groupedEvents.length === 0 ? (
-              <div className="flex h-full items-center justify-center px-4 text-center text-xs leading-6 text-slate-500 dark:text-slate-400">
-                当前 run 没有可读的关键事件，可按需提高追踪粒度。
-              </div>
+              <div className="flex h-full items-center justify-center px-3 text-center text-xs leading-6 text-slate-500 dark:text-slate-400">当前 run 没有可读的关键事件，可按需提高追踪粒度。</div>
+            ) : filteredGroups.length === 0 ? (
+              <div className="flex h-full items-center justify-center px-3 text-center text-xs leading-6 text-slate-500 dark:text-slate-400">没有匹配到阶段，请调整关键词。</div>
             ) : (
-              <div className="space-y-2">
-                {groupedEvents.map((group) => {
-                  const active = currentGroup && group.id === currentGroup.id && group.firstEvent.sequence === currentGroup.firstEvent.sequence;
-                  return (
-                    <button
-                      key={`${group.id}-${group.firstEvent.sequence}`}
-                      type="button"
-                      onClick={() => setSelectedGroup(group)}
-                      className={`w-full rounded-lg border p-3 text-left transition-colors ${active ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/20" : "border-slate-200 bg-white hover:border-cyan-300 dark:border-slate-800 dark:bg-gray-950 dark:hover:border-cyan-900"}`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-slate-900 dark:text-slate-100">{group.count > 1 ? `${group.stageLabel} ${group.count} 条` : `${group.stageLabel} / ${group.firstEvent.event}`}</div>
-                          <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">{group.roundLabel} · 序号 {group.firstEvent.sequence}-{group.lastEvent.sequence}</div>
-                          <div className="mt-1 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{group.summary || "查看详情"}</div>
+              <div className="relative pl-4">
+                <div className="pointer-events-none absolute bottom-2 left-[7px] top-1 w-px bg-slate-200 dark:bg-slate-700" />
+                <div className="space-y-2">
+                  {filteredGroups.map(({ group, events: groupEvents }) => {
+                    const groupKey = buildGroupSelectionKey(group);
+                    const active = selectedGroupKey === groupKey;
+                    const stageDurationMs = computeGroupDurationMs(groupEvents);
+                    const firstVisibleEvent = groupEvents[0];
+
+                    return (
+                      <button
+                        key={groupKey}
+                        type="button"
+                        onClick={() => setSelectedGroupKey(groupKey)}
+                        className={`relative w-full rounded-md border px-2.5 py-2 pl-5 text-left transition-colors ${active ? "border-cyan-400 bg-cyan-50 dark:border-cyan-800 dark:bg-cyan-950/20" : "border-slate-200 bg-white hover:border-cyan-300 dark:border-slate-800 dark:bg-gray-950 dark:hover:border-cyan-900"}`}
+                      >
+                        <span className={`absolute left-[1px] top-3 h-3 w-3 rounded-full border-2 ${active ? "border-cyan-600 bg-white dark:border-cyan-400 dark:bg-slate-950" : "border-slate-400 bg-white dark:border-slate-500 dark:bg-slate-900"}`} />
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-[11px] font-semibold text-slate-900 dark:text-slate-100">{group.stageLabel}</div>
+                            <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">{group.roundLabel} · 序号 {firstVisibleEvent.sequence}</div>
+                          </div>
+                          <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] ${statusTone[group.status] || statusTone.info}`}>{group.status}</span>
                         </div>
-                        <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[group.status] || statusTone.info}`}>{group.status}</span>
-                      </div>
-                    </button>
-                  );
-                })}
+                        <div className="mt-1 flex flex-wrap gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                          <span className="rounded-full border border-slate-200 px-1.5 py-0.5 dark:border-slate-700">耗时 {formatDuration(stageDurationMs)}</span>
+                          <span className="rounded-full border border-slate-200 px-1.5 py-0.5 dark:border-slate-700">{groupEvents.length} 条</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -672,39 +771,18 @@ export function AnalysisHistorySettingsPanel({
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
                   <Workflow className="h-4 w-4 shrink-0 text-cyan-600" />
-                  <span className="shrink-0">{selectedRun ? "详细信息" : "选择左侧 session 查看重要过程"}</span>
+                  <span className="min-w-0 break-all">
+                    {selectedRun ? `关键阶段详情（${selectedRun.session_id}）` : "选择左侧 session 查看关键阶段详情"}
+                  </span>
                   {selectedRun ? <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${statusTone[selectedRun.status] || statusTone.info}`}>{selectedRun.status}</span> : null}
-                  {selectedRun ? (
-                    <span className="ml-auto min-w-0 max-w-full truncate rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300" title={selectedRun.session_id}>
-                      {selectedRun.session_id}
-                    </span>
-                  ) : null}
                 </div>
-                {selectedRun ? (
-                  <>
-                    <div className="mt-2 grid gap-2 text-[11px] text-slate-500 dark:text-slate-400 md:grid-cols-2 xl:grid-cols-4">
-                      <div>开始: <span className="text-slate-800 dark:text-slate-200">{formatDateTime(selectedRun.started_at)}</span></div>
-                      <div>耗时: <span className="text-slate-800 dark:text-slate-200">{formatDuration(selectedRun.duration_ms)}</span></div>
-                      <div>事件: <span className="text-slate-800 dark:text-slate-200">{selectedRun.event_count || 0}</span></div>
-                      <div>噪声折叠: <span className="text-slate-800 dark:text-slate-200">{hiddenEventCount} 条</span></div>
-                    </div>
-                    <div className="mt-2 grid gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-7">
-                      {selectedRunMeta.map((item) => (
-                        <span key={item} className="min-w-0 truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900" title={item}>{item}</span>
-                      ))}
-                    </div>
-                    <div className="mt-2 max-h-16 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-[12px] leading-5 text-slate-700 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-200">
-                      {selectedRun.last_problem || selectedRun.last_message || selectedSession?.summary || "暂无重要提示"}
-                    </div>
-                  </>
-                ) : (
-                  <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">下方内容专注展示配置、阶段摘要和关键 details，重复元信息默认压缩。</div>
-                )}
+                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  按关键阶段直接展示具体信息，向下滚动查看完整过程。当前显示 {filteredEventCount} / {visibleEventCount} 条关键事件。
+                </div>
               </div>
 
               <div className="w-full shrink-0 xl:w-[240px]">
                 <Input aria-label="分析历史事件过滤" title="分析历史事件过滤" value={detailKeyword} onChange={(event) => setDetailKeyword(event.target.value)} placeholder="按事件名、消息或 details 过滤" className="h-8" />
-                <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">当前显示 {selectedGroupEvents.length} / {currentGroup?.events.length || 0} 条关键事件</div>
               </div>
             </div>
           </div>
@@ -716,68 +794,75 @@ export function AnalysisHistorySettingsPanel({
               <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">请先在左侧选择一个最近 session。</div>
             ) : groupedEvents.length === 0 ? (
               <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">当前 run 没有可读的关键事件。若需要排查流式细节，可开启更高粒度记录。</div>
+            ) : filteredGroups.length === 0 ? (
+              <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">没有匹配到事件，请调整关键词。</div>
             ) : (
               <div className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-gray-950">
                 <div className="border-b border-slate-200 px-3 py-3 dark:border-slate-800">
                   {currentGroup ? (
                     <>
                       <div className="flex items-center justify-between gap-2">
-                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">{currentGroup.count > 1 ? `${currentGroup.stageLabel} ${currentGroup.count} 条关键事件` : `${currentGroup.stageLabel} / ${currentGroup.firstEvent.event}`}</div>
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {currentGroup.stageLabel}
+                          {selectedGroupEvents.length > 1 ? ` · ${selectedGroupEvents.length} 条事件` : ""}
+                        </div>
                         <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusTone[currentGroup.status] || statusTone.info}`}>{currentGroup.status}</span>
                       </div>
-                      <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">{currentGroup.roundLabel} · {formatDateTime(currentGroup.firstEvent.timestamp)} 至 {formatDateTime(currentGroup.lastEvent.timestamp)}</div>
+                      <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                        {currentGroup.roundLabel} · 序号 {selectedGroupEvents[0]?.sequence || "-"}-{selectedGroupEvents[selectedGroupEvents.length - 1]?.sequence || "-"} · 阶段耗时 {formatDuration(currentGroupDurationMs)}
+                      </div>
                     </>
                   ) : (
-                    <div className="text-sm text-slate-500">请选择一个分组</div>
+                    <div className="text-sm text-slate-500">请选择一个阶段</div>
                   )}
                 </div>
 
                 <div className="flex-1 space-y-3 overflow-y-scroll p-3 [scrollbar-gutter:stable]">
-                    {selectedGroupEvents.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">没有匹配到事件，请调整关键词。</div>
-                    ) : (
-                      selectedGroupEvents.map((event) => {
-                        const detailRows = buildImportantDetailRows(event);
-                        const detailJson = formatDetailJson(event.details as Record<string, unknown> | undefined);
-                        return (
-                          <div key={`${event.run_id}-${event.sequence}`} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-gray-950">
-                            <div className="flex items-center justify-between gap-3">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-slate-900 px-2 text-[10px] text-white">{event.sequence}</span>
-                                <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">{getStageLabel(event.stage)} / {event.event}</span>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-2">
-                                <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusTone[event.status] || statusTone.info}`}>{event.status}</span>
-                                <span className="text-[10px] text-slate-500 dark:text-slate-400">{formatDuration(event.elapsed_ms)}</span>
-                              </div>
+                  {selectedGroupEvents.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">当前阶段暂无可展示事件。</div>
+                  ) : (
+                    selectedGroupEvents.map((event) => {
+                      const detailRows = buildImportantDetailRows(event);
+                      const detailJson = formatDetailJson(event.details as Record<string, unknown> | undefined);
+                      return (
+                        <div key={`${event.run_id}-${event.sequence}`} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-gray-950">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-slate-900 px-2 text-[10px] text-white">{event.sequence}</span>
+                              <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">{event.event}</span>
                             </div>
-                            <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-slate-500 dark:text-slate-400">
-                              <span>{formatDateTime(event.timestamp)}</span>
-                              <span>{getRoundLabel(event)}</span>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span className={`rounded-full border px-2 py-0.5 text-[10px] ${statusTone[event.status] || statusTone.info}`}>{event.status}</span>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">耗时 {formatDuration(event.elapsed_ms)}</span>
                             </div>
-                            {event.message ? <div className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-800 dark:text-slate-200">{event.message}</div> : null}
-                            {detailRows.length > 0 ? (
-                              <div className="mt-3 grid gap-2 md:grid-cols-2">
-                                {detailRows.map((row) => (
-                                  <div key={`${event.sequence}-${row.label}-${row.value}`} className="rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-700 dark:bg-slate-900/40">
-                                    <div className="text-[10px] uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400">{row.label}</div>
-                                    <div className="mt-1 text-[12px] leading-5 text-slate-800 dark:text-slate-200">{row.value}</div>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : null}
-                            {detailJson ? (
-                              <details className="mt-3 rounded-md border border-slate-200 bg-slate-50/80 p-2 text-[11px] dark:border-slate-700 dark:bg-slate-900/40">
-                                <summary className="cursor-pointer select-none text-[11px] text-slate-600 dark:text-slate-300">查看原始 details JSON</summary>
-                                <pre className="mt-2 overflow-auto rounded-md bg-slate-950 p-3 text-[11px] leading-5 text-cyan-100">{detailJson}</pre>
-                              </details>
-                            ) : null}
                           </div>
-                        );
-                      })
-                    )}
-                  </div>
+                          <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-slate-500 dark:text-slate-400">
+                            <span>{formatDateTime(event.timestamp)}</span>
+                            <span>{getRoundLabel(event)}</span>
+                          </div>
+                          {event.message ? <div className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-800 dark:text-slate-200">{event.message}</div> : null}
+                          {detailRows.length > 0 ? (
+                            <div className="mt-3 grid gap-2 md:grid-cols-2">
+                              {detailRows.map((row) => (
+                                <div key={`${event.sequence}-${row.label}-${row.value}`} className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-slate-700 dark:bg-slate-900/50">
+                                  <div className="text-[10px] uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400">{row.label}</div>
+                                  <div className="mt-1 text-[12px] leading-5 text-slate-800 dark:text-slate-200">{row.value}</div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                          {detailJson ? (
+                            <details className="mt-3 rounded-md border border-slate-200 bg-slate-50/70 p-2 text-[11px] dark:border-slate-700 dark:bg-slate-900/50">
+                              <summary className="cursor-pointer select-none text-[11px] text-slate-600 dark:text-slate-300">查看原始 details JSON</summary>
+                              <pre className="mt-2 overflow-auto rounded-md bg-slate-950 p-3 text-[11px] leading-5 text-cyan-100">{detailJson}</pre>
+                            </details>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
+              </div>
             )}
           </div>
         </div>

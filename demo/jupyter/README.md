@@ -1,10 +1,10 @@
-# DeepAnalyze Jupyter Frontend
+# 观雨 Jupyter Frontend
 
 [中文](./README_ZH.md) | English
 
 ## Project Introduction
 
-The DeepAnalyze Jupyter Frontend is a Jupyter Notebook interface implementation for the DeepAnalyze data science agent. This project provides an interactive environment that allows users to interact with the DeepAnalyze model through the familiar Jupyter Notebook interface, enabling complete data science workflows including data preparation, analysis, modeling, visualization, and report generation.
+The 观雨 Jupyter Frontend is a Jupyter Notebook interface implementation for the 观雨 data science agent. This project provides an interactive environment that allows users to interact with the 观雨 model through the familiar Jupyter Notebook interface, enabling complete data science workflows including data preparation, analysis, modeling, visualization, and report generation.
 
 ## Quick Start
 
@@ -58,7 +58,7 @@ uv run CLI.py
 
 After running `uv run CLI.py`, a `workspace` directory will be created under the `jupyter` directory as the Jupyter working directory, and `deep_analyze.ipynb` will be created as the analysis file. You can upload the required datasets in Jupyter Lab (or directly copy them to the `workspace` directory).
 
-Enter the following commands in the terminal to start interacting with the DeepAnalyze model:
+Enter the following commands in the terminal to start interacting with the 观雨 model:
 ```
 >>> Analyze this dataset and generate visualization charts
 >>> Perform regression analysis on this data and explain the results

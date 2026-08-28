@@ -24,4 +24,4 @@ I have already:
 You can open **Activity Monitor** -> **Window** -> **GPU History** to see your M3 Max GPU working during inference.
 
 ---
-*DeepAnalyze MLX Optimization for Apple Silicon*
+*观雨 MLX Optimization for Apple Silicon*

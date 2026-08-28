@@ -13,6 +13,11 @@ interface DbConfig {
   database: string;
   properties?: string;
   region?: string;
+  use_env_credentials?: boolean;
+  tunnel_endpoint?: string;
+  logview_host?: string;
+  quota_name?: string;
+  endpoint_mode?: string;
 }
 
 interface UseDatabaseOptions {
@@ -145,7 +150,12 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         db_type: normalizedType,
         config: { host: endpoint, database: trimmedDatabase,
                   user: (dbConfig.user || "").trim(), password: dbConfig.password || "",
-                  properties: (dbConfig.properties || "").trim() },
+                  properties: (dbConfig.properties || "").trim(),
+                  use_env_credentials: Boolean(dbConfig.use_env_credentials),
+                  tunnel_endpoint: (dbConfig.tunnel_endpoint || "").trim(),
+                  logview_host: (dbConfig.logview_host || "").trim(),
+                  quota_name: (dbConfig.quota_name || "").trim(),
+                  endpoint_mode: (dbConfig.endpoint_mode || "public").trim() },
       };
     }
     if (normalizedType === "dataworks") {

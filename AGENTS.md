@@ -21,3 +21,8 @@
 - 8420 历史上可能被 `frps` 占用；处理 HTTPS 入口前先确认它未占用该端口。
 - Detached release 长时间显示 `pending` 不等于失败；如果远端 `npm install` 或 `npm ci` 仍在运行且 `demo/chat/frontend/node_modules` 持续增长，先继续等待。
 - `deepanalyze-web` 如果在 systemd 下以 `status=127` 失败，优先检查是否仍通过相对 PATH 启动 Next.js；已验证可用的方式是绝对 `node` 加绝对 `next` 路径。
+
+## Local HaiSee Handoff
+
+- HaiSee 一次性交接使用本机 `http://127.0.0.1:8200/api/integrations/haisee/handoffs`；前端通过 `/v1/integrations/haisee/handoffs` 同源代理读取并消费令牌。
+- 带 `haisee_handoff` 查询参数启动时，先以本机内建 `rfg` 空密码自动登录并验证成功，之后才清空旧会话、填入提示词和消费令牌；后续分析必须由用户手动发送。

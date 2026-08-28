@@ -25,6 +25,7 @@ import sqlite3
 import hashlib
 import secrets
 import time as time_module
+import queue
 import jwt
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query, Depends, Request
 from fastapi.responses import JSONResponse, Response, FileResponse
@@ -91,6 +92,7 @@ from pdf_utils import (
 )
 from marketplace_runtime import execute_marketplace_code_safe
 from case_finding_service import CaseFindingService
+from haisee_handoff import HaiSeeHandoffStore, is_loopback_client
 
 from docx_utils import (
     generate_docx as generate_docx_module,
@@ -1066,6 +1068,49 @@ def execute_sql_safe(
     if not db_source or not isinstance(db_source, dict):
         return "[SQL Error]: 当前分析未选择可执行 SQL 的数据库数据源"
 
+    def _format_sql_columns(column_names: List[str], limit: int = 160) -> str:
+        if not column_names:
+            return "(none)"
+        visible = [str(item) for item in column_names[:limit]]
+        suffix = f" ... (+{len(column_names) - limit} more)" if len(column_names) > limit else ""
+        return ", ".join(visible) + suffix
+
+    def _format_sql_result_output(
+        *,
+        source_label: str,
+        dialect: str,
+        rows: List[tuple],
+        columns: List[str],
+        truncated: bool,
+        duration_ms: int,
+        output_name: str,
+        sql_notes: str = "none",
+        statement_suffix: str = "",
+    ) -> str:
+        preview_column_count = min(len(columns), 12)
+        preview_row_count = min(len(rows), 8)
+        preview_lines: List[str] = []
+        if columns:
+            preview_lines.append(" | ".join(map(str, columns[:preview_column_count])))
+            for row in rows[:preview_row_count]:
+                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:preview_column_count]))
+        preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
+        preview_note = (
+            f"下方预览只显示前 {preview_row_count} 行、前 {preview_column_count}/{len(columns)} 列；"
+            f"CSV 已包含本次物化结果的全部 {len(columns)} 个返回字段。"
+        )
+        if truncated:
+            preview_note += f" 行数达到上限，仅物化前 {len(rows)} 行；需要完整明细时请先用更窄条件、聚合或分页 SQL 继续取数。"
+        return (
+            f"[SQL OK] source={source_label}, dialect={dialect}{statement_suffix}, rows={len(rows)}, "
+            f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={duration_ms}, "
+            f"sql_notes={sql_notes}\n"
+            f"[SQL Output] generated/{output_name}\n"
+            f"[SQL Columns] {_format_sql_columns(columns)}\n"
+            f"[SQL Preview Note] {preview_note}\n"
+            f"[SQL Preview]\n{preview_text}"
+        )
+
     try:
         db_type = normalize_db_type(db_source.get("db_type") or db_source.get("dbType"))
         protocol_type = get_db_protocol_type(db_type)
@@ -1133,24 +1178,22 @@ def execute_sql_safe(
                 dataframe.to_csv(output_path, index=False, encoding="utf-8-sig")
 
                 elapsed_ms = int((time_module.time() - started_at) * 1000)
-                preview_lines: List[str] = []
-                if columns:
-                    preview_lines.append(" | ".join(map(str, columns[:12])))
-                    for row in rows[:8]:
-                        preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:12]))
-                preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
                 statement_suffix = (
                     f", statement={statement_index}/{len(safe_sql_statements)}"
                     if len(safe_sql_statements) > 1
                     else ""
                 )
-                outputs.append(
-                    f"[SQL OK] source={source_label}, dialect={db_type}{statement_suffix}, rows={len(rows)}, "
-                    f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}, "
-                    f"sql_notes={','.join(sql_notes) if sql_notes else 'none'}\n"
-                    f"[SQL Output] {output_path.name}\n"
-                    f"[SQL Preview]\n{preview_text}"
-                )
+                outputs.append(_format_sql_result_output(
+                    source_label=source_label,
+                    dialect=db_type,
+                    rows=rows,
+                    columns=columns,
+                    truncated=truncated,
+                    duration_ms=elapsed_ms,
+                    output_name=output_path.name,
+                    sql_notes=','.join(sql_notes) if sql_notes else 'none',
+                    statement_suffix=statement_suffix,
+                ))
 
         engine.dispose()
         return "\n\n".join(outputs)
@@ -1378,6 +1421,7 @@ PROJECTS_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pr
 CONFIG_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs")
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deepanalyze.db")
 case_finding_service = CaseFindingService(CONFIG_BASE_DIR, WORKSPACE_BASE_DIR)
+haisee_handoff_store = HaiSeeHandoffStore()
 
 # Built-in superuser credentials can be configured via environment variables.
 # Default keeps backward compatibility with existing empty-password local setups,
@@ -1539,6 +1583,17 @@ def _save_user_config(username: str, filename: str, data) -> str:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     return path
+
+
+# 数据源记忆（Data Source Memory）：把对齐过的业务口径绑定到数据源，
+# plan 阶段自动加载、任务结束自动沉淀。复用每用户 configs 目录。
+try:
+    from datasource_memory import DataSourceMemoryStore as _DataSourceMemoryStore
+
+    DATASOURCE_MEMORY_STORE = _DataSourceMemoryStore(_get_user_config_dir)
+except Exception as _dsm_import_error:  # pragma: no cover - 容错降级
+    DATASOURCE_MEMORY_STORE = None
+    print(f"[datasource-memory] disabled: {_dsm_import_error}")
 
 
 MARKETPLACE_TOOL_FALLBACK_URL = "https://app.infinisynapse.com/tool"
@@ -2346,6 +2401,23 @@ def _resolve_marketplace_integration(item: Dict[str, Any]) -> Dict[str, Any]:
 
     install_state = install_index.get(item_id)
     entrypoint = str(item.get("entrypoint") or "").strip()
+    runtime = str(item.get("runtime") or "").strip().lower()
+    if entrypoint.startswith("builtin:") and entrypoint != "builtin:external_skill_reference":
+        return {
+            "integration_status": "ready",
+            "integration_route": "api_marketplace_builtin_runtime",
+            "integration_summary": "已接入本地内置技能运行时，可在私有环境中直接作为可用技能启用。",
+            "analysis_instruction": "任务匹配该技能时，可把它作为已安装技能纳入分析规划与执行链路。",
+            "analysis_ready": True,
+        }
+    if runtime in {"python", "workflow", "http"} and entrypoint and entrypoint != "builtin:external_skill_reference" and install_state:
+        return {
+            "integration_status": "ready",
+            "integration_route": "api_marketplace_runtime",
+            "integration_summary": "已安装到 API 技能运行时，可在私有环境中执行对应 marketplace skill。",
+            "analysis_instruction": "任务明确匹配时，应优先作为 marketplace skill 步骤执行，并记录运行结果。",
+            "analysis_ready": True,
+        }
     if install_state and str(install_state.get("status") or "") == "installed":
         if entrypoint == "builtin:external_skill_reference":
             install_config = install_state.get("config") if isinstance(install_state.get("config"), dict) else {}
@@ -2544,6 +2616,14 @@ def _extract_json_object_from_llm_output(raw_text: Any) -> Dict[str, Any]:
 
 _MANUAL_ANALYSIS_EXPECTED_KEYS = {
     "title",
+    "case_no",
+    "case_time",
+    "customs_office",
+    "illegal_behavior",
+    "violation_type",
+    "declaration_numbers",
+    "declared_hs_codes",
+    "actual_hs_codes",
     "summary",
     "severity",
     "analysis_focus",
@@ -2557,6 +2637,9 @@ _MANUAL_ANALYSIS_EXPECTED_KEYS = {
 }
 
 _MANUAL_ANALYSIS_LIST_FIELDS = {
+    "declaration_numbers",
+    "declared_hs_codes",
+    "actual_hs_codes",
     "analysis_targets",
     "dimensions",
     "behavior_features",
@@ -2567,6 +2650,14 @@ _MANUAL_ANALYSIS_LIST_FIELDS = {
 
 _MANUAL_ANALYSIS_FIELD_ALIASES = {
     "title": ("title", "案件标题", "标题", "线索主题", "案件名称", "案情标题"),
+    "case_no": ("case_no", "案件号", "案号", "处罚决定书文号", "案件编号", "caseNumber"),
+    "case_time": ("case_time", "时间", "涉案时间", "案发时间", "发生时间", "期间"),
+    "customs_office": ("customs_office", "海关", "起属海关", "直属海关", "所属海关", "customs_name"),
+    "illegal_behavior": ("illegal_behavior", "违法行为", "违法事实原文", "核心违法行为", "illegal_fact", "violation_fact"),
+    "violation_type": ("violation_type", "违法类型", "作案类型", "行为类型"),
+    "declaration_numbers": ("declaration_numbers", "报关单号", "报关单编号", "单证编号"),
+    "declared_hs_codes": ("declared_hs_codes", "申报商品编号", "申报HS编码", "申报税号"),
+    "actual_hs_codes": ("actual_hs_codes", "实际商品编号", "实际HS编码", "实际税号"),
     "summary": ("summary", "摘要", "案情摘要", "案件摘要", "简要案情", "概述"),
     "severity": ("severity", "风险强度", "风险等级", "严重程度", "risk_score"),
     "analysis_focus": ("analysis_focus", "分析重点", "核查重点", "核心问题", "风险焦点", "priority_focus"),
@@ -3059,10 +3150,17 @@ def _build_marketplace_catalog(username: str) -> Dict[str, Any]:
             else ""
         )
         merged.update(_resolve_marketplace_integration(merged))
+        if merged.get("integration_status") == "ready" and effective_status == "available":
+            merged["install_status"] = "installed"
+            merged["is_installed"] = True
+            merged["enabled"] = True
+            merged["installed_at"] = installed_at or _marketplace_now_iso()
+            merged["updated_at"] = updated_at or merged["installed_at"]
+            merged["notes"] = notes or "已完成本地接入并默认启用"
         return merged
 
-    tools = [merge_install_state(item) for item in tools]
-    skills = [merge_install_state(item) for item in skills]
+    tools = [item for item in (merge_install_state(item) for item in tools) if item.get("integration_status") == "ready"]
+    skills = [item for item in (merge_install_state(item) for item in skills) if item.get("integration_status") == "ready"]
     installed = [item for item in (tools + skills) if item["is_installed"]]
 
     installed_groups = [
@@ -3193,8 +3291,8 @@ ANALYSIS_HISTORY_DEFAULT_SETTINGS = {
     "capture_stream_progress": True,
     "capture_prompt_preview": True,
     "max_runs": 120,
-    "stream_progress_chunk_interval": 40,
-    "stream_progress_char_interval": 1600,
+    "stream_progress_chunk_interval": 12,
+    "stream_progress_char_interval": 500,
 }
 
 
@@ -3326,6 +3424,62 @@ def _save_analysis_history_index(username: str, data: Dict[str, Any]) -> str:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     return path
+
+
+def _require_analysis_history_requester(request: Request) -> str:
+    requester = canonicalize_username(get_current_user_from_token(request))
+    if not requester:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return requester
+
+
+def _resolve_analysis_history_target_username(requester: str, requested_username: Optional[str]) -> str:
+    target_username = canonicalize_username(requested_username) or requester
+    if is_builtin_superuser(requester):
+        return target_username
+    if target_username != requester:
+        raise HTTPException(status_code=403, detail="无权限访问其他用户的分析历史")
+    return requester
+
+
+def _attach_analysis_history_owner(run_summary: Dict[str, Any], owner_username: str) -> Dict[str, Any]:
+    normalized = dict(run_summary)
+    normalized["username"] = canonicalize_username(normalized.get("username")) or canonicalize_username(owner_username) or "default"
+    return normalized
+
+
+def _list_analysis_history_usernames_with_data() -> List[str]:
+    base_dir = Path(CONFIG_BASE_DIR)
+    if not base_dir.exists() or not base_dir.is_dir():
+        return []
+
+    usernames: List[str] = []
+    for child in base_dir.iterdir():
+        if not child.is_dir():
+            continue
+        normalized_username = canonicalize_username(child.name)
+        if not normalized_username:
+            continue
+        index_path = child / "analysis_history" / "index.json"
+        if index_path.exists() and index_path.is_file():
+            usernames.append(normalized_username)
+
+    return sorted(set(usernames))
+
+
+def _load_analysis_history_runs_for_user(username: str) -> List[Dict[str, Any]]:
+    normalized_username = canonicalize_username(username) or "default"
+    data = _normalize_analysis_history_index(normalized_username)
+    runs = [item for item in data.get("runs", []) if isinstance(item, dict)]
+    return [_attach_analysis_history_owner(item, normalized_username) for item in runs]
+
+
+def _sort_analysis_history_runs_desc(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return sorted(
+        runs,
+        key=lambda item: _parse_analysis_history_timestamp(item.get("started_at") or item.get("updated_at")) or datetime.min,
+        reverse=True,
+    )
 
 
 def _delete_analysis_history_runs(username: str, run_ids: List[str]) -> Dict[str, Any]:
@@ -4482,8 +4636,10 @@ def fetch_model_names(model_provider: Optional[Dict[str, Any]] = None) -> List[s
                     model_name = (item.get("id") or item.get("name") or "").strip()
                     if model_name:
                         models.append(model_name)
-    if config["model"] and config["model"] not in models:
-        models.insert(0, config["model"])
+    configured_model = (config.get("model") or "").strip()
+    if configured_model and configured_model in models:
+        models.remove(configured_model)
+        models.insert(0, configured_model)
     deduped: List[str] = []
     seen = set()
     for model_name in models:
@@ -5824,7 +5980,16 @@ _V1_REWRITE = {
     "/v1/case-finding/tasks":     "/api/case-finding/tasks",
     "/v1/case-finding/ingest":    "/api/case-finding/ingest",
     "/v1/case-finding/manual-analyze": "/api/case-finding/manual-analyze",
+    "/v1/case-finding/import/excel": "/api/case-finding/import/excel",
+    "/v1/case-finding/import/excel-file": "/api/case-finding/import/excel-file",
+    "/v1/case-finding/import/directory": "/api/case-finding/import/directory",
+    "/v1/case-finding/import/files": "/api/case-finding/import/files",
+    "/v1/case-finding/autonomous/generate": "/api/case-finding/autonomous/generate",
+    "/v1/case-finding/report-output-config": "/api/case-finding/report-output-config",
+    "/v1/datasource-memory":      "/api/datasource-memory",
+    "/v1/datasource-memory/rules": "/api/datasource-memory/rules",
     "/v1/chat/guidance":          "/api/chat/guidance",
+    "/v1/integrations/haisee/handoffs": "/api/integrations/haisee/handoffs",
     "/v1/code/execute":           "/execute",
 }
 _V1_PREFIX_REWRITE = {
@@ -5834,6 +5999,8 @@ _V1_PREFIX_REWRITE = {
     "/v1/files/":           "/workspace/",
     "/v1/analysis/history/": "/api/analysis/history/",
     "/v1/case-finding/":     "/api/case-finding/",
+    "/v1/datasource-memory/": "/api/datasource-memory/",
+    "/v1/integrations/haisee/handoffs/": "/api/integrations/haisee/handoffs/",
 }
 
 
@@ -6000,10 +6167,12 @@ async def list_model_names(body: dict = Body(...)):
         config = body.get("config") or body.get("model_provider") or {}
         normalized = normalize_model_provider_config(config)
         models = fetch_model_names(normalized)
+        configured_model = (normalized.get("model") or "").strip()
+        selected_model = configured_model if configured_model in models else (models[0] if models else configured_model)
         return {
             "success": True,
             "models": models,
-            "selected_model": normalized["model"],
+            "selected_model": selected_model,
             "message": f"已获取 {len(models)} 个模型名称",
             "tested_at": datetime.now().isoformat(timespec="seconds"),
         }
@@ -6148,8 +6317,24 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
     支持：pd.read_csv("data.csv") → pd.read_csv("converted/data (1).csv")
     """
     mapping = _build_filename_mapping(workspace_dir)
-    generated_dir = (Path(workspace_dir) / "generated").as_posix()
+    workspace_path = Path(workspace_dir)
+    generated_path = workspace_path / "generated"
+    generated_dir = generated_path.as_posix()
     converted_dir = "converted"
+    root_filenames = {
+        item.name
+        for item in workspace_path.iterdir()
+        if item.is_file() and item.name not in (".lib",)
+    }
+    generated_only_filenames = (
+        {
+            item.name
+            for item in generated_path.iterdir()
+            if item.is_file() and item.name not in root_filenames
+        }
+        if generated_path.exists()
+        else set()
+    )
 
     def _replace_generated_path(match: re.Match[str]) -> str:
         quote = match.group("quote")
@@ -6163,7 +6348,7 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
         code_str,
     )
 
-    if not mapping:
+    if not mapping and not generated_only_filenames:
         return code_str
 
     for orig_name, actual_name in mapping.items():
@@ -6187,6 +6372,16 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
                     )
                 except re.error:
                     pass
+
+    for generated_name in sorted(generated_only_filenames):
+        for quote in ['"', "'"]:
+            escaped_name = re.escape(generated_name)
+            replacement = f"{quote}generated/{generated_name}{quote}"
+            pattern_unsafe = f'(?<!generated/)(?<!{converted_dir}/){quote}{escaped_name}{quote}'
+            try:
+                code_str = re.sub(pattern_unsafe, replacement, code_str)
+            except re.error:
+                pass
     return code_str
 
 
@@ -6642,7 +6837,8 @@ async def v1_get_me(request: Request):
     }
 
 
-def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+def _build_user_login_activity_records(months: int = 1) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    timeline_days = max(30, min(90, int(months or 1) * 30))
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
@@ -6688,7 +6884,7 @@ def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str
 
     activity_map: Dict[str, Dict[str, Any]] = {}
 
-    def _build_activity_timeline(user_login_events: List[sqlite3.Row], runs: List[Dict[str, Any]], days: int = 14) -> List[Dict[str, Any]]:
+    def _build_activity_timeline(user_login_events: List[sqlite3.Row], runs: List[Dict[str, Any]], days: int = timeline_days) -> List[Dict[str, Any]]:
         today = datetime.now().date()
         buckets: Dict[str, Dict[str, Any]] = {}
         for offset in range(days - 1, -1, -1):
@@ -6839,15 +7035,16 @@ def _build_user_login_activity_records() -> Tuple[List[Dict[str, Any]], Dict[str
 
 
 @app.get("/v1/admin/login-activity")
-async def v1_get_login_activity(request: Request):
+async def v1_get_login_activity(request: Request, months: int = Query(1, ge=1, le=3)):
     requester = canonicalize_username(get_current_user_from_token(request))
     if not requester:
         raise HTTPException(status_code=401, detail="Authentication required")
     if not is_builtin_superuser(requester):
         raise HTTPException(status_code=403, detail="仅超级管理员可查看登录管理")
-    records, summary = _build_user_login_activity_records()
+    records, summary = _build_user_login_activity_records(months=months)
     return {
         "requester": requester,
+        "months": months,
         "records": records,
         "summary": summary,
     }
@@ -7612,11 +7809,13 @@ def get_system_prompt_with_fonts() -> str:
    ```python
    from agent_utils import generate_report_pdf, generate_report_docx, generate_report_pptx
 
+    markdown_text = "# 分析报告\n\n这里填写报告正文。"
    # 直接从 Markdown 文本生成 PDF、DOCX 和 PPTX
-   generate_report_pdf(report_md, "output.pdf", title="分析报告")
-   generate_report_docx(report_md, "output.docx", title="分析报告")
-   generate_report_pptx(report_md, "output.pptx", title="分析报告")
+    generate_report_pdf(markdown_text, "output.pdf", title="分析报告")
+    generate_report_docx(markdown_text, "output.docx", title="分析报告")
+    generate_report_pptx(markdown_text, "output.pptx", title="分析报告")
    ```
+    - **变量必须先定义**：先显式定义 `markdown_text`（或从已写入的 md 文件读取文本）再调用导出函数，禁止直接使用未定义的 `report_md`、`report_markdown` 之类占位变量。
 
 2. **FPDF 2.x 中文支持（解决 Undefined font 错误）**：
    如果你需要更细粒度的 FPDF 控制，请使用 `init_fpdf_chinese()`，它会自动注册所有必要的字体（SimHei, STFangSong 等）。
@@ -7883,6 +8082,7 @@ def get_system_prompt_with_fonts() -> str:
 - 所有由代码生成的文件，应在生成后立即打印其完整路径。
 - 所有 PDF、DOCX、PPTX、PNG、CSV 等分析产物必须写入当前 session 的 `GENERATED_DIR`，也就是 `WORKSPACE_DIR/generated`；禁止写入 `/opt/deepanalyze/workspace/generated` 或任何其他全局 generated 目录。
 - 后续代码引用这些文件时，**必须使用之前打印的完整路径**，禁止重新猜测文件名。
+- 报告 markdown、case-finding 扩展 markdown、SQL 导出 CSV 等文件路径都必须以当前 session 中已打印的完整路径为准；禁止自行拼接 `deliveries/case-finding/...`、`generated/sql_result_*.csv` 之类猜测路径。
 - 使用 `os.listdir()` 或 `glob` 验证文件存在性。
 - **已生成的图表和数据不得重复生成**，直接引用已有文件路径。
 
@@ -7898,6 +8098,8 @@ def get_system_prompt_with_fonts() -> str:
 - **报告生成**：分析完成后，必须生成详细的最终报告。**最终报告必须同时包含 PDF、DOCX 和 PPTX 格式**，这是你的标准交付物。
     - **PDF 导出唯一链路**：只允许使用平台内置导出链路，也就是 `agent_utils.generate_report_pdf` 或平台封装的 `_save_pdf`。禁止在运行时代码中调用 `pandoc`、`wkhtmltopdf`、`weasyprint`、`markdown2pdf`，也禁止为了导出临时安装新包。
     - **禁止运行时依赖探测**：不要编写 `importlib.import_module()` / `__import__()` 脚本去逐个探测 `weasyprint`、`pdfkit`、`markdown2pdf` 等 PDF 依赖是否可用；直接假定这些外部链路不可用，统一走平台内置 PDF 导出。
+        - **禁止修改平台 shim**：`markdown2pdf`、`markdown2pdf_modified*`、同类 helper/shim 文件属于平台运行时辅助或失败试验残留，禁止把它们当成最终产物去修改、复制、重命名或再次执行。
+        - **报告文本唯一来源**：导出 PDF、DOCX、PPTX 前，必须使用已显式赋值的 `markdown_text` 变量，或读取刚刚写入 `GENERATED_DIR` 的 markdown 文件正文；禁止调用任何未定义的 `report_md`、`report_markdown` 占位符。
   - **PDF 生成推荐方案（按优先级）**：
     1. **agent_utils 一键生成（首选）**：使用 `from agent_utils import generate_report_pdf, generate_report_docx`
     2. **reportlab + 中文字体**：使用 reportlab 库，注册 assets/fonts/ 下的纯 TTF 字体生成 PDF
@@ -8526,6 +8728,17 @@ def bot_stream(
                 "若当前无文件数据，请先要求用户选择至少一个数据库数据源后再深入分析。"
             )
 
+    # 数据源记忆：plan 阶段自动加载本数据源此前确认过的业务口径 / 指标定义。
+    if active_sources and DATASOURCE_MEMORY_STORE is not None:
+        try:
+            datasource_memory_prompt = DATASOURCE_MEMORY_STORE.build_memory_prompt(
+                username, active_sources, language=analysis_language
+            )
+            if datasource_memory_prompt:
+                database_source_prompt += datasource_memory_prompt
+        except Exception as _dsm_load_error:
+            print(f"[datasource-memory] load skipped: {_dsm_load_error}")
+
     loaded_db_context = SESSION_DB_CONTEXT.get(session_id, {})
     loaded_db_source = str(loaded_db_context.get("source_label", "") or "").strip()
     loaded_db_table_count = int(loaded_db_context.get("table_count", 0) or 0)
@@ -8564,6 +8777,15 @@ def bot_stream(
             "model_provider": _sanitize_model_provider_for_history(model_provider),
         },
     )
+    assistant_reply = ""
+    if str(analysis_mode or "").strip().lower() != "interactive":
+        startup_block = (
+            "<Analyze>\n"
+            "分析任务已启动，正在准备数据源上下文、知识库线索与执行环境；后续模型思考、分析内容、代码执行和文件生成会继续实时同步显示。\n"
+            "</Analyze>\n"
+        )
+        assistant_reply += startup_block
+        yield startup_block
 
     if active_sources and loaded_db_source:
         if analysis_language == "en":
@@ -8920,7 +9142,6 @@ def bot_stream(
         )
     # print("111",messages)
     initial_workspace = set(workspace)
-    assistant_reply = ""
     finished = False
     exe_output = None
     llm_client, llm_model, runtime_provider = get_runtime_llm(model_provider)
@@ -8942,6 +9163,13 @@ def bot_stream(
                 "workspace_dir": WORKSPACE_DIR,
             },
         )
+        visible_round_block = (
+            "\n<Analyze>\n"
+            f"第 {round_count} 轮分析已启动：正在整理任务目标、数据上下文、工作区文件和模型请求，准备生成下一步分析或执行代码。\n"
+            "</Analyze>\n"
+        )
+        assistant_reply += visible_round_block
+        yield visible_round_block
         # 在每次 LLM 生成前，检查是否有用户提交的“过程指导/Side Task”
         guidance = SESSION_GUIDANCE.pop(session_id, None)
         if guidance:
@@ -9029,51 +9257,123 @@ def bot_stream(
         saw_final_answer_this_round = False
         stream_chunk_count = 0
         stream_char_count = 0
-        next_chunk_progress = int(analysis_history_settings.get("stream_progress_chunk_interval", 40))
-        next_char_progress = int(analysis_history_settings.get("stream_progress_char_interval", 1600))
-        for chunk in response:
-            if chunk.choices:
-                choice = chunk.choices[0]
-                last_finish_reason = choice.finish_reason
-                if choice.delta.content is not None:
-                    delta = choice.delta.content
-                    if delta == "":
-                        continue
-                    cur_res += delta
-                    assistant_reply += delta
-                    stream_chunk_count += 1
-                    stream_char_count += len(delta)
-                    if analysis_history_settings.get("capture_stream_progress", True) and (
-                        stream_chunk_count >= next_chunk_progress or stream_char_count >= next_char_progress
-                    ):
+        next_chunk_progress = int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
+        next_char_progress = int(analysis_history_settings.get("stream_progress_char_interval", 500))
+        llm_first_token_received = False
+        llm_wait_started_at = time_module.time()
+        llm_last_visible_progress_at = llm_wait_started_at
+        llm_status_index = 0
+        llm_stream_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+
+        def _read_llm_stream() -> None:
+            try:
+                for stream_chunk in response:
+                    llm_stream_queue.put(("chunk", stream_chunk))
+            except Exception as stream_exc:
+                llm_stream_queue.put(("error", stream_exc))
+            finally:
+                llm_stream_queue.put(("done", None))
+
+        llm_stream_thread = threading.Thread(
+            target=_read_llm_stream,
+            name=f"analysis-llm-stream-reader-{session_id}-{round_count}",
+            daemon=True,
+        )
+        llm_stream_thread.start()
+        try:
+            while True:
+                try:
+                    item_kind, item_payload = llm_stream_queue.get(timeout=5)
+                except queue.Empty:
+                    now_ts = time_module.time()
+                    if now_ts - llm_last_visible_progress_at >= 5:
+                        llm_status_index += 1
+                        waited_seconds = int(now_ts - llm_wait_started_at)
+                        if llm_first_token_received:
+                            status_text = (
+                                f"第 {round_count} 轮模型仍在持续生成，已接收 {stream_char_count} 个字符；"
+                                "系统正在保持流式连接，等待下一段分析内容。"
+                            )
+                            event_name = "llm_stream_waiting_for_next_chunk"
+                        else:
+                            status_text = (
+                                f"第 {round_count} 轮正在等待模型首段输出，已等待 {waited_seconds} 秒；"
+                                "系统正在保持连接并监控模型响应。"
+                            )
+                            event_name = "llm_waiting_for_first_token"
+                        visible_wait_block = f"\n<Analyze>\n{status_text}\n</Analyze>\n"
+                        assistant_reply += visible_wait_block
+                        yield visible_wait_block
                         history_recorder.log(
                             stage="llm",
-                            event="llm_stream_progress",
+                            event=event_name,
                             status="running",
-                            message=f"round {round_count} streamed {stream_char_count} chars",
+                            message=status_text,
                             details={
                                 "round": round_count,
+                                "provider": runtime_provider,
+                                "model": llm_model,
+                                "waited_seconds": waited_seconds,
+                                "heartbeat_index": llm_status_index,
                                 "chunk_count": stream_chunk_count,
                                 "char_count": stream_char_count,
                             },
                         )
-                        next_chunk_progress += int(analysis_history_settings.get("stream_progress_chunk_interval", 40))
-                        next_char_progress += int(analysis_history_settings.get("stream_progress_char_interval", 1600))
-                    yield delta
+                        llm_last_visible_progress_at = now_ts
+                    continue
 
-            if re.search(r"</answer>", cur_res, re.IGNORECASE):
-                saw_final_answer_this_round = True
-                break
-            # ---- TaskTree 检测（流式中途发现完整闭合标签） ----
-            if re.search(r"</tasktree>", cur_res, re.IGNORECASE):
-                messages.append({"role": "assistant", "content": cur_res})
-                finished = True
-                break
-            # ---- DataDictionary 检测（流式中途发现完整闭合标签） ----
-            if re.search(r"</datadictionary>", cur_res, re.IGNORECASE):
-                messages.append({"role": "assistant", "content": cur_res})
-                finished = True
-                break
+                if item_kind == "done":
+                    break
+                if item_kind == "error":
+                    raise item_payload
+
+                chunk = item_payload
+                if chunk.choices:
+                    choice = chunk.choices[0]
+                    last_finish_reason = choice.finish_reason
+                    if choice.delta.content is not None:
+                        delta = choice.delta.content
+                        if delta == "":
+                            continue
+                        llm_first_token_received = True
+                        llm_last_visible_progress_at = time_module.time()
+                        cur_res += delta
+                        assistant_reply += delta
+                        stream_chunk_count += 1
+                        stream_char_count += len(delta)
+                        if analysis_history_settings.get("capture_stream_progress", True) and (
+                            stream_chunk_count >= next_chunk_progress or stream_char_count >= next_char_progress
+                        ):
+                            history_recorder.log(
+                                stage="llm",
+                                event="llm_stream_progress",
+                                status="running",
+                                message=f"round {round_count} streamed {stream_char_count} chars",
+                                details={
+                                    "round": round_count,
+                                    "chunk_count": stream_chunk_count,
+                                    "char_count": stream_char_count,
+                                },
+                            )
+                            next_chunk_progress += int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
+                            next_char_progress += int(analysis_history_settings.get("stream_progress_char_interval", 500))
+                        yield delta
+
+                if re.search(r"</answer>", cur_res, re.IGNORECASE):
+                    saw_final_answer_this_round = True
+                    break
+                # ---- TaskTree 检测（流式中途发现完整闭合标签） ----
+                if re.search(r"</tasktree>", cur_res, re.IGNORECASE):
+                    messages.append({"role": "assistant", "content": cur_res})
+                    finished = True
+                    break
+                # ---- DataDictionary 检测（流式中途发现完整闭合标签） ----
+                if re.search(r"</datadictionary>", cur_res, re.IGNORECASE):
+                    messages.append({"role": "assistant", "content": cur_res})
+                    finished = True
+                    break
+        finally:
+            pass
         llm_has_tasktree = bool(re.search(r"<tasktree>", cur_res, re.IGNORECASE))
         llm_has_datadictionary = bool(re.search(r"<datadictionary>", cur_res, re.IGNORECASE))
         llm_has_code = bool(re.search(r"<code>|```", cur_res, re.IGNORECASE))
@@ -9311,6 +9611,13 @@ def bot_stream(
                             "sql_source_reason": sql_source_reason if code_language == "sql" else "",
                         },
                     )
+                    execution_start_block = (
+                        "\n<Execute>\n```\n"
+                        f"{execution_label} 执行已开始（第 {block_index}/{total_executable_blocks} 块），正在运行并监控输出文件。\n"
+                        "```\n</Execute>\n"
+                    )
+                    assistant_reply += execution_start_block
+                    yield execution_start_block
                     # 执行前快照（路径 -> (size, mtime)），过滤运行时噪声文件
                     before_state = _collect_workspace_file_state(WORKSPACE_DIR)
                     # 在固定工作区按语言执行
@@ -9438,6 +9745,7 @@ def bot_stream(
                             "language": code_language,
                             "duration_ms": int((time_module.time() - execution_started_ts) * 1000),
                             "output_chars": len(exe_output or ""),
+                            "output_preview": _truncate_history_text(str(exe_output or ""), 900),
                             "has_error": bool(error_info.get("has_error")),
                             "error_type": str(error_info.get("error_type", "") or ""),
                             "artifact_count": len(artifact_paths),
@@ -9743,6 +10051,42 @@ def bot_stream(
             "generated_dir": GENERATED_DIR,
         },
     )
+
+    # 数据源记忆：任务成功结束的那一刻，自动把本轮对齐过的业务口径沉淀并绑定到数据源，
+    # 下次同账号在同一数据源提问时于 plan 阶段自动加载（零配置）。
+    if (
+        DATASOURCE_MEMORY_STORE is not None
+        and active_sources
+        and final_has_answer
+        and history_final_status == "completed"
+    ):
+        try:
+            harvest_parts: List[str] = []
+            for msg in (messages or []):
+                if isinstance(msg, dict) and msg.get("role") == "user":
+                    harvest_parts.append(str(msg.get("content", "") or ""))
+            harvest_parts.append(assistant_reply or "")
+            harvested_rules = DATASOURCE_MEMORY_STORE.harvest_from_session(
+                username,
+                active_sources,
+                "\n".join(harvest_parts),
+                origin_session=str(session_id or ""),
+            )
+            if harvested_rules:
+                history_recorder.log(
+                    stage="session",
+                    event="datasource_memory_deposited",
+                    status="running",
+                    message=f"已沉淀 {len(harvested_rules)} 条业务口径到数据源记忆",
+                    details={
+                        "rule_count": len(harvested_rules),
+                        "terms": [str(rule.get("term", "")) for rule in harvested_rules][:20],
+                        "source_ids": sorted({str(rule.get("source_id", "")) for rule in harvested_rules}),
+                    },
+                )
+        except Exception as _dsm_harvest_error:
+            print(f"[datasource-memory] harvest skipped: {_dsm_harvest_error}")
+
     os.chdir(original_cwd)
 
 
@@ -9811,7 +10155,15 @@ async def chat(body: dict = Body(...)):
         }
         yield json.dumps(end_chunk) + "\n"
 
-    return StreamingResponse(generate(), media_type="text/plain")
+    return StreamingResponse(
+        generate(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 # -------- Export Report (PDF + MD) --------
@@ -12923,6 +13275,17 @@ def format_db_error(exc: Exception, db_type: Optional[str]) -> str:
         return f"缺少数据库驱动，请安装 `{driver_pkg}` 后重试。原始错误: {safe_message}"
     if "password authentication failed" in lower or "access denied" in lower:
         return "数据库账号或密码错误，请检查连接配置"
+    if normalized_type == "maxcompute":
+        if "invalidaccesskeyid" in lower or "signature" in lower or "accessid" in lower:
+            return "ODPS AccessKey ID 或 Secret 校验失败，请检查凭据或服务端环境变量"
+        if "project" in lower and ("not exist" in lower or "not found" in lower or "does not exist" in lower):
+            return "ODPS Project 不存在或当前账号无权访问"
+        if "permission" in lower or "not authorized" in lower or "privilege" in lower:
+            return "ODPS 权限不足，请检查 Project、表或元数据读取权限"
+        if "endpoint" in lower or "service" in lower or "connection" in lower or "timed out" in lower:
+            return "ODPS Endpoint 无法连接，请检查公网/VPC Endpoint 与网络白名单"
+        if "tunnel" in lower:
+            return "ODPS Tunnel 读取失败，请检查 Tunnel Endpoint、InstanceTunnel 设置和结果集权限"
     if "connection refused" in lower or "can't connect" in lower:
         return "无法连接到数据库服务，请确认主机、端口和数据库服务状态"
     if "could not translate host name" in lower or "name or service not known" in lower:
@@ -12936,14 +13299,32 @@ def _build_maxcompute_client(config: dict):
     """构建 PyODPS ODPS 客户端。字段映射：host→endpoint, database→project, user→access_id, password→access_key"""
     try:
         from odps import ODPS  # type: ignore
+        from odps import options as odps_options  # type: ignore
     except ImportError:
         raise ImportError("缺少 MaxCompute 驱动，请安装 `pyodps` 后重试：pip install pyodps")
 
     # 支持显式字段名，也兼容通用 host/database/user/password 映射
+    properties = _parse_connection_properties(config)
     endpoint = str(config.get("endpoint") or config.get("host") or "").strip()
     project = str(config.get("project") or config.get("database") or "").strip()
-    access_id = str(config.get("access_id") or config.get("user") or "").strip()
-    access_key = str(config.get("access_key") or config.get("password") or "").strip()
+    use_env_credentials = _coerce_bool_property(config.get("use_env_credentials") or properties.get("use_env_credentials"))
+    access_id = str(
+        config.get("access_id")
+        or config.get("user")
+        or (os.getenv("ALIBABA_CLOUD_ACCESS_KEY_ID") if use_env_credentials else "")
+        or (os.getenv("ODPS_ACCESS_ID") if use_env_credentials else "")
+        or ""
+    ).strip()
+    access_key = str(
+        config.get("access_key")
+        or config.get("password")
+        or (os.getenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET") if use_env_credentials else "")
+        or (os.getenv("ODPS_ACCESS_KEY") if use_env_credentials else "")
+        or ""
+    ).strip()
+    tunnel_endpoint = str(config.get("tunnel_endpoint") or properties.get("tunnel_endpoint") or "").strip()
+    logview_host = str(config.get("logview_host") or properties.get("logview_host") or "").strip()
+    quota_name = str(config.get("quota_name") or properties.get("quota_name") or "").strip()
 
     if not endpoint:
         raise ValueError("MaxCompute 连接需要提供 Endpoint 地址（如 https://service.cn-hangzhou.maxcompute.aliyun.com/api）")
@@ -12954,7 +13335,30 @@ def _build_maxcompute_client(config: dict):
     if not access_key:
         raise ValueError("MaxCompute 连接需要提供 Access Key Secret")
 
-    return ODPS(access_id, access_key, project, endpoint=endpoint)
+    if tunnel_endpoint:
+        odps_options.tunnel.endpoint = tunnel_endpoint
+    if logview_host:
+        odps_options.logview_host = logview_host
+    if quota_name:
+        odps_options.quota_name = quota_name
+    if _coerce_bool_property(properties.get("use_instance_tunnel") or config.get("use_instance_tunnel")):
+        odps_options.tunnel.use_instance_tunnel = True
+    if _coerce_bool_property(properties.get("limit_instance_tunnel") == "false" or config.get("unlimited_instance_tunnel")):
+        odps_options.tunnel.limit_instance_tunnel = False
+    if isinstance(config.get("sql_settings"), dict):
+        odps_options.sql.settings = config.get("sql_settings")
+
+    odps_kwargs: Dict[str, Any] = {"endpoint": endpoint}
+    if tunnel_endpoint:
+        odps_kwargs["tunnel_endpoint"] = tunnel_endpoint
+    if logview_host:
+        odps_kwargs["logview_host"] = logview_host
+    if quota_name:
+        odps_kwargs["quota_name"] = quota_name
+    schema_name = str(config.get("schema") or properties.get("schema") or "").strip()
+    if schema_name:
+        odps_kwargs["schema"] = schema_name
+    return ODPS(access_id, access_key, project, **odps_kwargs)
 
 
 def _build_dataworks_client(config: dict):
@@ -13276,18 +13680,31 @@ def _execute_sql_maxcompute(
         )
         pd.DataFrame(rows, columns=columns if columns else None).to_csv(output_path, index=False, encoding="utf-8-sig")
 
+        preview_column_count = min(len(columns), 12)
+        preview_row_count = min(len(rows), 8)
         preview_lines: List[str] = []
         if columns:
-            preview_lines.append(" | ".join(map(str, columns[:12])))
-            for row in rows[:8]:
-                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:12]))
+            preview_lines.append(" | ".join(map(str, columns[:preview_column_count])))
+            for row in rows[:preview_row_count]:
+                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:preview_column_count]))
         preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
+        preview_note = (
+            f"下方预览只显示前 {preview_row_count} 行、前 {preview_column_count}/{len(columns)} 列；"
+            f"CSV 已包含本次物化结果的全部 {len(columns)} 个返回字段。"
+        )
+        if truncated:
+            preview_note += f" 行数达到上限，仅物化前 {len(rows)} 行；需要完整明细时请先用更窄条件、聚合或分页 SQL 继续取数。"
+        column_text = ", ".join(map(str, columns[:160])) if columns else "(none)"
+        if len(columns) > 160:
+            column_text += f" ... (+{len(columns) - 160} more)"
 
         return (
             f"[SQL OK] source={source_label}, dialect=maxcompute, rows={len(rows)}, "
             f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}, "
             f"sql_notes=none\n"
-            f"[SQL Output] {output_path.name}\n"
+            f"[SQL Output] generated/{output_path.name}\n"
+            f"[SQL Columns] {column_text}\n"
+            f"[SQL Preview Note] {preview_note}\n"
             f"[SQL Preview]\n{preview_text}"
         )
     except Exception as exc:
@@ -15165,9 +15582,28 @@ async def test_db_connection(body: dict = Body(...)):
         if normalized_type == "maxcompute":
             odps_client = _build_maxcompute_client(config)
             project = str(odps_client.project or "").strip()
-            # 简单验证：获取 project 对象（会触发实际的认证请求）
             odps_client.get_project(project)
-            return {"success": True, "message": f"MaxCompute 连接成功，Project: {project}"}
+            sampled_tables: List[str] = []
+            try:
+                for index, table in enumerate(odps_client.list_tables()):
+                    if index >= 3:
+                        break
+                    sampled_tables.append(str(getattr(table, "name", "") or "").strip())
+            except Exception as meta_exc:
+                return {
+                    "success": True,
+                    "message": f"MaxCompute 认证成功，Project: {project}；但表元数据读取受限：{format_db_error(meta_exc, normalized_type)}",
+                    "project": project,
+                    "metadata_readable": False,
+                }
+            table_note = f"，可读取表样例：{'、'.join([name for name in sampled_tables if name])}" if sampled_tables else "，当前未读取到表样例"
+            return {
+                "success": True,
+                "message": f"MaxCompute 连接成功，Project: {project}{table_note}",
+                "project": project,
+                "metadata_readable": True,
+                "sampled_tables": sampled_tables,
+            }
 
         if normalized_type == "dataworks":
             message = _test_dataworks_connection(config)
@@ -16238,6 +16674,90 @@ async def delete_user_db_config(body: dict = Body(...)):
     return {"success": True, "message": "已删除"}
 
 
+# ---------------------------------------------------------------------------
+# 数据源记忆（Data Source Memory）管理 API：查看 / 新增 / 启停 / 删除业务口径。
+# ---------------------------------------------------------------------------
+
+def _resolve_memory_username(request: Request, fallback: Optional[str] = None) -> str:
+    token_user = canonicalize_username(get_current_user_from_token(request))
+    if token_user:
+        return token_user
+    return canonicalize_username(fallback) or "default"
+
+
+@app.get("/api/datasource-memory")
+async def list_datasource_memory(
+    request: Request,
+    source_id: str = Query(""),
+    username: str = Query("default"),
+    only_active: bool = Query(False),
+):
+    """列出某数据源已沉淀的业务口径规则。"""
+    if DATASOURCE_MEMORY_STORE is None:
+        raise HTTPException(status_code=503, detail="datasource memory unavailable")
+    resolved_user = _resolve_memory_username(request, username)
+    source_id = str(source_id or "").strip()
+    if not source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+    rules = DATASOURCE_MEMORY_STORE.list_rules(resolved_user, source_id, only_active=bool(only_active))
+    meta = DATASOURCE_MEMORY_STORE.get_source_meta(resolved_user, source_id)
+    return {"success": True, "source_id": source_id, "meta": meta, "rules": rules}
+
+
+@app.post("/api/datasource-memory/rules")
+async def upsert_datasource_memory_rule(request: Request, body: dict = Body(...)):
+    """新增 / 更新一条业务口径规则。"""
+    if DATASOURCE_MEMORY_STORE is None:
+        raise HTTPException(status_code=503, detail="datasource memory unavailable")
+    resolved_user = _resolve_memory_username(request, body.get("username"))
+    source_id = str(body.get("source_id", "") or "").strip()
+    rule = body.get("rule") if isinstance(body.get("rule"), dict) else body
+    if not source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+    saved = DATASOURCE_MEMORY_STORE.upsert_rule(
+        resolved_user,
+        source_id,
+        rule,
+        source_label=body.get("source_label"),
+        db_type=body.get("db_type"),
+    )
+    if not saved:
+        raise HTTPException(status_code=400, detail="invalid rule (term and definition are required)")
+    return {"success": True, "rule": saved}
+
+
+@app.post("/api/datasource-memory/rules/{rule_id}/status")
+async def set_datasource_memory_rule_status(rule_id: str, request: Request, body: dict = Body(...)):
+    """启用 / 停用一条业务口径规则（ACTIVE / INACTIVE）。"""
+    if DATASOURCE_MEMORY_STORE is None:
+        raise HTTPException(status_code=503, detail="datasource memory unavailable")
+    resolved_user = _resolve_memory_username(request, body.get("username"))
+    source_id = str(body.get("source_id", "") or "").strip()
+    status_value = str(body.get("status", "") or "").strip().upper()
+    if not source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+    ok = DATASOURCE_MEMORY_STORE.set_rule_status(resolved_user, source_id, rule_id, status_value)
+    if not ok:
+        raise HTTPException(status_code=404, detail="rule not found or invalid status")
+    return {"success": True, "rule_id": rule_id, "status": status_value}
+
+
+@app.delete("/api/datasource-memory/rules/{rule_id}")
+async def delete_datasource_memory_rule(rule_id: str, request: Request, body: dict = Body(default={})):
+    """删除一条业务口径规则。"""
+    if DATASOURCE_MEMORY_STORE is None:
+        raise HTTPException(status_code=503, detail="datasource memory unavailable")
+    payload = body if isinstance(body, dict) else {}
+    resolved_user = _resolve_memory_username(request, payload.get("username"))
+    source_id = str(payload.get("source_id", "") or "").strip()
+    if not source_id:
+        raise HTTPException(status_code=400, detail="source_id is required")
+    ok = DATASOURCE_MEMORY_STORE.delete_rule(resolved_user, source_id, rule_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="rule not found")
+    return {"success": True, "rule_id": rule_id}
+
+
 @app.get("/api/config/knowledge")
 async def get_user_knowledge_settings(username: str = Query("default")):
     """获取用户的知识库设置（与 DB settings 合并）"""
@@ -16580,44 +17100,106 @@ async def delete_user_data_dictionary(body: dict = Body(...)):
 
 
 @app.get("/api/config/analysis-history")
-async def get_analysis_history_settings(username: str = Query("default")):
-    settings = _load_analysis_history_settings(username)
-    return {"success": True, "settings": settings}
+async def get_analysis_history_settings(request: Request, username: str = Query("default")):
+    requester = _require_analysis_history_requester(request)
+    target_username = _resolve_analysis_history_target_username(requester, username)
+    settings = _load_analysis_history_settings(target_username)
+    return {"success": True, "settings": settings, "username": target_username}
 
 
 @app.post("/api/config/analysis-history")
-async def save_analysis_history_settings(body: dict = Body(...)):
-    username = body.get("username", "default")
+async def save_analysis_history_settings(request: Request, body: dict = Body(...)):
+    requester = _require_analysis_history_requester(request)
+    target_username = _resolve_analysis_history_target_username(requester, body.get("username", requester))
     settings = _sanitize_analysis_history_settings(body.get("settings", {}))
-    _save_user_config(username, "analysis_history_settings.json", settings)
-    return {"success": True, "settings": settings, "message": "分析历史配置已保存到本地"}
+    _save_user_config(target_username, "analysis_history_settings.json", settings)
+    return {
+        "success": True,
+        "settings": settings,
+        "username": target_username,
+        "message": "分析历史配置已保存到本地",
+    }
 
 
 @app.get("/api/analysis/history")
-async def list_analysis_history_runs(username: str = Query("default"), limit: int = Query(30, ge=1, le=200)):
-    settings = _load_analysis_history_settings(username)
-    data = _normalize_analysis_history_index(username)
-    runs = [item for item in data.get("runs", []) if isinstance(item, dict)][:limit]
+async def list_analysis_history_runs(request: Request, username: str = Query("default"), limit: int = Query(30, ge=1, le=200)):
+    requester = _require_analysis_history_requester(request)
+    requester_is_superuser = is_builtin_superuser(requester)
+
+    if requester_is_superuser:
+        owner_usernames = _list_analysis_history_usernames_with_data()
+        runs_all: List[Dict[str, Any]] = []
+        for owner_username in owner_usernames:
+            runs_all.extend(_load_analysis_history_runs_for_user(owner_username))
+        runs_all = _sort_analysis_history_runs_desc(runs_all)
+        stats = {
+            "total": len(runs_all),
+            "completed": sum(1 for item in runs_all if item.get("status") == "completed"),
+            "failed": sum(1 for item in runs_all if item.get("status") == "failed"),
+            "warning": sum(1 for item in runs_all if item.get("status") == "warning"),
+        }
+        return {
+            "success": True,
+            "settings": _load_analysis_history_settings(requester),
+            "runs": runs_all[:limit],
+            "stats": stats,
+            "scope": "all",
+            "requester": requester,
+        }
+
+    target_username = _resolve_analysis_history_target_username(requester, username)
+    runs_all = _sort_analysis_history_runs_desc(_load_analysis_history_runs_for_user(target_username))
     stats = {
-        "total": len(data.get("runs", [])),
-        "completed": sum(1 for item in data.get("runs", []) if isinstance(item, dict) and item.get("status") == "completed"),
-        "failed": sum(1 for item in data.get("runs", []) if isinstance(item, dict) and item.get("status") == "failed"),
-        "warning": sum(1 for item in data.get("runs", []) if isinstance(item, dict) and item.get("status") == "warning"),
+        "total": len(runs_all),
+        "completed": sum(1 for item in runs_all if item.get("status") == "completed"),
+        "failed": sum(1 for item in runs_all if item.get("status") == "failed"),
+        "warning": sum(1 for item in runs_all if item.get("status") == "warning"),
     }
-    return {"success": True, "settings": settings, "runs": runs, "stats": stats}
+    return {
+        "success": True,
+        "settings": _load_analysis_history_settings(target_username),
+        "runs": runs_all[:limit],
+        "stats": stats,
+        "scope": "self",
+        "requester": requester,
+    }
 
 
 @app.get("/api/analysis/history/{run_id}")
-async def get_analysis_history_run(run_id: str, username: str = Query("default")):
-    data = _normalize_analysis_history_index(username)
-    run_summary = next(
-        (item for item in data.get("runs", []) if isinstance(item, dict) and item.get("run_id") == run_id),
-        None,
-    )
-    if not run_summary:
+async def get_analysis_history_run(run_id: str, request: Request, username: str = Query("default")):
+    requester = _require_analysis_history_requester(request)
+    requester_is_superuser = is_builtin_superuser(requester)
+
+    owner_candidates: List[str] = []
+    if requester_is_superuser:
+        hinted_username = canonicalize_username(username)
+        if hinted_username:
+            owner_candidates.append(hinted_username)
+        for owner_username in _list_analysis_history_usernames_with_data():
+            if owner_username not in owner_candidates:
+                owner_candidates.append(owner_username)
+        if requester not in owner_candidates:
+            owner_candidates.append(requester)
+    else:
+        owner_candidates.append(_resolve_analysis_history_target_username(requester, username))
+
+    run_summary: Optional[Dict[str, Any]] = None
+    owner_username = ""
+    for candidate_username in owner_candidates:
+        data = _normalize_analysis_history_index(candidate_username)
+        found = next(
+            (item for item in data.get("runs", []) if isinstance(item, dict) and item.get("run_id") == run_id),
+            None,
+        )
+        if found:
+            owner_username = candidate_username
+            run_summary = _attach_analysis_history_owner(found, owner_username)
+            break
+
+    if not run_summary or not owner_username:
         raise HTTPException(status_code=404, detail="分析历史不存在")
 
-    run_path = _get_analysis_history_run_path(username, run_id)
+    run_path = _get_analysis_history_run_path(owner_username, run_id)
     events: List[Dict[str, Any]] = []
     if os.path.exists(run_path):
         with open(run_path, "r", encoding="utf-8") as f:
@@ -16636,13 +17218,18 @@ async def get_analysis_history_run(run_id: str, username: str = Query("default")
         "success": True,
         "run": run_summary,
         "events": events,
-        "settings": _load_analysis_history_settings(username),
+        "settings": _load_analysis_history_settings(requester if requester_is_superuser else owner_username),
+        "requester": requester,
+        "scope": "all" if requester_is_superuser else "self",
     }
 
 
 @app.delete("/api/analysis/history")
-async def delete_analysis_history_entries(body: dict = Body(...)):
-    username = str(body.get("username", "default") or "default")
+async def delete_analysis_history_entries(request: Request, body: dict = Body(...)):
+    requester = _require_analysis_history_requester(request)
+    requester_is_superuser = is_builtin_superuser(requester)
+    requested_username = body.get("username", requester)
+
     requested_run_ids = {
         str(item or "").strip()
         for item in body.get("run_ids", [])
@@ -16657,27 +17244,56 @@ async def delete_analysis_history_entries(body: dict = Body(...)):
     if not requested_run_ids and not requested_session_ids:
         raise HTTPException(status_code=400, detail="请至少提供一个待删除的 session 或 run")
 
-    data = _normalize_analysis_history_index(username)
-    candidate_runs = [item for item in data.get("runs", []) if isinstance(item, dict)]
-    target_run_ids = set(requested_run_ids)
-    if requested_session_ids:
-        target_run_ids.update(
-            str(item.get("run_id", "") or "")
-            for item in candidate_runs
-            if str(item.get("session_id", "") or "") in requested_session_ids
-        )
-    target_run_ids = {item for item in target_run_ids if item}
-    if not target_run_ids:
+    if requester_is_superuser:
+        owner_usernames = _list_analysis_history_usernames_with_data()
+        if requester not in owner_usernames:
+            owner_usernames.append(requester)
+    else:
+        owner_usernames = [_resolve_analysis_history_target_username(requester, requested_username)]
+
+    removed_count = 0
+    removed_run_ids: List[str] = []
+    removed_session_ids: List[str] = []
+    touched_usernames: List[str] = []
+
+    for owner_username in owner_usernames:
+        candidate_runs = _load_analysis_history_runs_for_user(owner_username)
+        target_run_ids = set(requested_run_ids)
+        if requested_session_ids:
+            target_run_ids.update(
+                str(item.get("run_id", "") or "")
+                for item in candidate_runs
+                if str(item.get("session_id", "") or "") in requested_session_ids
+            )
+        target_run_ids = {item for item in target_run_ids if item}
+        if not target_run_ids:
+            continue
+
+        result = _delete_analysis_history_runs(owner_username, sorted(target_run_ids))
+        if result.get("removed_count", 0) <= 0:
+            continue
+
+        removed_count += int(result.get("removed_count", 0))
+        removed_run_ids.extend(result.get("removed_run_ids", []))
+        removed_session_ids.extend(result.get("removed_session_ids", []))
+        touched_usernames.append(owner_username)
+
+    if removed_count <= 0:
         raise HTTPException(status_code=404, detail="未找到要删除的分析历史")
 
-    result = _delete_analysis_history_runs(username, sorted(target_run_ids))
-    if result.get("removed_count", 0) <= 0:
-        raise HTTPException(status_code=404, detail="未找到要删除的分析历史")
+    normalized_run_ids = sorted(set(str(item or "").strip() for item in removed_run_ids if str(item or "").strip()))
+    normalized_session_ids = sorted(set(str(item or "").strip() for item in removed_session_ids if str(item or "").strip()))
+    normalized_users = sorted(set(str(item or "").strip() for item in touched_usernames if str(item or "").strip()))
 
     return {
         "success": True,
-        "message": f"已删除 {result['removed_count']} 条分析 run，覆盖 {len(result['removed_session_ids'])} 个 session",
-        **result,
+        "message": f"已删除 {removed_count} 条分析 run，覆盖 {len(normalized_session_ids)} 个 session",
+        "removed_count": removed_count,
+        "removed_run_ids": normalized_run_ids,
+        "removed_session_ids": normalized_session_ids,
+        "removed_usernames": normalized_users,
+        "scope": "all" if requester_is_superuser else "self",
+        "requester": requester,
     }
 
 
@@ -16687,11 +17303,48 @@ async def get_case_finding_config(username: str = Query("default")):
     return {"success": True, "config": config}
 
 
+def _require_local_handoff_client(request: Request) -> None:
+    client_host = request.client.host if request.client else None
+    if not is_loopback_client(client_host):
+        raise HTTPException(status_code=403, detail="HaiSee 交接接口仅允许本机访问")
+
+
+@app.post("/api/integrations/haisee/handoffs", status_code=201)
+async def receive_haisee_handoff(request: Request, body: dict = Body(...)):
+    _require_local_handoff_client(request)
+    try:
+        handoff_id = haisee_handoff_store.create(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"handoff_id": handoff_id}
+
+
+@app.get("/api/integrations/haisee/handoffs/{handoff_id}")
+async def get_haisee_handoff(handoff_id: str, request: Request):
+    _require_local_handoff_client(request)
+    handoff = haisee_handoff_store.get(handoff_id)
+    if handoff is None:
+        raise HTTPException(status_code=404, detail="交接任务不存在或已过期")
+    return {
+        "source_task_id": handoff.source_task_id,
+        "title": handoff.title,
+        "prompt": handoff.prompt,
+    }
+
+
+@app.post("/api/integrations/haisee/handoffs/{handoff_id}/consume")
+async def consume_haisee_handoff(handoff_id: str, request: Request):
+    _require_local_handoff_client(request)
+    if not haisee_handoff_store.consume(handoff_id):
+        raise HTTPException(status_code=404, detail="交接任务不存在或已过期")
+    return {"success": True}
+
+
 @app.post("/api/case-finding/config")
 async def save_case_finding_config(body: dict = Body(...)):
     username = body.get("username", "default")
     config = case_finding_service.save_config(username, body.get("config", {}))
-    return {"success": True, "config": config, "message": "以案找案配置已保存"}
+    return {"success": True, "config": config, "message": "监测预警配置已保存"}
 
 
 @app.get("/api/case-finding/overview")
@@ -16706,7 +17359,7 @@ async def get_case_finding_overview(username: str = Query("default")):
 @app.get("/api/case-finding/items")
 async def list_case_finding_items(
     username: str = Query("default"),
-    limit: int = Query(30, ge=1, le=100),
+    limit: int = Query(30, ge=1, le=500),
     q: str = Query(""),
 ):
     return {"success": True, "items": case_finding_service.list_items(username, limit=limit, query=q)}
@@ -16792,26 +17445,31 @@ async def manual_analyze_case_finding_item(body: dict = Body(...)):
                 if str((hint or {}).get("reason") or "").strip()
             )
         grounded_hint_text = "\n".join(grounded_hint_lines).strip()
-        prompt = (
-            "请将下面的案件文本解析为后续数据分析可直接使用的结构化案件要素。\n"
+        prompt_prefix = (
+            "请将下面的案件文本解析为后续数据分析可直接使用的极简案件卡。\n"
             "你必须只输出一个 JSON 对象，不要输出代码块、解释或其他文字。\n"
             "JSON 字段要求：\n"
             "title: string，案件标题或线索主题；\n"
-            "summary: string，100-180字内的摘要；\n"
+            "case_no: string，完整案件号/文号，必须保留原文全称；\n"
+            "enterprise: string，企业全称；\n"
+            "case_time: string，涉案时间或时间区间；\n"
+            "customs_office: string，海关名称，可包含多个海关；\n"
+            "illegal_behavior: string，只提取最关键的违法行为段原文，不要总结改写，不要混入法条和处罚依据；\n"
             "severity: integer，1-100 风险强度；\n"
-            "analysis_focus: string，概括最值得优先核查的问题；\n"
-            "analysis_targets: string[]，建议优先分析方向；\n"
-            "dimensions: string[]，可用于数据分析的维度、筛查要素或切片角度；\n"
-            "behavior_features: string[]，可反映行为模式的特征；\n"
-            "risk_signals: string[]，可直接作为风险提示的信号；\n"
-            "keywords: string[]，用于检索或聚类的关键词；\n"
-            "recommended_actions: string[]，建议下一步动作；\n"
+            "violation_type: string，可选，用一句话概括违法行为类型；\n"
+            "declaration_numbers: string[]，若出现报关单号则提取；\n"
+            "declared_hs_codes: string[]，若出现“申报商品编号”为某编码则提取；\n"
+            "actual_hs_codes: string[]，若出现“实际商品编号”为某编码则提取；\n"
+            "keywords: string[]，仅保留 3-8 个与检索相关的关键词；\n"
             "entities: object，可包含 enterprise, commodity, hs_code, origin, port, declaration_no, supplier, importer。\n"
             f"系统当前优先方向：{'、'.join(configured_targets[:8]) if configured_targets else '价格异常、归类、证件、原产地、企业关系'}。\n"
-            f"{grounded_hint_text}\n" if grounded_hint_text else ""
-            "如果原文没有明确字段，请基于语义合理提炼，但不要编造具体编号、网址或事实。\n\n"
+        )
+        prompt_suffix = (
+            "如果原文没有明确字段，可留空，但不要编造具体编号、网址或事实。\n"
+            "除 illegal_behavior 外，其余字段尽量简短。illegal_behavior 必须优先提取“经我关调查，当事人有以下违法行为：……”这类核心段落。\n\n"
             f"案件原文：\n{content}"
         )
+        prompt = "".join([prompt_prefix, f"{grounded_hint_text}\n" if grounded_hint_text else "", prompt_suffix])
         candidate_roles = ["analysis", "parsing", "vector"]
 
         def _run_manual_analysis_attempts(active_role_providers: Dict[str, Dict[str, Any]]):
@@ -16859,7 +17517,7 @@ async def manual_analyze_case_finding_item(body: dict = Body(...)):
                                 "messages": [
                                     {
                                         "role": "system",
-                                        "content": "你是海关案件语义解析助手，负责将自由文本整理成结构化案件要素，便于后续数据分析与以案找案。",
+                                        "content": "你是海关监测预警任务解析助手，负责将自由文本整理成结构化任务要素，便于后续拆解分析目标、形成队列任务和独立报告。",
                                     },
                                     {"role": "user", "content": prompt},
                                 ],
@@ -16949,6 +17607,7 @@ async def manual_analyze_case_finding_item(body: dict = Body(...)):
 
         analysis = case_finding_service.normalize_manual_analysis(content, parsed)
         analysis = case_finding_service.ground_analysis_with_source_context(analysis, case_config, source_context)
+        analysis = case_finding_service.enrich_analysis_with_paradigm(analysis, case_config, source_context=source_context)
         feature_text = case_finding_service.render_manual_feature_summary(analysis)
         analysis_prompt = case_finding_service.build_manual_analysis_prompt(analysis, case_config, source_context=source_context)
         analysis["source_context"] = source_context
@@ -17005,6 +17664,136 @@ async def ingest_case_finding_item(request: Request, body: dict = Body(...)):
     return {"success": True, **result}
 
 
+@app.post("/api/case-finding/import/excel")
+async def import_case_finding_excel_tasks(body: dict = Body(...)):
+    username = body.get("username", "default")
+    try:
+        result = case_finding_service.import_specified_excel_tasks(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/import/excel-file")
+async def import_case_finding_excel_file_tasks(
+    file: UploadFile = File(...),
+    username: str = Form("default"),
+    session_id: str = Form("default"),
+    selected_database_sources: str = Form("[]"),
+):
+    safe_username = str(username or "default").strip() or "default"
+    safe_session_id = str(session_id or "default").strip() or "default"
+    workspace_dir = Path(get_session_workspace(safe_session_id, safe_username))
+    upload_dir = workspace_dir / "case_finding_uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    original_name = Path(str(file.filename or "specified_tasks.xlsx")).name
+    target_path = uniquify_path(upload_dir / original_name)
+    content = await file.read()
+    if len(content) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Excel 模板文件过大，请控制在 50MB 以内")
+    target_path.write_bytes(content)
+    try:
+        parsed_sources = json.loads(selected_database_sources or "[]")
+    except Exception:
+        parsed_sources = []
+    try:
+        result = case_finding_service.import_specified_excel_tasks(
+            safe_username,
+            {
+                "username": safe_username,
+                "session_id": safe_session_id,
+                "workspace_file_path": target_path.relative_to(workspace_dir).as_posix(),
+                "selected_database_sources": parsed_sources,
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, "uploaded_file": target_path.name, **result}
+
+
+@app.post("/api/case-finding/import/directory")
+async def import_case_finding_directory_tasks(body: dict = Body(...)):
+    username = body.get("username", "default")
+    try:
+        result = case_finding_service.scan_clue_directory(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/import/files")
+async def import_case_finding_uploaded_files_tasks(
+    files: List[UploadFile] = File(...),
+    username: str = Form("default"),
+    session_id: str = Form("default"),
+    selected_database_sources: str = Form("[]"),
+):
+    safe_username = str(username or "default").strip() or "default"
+    safe_session_id = str(session_id or "default").strip() or "default"
+    workspace_dir = Path(get_session_workspace(safe_session_id, safe_username))
+    upload_dir = workspace_dir / "case_finding_clues"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    relative_paths: List[str] = []
+    uploaded_files: List[Dict[str, Any]] = []
+    total_size = 0
+    for file in files[:100]:
+        original_name = Path(str(file.filename or "clue_document")).name
+        target_path = uniquify_path(upload_dir / original_name)
+        content = await file.read()
+        if len(content) > 80 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail=f"线索材料过大：{original_name}，单文件请控制在 80MB 以内")
+        total_size += len(content)
+        if total_size > 300 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="线索材料总大小超过 300MB，请分批上传")
+        target_path.write_bytes(content)
+        relative_path = target_path.relative_to(workspace_dir).as_posix()
+        relative_paths.append(relative_path)
+        uploaded_files.append({"name": target_path.name, "path": relative_path, "size": len(content)})
+    try:
+        parsed_sources = json.loads(selected_database_sources or "[]")
+    except Exception:
+        parsed_sources = []
+    try:
+        result = case_finding_service.scan_clue_files(
+            safe_username,
+            {
+                "username": safe_username,
+                "session_id": safe_session_id,
+                "workspace_file_paths": relative_paths,
+                "selected_database_sources": parsed_sources,
+                "max_files": 100,
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, "uploaded_files": uploaded_files, **result}
+
+
+@app.post("/api/case-finding/autonomous/generate")
+async def generate_case_finding_autonomous_tasks(body: dict = Body(...)):
+    username = body.get("username", "default")
+    try:
+        result = case_finding_service.generate_autonomous_monitoring_tasks(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.get("/api/case-finding/report-output-config")
+async def get_case_finding_report_output_config(username: str = Query("default")):
+    return {"success": True, "config": case_finding_service.get_report_output_config(username)}
+
+
+@app.post("/api/case-finding/report-output-config")
+async def save_case_finding_report_output_config(body: dict = Body(...)):
+    username = str(body.get("username") or "default").strip() or "default"
+    try:
+        result = case_finding_service.save_report_output_config(username, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
 @app.post("/api/case-finding/connectors/{connector_id}/preview")
 async def preview_case_finding_connector(connector_id: str, body: Optional[dict] = Body(default=None)):
     username = body.get("username", "default") if isinstance(body, dict) else "default"
@@ -17043,10 +17832,42 @@ async def run_case_finding_connector(connector_id: str, body: Optional[dict] = B
 @app.post("/api/case-finding/tasks/{task_id}/enqueue")
 async def enqueue_case_finding_task(task_id: str, body: Optional[dict] = Body(default=None)):
     username = body.get("username", "default") if isinstance(body, dict) else "default"
+    session_id = body.get("session_id", "") if isinstance(body, dict) else ""
     try:
-        result = case_finding_service.enqueue_task(username, task_id)
+        result = case_finding_service.enqueue_task(username, task_id, session_id=str(session_id or ""))
     except KeyError:
-        raise HTTPException(status_code=404, detail="以案找案任务不存在")
+        raise HTTPException(status_code=404, detail="监测预警任务不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.post("/api/case-finding/tasks/{task_id}/pause")
+async def pause_case_finding_task(task_id: str, body: Optional[dict] = Body(default=None)):
+    username = body.get("username", "default") if isinstance(body, dict) else "default"
+    try:
+        result = case_finding_service.pause_task(username, task_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="监测预警任务不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, **result}
+
+
+@app.delete("/api/case-finding/tasks/completed")
+async def clear_completed_case_finding_tasks(username: str = Query("default")):
+    result = case_finding_service.clear_completed_tasks(username)
+    return {"success": True, **result}
+
+
+@app.delete("/api/case-finding/tasks/{task_id}")
+async def delete_case_finding_task(task_id: str, username: str = Query("default")):
+    try:
+        result = case_finding_service.delete_task(username, task_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="监测预警任务不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"success": True, **result}
 
 

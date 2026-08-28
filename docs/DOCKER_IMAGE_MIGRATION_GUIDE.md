@@ -1,12 +1,12 @@
-# DeepAnalyze Docker 镜像迁移指南
+# 观雨 Docker 镜像迁移指南
 
-本文档说明如何把当前 DeepAnalyze 本地 Docker 镜像导出为可迁移镜像包，并在另一台机器上直接加载运行。
+本文档说明如何把当前 观雨 本地 Docker 镜像导出为可迁移镜像包，并在另一台机器上直接加载运行。
 
 如果目标环境是安装了 Docker Desktop 的 Windows 电脑，优先使用 `linux/amd64` 镜像包，并按本文第 5.4 节的 PowerShell 步骤启动。
 
 ## 1. 目标
 
-本镜像包包含 DeepAnalyze `demo/chat` 运行所需的前端、后端、文件服务和导出依赖。
+本镜像包包含 观雨 `demo/chat` 运行所需的前端、后端、文件服务和导出依赖。
 
 目标环境只需要满足以下条件：
 

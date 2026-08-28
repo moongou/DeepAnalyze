@@ -1,10 +1,10 @@
-﻿# DeepAnalyze API Key 使用指南（中文版本）
+﻿# 观雨 API Key 使用指南（中文版本）
 
-本文档介绍如何使用 DeepAnalyze API 进行在线调试，以及如何在本地部署并运行 Gradio 应用前端。英文版本请见：`docs/DeepAnalyze API Key Usage Guide (English Version).md`。
+本文档介绍如何使用 观雨 API 进行在线调试，以及如何在本地部署并运行 Gradio 应用前端。英文版本请见：`docs/DeepAnalyze API Key Usage Guide (English Version).md`。
 
-如需申请 7 天有效的 DeepAnalyze API Key，请填写该 Google Form：https://forms.gle/YxVkCzczqq8jeciw9
+如需申请 7 天有效的 观雨 API Key，请填写该 Google Form：https://forms.gle/YxVkCzczqq8jeciw9
 
-**🧑‍💻 文档作者 & Demo 开发者**：李浩鸣，现任上海合津信息科技有限公司（HeyWhale Technology）AI 数据工程师，香港城市大学数据科学硕士。专注大语言模型（LLM）与 Agent 系统开发，具备端到端 LLM 应用部署经验。负责 DeepAnalyze 生态中 ModelWhale 平台的模型部署、前端交互与应用迭代。曾参与高并发智能编程助手服务建设，技术栈包含 FastAPI、LangChain、LangGraph 等，实现 LLM 接入、流式输出与状态管理。熟悉 Hadoop/Spark 数据生态，具备大规模数据 ETL 开发与数仓运营经验，擅长从算法研发到业务交付的全流程工程化落地，致力于推动数据智能系统的稳健部署与性能优化。GitHub：https://github.com/LHMQ878
+**🧑‍💻 文档作者 & Demo 开发者**：李浩鸣，现任上海合津信息科技有限公司（HeyWhale Technology）AI 数据工程师，香港城市大学数据科学硕士。专注大语言模型（LLM）与 Agent 系统开发，具备端到端 LLM 应用部署经验。负责 观雨 生态中 ModelWhale 平台的模型部署、前端交互与应用迭代。曾参与高并发智能编程助手服务建设，技术栈包含 FastAPI、LangChain、LangGraph 等，实现 LLM 接入、流式输出与状态管理。熟悉 Hadoop/Spark 数据生态，具备大规模数据 ETL 开发与数仓运营经验，擅长从算法研发到业务交付的全流程工程化落地，致力于推动数据智能系统的稳健部署与性能优化。GitHub：https://github.com/LHMQ878
 
 # 1. API 接口调用
 
@@ -127,7 +127,7 @@ Enter analysis instruction (blank for default):
 
 # 2. Gradio 应用本地部署
 
-**目的**：帮助你快速在本地部署、启动并体验 DeepAnalyze 的 Gradio 前端应用。
+**目的**：帮助你快速在本地部署、启动并体验 观雨 的 Gradio 前端应用。
 
 ## 2.1 环境与准备
 

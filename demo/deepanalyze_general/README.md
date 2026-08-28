@@ -1,14 +1,14 @@
-# DeepAnalyze General
+# 观雨 General
 **Designed dedicated prompts to enable general large models to emulate the execution trajectory of DeepAnalyze-8b `<Analyze>`-> `<Code>` -> `<Execute>`, completing data analysis tasks**
 
 ## 🚀 Quick Experience Support
 
-Provides a dedicated `system prompt` and is fully compatible with OpenAI API (such as Alibaba Cloud Bailian platform), allowing users to quickly get started with DeepAnalyze's Agentic paradigm based on general large models, experiencing DeepAnalyze without complex configuration.
+Provides a dedicated `system prompt` and is fully compatible with OpenAI API (such as Alibaba Cloud Bailian platform), allowing users to quickly get started with 观雨's Agentic paradigm based on general large models, experiencing 观雨 without complex configuration.
 
 ## 💬 Added `<Ask>` Interactive Mode
 
 Based on the original `<Action>` tag system, an optional `<Ask>` tag has been added.  
-DeepAnalyze can actively ask users questions during task execution to obtain key background information that cannot be inferred independently, thereby:
+观雨 can actively ask users questions during task execution to obtain key background information that cannot be inferred independently, thereby:
 
 - Improving task completion quality  
 - Avoiding directional errors caused by information gaps  
@@ -24,7 +24,7 @@ To improve execution efficiency and user experience, the code generation and exe
 
 ## 🧪 Simulated Scenario Examples
 
-In the [`example/financial_insights_and_api_usage_analytics`](./example/financial_insights_and_api_usage_analytics) directory, we provide two test files close to real usage scenarios to help developers quickly understand, verify, and integrate DeepAnalyze's various functions.
+In the [`example/financial_insights_and_api_usage_analytics`](./example/financial_insights_and_api_usage_analytics) directory, we provide two test files close to real usage scenarios to help developers quickly understand, verify, and integrate 观雨's various functions.
 
 ## Specific Usage
 

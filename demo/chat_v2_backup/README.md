@@ -1,6 +1,6 @@
 # Chat Demo
 
-`demo/chat_v2` is the browser-based DeepAnalyze demo. It includes the backend API, the workspace/file layer, the frontend UI, and both local and Docker execution modes.
+`demo/chat_v2` is the browser-based 观雨 demo. It includes the backend API, the workspace/file layer, the frontend UI, and both local and Docker execution modes.
 
 [Chinese Version](./README_ZH.md)
 
@@ -18,7 +18,7 @@
 
 ### 1. Model service
 
-Start a DeepAnalyze model service first, for example:
+Start a 观雨 model service first, for example:
 
 ```bash
 vllm serve DeepAnalyze-8B
@@ -30,7 +30,7 @@ By default the chat demo connects to an OpenAI-compatible endpoint around `http:
 
 Recommended setup:
 
-- Python: use your existing DeepAnalyze environment, for example `deepanalyze`
+- Python: use your existing 观雨 environment, for example `deepanalyze`
 - Node.js: use a version that can run the bundled Next.js frontend
 
 Install frontend dependencies once:

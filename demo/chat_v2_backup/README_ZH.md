@@ -1,6 +1,6 @@
 # Chat Demo
 
-`demo/chat_v2` 是 DeepAnalyze 的浏览器交互 Demo，包含后端 API、workspace 文件层、前端界面，以及本地和 Docker 两种执行模式。
+`demo/chat_v2` 是 观雨 的浏览器交互 Demo，包含后端 API、workspace 文件层、前端界面，以及本地和 Docker 两种执行模式。
 
 [English README](./README.md)
 
@@ -18,7 +18,7 @@
 
 ### 1. 模型服务
 
-先启动 DeepAnalyze 模型服务，例如：
+先启动 观雨 模型服务，例如：
 
 ```bash
 vllm serve DeepAnalyze-8B
@@ -30,7 +30,7 @@ vllm serve DeepAnalyze-8B
 
 建议：
 
-- Python 使用现有 DeepAnalyze 环境，例如 `deepanalyze`
+- Python 使用现有 观雨 环境，例如 `deepanalyze`
 - Node.js 使用可运行当前 Next.js 前端的版本
 
 首次运行前端前先安装依赖：
