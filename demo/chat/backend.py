@@ -97,6 +97,7 @@ from business_knowledge.api import create_router as create_knowledge_router, Bus
 from business_knowledge.context import (
     KnowledgeContext, attach_knowledge_context, build_knowledge_context, resolve_knowledge_identity,
 )
+from business_knowledge.interpretation import openai_interpreter
 
 from docx_utils import (
     generate_docx as generate_docx_module,
@@ -6655,7 +6656,11 @@ def get_current_user_from_token(request: Request) -> str | None:
     return None
 
 
-app.include_router(create_knowledge_router(_get_user_config_dir, get_current_user_from_token))
+app.include_router(create_knowledge_router(
+    _get_user_config_dir,
+    get_current_user_from_token,
+    lambda config: openai_interpreter(normalize_model_provider_config(config)),
+))
 
 
 def _get_request_client_ip(request: Optional[Request]) -> str:
@@ -8843,6 +8848,12 @@ def bot_stream(
             latest_user_query = str(msg.get("content", "") or "")
             break
 
+    loaded_session_db_context = build_loaded_session_database_context(
+        loaded_db_context=loaded_db_context,
+        user_query=latest_user_query,
+        analysis_language=analysis_language,
+    )
+
     project_knowledge_context = KnowledgeContext()
     if knowledge_username:
         project_knowledge_context = build_knowledge_context(
@@ -8850,6 +8861,7 @@ def bot_stream(
             latest_user_query,
             preferred_namespaces=preferred_source_labels,
             language=analysis_language,
+            schema_query=loaded_session_db_context,
         )
         history_recorder.log(
             stage="knowledge", event="offline_business_knowledge_prepared",
@@ -8860,11 +8872,6 @@ def bot_stream(
                      "references": list(project_knowledge_context.references)},
         )
 
-    loaded_session_db_context = build_loaded_session_database_context(
-        loaded_db_context=loaded_db_context,
-        user_query=latest_user_query,
-        analysis_language=analysis_language,
-    )
     loaded_data_profile_context = str(
         (SESSION_DATA_PROFILE_CONTEXT.get(session_id, {}) or {}).get("context_text") or ""
     ).strip()

@@ -38,6 +38,18 @@ def test_context_keeps_source_and_codes_without_a_connected_database(tmp_path):
     assert "不得" in context.text and "业务" in context.text
 
 
+def test_database_schema_terms_are_retrieved_before_planning_when_task_words_are_generic(tmp_path):
+    store = _import(tmp_path)
+
+    context = build_knowledge_context(
+        store.root, "分析近期风险", schema_query="当前数据库包含 T_DECL.TRADE_MODE 字段",
+    )
+
+    assert context.status == "matched"
+    assert "T_DECL" in context.text and "TRADE_MODE" in context.text
+    assert "生成 SQL 之前" in context.text
+
+
 def test_empty_disabled_and_unrelated_knowledge_do_not_change_analysis(tmp_path):
     empty = tmp_path / "absent"
     messages = [{"role": "user", "content": "# Instruction\nexisting request\n\n# Data\nexisting data"}]

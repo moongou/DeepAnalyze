@@ -29,6 +29,7 @@ GUIDANCE_ZH = (
     "保留代码前导零和计量单位；不得仅因字段同名推断关联。"
     "来源冲突、推断名称和旧版本须标明并验证；人工确认的字典优先于推断。"
     "报告引用来源，不把业务假设冒充已证实规则。\n"
+    "在制定取数计划、选择表字段和生成 SQL 之前，必须先核对这些结构知识；命中资料应实际用于表字段选择与口径说明。\n"
 )
 GUIDANCE_EN = (
     "# Offline business knowledge (source excerpts)\n"
@@ -69,13 +70,26 @@ def _record(hit: dict, english: bool) -> str:
     return rendered.replace("<", "\\u003c").replace(">", "\\u003e") + "\n"
 
 
-def _retrieve(store: KnowledgeStore, query: str, namespaces: Sequence[str], limit: int) -> tuple:
+def _search(store: KnowledgeStore, query: str, namespaces: Sequence[str], limit: int) -> tuple:
     preferred = tuple(
         hit for namespace in tuple(dict.fromkeys(namespaces))[:MAX_PREFERRED_NAMESPACES]
         for hit in store.search(query, limit=limit, namespace=namespace)
     )
     general = tuple(store.search(query, limit=limit))
     return tuple({hit["id"]: hit for hit in (*preferred, *general)}.values())[:limit]
+
+
+def _retrieve(
+    store: KnowledgeStore, query: str, schema_query: str,
+    namespaces: Sequence[str], limit: int,
+) -> tuple:
+    if not schema_query.strip():
+        return _search(store, query, namespaces, limit)
+    schema_limit = max(2, limit // 2)
+    task_limit = max(1, limit - schema_limit)
+    task = _search(store, query, namespaces, task_limit)
+    schema = _search(store, schema_query, namespaces, schema_limit)
+    return tuple({hit["id"]: hit for hit in (*schema, *task)}.values())[:limit]
 
 
 def _render(hits: tuple, english: bool, budget: int) -> KnowledgeContext:
@@ -93,6 +107,7 @@ def _render(hits: tuple, english: bool, budget: int) -> KnowledgeContext:
 def build_knowledge_context(
     root: Path, query: str, preferred_namespaces: Optional[Sequence[str]] = None,
     language: str = "zh-CN", max_chars: int = MAX_CONTEXT_CHARS, max_items: int = MAX_CONTEXT_ITEMS,
+    schema_query: str = "",
 ) -> KnowledgeContext:
     """An empty, disabled or unavailable corpus cannot break an existing analysis."""
     if not query or not str(query).strip():
@@ -102,7 +117,10 @@ def build_knowledge_context(
         if not store.is_enabled():
             return KnowledgeContext(status="disabled")
         limit = max(1, min(max_items, MAX_CONTEXT_ITEMS))
-        hits = _retrieve(store, str(query).strip()[:1000], preferred_namespaces or (), limit)
+        hits = _retrieve(
+            store, str(query).strip()[:1000], str(schema_query or "").strip()[:1000],
+            preferred_namespaces or (), limit,
+        )
         return _render(hits, language == "en", max(0, min(max_chars, MAX_CONTEXT_CHARS)))
     except Exception:
         LOGGER.warning("Business knowledge retrieval unavailable; preserving analysis", exc_info=True)

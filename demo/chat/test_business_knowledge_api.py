@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from business_knowledge import api, api_limits  # noqa: E402
 from business_knowledge.store import KnowledgeStore  # noqa: E402
+from business_knowledge.interpretation import LLMLayoutInterpreter  # noqa: E402
 
 
 PREFIX = "/api/business-knowledge"
@@ -150,6 +151,71 @@ def test_xlsx_upload_preserves_folder_identity_and_namespace(service):
     assert result["source_path"] == "税务/税单/tax.xlsx" and result["namespace"] == "税务"
     assert result["status"] == "imported"
     assert client.get(PREFIX + "/documents?namespace=missing", headers=AUTH).json()["total"] == 0
+
+
+def test_browser_auto_import_uses_parsing_model_layout_and_never_accepts_extracted_values(tmp_path):
+    workbook = Workbook()
+    workbook.active.append(["甲", "乙", "丙"])
+    workbook.active.append(["T_ORDER", "ORDER_ID", "BIGINT"])
+    content = BytesIO()
+    workbook.save(content)
+    workbook.close()
+    providers = []
+
+    def factory(config):
+        providers.append(config)
+        return LLMLayoutInterpreter(lambda *_: json.dumps({"sheets": [{
+            "sheet_name": "Sheet", "layout_type": "fields", "header_row": 1,
+            "column_roles": {"0": "table_name", "1": "field_name", "2": "data_type"},
+            "confidence": 0.95,
+        }]}), "api-test")
+
+    app = FastAPI()
+    app.include_router(api.create_router(
+        lambda user: tmp_path / user,
+        lambda request: "alice" if request.headers.get("Authorization") == "Bearer alice-token" else None,
+        factory,
+    ))
+    with TestClient(app) as client:
+        response = upload(
+            client, files=[("files", ("ambiguous.xlsx", content.getvalue()))],
+            data={"understanding": "auto", "model_provider": json.dumps({
+                "baseUrl": "http://127.0.0.1:8000/v1", "model": "parser",
+            })},
+        )
+        hits = client.get(PREFIX + "/search?q=ORDER_ID", headers=AUTH).json()["results"]
+
+    assert response.status_code == 200 and providers[0]["model"] == "parser"
+    assert hits[0]["table_name"] == "T_ORDER" and hits[0]["confidence"] == "llm_interpreted"
+
+
+def test_browser_auto_import_falls_back_when_parsing_model_configuration_is_invalid(tmp_path):
+    workbook = Workbook()
+    workbook.active.append(["未知列甲", "未知列乙"])
+    workbook.active.append(["值甲", "值乙"])
+    content = BytesIO()
+    workbook.save(content)
+    workbook.close()
+
+    def broken_factory(_config):
+        raise ValueError("private configuration detail")
+
+    app = FastAPI()
+    app.include_router(api.create_router(
+        lambda user: tmp_path / user,
+        lambda request: "alice" if request.headers.get("Authorization") == "Bearer alice-token" else None,
+        broken_factory,
+    ))
+    with TestClient(app) as client:
+        response = upload(
+            client, files=[("files", ("ambiguous.xlsx", content.getvalue()))],
+            data={"understanding": "auto", "model_provider": "{}"},
+        )
+
+    result = response.json()["results"][0]
+    assert response.status_code == 200 and result["status"] == "imported"
+    assert any("规则解析" in warning for warning in result["warnings"])
+    assert "private configuration detail" not in response.text
 
 
 def test_one_bad_file_does_not_cancel_other_files(service):

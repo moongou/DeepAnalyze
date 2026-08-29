@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import pytest
+from openpyxl import Workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -28,6 +29,7 @@ def test_recursive_import_is_incremental_and_skips_symlinks(tmp_path, capsys):
     (incoming / "nested").mkdir(parents=True)
     (incoming / "a.csv").write_text(CSV, encoding="utf-8")
     (incoming / "nested" / "b.csv").write_text(CSV, encoding="utf-8")
+    (incoming / ".DS_Store").write_bytes(b"metadata")
     (incoming / "link.csv").symlink_to(incoming / "a.csv")
     code, lines = invoke(capsys, "--root", str(root), "import", str(incoming), "--namespace", "trade")
     assert code == 0 and lines[-1]["summary"]["imported"] == 2
@@ -47,6 +49,32 @@ def test_bad_file_does_not_abort_batch_and_returns_nonzero(tmp_path, capsys):
     assert lines[-1]["summary"]["imported"] == 1
     assert lines[-1]["summary"]["failed"] == 2
     assert all(line["error"] for line in lines[:-1] if line["status"] == "failed")
+
+
+def test_cli_auto_mode_uses_configured_llm_only_for_ambiguous_spreadsheet(tmp_path, capsys, monkeypatch):
+    from business_knowledge import cli
+    from business_knowledge.interpretation import LLMLayoutInterpreter
+
+    workbook = Workbook()
+    workbook.active.append(["甲", "乙", "丙"])
+    workbook.active.append(["T_ORDER", "ORDER_ID", "BIGINT"])
+    source = tmp_path / "ambiguous.xlsx"
+    workbook.save(source)
+    workbook.close()
+    calls = []
+
+    def completion(_system, _profile):
+        calls.append(True)
+        return json.dumps({"sheets": [{
+            "sheet_name": "Sheet", "layout_type": "fields", "header_row": 1,
+            "column_roles": {"0": "table_name", "1": "field_name", "2": "data_type"},
+            "confidence": 0.9,
+        }]})
+
+    monkeypatch.setattr(cli, "openai_interpreter", lambda _: LLMLayoutInterpreter(completion, "cli-test"))
+    code, lines = invoke(capsys, "--root", str(tmp_path / "kb"), "import", str(source), "--understanding", "auto")
+
+    assert code == 0 and calls and lines[0]["status"] == "imported"
 
 
 def test_stats_search_backup_and_restore_commands(tmp_path, capsys):

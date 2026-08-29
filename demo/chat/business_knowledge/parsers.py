@@ -7,7 +7,7 @@ import io
 import json
 from pathlib import Path
 import struct
-from typing import Iterable, Tuple
+from typing import Iterable, Optional, Tuple
 import zipfile
 import zlib
 
@@ -17,6 +17,7 @@ import xlrd
 from . import safety
 from .documents import parse_doc, parse_docx, parse_text
 from .et_conversion import converted_et
+from .interpretation import InterpretationError, LLMLayoutInterpreter, workbook_profile
 from .models import KnowledgeEntry, KnowledgeImportError, ParseResult
 from .safety import bounded_entries, bounded_rows, cell_text, checked_result, decode_text, read_bytes, require_file, validate_archive
 from .tabular import entry_from_pairs, parse_rows
@@ -74,7 +75,56 @@ def _xlsx_rows(worksheet: object, cached: object) -> Iterable[Tuple[str, ...]]:
         yield tuple(_xlsx_value(cell, saved[index] if index < len(saved) else None) for index, cell in enumerate(row))
 
 
-def _xlsx_sheets(path: Path) -> Iterable[ParseResult]:
+SheetRows = Tuple[str, Tuple[Tuple[int, Tuple[str, ...]], ...]]
+
+
+def _parse_sheet_rows(
+    sheets: Tuple[SheetRows, ...], path: Path, detected_format: str,
+    interpreter: Optional[LLMLayoutInterpreter], understanding: str,
+) -> ParseResult:
+    initial = tuple(parse_rows(rows, name, path.name) for name, rows in sheets)
+    ambiguous_names = frozenset(
+        name for (name, _), result in zip(sheets, initial) if result.warnings
+    )
+    ambiguous = bool(ambiguous_names)
+    should_interpret = interpreter is not None and (understanding == "llm" or (understanding == "auto" and ambiguous))
+    if not should_interpret:
+        return _combine(initial, detected_format)
+    try:
+        profile = workbook_profile(path.name, sheets)
+        hints = {
+            hint.sheet_name: hint for hint in interpreter.interpret(profile)
+            if understanding == "llm" or hint.sheet_name in ambiguous_names
+        }
+    except InterpretationError as error:
+        combined = _combine(initial, detected_format)
+        return ParseResult(combined.entries, (*combined.warnings, str(error)), detected_format)
+    interpreted = []
+    for index, (name, rows) in enumerate(sheets):
+        if name not in hints:
+            interpreted.append(initial[index])
+            continue
+        candidate = parse_rows(rows, name, path.name, hints[name])
+        baseline_score = _structure_score(initial[index])
+        interpreted.append(candidate if _structure_score(candidate) >= baseline_score else initial[index])
+    combined = _combine(tuple(interpreted), detected_format)
+    if not hints:
+        return ParseResult(
+            combined.entries,
+            (*combined.warnings, "智能理解模型未给出达到置信度阈值的布局建议，已保留规则解析结果。"),
+            detected_format,
+        )
+    return combined
+
+
+def _structure_score(result: ParseResult) -> Tuple[int, int, int]:
+    linked_fields = sum(item.kind == "field" and bool(item.table_name) for item in result.entries)
+    structured = sum(item.kind in {"field", "table", "constraint"} for item in result.entries)
+    references = sum(item.kind == "reference" for item in result.entries)
+    return linked_fields, structured, -references
+
+
+def _xlsx_sheets(path: Path) -> Tuple[SheetRows, ...]:
     with ExitStack() as stack:
         raw_stream = stack.enter_context(path.open("rb"))
         cached_stream = stack.enter_context(path.open("rb"))
@@ -84,11 +134,10 @@ def _xlsx_sheets(path: Path) -> Iterable[ParseResult]:
         stack.callback(cached.close)
         if len(workbook.sheetnames) > safety.MAX_SHEETS:
             raise KnowledgeImportError("工作表数量超过限额，请拆分后导入。", "limit_exceeded")
-        for name in workbook.sheetnames:
-            result = parse_rows(bounded_rows(_xlsx_rows(workbook[name], cached[name])), name, path.name)
-            formula_warning = ("{}：部分公式没有保存计算结果，已保留未计算公式，未执行求值。".format(name),)
-            warnings = formula_warning if any(UNEVALUATED_FORMULA in item.text for item in result.entries) else ()
-            yield ParseResult(entries=result.entries, warnings=(*result.warnings, *warnings))
+        return tuple(
+            (name, tuple(bounded_rows(_xlsx_rows(workbook[name], cached[name]))))
+            for name in workbook.sheetnames
+        )
 
 
 def _xls_value(cell: object, workbook: object) -> str:
@@ -103,31 +152,41 @@ def _xls_value(cell: object, workbook: object) -> str:
     return cell_text(cell.value)
 
 
-def _xls_sheets(path: Path) -> Iterable[ParseResult]:
+def _xls_sheets(path: Path) -> Tuple[SheetRows, ...]:
     workbook = xlrd.open_workbook(str(path), on_demand=True, ragged_rows=True, formatting_info=True)
     try:
         if workbook.nsheets > safety.MAX_SHEETS:
             raise KnowledgeImportError("工作表数量超过限额，请拆分后导入。", "limit_exceeded")
+        sheets = []
         for index in range(workbook.nsheets):
             sheet = workbook.sheet_by_index(index)
             if sheet.nrows > safety.MAX_ROWS or sheet.ncols > safety.MAX_COLUMNS:
                 raise KnowledgeImportError("工作表行列数超过限额，请拆分后导入。", "limit_exceeded")
             rows = (tuple(_xls_value(cell, workbook) for cell in sheet.row(row)) for row in range(sheet.nrows))
-            yield parse_rows(bounded_rows(rows), sheet.name, path.name)
+            sheets.append((sheet.name, tuple(bounded_rows(rows))))
             workbook.unload_sheet(index)
+        return tuple(sheets)
     finally:
         workbook.release_resources()
 
 
-def _spreadsheet(path: Path, magic: bytes) -> ParseResult:
+def _spreadsheet(
+    path: Path, magic: bytes, interpreter: Optional[LLMLayoutInterpreter] = None,
+    understanding: str = "rules",
+) -> ParseResult:
     if magic.startswith(OOXML_MAGIC):
         names = validate_archive(path)
         if "xl/workbook.xml" not in names:
             raise KnowledgeImportError("文件不是受支持的 Excel 工作簿，请另存为 xlsx。", "needs_conversion")
-        return _combine(_xlsx_sheets(path), "ooxml")
+        result = _parse_sheet_rows(_xlsx_sheets(path), path, "ooxml", interpreter, understanding)
+        formula_warnings = tuple(
+            "{}：部分公式没有保存计算结果，已保留未计算公式，未执行求值。".format(sheet)
+            for sheet in dict.fromkeys(item.sheet_name for item in result.entries if UNEVALUATED_FORMULA in item.text)
+        )
+        return ParseResult(result.entries, (*result.warnings, *formula_warnings), result.detected_format)
     if magic.startswith((OLE_MAGIC, *BIFF_MAGICS)):
         try:
-            result = _combine(_xls_sheets(path), "biff")
+            result = _parse_sheet_rows(_xls_sheets(path), path, "biff", interpreter, understanding)
         except (xlrd.XLRDError, xlrd.compdoc.CompDocError, struct.error) as error:
             code = "needs_conversion" if path.suffix.lower() == ".et" else "invalid_file"
             raise KnowledgeImportError("旧版表格无法读取，请用 WPS 或 LibreOffice 离线转为 xlsx。", code) from error
@@ -139,9 +198,12 @@ def _spreadsheet(path: Path, magic: bytes) -> ParseResult:
     raise KnowledgeImportError("无法识别表格格式，请用 WPS 或 LibreOffice 离线转为 xlsx 后导入。", code)
 
 
-def _et(path: Path, magic: bytes) -> ParseResult:
+def _et(
+    path: Path, magic: bytes, interpreter: Optional[LLMLayoutInterpreter] = None,
+    understanding: str = "rules",
+) -> ParseResult:
     try:
-        return _spreadsheet(path, magic)
+        return _spreadsheet(path, magic, interpreter, understanding)
     except KnowledgeImportError as error:
         if error.code != "needs_conversion":
             raise
@@ -149,7 +211,7 @@ def _et(path: Path, magic: bytes) -> ParseResult:
         with converted.open("rb") as stream:
             converted_magic = stream.read(8)
         try:
-            result = _spreadsheet(converted, converted_magic)
+            result = _spreadsheet(converted, converted_magic, interpreter, understanding)
         except KnowledgeImportError as error:
             if error.code == "invalid_file":
                 raise KnowledgeImportError("ET 自动转换结果无法安全解析；请保留该文件并联系管理员提供样本以扩展兼容性。", "needs_conversion") from error
@@ -206,7 +268,10 @@ def _json(path: Path) -> ParseResult:
     return ParseResult(entries=entries, warnings=warnings, detected_format="json")
 
 
-def _parse(path: Path) -> ParseResult:
+def _parse(
+    path: Path, interpreter: Optional[LLMLayoutInterpreter] = None,
+    understanding: str = "rules",
+) -> ParseResult:
     suffix = path.suffix.lower()
     if suffix not in SUPPORTED_SUFFIXES:
         raise KnowledgeImportError("不支持此扩展名，请使用表格、Word、JSON 或文本文件。", "unsupported")
@@ -214,9 +279,9 @@ def _parse(path: Path) -> ParseResult:
     with path.open("rb") as stream:
         magic = stream.read(8)
     if suffix == ".et":
-        return _et(path, magic)
+        return _et(path, magic, interpreter, understanding)
     if suffix in SPREADSHEET_SUFFIXES:
-        return _spreadsheet(path, magic)
+        return _spreadsheet(path, magic, interpreter, understanding)
     if suffix == ".docx":
         validate_archive(path)
         return parse_docx(path)
@@ -224,10 +289,15 @@ def _parse(path: Path) -> ParseResult:
     return readers[suffix](path)
 
 
-def parse_file(path: Path) -> ParseResult:
+def parse_file(
+    path: Path, interpreter: Optional[LLMLayoutInterpreter] = None,
+    understanding: str = "rules",
+) -> ParseResult:
     """Read one bounded file; errors never disguise an incomplete parse as success."""
     try:
-        return checked_result(_parse(Path(path)))
+        if understanding not in {"rules", "auto", "llm"}:
+            raise KnowledgeImportError("智能理解模式必须是 rules、auto 或 llm。", "invalid_option")
+        return checked_result(_parse(Path(path), interpreter, understanding))
     except KnowledgeImportError:
         raise
     except (OSError, ValueError, KeyError, TypeError, EOFError, SyntaxError, RuntimeError, zipfile.BadZipFile, csv.Error, zlib.error) as error:

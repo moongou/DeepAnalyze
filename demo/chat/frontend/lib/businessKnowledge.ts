@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildApiUrl } from "@/lib/config";
+import type { ModelProviderConfig } from "@/lib/config";
 
 export const KNOWLEDGE_PAGE_SIZE = 20;
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -183,11 +184,14 @@ function retryDelay(seconds: number, signals: readonly AbortSignal[]): Promise<v
   });
 }
 
-async function uploadBatch(files: readonly File[], namespace: string, token: string, signal: AbortSignal, stop: AbortSignal, waiting: (seconds: number) => void) {
+async function uploadBatch(files: readonly File[], namespace: string, modelProvider: ModelProviderConfig,
+  token: string, signal: AbortSignal, stop: AbortSignal, waiting: (seconds: number) => void) {
   const body = new FormData();
   files.forEach((file) => body.append("files", file, file.name));
   body.append("relative_paths", JSON.stringify(files.map(sourcePath)));
   body.append("namespace", namespace);
+  body.append("understanding", "auto");
+  body.append("model_provider", JSON.stringify(modelProvider));
   for (let retry = 0; ; retry += 1) {
     try {
       const response = await request("/import", token, { signal, method: "POST", body }, importResponse);
@@ -201,7 +205,8 @@ async function uploadBatch(files: readonly File[], namespace: string, token: str
   }
 }
 
-export async function importKnowledgeFiles(files: readonly File[], namespace: string, token: string, signal: AbortSignal,
+export async function importKnowledgeFiles(files: readonly File[], namespace: string, modelProvider: ModelProviderConfig,
+  token: string, signal: AbortSignal,
   stop: AbortSignal, report: (progress: ImportProgress) => void): Promise<void> {
   const invalid = files.filter((file) => fileError(file)).map((file) => failedFile(file, namespace, fileError(file)));
   const valid = files.filter((file) => !fileError(file));
@@ -212,7 +217,7 @@ export async function importKnowledgeFiles(files: readonly File[], namespace: st
     if (signal.aborted) return;
     if (stop.aborted) break;
     try {
-      const results = await uploadBatch(batch, namespace, token, signal, stop,
+      const results = await uploadBatch(batch, namespace, modelProvider, token, signal, stop,
         (seconds) => report({ ...progress, phase: "waiting", waitingSeconds: seconds }));
       progress = { ...advance(progress, results), phase: "running" };
       report(progress);

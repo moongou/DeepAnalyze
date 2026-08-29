@@ -1544,7 +1544,7 @@ export function SystemSettingsDialog({
                   <TabsTrigger value="confirmed">已确认数据字典</TabsTrigger>
                 </TabsList>
                 <TabsContent value="offline" className="min-h-0 overflow-y-auto">
-                  <BusinessKnowledgePanel currentUser={currentUser} />
+                  <BusinessKnowledgePanel currentUser={currentUser} modelProvider={modelRoleStates.parsing.config} />
                 </TabsContent>
                 <TabsContent value="confirmed" className="min-h-0 overflow-hidden">
               <DataDictionarySettingsPanel

@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getStoredAuthToken } from "@/lib/auth";
+import type { ModelProviderConfig } from "@/lib/config";
 import {
   executeKnowledgeCommand, getKnowledgeDocuments, getKnowledgeStats, importKnowledgeFiles,
   knowledgeError, searchKnowledge, type ImportProgress, type KnowledgeCommand,
@@ -70,7 +71,7 @@ function useKnowledgeAction(session: KnowledgeSession, resetPage: () => void) {
   return { action, execute };
 }
 
-function useKnowledgeImport(session: KnowledgeSession, resetPage: () => void) {
+function useKnowledgeImport(session: KnowledgeSession, resetPage: () => void, modelProvider: ModelProviderConfig) {
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const stopping = useRef<AbortController | null>(null);
   const importing = progress !== null && ["running", "waiting", "stopping"].includes(progress.phase);
@@ -78,7 +79,7 @@ function useKnowledgeImport(session: KnowledgeSession, resetPage: () => void) {
     if (!files.length || importing || !session.token) return;
     const stop = new AbortController(), signal = session.signal();
     stopping.current = stop;
-    await importKnowledgeFiles(files, namespace.trim(), session.token, signal, stop.signal,
+    await importKnowledgeFiles(files, namespace.trim(), modelProvider, session.token, signal, stop.signal,
       (next) => { if (!signal.aborted) setProgress(next); });
     if (!signal.aborted) { resetPage(); void session.refresh(); }
   };
@@ -89,14 +90,14 @@ function useKnowledgeImport(session: KnowledgeSession, resetPage: () => void) {
   return { progress, importing, beginImport, stopImport };
 }
 
-export function useBusinessKnowledge(currentUser: string) {
+export function useBusinessKnowledge(currentUser: string, modelProvider: ModelProviderConfig) {
   const session = useKnowledgeSession(currentUser);
   const [page, setPage] = useState(0), [namespace, setNamespace] = useState("");
   const [restoreSummary, setRestoreSummary] = useState<{ overwritten: number; appended: number } | null>(null);
   const listing = useKnowledgeListing(session, page, namespace);
   const searching = useKnowledgeSearch(session);
   const actions = useKnowledgeAction(session, () => setPage(0));
-  const importing = useKnowledgeImport(session, () => setPage(0));
+  const importing = useKnowledgeImport(session, () => setPage(0), modelProvider);
   const error = listing.stats.error || listing.documents.error || searching.search.error || actions.action.error;
   const searchResults = (searching.search.data?.results || []).map((hit) => ({
     ...hit,

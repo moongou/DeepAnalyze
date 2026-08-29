@@ -128,7 +128,9 @@ test("real system settings keeps the original dictionary panel and all of its ac
   const confirmed = contents.find((element) => jsxProps(element).value === "confirmed");
   expect(offline).toBeDefined();
   expect(confirmed).toBeDefined();
-  expect(jsxProps(jsxElements(offline!, "BusinessKnowledgePanel")[0])).toEqual({ currentUser: "currentUser" });
+  expect(jsxProps(jsxElements(offline!, "BusinessKnowledgePanel")[0])).toEqual({
+    currentUser: "currentUser", modelProvider: "modelRoleStates.parsing.config",
+  });
   expect(jsxProps(jsxElements(confirmed!, "DataDictionarySettingsPanel")[0])).toEqual({
     entries: "dataDictionaryEntries", total: "dataDictionaryTotal", isLoading: "isLoadingDataDictionary",
     isDeleting: "isDeletingDataDictionary", isImporting: "isImportingDataDictionary",
@@ -158,19 +160,22 @@ test("uploads sequential batches, reports conversion, and skips successful files
   await expect(page.getByTestId("knowledge-import-progress")).toContainText("21 / 21");
   await expect.poll(() => mock.state().calls.length).toBe(2);
   expect(mock.state().calls.map((call) => call.paths.length)).toEqual([20, 1]);
-  expect(mock.state().calls.every((call) => call.authorization === "Bearer alice-token" && call.namespace === "海关" && !call.body.includes('name="username"'))).toBe(true);
+  expect(mock.state().calls.every((call) => call.authorization === "Bearer alice-token" && call.namespace === "海关"
+    && call.body.includes('name="understanding"') && call.body.includes('name="model_provider"')
+    && !call.body.includes('name="username"'))).toBe(true);
   await expect(page.getByTestId("knowledge-import-results")).toContainText("待格式处理");
   await expect(page.getByTestId("knowledge-import-results").locator("li")).toHaveCount(12);
   await page.getByTestId("knowledge-file-input").setInputFiles(files);
   await expect(page.getByTestId("knowledge-import-progress")).toContainText("跳过 20");
 });
 
-test("large import guide explains that local CLI indexing does not call the configured LLM", async ({ page }) => {
+test("large import guide explains hybrid CLI layout understanding", async ({ page }) => {
   await mockKnowledge(page);
   await open(page);
   await page.getByText("超过 2 万份资料？使用本机管理员命令更稳定", { exact: true }).click();
   const guide = page.getByTestId("knowledge-cli-guide");
-  await expect(guide).toContainText("不会调用系统配置的 LLM");
+  await expect(guide).toContainText("遇到未知表头、缺少表名等歧义时");
+  await expect(guide).toContainText("--understanding auto");
   await expect(guide).toContainText("ET 的自动转换也完全在本机完成");
   await expect(guide).toContainText("PYTHONPATH=demo/chat .venv/bin/python -m business_knowledge");
   await expect(guide).toContainText("重复运行会跳过未变化的成功文件");

@@ -11,6 +11,7 @@ import tempfile
 from typing import Optional
 
 from .models import KnowledgeEntry, KnowledgeImportError, MAX_FILE_BYTES, PARSER_VERSION, ParseResult
+from .interpretation import LLMLayoutInterpreter
 from .parsers import parse_file
 from . import schema, search
 
@@ -86,12 +87,18 @@ def _read_source(path: Path) -> bytes:
     return data
 
 
-def _parse_snapshot(data: bytes, filename: str) -> ParseResult:
+def _parse_snapshot(
+    data: bytes, filename: str, interpreter: Optional[LLMLayoutInterpreter], understanding: str,
+) -> ParseResult:
     # Parse exactly the bytes whose digest was recorded, even during concurrent file edits.
     with tempfile.TemporaryDirectory(prefix="deepanalyze-knowledge-parse-") as directory:
         snapshot = Path(directory) / filename
         snapshot.write_bytes(data)
-        parsed = parse_file(snapshot)
+        parsed = (
+            parse_file(snapshot)
+            if interpreter is None and understanding == "rules"
+            else parse_file(snapshot, interpreter, understanding)
+        )
     if not parsed.entries:
         raise KnowledgeImportError("没有可导入的知识内容，请检查文件中的表头和正文。", "empty_content")
     return parsed
@@ -128,9 +135,16 @@ def _ensure_document(connection, source_path: str, namespace: str) -> dict:
     return _find(connection, source_path, namespace)
 
 
-def _same_content(document: Optional[dict], digest: str) -> bool:
+def _same_content(document: Optional[dict], digest: str, parser_version: str = PARSER_VERSION) -> bool:
     return bool(document and document["status"] == "ready"
-                and document["sha256"] == digest and document["parser_version"] == PARSER_VERSION)
+                and document["sha256"] == digest and document["parser_version"] == parser_version)
+
+
+def _parser_stamp(understanding: str, interpreter: Optional[LLMLayoutInterpreter]) -> str:
+    if understanding == "rules" and interpreter is None:
+        return PARSER_VERSION
+    identity = interpreter.cache_key if interpreter is not None else "none"
+    return "{}:{}:{}".format(PARSER_VERSION, understanding, identity)
 
 
 @dataclass(frozen=True)
@@ -141,20 +155,24 @@ class KnowledgeStore:
     def db_path(self) -> Path:
         return Path(self.root) / schema.DATABASE_NAME
 
-    def ingest_file(self, path: Path, source_path: str = "", namespace: str = "default") -> dict:
+    def ingest_file(
+        self, path: Path, source_path: str = "", namespace: str = "default",
+        interpreter: Optional[LLMLayoutInterpreter] = None, understanding: str = "rules",
+    ) -> dict:
         path = Path(path)
         namespace, source_path = _namespace(namespace), _source_path(source_path or path.name)
         digest, size = "", 0
+        parser_version = _parser_stamp(understanding, interpreter)
         try:
             size = path.stat().st_size
             data = _read_source(path)
             digest, size = hashlib.sha256(data).hexdigest(), len(data)
             with schema.connect(self.root) as connection:
                 existing = _find(connection, source_path, namespace)
-            if _same_content(existing, digest):
+            if _same_content(existing, digest, parser_version):
                 return _import_result(existing, "unchanged")
-            parsed = _parse_snapshot(data, PurePosixPath(source_path).name)
-            return self._replace_document(source_path, namespace, digest, size, parsed)
+            parsed = _parse_snapshot(data, PurePosixPath(source_path).name, interpreter, understanding)
+            return self._replace_document(source_path, namespace, digest, size, parsed, parser_version)
         except KnowledgeImportError as error:
             status = "needs_conversion" if error.code == "needs_conversion" else "failed"
             return self._record_failure(source_path, namespace, digest, size, str(error), status)
@@ -163,11 +181,14 @@ class KnowledgeStore:
             message = "文件导入失败，请检查文件格式、读取权限及本机存储空间后重试。"
             return self._record_failure(source_path, namespace, digest, size, message, "failed")
 
-    def _replace_document(self, source_path: str, namespace: str, digest: str, size: int, parsed: ParseResult) -> dict:
+    def _replace_document(
+        self, source_path: str, namespace: str, digest: str, size: int,
+        parsed: ParseResult, parser_version: str,
+    ) -> dict:
         with schema.connect(self.root, write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             previous = _ensure_document(connection, source_path, namespace)
-            if _same_content(previous, digest):
+            if _same_content(previous, digest, parser_version):
                 return _import_result(previous, "unchanged")
             _delete_entries(connection, previous["id"])
             for entry in parsed.entries:
@@ -176,7 +197,7 @@ class KnowledgeStore:
                 "UPDATE documents SET sha256=?, byte_size=?, parser_version=?, detected_format=?, "
                 "status='ready', entry_count=?, warnings=?, error='', updated_at=?, revision=?, "
                 "last_attempt_sha256=? WHERE id=?",
-                (digest, size, PARSER_VERSION, parsed.detected_format, len(parsed.entries),
+                (digest, size, parser_version, parsed.detected_format, len(parsed.entries),
                  json.dumps(parsed.warnings, ensure_ascii=False), _now(), previous["revision"] + 1,
                  digest, previous["id"]),
             )

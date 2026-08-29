@@ -5,7 +5,7 @@ from typing import Tuple
 
 
 MAX_FILE_BYTES = 32 * 1024 * 1024
-PARSER_VERSION = "1"
+PARSER_VERSION = "2"
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,18 @@ class ParseResult:
     entries: Tuple[KnowledgeEntry, ...]
     warnings: Tuple[str, ...] = ()
     detected_format: str = ""
+
+
+@dataclass(frozen=True)
+class LayoutHint:
+    """Validated LLM layout advice; it never contains extracted business values."""
+
+    sheet_name: str
+    header_row: int
+    column_roles: Tuple[Tuple[int, str], ...]
+    layout_type: str = "fields"
+    confidence: float = 0.0
+    reason: str = ""
 
 
 class KnowledgeImportError(ValueError):

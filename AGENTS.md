@@ -29,6 +29,11 @@
 
 ## Offline Business Knowledge
 
+- 项目离线业务知识库位于 `demo/chat/business_knowledge/`。表格导入默认采用 `auto` 混合解释：规则先解析；仅对有歧义的 Sheet 调用系统“解析模型”判定表头、列角色和布局。模型输出必须经过边界、角色和置信度校验，业务值只能从原单元格提取。
+- 解析器必须遍历 XLSX、XLS、ET 的全部 Sheet，并保留文件、Sheet、原始行号和置信度。已支持表名单元格向下继承、单独表声明行、无表头分段、重复表头、目录/详情、版本比对、主键与索引区。
+- CLI 大批导入使用 `python -m business_knowledge ... import <目录> --understanding auto`；默认模型配置来自 `DEEPANALYZE_DEFAULT_MODEL_*`，也可用 `--llm-config`。模型首次失败后本批熔断并回退规则解析，不能反复阻塞后续文件。
+- Web 分析在规划和 SQL 生成之前，必须以用户目标和当前数据库结构词检索离线业务知识；检索不可用时保留原分析与报告路径并记录状态。
+
 - 内置业务知识库位于 `demo/chat/business_knowledge/`，数据为 `demo/chat/configs/<username>/business_knowledge/knowledge.sqlite3`；SQLite FTS5 本地检索不依赖 embedding 或外部知识服务。设计及操作见 `docs/项目专用业务知识库设计.md`。
 - Web 入口为系统设置的数据字典页内“离线业务知识库”，接口 `/api/business-knowledge/*`（同源 `/v1/business-knowledge/*`）必须从令牌解析账户；聊天只有令牌与请求账户匹配才注入知识，不能因旧接口接受 username 就读取私有知识。
 - 保留原人工确认字典和分析/报告链路；新上下文有固定预算，无命中/禁用/故障不改变旧分析。失败更新保留旧知识时必须标记旧版本；推测表名不能当已验证事实，代码前导零不可丢失。

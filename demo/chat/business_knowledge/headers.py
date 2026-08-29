@@ -6,12 +6,27 @@ from typing import Dict, Optional, Tuple
 
 
 ALIASES = {
+    "ordinal": frozenset(("no", "number", "序号", "字段序号", "顺序号")),
     "table_name": frozenset(("table", "tablename", "表", "表名", "数据表", "数据表名", "表英文名", "英文表名", "表英文名称", "物理表名")),
-    "table_description": frozenset(("tabledescription", "tablecomment", "表中文名", "中文表名", "表中文名称", "表说明", "表描述")),
-    "field_name": frozenset(("field", "column", "fieldname", "columnname", "fieldcode", "columncode", "字段", "字段名", "字段名称", "字段英文名", "字段英文名称", "物理字段名", "列名", "英文名", "英文名称", "字段代码", "字段编码")),
-    "data_type": frozenset(("type", "datatype", "fieldtype", "columntype", "类型", "字段类型", "数据类型")),
+    "table_description": frozenset(("tabledescription", "tablecomment", "表中文名", "中文表名", "表中文名称", "表说明", "表描述", "表注释")),
+    "field_name": frozenset(("field", "column", "fieldname", "columnname", "fieldcode", "columncode", "字段", "字段名", "字段名称", "标准字段名", "字段英文名", "字段英文名称", "物理字段名", "列名", "英文名", "英文名称", "字段代码", "字段编码")),
+    "data_type": frozenset(("type", "datatype", "fieldtype", "columntype", "类型", "字段类型", "数据类型", "物理类型")),
     "description": frozenset(("description", "meaning", "aiunderstanding", "businessmeaning", "datadefinition", "fielddescription", "comment", "columncomment", "字段含义", "字段定义", "定义", "含义", "字段说明", "字段描述", "字段中文名", "字段中文名称", "中文名", "中文名称", "说明", "解释", "数据定义", "业务含义", "字段注释", "注释", "备注")),
-    "code_values": frozenset(("codevalues", "codes", "enum", "enumvalues", "codeexplanation", "代码枚举", "枚举", "枚举值", "枚举说明", "代码", "码值", "值域", "代码说明", "代码含义", "代码释义", "代码定义", "取值范围")),
+    "code_values": frozenset(("codevalues", "codes", "enum", "enumvalues", "codeexplanation", "代码枚举", "枚举", "枚举值", "枚举说明", "代码", "码值", "值域", "字段取值", "代码说明", "代码含义", "代码释义", "代码定义", "取值范围")),
+    "nullable": frozenset(("nullable", "allownull", "isnullable", "可否为空", "允许为空", "允许空", "是否为空", "可空")),
+    "default_value": frozenset(("default", "defaultvalue", "默认", "默认值")),
+    "primary_key": frozenset(("primarykey", "pk", "主键", "主键序号")),
+    "length": frozenset(("length", "字段长度", "长度")),
+    "precision": frozenset(("precision", "精度")),
+    "scale": frozenset(("scale", "小数位", "小数位数")),
+    "byte_length": frozenset(("bytes", "占用字节", "占用字节数")),
+    "virtual": frozenset(("virtual", "是否虚拟", "虚拟")),
+    "version": frozenset(("version", "版本", "数据版本")),
+    "change_type": frozenset(("change", "changetype", "变更", "变更属性", "变化类型")),
+    "row_count": frozenset(("rowcount", "行数", "记录数")),
+    "constraint_name": frozenset(("constraintname", "主键名称", "索引名称", "约束名称")),
+    "constraint_type": frozenset(("constrainttype", "主键类型", "索引类型", "约束类型")),
+    "constraint_columns": frozenset(("columns", "主键字段", "索引字段", "约束字段")),
 }
 
 GENERIC_NAMES = frozenset(("dictionary", "dict", "schema", "data", "fields", "columns", "metadata", "sheet", "workbook"))
@@ -43,6 +58,8 @@ def is_header(values: Tuple[str, ...]) -> bool:
     keys = frozenset(canonical(value) for value in values) - {""}
     if "field_name" in keys:
         return len(keys) >= 2 or sum(bool(value) for value in values) == 1
+    if "constraint_name" in keys and bool(keys & {"constraint_type", "constraint_columns"}):
+        return True
     return (
         "table_name" in keys and bool(keys & {"table_description", "description"})
         and all(canonical(value) for value in values if value)

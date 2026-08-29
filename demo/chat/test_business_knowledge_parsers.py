@@ -11,7 +11,7 @@ import zipfile
 
 import pytest
 from docx import Document
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -19,6 +19,7 @@ from business_knowledge.models import (  # noqa: E402
     KnowledgeEntry, KnowledgeImportError, ParseResult,
 )
 from business_knowledge.et_conversion import converted_et  # noqa: E402
+from business_knowledge.interpretation import LLMLayoutInterpreter  # noqa: E402
 from business_knowledge.parsers import parse_file  # noqa: E402
 
 
@@ -102,6 +103,99 @@ def test_merged_table_cells_and_repeated_headers_do_not_cross_tables(tmp_path):
 
     assert tuple(item.table_name for item in fields) == ("T_ONE", "T_ONE", "T_TWO", "T_TWO", "")
     assert len(fields) == 5
+
+
+def test_section_rows_and_headerless_dictionary_regions_are_interpreted(tmp_path):
+    path = _xlsx(tmp_path, [
+        ["序号", "标准字段名", "字段定义", "可否为空", "字段取值", "备注"],
+        [1, "AIRCRAFT_RECORD", "航空器备案"],
+        [None, "AIRCRAFT_NO", "VARCHAR2(25)", "N", "", "航空器注册编号"],
+        [None, "主键名称", "主键类型", "COLUMNS"],
+        [None, "AIRCRAFT_RECORD_PK", "Primary", "AIRCRAFT_NO"],
+        [],
+        [2, "AIR_AGENT", "代理企业备案"],
+        [None, "ORGAN_CODE", "VARCHAR2(30)", "N", "", "组织机构代码"],
+    ])
+
+    result = parse_file(path)
+    fields = tuple(item for item in result.entries if item.kind == "field")
+    constraints = tuple(item for item in result.entries if item.kind == "constraint")
+
+    assert [(item.table_name, item.field_name) for item in fields] == [
+        ("AIRCRAFT_RECORD", "AIRCRAFT_NO"), ("AIR_AGENT", "ORGAN_CODE"),
+    ]
+    assert constraints[0].table_name == "AIRCRAFT_RECORD"
+    assert constraints[0].description == "AIRCRAFT_NO"
+
+
+def test_headerless_table_sections_inherit_the_declared_table(tmp_path):
+    path = _xlsx(tmp_path, [
+        [None, "PRE_ENTRY_HEAD", "报关单表头"],
+        [1, "PRE_ENTRY_ID", "预录入编号", "VARCHAR2(18)", 1, "N"],
+        [2, "ENTRY_ID", "海关编号", "VARCHAR2(18)"],
+        [],
+        [None, "PRE_ENTRY_LIST", "报关单商品项"],
+        [1, "G_NO", "商品序号", "NUMBER(22)", 1, "N"],
+    ])
+
+    fields = tuple(item for item in parse_file(path).entries if item.kind == "field")
+
+    assert [(item.table_name, item.field_name, item.data_type) for item in fields] == [
+        ("PRE_ENTRY_HEAD", "PRE_ENTRY_ID", "VARCHAR2(18)"),
+        ("PRE_ENTRY_HEAD", "ENTRY_ID", "VARCHAR2(18)"),
+        ("PRE_ENTRY_LIST", "G_NO", "NUMBER(22)"),
+    ]
+
+
+def test_auto_understanding_uses_validated_llm_column_roles_for_ambiguous_layout(tmp_path):
+    path = _xlsx(tmp_path, [["甲", "乙", "丙"], ["T_ORDER", "ORDER_ID", "BIGINT"]])
+    calls = []
+
+    def completion(system, profile):
+        calls.append((system, profile))
+        return json.dumps({"sheets": [{
+            "sheet_name": "Sheet1", "layout_type": "fields", "header_row": 1,
+            "column_roles": {"0": "table_name", "1": "field_name", "2": "data_type"},
+            "confidence": 0.92, "reason": "首行为抽象列名，次行为技术标识符",
+        }]}, ensure_ascii=False)
+
+    result = parse_file(path, LLMLayoutInterpreter(completion, "test"), "auto")
+    field = next(item for item in result.entries if item.kind == "field")
+
+    assert calls and field.table_name == "T_ORDER" and field.field_name == "ORDER_ID"
+    assert field.data_type == "BIGINT" and field.confidence == "llm_interpreted"
+
+
+def test_invalid_llm_layout_falls_back_to_rule_evidence(tmp_path):
+    path = _xlsx(tmp_path, [["甲", "乙"], ["值1", "值2"]])
+    interpreter = LLMLayoutInterpreter(lambda *_: '{"sheets":[{"sheet_name":"不存在"}]}', "test")
+
+    result = parse_file(path, interpreter, "auto")
+
+    assert all(item.kind == "reference" for item in result.entries)
+    assert any("规则解析" in warning for warning in result.warnings)
+
+
+def test_auto_understanding_never_overrides_a_high_confidence_sheet(tmp_path):
+    path = _xlsx(tmp_path, [["表名", "字段名", "类型"], ["T_GOOD", "ID", "INT"]])
+    workbook = load_workbook(path)
+    ambiguous = workbook.create_sheet("未知布局")
+    ambiguous.append(["甲", "乙", "丙"])
+    ambiguous.append(["T_OTHER", "CODE", "CHAR(2)"])
+    workbook.save(path)
+    workbook.close()
+
+    interpreter = LLMLayoutInterpreter(lambda *_: json.dumps({"sheets": [
+        {"sheet_name": "Sheet1", "layout_type": "fields", "header_row": 1,
+         "column_roles": {"0": "field_name", "1": "table_name"}, "confidence": 0.99},
+        {"sheet_name": "未知布局", "layout_type": "fields", "header_row": 1,
+         "column_roles": {"0": "table_name", "1": "field_name", "2": "data_type"}, "confidence": 0.9},
+    ]}), "test")
+
+    fields = tuple(item for item in parse_file(path, interpreter, "auto").entries if item.kind == "field")
+
+    assert ("T_GOOD", "ID", "explicit") in {(item.table_name, item.field_name, item.confidence) for item in fields}
+    assert ("T_OTHER", "CODE", "llm_interpreted") in {(item.table_name, item.field_name, item.confidence) for item in fields}
 
 
 @pytest.mark.parametrize("name", ["dictionary.et", "dictionary.xls"])
