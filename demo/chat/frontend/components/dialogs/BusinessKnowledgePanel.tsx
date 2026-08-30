@@ -9,7 +9,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useBusinessKnowledge } from "@/hooks/useBusinessKnowledge";
 import { KNOWLEDGE_ACCEPT, namespaceError, type ImportProgress, type KnowledgeDocument, type KnowledgeStats } from "@/lib/businessKnowledge";
 import type { ModelProviderConfig } from "@/lib/config";
-import { KnowledgeDocuments, KnowledgeSearch, STATUS_LABELS } from "./BusinessKnowledgeSections";
+import { KnowledgeDocuments, KnowledgeSearch, KnowledgeTableRecordPreview, STATUS_LABELS } from "./BusinessKnowledgeSections";
 
 type Knowledge = ReturnType<typeof useBusinessKnowledge>;
 
@@ -129,8 +129,8 @@ function UploadControls({ knowledge }: { knowledge: Knowledge }) {
 
 function DeleteConfirmation({ item, knowledge, close }: { item: KnowledgeDocument | null; knowledge: Knowledge; close: () => void }) {
   return <AlertDialog open={Boolean(item)} onOpenChange={(open) => { if (!open && !knowledge.acting) close(); }}>
-    <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>删除这份资料的知识？</AlertDialogTitle>
-      <AlertDialogDescription className="break-all">{item?.source_path} 的提取知识和检索索引将删除，原始文件不受影响。若需要保留当前知识，请先导出 SQLite 备份。</AlertDialogDescription>
+    <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>确认删除离线知识？</AlertDialogTitle>
+      <AlertDialogDescription className="break-all">将删除“{item?.source_path}”在离线业务知识库 SQLite 中的整份导入记录，以及由它提取的表、字段、规则和检索索引。此操作不会删除电脑上的原始文件；如未备份，知识内容无法恢复。</AlertDialogDescription>
       {knowledge.error && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-400">{knowledge.error}</p>}
     </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={knowledge.acting}>取消</AlertDialogCancel>
       <AlertDialogAction disabled={knowledge.acting} onClick={async (event) => { event.preventDefault(); if (item && await knowledge.remove(item.id)) close(); }}>确认删除</AlertDialogAction>
@@ -149,6 +149,7 @@ function KnowledgeSession({ currentUser, modelProvider }: { currentUser: string;
     <Statistics stats={knowledge.stats} />
     <UploadControls knowledge={knowledge} />
     <KnowledgeSearch knowledge={knowledge} />
+    <KnowledgeTableRecordPreview knowledge={knowledge} />
     <KnowledgeDocuments knowledge={knowledge} onDelete={setDeleting} />
     <DeleteConfirmation item={deleting} knowledge={knowledge} close={() => setDeleting(null)} />
   </div>;

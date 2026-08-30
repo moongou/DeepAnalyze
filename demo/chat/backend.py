@@ -76,7 +76,7 @@ if os.path.exists(_FONT_DIR):
 
 import chardet
 from docx import Document
-from sqlalchemy import create_engine, text
+from sqlalchemy import Column, MetaData, Table, create_engine, inspect as sqlalchemy_inspect, select, text
 from sqlalchemy.engine import URL
 import pandas as pd
 from datetime import datetime, timedelta, timezone
@@ -6110,8 +6110,10 @@ def start_http_server():
         httpd.serve_forever()
 
 
-# Start HTTP server in a separate thread
-threading.Thread(target=start_http_server, daemon=True).start()
+# Start HTTP server in a separate thread.  Tests and embedded deployments may
+# deliberately serve workspace artifacts through another process.
+if os.getenv("DEEPANALYZE_DISABLE_FILE_SERVER", "").strip().lower() not in {"1", "true", "yes"}:
+    threading.Thread(target=start_http_server, daemon=True).start()
 
 
 # ---------- Settings & Hardware Detection ----------
@@ -6656,10 +6658,386 @@ def get_current_user_from_token(request: Request) -> str | None:
     return None
 
 
+_TABLE_PREVIEW_MAX_ROWS = 10
+_TABLE_PREVIEW_MAX_COLUMNS = 128
+_TABLE_PREVIEW_MAX_VALUE_CHARS = 1_000
+_RECONCILIATION_TABLE_LIMIT = 50
+_RECONCILIATION_COLUMN_LIMIT = 256
+_RECONCILIATION_SAMPLE_ROWS = 10
+_FULL_SYNC_MAX_SAMPLE_ROWS = 10
+_TABLE_PREVIEW_SYSTEM_SCHEMAS = frozenset({
+    "pg_catalog", "information_schema", "pg_toast", "sys", "system", "xdb", "mdsys", "ctxsys", "wmsys",
+})
+
+
+def _saved_database_preview_source(username: str, source_id: str) -> Tuple[str, dict, str]:
+    saved = _load_user_config(username, "database_connections.json", {"connections": []})
+    connections = saved.get("connections", []) if isinstance(saved, dict) else []
+    for raw in connections if isinstance(connections, list) else ():
+        if not isinstance(raw, dict) or str(raw.get("id") or "").strip() != source_id:
+            continue
+        db_type = str(raw.get("dbType") or raw.get("db_type") or "").strip()
+        config = raw.get("config") if isinstance(raw.get("config"), dict) else {}
+        if not db_type or not config:
+            raise ValueError("已保存的数据源配置不完整，无法读取样例。")
+        label = str(raw.get("label") or "").strip() or f"{db_type}@{config.get('database', '')}"
+        return db_type, dict(config), label
+    raise LookupError("saved source not found")
+
+
+def _preview_table_targets(inspector: Any, protocol_type: str) -> List[Tuple[Optional[str], str]]:
+    if protocol_type not in {"postgresql", "mssql", "oracle"}:
+        return [(None, str(name)) for name in inspector.get_table_names()]
+    targets: List[Tuple[Optional[str], str]] = []
+    for schema_name in inspector.get_schema_names():
+        schema = str(schema_name or "").strip()
+        if not schema or schema.lower() in _TABLE_PREVIEW_SYSTEM_SCHEMAS:
+            continue
+        for table_name in inspector.get_table_names(schema=schema):
+            targets.append((schema, str(table_name)))
+    return targets
+
+
+def _preview_table_id(schema_name: Optional[str], table_name: str) -> str:
+    return f"{schema_name}.{table_name}" if schema_name else table_name
+
+
+def _preview_comment(inspector: Any, table_name: str, schema_name: Optional[str]) -> str:
+    try:
+        return str((inspector.get_table_comment(table_name, schema=schema_name) or {}).get("text") or "").strip()
+    except Exception:
+        return ""
+
+
+def find_database_tables_for_preview(
+    username: str, source_id: str, query: str, known_table_names: Tuple[str, ...],
+) -> List[Dict[str, Any]]:
+    db_type, config, _label = _saved_database_preview_source(username, source_id)
+    normalized_type = normalize_db_type(db_type)
+    if normalized_type in _NON_SQLALCHEMY_TYPES:
+        raise ValueError("当前数据源类型暂不支持表样例预览。")
+    query_folded = str(query).casefold()
+    known = {str(name).casefold() for name in known_table_names if str(name).strip()}
+    engine = build_db_engine(normalized_type, config)
+    try:
+        inspector = sqlalchemy_inspect(engine)
+        tables: List[Dict[str, Any]] = []
+        for schema_name, table_name in _preview_table_targets(inspector, get_db_protocol_type(normalized_type)):
+            table_id = _preview_table_id(schema_name, table_name)
+            comment = _preview_comment(inspector, table_name, schema_name)
+            name_match = query_folded in table_id.casefold() or query_folded in comment.casefold()
+            knowledge_match = table_name.casefold() in known or table_id.casefold() in known
+            if not name_match and not knowledge_match:
+                continue
+            match_sources = ([] if not name_match else ["物理表名或表注释"])
+            if knowledge_match:
+                match_sources = [*match_sources, "离线业务知识"]
+            tables.append({
+                "id": table_id, "table_name": table_name, "schema": schema_name or "",
+                "display_name": table_id, "comment": comment, "match_sources": match_sources,
+            })
+        return sorted(
+            tables,
+            key=lambda item: (item["id"].casefold() != query_folded, item["display_name"].casefold()),
+        )[:20]
+    finally:
+        engine.dispose()
+
+
+def _preview_value(value: Any) -> Any:
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return f"<二进制数据 {len(value)} 字节>"
+    if hasattr(value, "isoformat"):
+        try:
+            return str(value.isoformat())[:_TABLE_PREVIEW_MAX_VALUE_CHARS]
+        except Exception:
+            pass
+    text_value = str(value)
+    return text_value if len(text_value) <= _TABLE_PREVIEW_MAX_VALUE_CHARS else text_value[:_TABLE_PREVIEW_MAX_VALUE_CHARS - 1] + "…"
+
+
+def preview_database_table_rows(username: str, source_id: str, table_id: str) -> Dict[str, Any]:
+    db_type, config, label = _saved_database_preview_source(username, source_id)
+    normalized_type = normalize_db_type(db_type)
+    if normalized_type in _NON_SQLALCHEMY_TYPES:
+        raise ValueError("当前数据源类型暂不支持表样例预览。")
+    engine = build_db_engine(normalized_type, config)
+    try:
+        inspector = sqlalchemy_inspect(engine)
+        target = next(
+            ((schema_name, table_name) for schema_name, table_name in _preview_table_targets(inspector, get_db_protocol_type(normalized_type))
+             if _preview_table_id(schema_name, table_name) == table_id),
+            None,
+        )
+        if target is None:
+            raise LookupError("table not found")
+        schema_name, table_name = target
+        table = Table(table_name, MetaData(), schema=schema_name, autoload_with=engine)
+        statement = select(table).limit(_TABLE_PREVIEW_MAX_ROWS)
+        with engine.connect() as connection:
+            result = connection.execute(statement)
+            columns = tuple(str(column) for column in result.keys())[:_TABLE_PREVIEW_MAX_COLUMNS]
+            rows = tuple(
+                {column: _preview_value(row.get(column)) for column in columns}
+                for row in result.mappings().fetchmany(_TABLE_PREVIEW_MAX_ROWS)
+            )
+        return {
+            "source_id": source_id, "source_label": label, "table_id": table_id,
+            "display_name": table_id, "columns": columns, "rows": rows, "row_limit": _TABLE_PREVIEW_MAX_ROWS,
+        }
+    finally:
+        engine.dispose()
+
+
+def _reconciliation_value_kind(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return "binary"
+    if hasattr(value, "isoformat"):
+        return "datetime"
+    return "text"
+
+
+def _reconciliation_column_profile(values: Tuple[Any, ...]) -> Dict[str, Any]:
+    non_null = tuple(value for value in values if value is not None)
+    fingerprints = set()
+    kinds = set()
+    for value in non_null:
+        kind = _reconciliation_value_kind(value)
+        kinds.add(kind)
+        try:
+            fingerprints.add((kind, value if isinstance(value, (str, int, float, bool)) else repr(value)))
+        except Exception:
+            fingerprints.add((kind, type(value).__name__))
+    return {
+        "null_count": len(values) - len(non_null),
+        "distinct_count": len(fingerprints),
+        "value_kinds": sorted(kinds),
+        "sample_unique": bool(values and len(non_null) == len(values) and len(fingerprints) == len(values)),
+    }
+
+
+def explore_database_for_reconciliation(
+    username: str, source_id: str, sample_row_limit: int = _RECONCILIATION_SAMPLE_ROWS,
+) -> Dict[str, Any]:
+    """Return bounded metadata and aggregate sample statistics for knowledge reconciliation.
+
+    The source id is resolved server-side.  The browser cannot supply a SQL
+    fragment, table name, or connection options, and row values never leave this
+    function.
+    """
+    db_type, config, label = _saved_database_preview_source(username, source_id)
+    normalized_type = normalize_db_type(db_type)
+    if normalized_type in _NON_SQLALCHEMY_TYPES:
+        raise ValueError("当前数据源类型暂不支持数据库探查订正。")
+    if isinstance(sample_row_limit, bool) or not isinstance(sample_row_limit, int) or not 1 <= sample_row_limit <= _RECONCILIATION_SAMPLE_ROWS:
+        raise ValueError("快速核对样本行数必须介于 1 和 {} 之间。".format(_RECONCILIATION_SAMPLE_ROWS))
+    engine = build_db_engine(normalized_type, config)
+    try:
+        inspector = sqlalchemy_inspect(engine)
+        targets = sorted(
+            _preview_table_targets(inspector, get_db_protocol_type(normalized_type)),
+            key=lambda item: ((item[0] or "").casefold(), item[1].casefold()),
+        )
+        tables = []
+        for schema_name, table_name in targets[:_RECONCILIATION_TABLE_LIMIT]:
+            try:
+                raw_columns = tuple(inspector.get_columns(table_name, schema=schema_name) or ())
+            except Exception:
+                raw_columns = ()
+            columns = raw_columns[:_RECONCILIATION_COLUMN_LIMIT]
+            try:
+                primary = set((inspector.get_pk_constraint(table_name, schema=schema_name) or {}).get("constrained_columns") or ())
+            except Exception:
+                primary = set()
+            try:
+                foreign_keys = tuple(inspector.get_foreign_keys(table_name, schema=schema_name) or ())
+            except Exception:
+                foreign_keys = ()
+            try:
+                unique_constraints = tuple(inspector.get_unique_constraints(table_name, schema=schema_name) or ())
+            except Exception:
+                unique_constraints = ()
+
+            selected_names = tuple(str(column.get("name") or "") for column in columns if str(column.get("name") or ""))
+            values_by_column = {name: () for name in selected_names}
+            sample_rows = 0
+            profile_error = ""
+            if selected_names:
+                try:
+                    table = Table(table_name, MetaData(), schema=schema_name, autoload_with=engine)
+                    selected_columns = tuple(table.c[name] for name in selected_names if name in table.c)
+                    with engine.connect() as connection:
+                        rows = connection.execute(select(*selected_columns).limit(sample_row_limit)).mappings().fetchmany(sample_row_limit)
+                    sample_rows = len(rows)
+                    values_by_column = {
+                        name: tuple(row.get(name) for row in rows)
+                        for name in selected_names
+                    }
+                except Exception:
+                    profile_error = "无法读取受限样本统计；已保留元数据探查结果。"
+
+            table_columns = [
+                {
+                    "name": str(column.get("name") or ""),
+                    "type": str(column.get("type") or ""),
+                    "nullable": bool(column.get("nullable", True)),
+                    "is_pk": str(column.get("name") or "") in primary,
+                    "comment": str(column.get("comment") or column.get("definition") or ""),
+                    "profile": _reconciliation_column_profile(values_by_column.get(str(column.get("name") or ""), ())),
+                }
+                for column in columns
+                if str(column.get("name") or "")
+            ]
+            tables.append({
+                "name": _preview_table_id(schema_name, table_name),
+                "table_name": table_name,
+                "schema": schema_name or "",
+                "comment": _preview_comment(inspector, table_name, schema_name),
+                "sample_rows": sample_rows,
+                "columns": table_columns,
+                "columns_truncated": len(raw_columns) > len(columns),
+                "profile_error": profile_error,
+                "foreign_keys": [
+                    {
+                        "columns": list(item.get("constrained_columns") or ()),
+                        "referred_table": str(item.get("referred_table") or ""),
+                        "referred_columns": list(item.get("referred_columns") or ()),
+                    }
+                    for item in foreign_keys if isinstance(item, dict)
+                ],
+                "unique_constraints": [
+                    list(item.get("column_names") or ())
+                    for item in unique_constraints if isinstance(item, dict)
+                ],
+            })
+        return {
+            "source_id": source_id,
+            "source_label": label,
+            "tables_available": len(targets),
+            "table_limit": _RECONCILIATION_TABLE_LIMIT,
+            "sample_row_limit": sample_row_limit,
+            "tables": tables,
+        }
+    finally:
+        engine.dispose()
+
+
+def _database_full_sync_table(
+    inspector: Any, connection: Any, schema_name: Optional[str], table_name: str, sample_row_limit: int,
+) -> Dict[str, Any]:
+    """Read one table's full schema and only enough data to prove sample existence."""
+    raw_columns = tuple(inspector.get_columns(table_name, schema=schema_name) or ())
+    try:
+        primary = tuple(
+            str(item) for item in (inspector.get_pk_constraint(table_name, schema=schema_name) or {}).get("constrained_columns") or ()
+            if str(item).strip()
+        )
+    except Exception:
+        primary = ()
+    try:
+        foreign_keys = tuple(inspector.get_foreign_keys(table_name, schema=schema_name) or ())
+    except Exception:
+        foreign_keys = ()
+    try:
+        unique_constraints = tuple(inspector.get_unique_constraints(table_name, schema=schema_name) or ())
+    except Exception:
+        unique_constraints = ()
+    try:
+        indexes = tuple(inspector.get_indexes(table_name, schema=schema_name) or ())
+    except Exception:
+        indexes = ()
+    column_names = tuple(str(column.get("name") or "") for column in raw_columns if str(column.get("name") or ""))
+    sample_rows, sample_state, sample_error = 0, "not_applicable", ""
+    if column_names:
+        try:
+            probe = Table(table_name, MetaData(), Column(column_names[0]), schema=schema_name)
+            sample_rows = len(connection.execute(select(probe.c[column_names[0]]).limit(sample_row_limit)).fetchmany(sample_row_limit))
+            sample_state = "read" if sample_rows else "empty"
+        except Exception:
+            sample_state, sample_error = "unavailable", "无法读取最小样本存在性；已保留结构元数据。"
+        finally:
+            if connection.in_transaction():
+                connection.rollback()
+    return {
+        "name": _preview_table_id(schema_name, table_name), "table_name": table_name, "schema": schema_name or "",
+        "comment": _preview_comment(inspector, table_name, schema_name), "sample_rows": sample_rows,
+        "sample_state": sample_state, "sample_error": sample_error, "primary_key": list(primary),
+        "columns": [
+            {
+                "name": str(column.get("name") or ""), "type": str(column.get("type") or ""),
+                "nullable": bool(column.get("nullable", True)), "is_pk": str(column.get("name") or "") in primary,
+                "comment": str(column.get("comment") or column.get("definition") or ""),
+            }
+            for column in raw_columns if str(column.get("name") or "")
+        ],
+        "foreign_keys": [
+            {
+                "name": str(item.get("name") or ""), "columns": list(item.get("constrained_columns") or ()),
+                "referred_schema": str(item.get("referred_schema") or ""), "referred_table": str(item.get("referred_table") or ""),
+                "referred_columns": list(item.get("referred_columns") or ()),
+            }
+            for item in foreign_keys if isinstance(item, dict)
+        ],
+        "unique_constraints": [list(item.get("column_names") or ()) for item in unique_constraints if isinstance(item, dict)],
+        "indexes": [
+            {"name": str(item.get("name") or ""), "columns": list(item.get("column_names") or ()), "unique": bool(item.get("unique", False))}
+            for item in indexes if isinstance(item, dict)
+        ],
+    }
+
+
+def sync_database_for_knowledge(
+    username: str, source_id: str, sample_row_limit: int, store: Any,
+) -> Dict[str, Any]:
+    """Stream all readable table metadata into a replaceable, per-source knowledge snapshot."""
+    if isinstance(sample_row_limit, bool) or not isinstance(sample_row_limit, int) or not 1 <= sample_row_limit <= _FULL_SYNC_MAX_SAMPLE_ROWS:
+        raise ValueError("全量同步样本行数必须介于 1 和 {} 之间。".format(_FULL_SYNC_MAX_SAMPLE_ROWS))
+    db_type, config, label = _saved_database_preview_source(username, source_id)
+    normalized_type = normalize_db_type(db_type)
+    if normalized_type in _NON_SQLALCHEMY_TYPES:
+        raise ValueError("当前数据源类型暂不支持全量数据库结构同步。")
+    engine = build_db_engine(normalized_type, config)
+    state: Dict[str, Any] = {"failed_tables": 0, "errors": []}
+    try:
+        inspector = sqlalchemy_inspect(engine)
+        targets = sorted(
+            _preview_table_targets(inspector, get_db_protocol_type(normalized_type)),
+            key=lambda item: ((item[0] or "").casefold(), item[1].casefold()),
+        )
+
+        def table_records():
+            with engine.connect() as connection:
+                for schema_name, table_name in targets:
+                    try:
+                        yield _database_full_sync_table(inspector, connection, schema_name, table_name, sample_row_limit)
+                    except Exception:
+                        state["failed_tables"] += 1
+                        if len(state["errors"]) < 50:
+                            state["errors"] = [*state["errors"], _preview_table_id(schema_name, table_name)]
+
+        saved = store.sync_database_snapshot(source_id, label, table_records(), sample_row_limit, len(targets))
+        return {**saved, "failed_tables": state["failed_tables"], "failed_table_examples": state["errors"],
+                "complete": state["failed_tables"] == 0}
+    finally:
+        engine.dispose()
+
+
 app.include_router(create_knowledge_router(
     _get_user_config_dir,
     get_current_user_from_token,
     lambda config: openai_interpreter(normalize_model_provider_config(config)),
+    find_database_tables_for_preview,
+    preview_database_table_rows,
+    explore_database_for_reconciliation,
+    sync_database_for_knowledge,
 ))
 
 

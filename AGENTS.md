@@ -32,7 +32,10 @@
 - 项目离线业务知识库位于 `demo/chat/business_knowledge/`。表格导入默认采用 `auto` 混合解释：规则先解析；仅对有歧义的 Sheet 调用系统“解析模型”判定表头、列角色和布局。模型输出必须经过边界、角色和置信度校验，业务值只能从原单元格提取。
 - 解析器必须遍历 XLSX、XLS、ET 的全部 Sheet，并保留文件、Sheet、原始行号和置信度。已支持表名单元格向下继承、单独表声明行、无表头分段、重复表头、目录/详情、版本比对、主键与索引区。
 - CLI 大批导入使用 `python -m business_knowledge ... import <目录> --understanding auto`；默认模型配置来自 `DEEPANALYZE_DEFAULT_MODEL_*`，也可用 `--llm-config`。模型首次失败后本批熔断并回退规则解析，不能反复阻塞后续文件。
+- macOS 上 ET 自动转换不得直接执行 `soffice`：官方 app bundle 只带 osx VCL 插件，强制 `SAL_USE_VCLPLUGIN=svp` 无效且会在 AppKit 注册阶段以 `SIGABRT` 退出。必须通过 `/usr/bin/open -n -W -g -a LibreOffice --args` 启动，传递独立的 `UserInstallation`/`HOME`、`SAL_DISABLE_OPENCL=1` 和 `--headless --nologo --nodefault --nolockcheck --norestore`；同一服务进程内串行转换。非 macOS 继续强制 `SAL_USE_VCLPLUGIN=svp`。
 - Web 分析在规划和 SQL 生成之前，必须以用户目标和当前数据库结构词检索离线业务知识；检索不可用时保留原分析与报告路径并记录状态。
+- “数据库设置”的连接数据库样例预览可按中英文表名搜索当前账户已保存的数据源，并只读显示固定最多 10 行样例。服务端必须先用离线知识映射中文名、再以实际元数据校验表，再用 SQLAlchemy 限行查询；前端只提交数据源 ID 与已校验的表 ID，绝不能接收任意 SQL 或将样例数据发送给模型。“离线业务知识库”的已导入记录预览只对 SQLite 条目的 `table_name` 字段做参数化模糊过滤，返回命中总数与前 10 条，不访问业务数据库。
+- “数据库设置”的“数据库探查与离线知识订正”只可使用当前账户已保存的数据源：快速核对最多探查 50 张表、每表 256 个字段和 1–10 行受限样本，报告只保留元数据与聚合统计，不返回样本值、不接受 SQL；全量结构同步遍历全部可读取表和字段，并默认每表只读取 1 行确认是否有数据。全量结果以 `database-exploration/<source-hash>/current.json` 的“数据库探查订正”来源刷新写入 SQLite，原上传资料始终不变；快速报告中的结构补全和类型差异仍须用户勾选确认。两种模式都不得自动改写业务含义、代码解释。聊天检索可优先使用当前技术事实，但人工确认业务字典仍优先于推断。
 
 - 内置业务知识库位于 `demo/chat/business_knowledge/`，数据为 `demo/chat/configs/<username>/business_knowledge/knowledge.sqlite3`；SQLite FTS5 本地检索不依赖 embedding 或外部知识服务。设计及操作见 `docs/项目专用业务知识库设计.md`。
 - Web 入口为系统设置的数据字典页内“离线业务知识库”，接口 `/api/business-knowledge/*`（同源 `/v1/business-knowledge/*`）必须从令牌解析账户；聊天只有令牌与请求账户匹配才注入知识，不能因旧接口接受 username 就读取私有知识。

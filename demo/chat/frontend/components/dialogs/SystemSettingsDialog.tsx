@@ -43,6 +43,8 @@ import {
 } from "./MarketplaceSettingsPanel";
 import { UserLoginActivityPanel } from "./UserLoginActivityPanel";
 import { BusinessKnowledgePanel } from "./BusinessKnowledgePanel";
+import { DatabaseTablePreview } from "./DatabaseTablePreview";
+import { DatabaseKnowledgeReconciliation } from "./DatabaseKnowledgeReconciliation";
 
 export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "loginActivity";
 
@@ -1334,6 +1336,8 @@ export function SystemSettingsDialog({
                               </div>
                             )}
                           </div>
+                          <DatabaseTablePreview sources={savedDbConnections.map((connection) => ({ id: connection.id, label: connection.label }))} />
+                          <DatabaseKnowledgeReconciliation sources={savedDbConnections.map((connection) => ({ id: connection.id, label: connection.label }))} />
                           {dbContextSummary ? (
                             <div className="space-y-1 text-right">
                               <div className="text-xs text-emerald-600 dark:text-emerald-400">{dbContextSummary}</div>

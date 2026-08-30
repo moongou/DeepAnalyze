@@ -6,7 +6,8 @@ import { getStoredAuthToken } from "@/lib/auth";
 import type { ModelProviderConfig } from "@/lib/config";
 import {
   executeKnowledgeCommand, getKnowledgeDocuments, getKnowledgeStats, importKnowledgeFiles,
-  knowledgeError, searchKnowledge, type ImportProgress, type KnowledgeCommand,
+  knowledgeError, previewKnowledgeTableRecords, previewKnowledgeTableStructure, searchKnowledge, type ImportProgress, type KnowledgeCommand,
+  type KnowledgeSearchScope,
 } from "@/lib/businessKnowledge";
 
 function useKnowledgeSession(currentUser: string) {
@@ -43,15 +44,40 @@ function useKnowledgeListing(session: KnowledgeSession, page: number, namespace:
 }
 
 function useKnowledgeSearch(session: KnowledgeSession) {
-  const [query, setQuery] = useState<{ text: string; namespace: string } | null>(null);
+  const [query, setQuery] = useState<{ text: string; namespace: string; scope: KnowledgeSearchScope } | null>(null);
   const search = useQuery({
     queryKey: [...session.key, "search", query?.text, query?.namespace],
-    queryFn: ({ signal }) => searchKnowledge(session.token, signal, query!.text, query!.namespace),
+    queryFn: ({ signal }) => searchKnowledge(session.token, signal, query!.text, query!.namespace, query!.scope),
     enabled: Boolean(session.token && query?.text), retry: false, gcTime: 0, networkMode: "always",
   });
-  return { search, searched: query !== null, submitSearch: (text: string, namespace: string) => {
-    if (text.trim() && text.trim().length <= 1000) setQuery({ text: text.trim(), namespace });
+  return { search, searched: query !== null, searchQuery: query?.text || "", submitSearch: (text: string, namespace: string, scope: KnowledgeSearchScope) => {
+    if (text.trim() && text.trim().length <= 1000) setQuery({ text: text.trim(), namespace, scope });
   } };
+}
+
+function useTableRecordPreview(session: KnowledgeSession) {
+  const [query, setQuery] = useState<{ text: string; offset: number } | null>(null);
+  const [tableName, setTableName] = useState<string | null>(null);
+  const preview = useQuery({
+    queryKey: [...session.key, "table-record-preview", query?.text, query?.offset],
+    queryFn: ({ signal }) => previewKnowledgeTableRecords(session.token, signal, query!.text, query!.offset),
+    enabled: Boolean(session.token && query?.text), retry: false, gcTime: 0, networkMode: "always",
+  });
+  const legacyStructure = preview.data?.legacy_structures.find((item) => item.table_name === tableName);
+  const structure = useQuery({
+    queryKey: [...session.key, "table-record-preview-structure", tableName],
+    queryFn: ({ signal }) => previewKnowledgeTableStructure(session.token, signal, tableName!),
+    enabled: Boolean(session.token && tableName && !legacyStructure), retry: false, gcTime: 0, networkMode: "always",
+  });
+  return {
+    preview, structure, legacyStructure, selectedTableName: tableName, searched: query !== null,
+    previewRecords: (value: string) => {
+      const normalized = value.trim();
+      if (normalized && normalized.length <= 100) { setQuery({ text: normalized, offset: 0 }); setTableName(null); }
+    },
+    setPreviewPage: (offset: number) => setQuery((previous) => previous && offset >= 0 ? { ...previous, offset } : previous),
+    selectTable: (value: string) => setTableName(value),
+  };
 }
 
 function useKnowledgeAction(session: KnowledgeSession, resetPage: () => void) {
@@ -96,13 +122,26 @@ export function useBusinessKnowledge(currentUser: string, modelProvider: ModelPr
   const [restoreSummary, setRestoreSummary] = useState<{ overwritten: number; appended: number } | null>(null);
   const listing = useKnowledgeListing(session, page, namespace);
   const searching = useKnowledgeSearch(session);
+  const tableRecords = useTableRecordPreview(session);
   const actions = useKnowledgeAction(session, () => setPage(0));
   const importing = useKnowledgeImport(session, () => setPage(0), modelProvider);
   const error = listing.stats.error || listing.documents.error || searching.search.error || actions.action.error;
+  const tablePreviewError = tableRecords.preview.error || tableRecords.structure.error;
   const searchResults = (searching.search.data?.results || []).map((hit) => ({
     ...hit,
-    retained_previous_version: hit.retained_previous_version === true || hit.retained_previous_version === 1,
+    retained_previous_version: hit.retained_previous_version === true,
   }));
+  const tableRecordPreview = tableRecords.preview.data && {
+    ...tableRecords.preview.data,
+  };
+  const rawTableStructure = tableRecords.legacyStructure || tableRecords.structure.data?.structure;
+  const tableStructure = rawTableStructure && {
+    ...rawTableStructure,
+    fields: rawTableStructure.fields.map((field) => ({
+      ...field,
+      retained_previous_version: field.retained_previous_version === true,
+    })),
+  };
   return {
     authenticated: Boolean(session.token), resolvingToken: session.resolvingToken, stats: listing.stats.data?.stats,
     documents: listing.documents.data?.documents || [], total: listing.documents.data?.total || 0,
@@ -112,7 +151,13 @@ export function useBusinessKnowledge(currentUser: string, modelProvider: ModelPr
     setNamespace: (value: string) => { setNamespace(value); setPage(0); },
     refresh: () => { actions.action.reset(); void session.refresh(); },
     searchResults, searchLoading: searching.search.isFetching,
-    searched: searching.searched, submitSearch: searching.submitSearch,
+    searched: searching.searched, searchQuery: searching.searchQuery, submitSearch: searching.submitSearch,
+    tableRecordPreview: tableRecordPreview || null, tableRecordPreviewLoading: tableRecords.preview.isFetching,
+    tableRecordPreviewSearched: tableRecords.searched, previewTableRecords: tableRecords.previewRecords,
+    tableStructure: tableStructure || null, tableStructureLoading: tableRecords.structure.isFetching,
+    selectedTableName: tableRecords.selectedTableName, selectPreviewTable: tableRecords.selectTable,
+    setTablePreviewPage: tableRecords.setPreviewPage,
+    tablePreviewError: tablePreviewError ? knowledgeError(tablePreviewError) : "",
     acting: actions.action.isPending,
     toggle: (enabled: boolean) => actions.execute({ type: "settings", enabled }),
     remove: async (id: number) => Boolean(await actions.execute({ type: "delete", id })),

@@ -58,6 +58,57 @@ def test_import_keeps_provenance_and_structured_values(populated):
     assert document["parser_version"] and document["updated_at"]
 
 
+def test_scoped_search_matches_the_requested_metadata_dimension(populated):
+    knowledge, _ = populated
+
+    table = knowledge.search_scoped("CUSTOMS", "table")[0]
+    assert table["table_name"] == "CUSTOMS_DECL" and table["table_field_total"] == 1
+    assert knowledge.search_scoped("DECL", "field")[0]["field_name"] == "DECL_ID"
+    assert knowledge.search_scoped("报关单", "meaning")[0]["description"] == "报关单编号"
+    assert knowledge.search_scoped("001", "definition")[0]["code_values"] == "001=一般贸易"
+    assert knowledge.search_scoped("贸易", "rule") == []
+    with pytest.raises(ValueError):
+        knowledge.search_scoped("DECL", "unknown")
+
+
+def test_table_structure_preview_filters_only_table_name_and_returns_all_fields(tmp_path):
+    path = tmp_path / "preview.csv"
+    matching_rows = "".join(
+        f"CUSTOMS_DECL,FIELD_{index},字段 {index},VARCHAR(20),\n"
+        for index in range(12)
+    )
+    path.write_text(
+        CSV_HEADER + matching_rows + "OTHER_TABLE,OTHER,报关单资料说明,VARCHAR(20),\n",
+        encoding="utf-8",
+    )
+    knowledge = KnowledgeStore(tmp_path / "knowledge")
+    knowledge.ingest_file(path, source_path="海关/预览.csv", namespace="海关")
+
+    preview = knowledge.preview_table_records("customs_decl")
+    structure = knowledge.preview_table_structure("CUSTOMS_DECL")
+
+    assert preview == {"table_total": 1, "offset": 0, "limit": 10, "tables": [{"table_name": "CUSTOMS_DECL", "field_total": 12}]}
+    assert structure is not None and len(structure["fields"]) == 12
+    assert {item["table_name"] for item in structure["fields"]} == {"CUSTOMS_DECL"}
+    assert knowledge.preview_table_records("报关单") == {"table_total": 0, "offset": 0, "limit": 10, "tables": []}
+
+
+def test_table_structure_candidates_page_in_tens_for_short_fuzzy_queries(tmp_path):
+    path = tmp_path / "tables.csv"
+    path.write_text(
+        CSV_HEADER + "".join("A_TABLE_{:02d},FIELD,字段,VARCHAR(20),\n".format(index) for index in range(12)),
+        encoding="utf-8",
+    )
+    knowledge = KnowledgeStore(tmp_path / "knowledge")
+    knowledge.ingest_file(path, source_path="海关/候选表.csv", namespace="海关")
+
+    first = knowledge.preview_table_records("a")
+    second = knowledge.preview_table_records("a", offset=10)
+
+    assert first["table_total"] == 12 and len(first["tables"]) == 10
+    assert [item["table_name"] for item in second["tables"]] == ["A_TABLE_10", "A_TABLE_11"]
+
+
 def test_duplicate_hash_skips_parsing_and_does_not_duplicate_rows(tmp_path, populated, monkeypatch):
     knowledge, imported = populated
     monkeypatch.setattr(store_module, "parse_file", lambda _: pytest.fail("unchanged file must not be parsed"))

@@ -6,10 +6,10 @@ import json
 import logging
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import tempfile
-from typing import Any, Callable, Literal, Optional, Tuple
+from typing import Any, Callable, Literal, Mapping, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData, UploadFile
@@ -21,6 +21,7 @@ from .api_limits import BusinessKnowledgeBodyLimitMiddleware
 from .interpretation import LLMLayoutInterpreter
 from .store import KnowledgeStore
 from .identity import valid_username as _valid_username
+from .reconciliation import build_reconciliation_report
 
 
 LOGGER = logging.getLogger(__name__)
@@ -32,6 +33,23 @@ IMPORT_STATUSES = ("imported", "updated", "unchanged", "failed", "needs_conversi
 class KnowledgeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: StrictBool
+
+
+class ReconciliationRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: StrictStr
+    sample_rows: StrictInt = Field(default=10, ge=1, le=10)
+
+
+class DatabaseFullSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: StrictStr
+    sample_rows: StrictInt = Field(default=1, ge=1, le=10)
+
+
+class ReconciliationApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    finding_ids: Tuple[StrictStr, ...]
 
 
 def _namespace(value: str) -> str:
@@ -59,6 +77,61 @@ async def _safe_call(operation: Callable, *args, **kwargs):
     except Exception:
         LOGGER.exception("Business knowledge operation failed")
         raise HTTPException(503, "知识库暂时无法访问，请稍后重试或检查本机存储空间。") from None
+
+
+async def _table_call(operation: Callable, *args):
+    try:
+        return await run_in_threadpool(operation, *args)
+    except LookupError:
+        raise HTTPException(404, "未找到指定的数据源或数据表，请重新检索后选择。") from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)[:240] or "表预览请求无效。") from None
+    except Exception:
+        LOGGER.exception("Database table preview failed")
+        raise HTTPException(503, "数据表样例暂时无法读取，请检查数据源连接和访问权限。") from None
+
+
+async def _reconciliation_call(operation: Callable, *args):
+    try:
+        return await run_in_threadpool(operation, *args)
+    except LookupError:
+        raise HTTPException(404, "未找到指定的数据源或探查报告，请重新选择后重试。") from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)[:240] or "数据库探查请求无效。") from None
+    except Exception:
+        LOGGER.exception("Database reconciliation failed")
+        raise HTTPException(503, "数据库探查或知识库订正暂时无法完成，请检查数据源连接和本机存储空间。") from None
+
+
+def _selector(value: str, label: str, maximum: int) -> str:
+    normalized = str(value or "").strip()
+    if not normalized or len(normalized) > maximum or any(ord(char) < 32 or ord(char) == 127 for char in normalized):
+        raise HTTPException(422, f"{label}格式无效。")
+    return normalized
+
+
+def _known_table_names(hits: list) -> Tuple[str, ...]:
+    names = tuple(
+        str(hit.get("table_name") or "").strip()
+        for hit in hits if isinstance(hit, Mapping) and str(hit.get("table_name") or "").strip()
+    )
+    return tuple(dict.fromkeys(names))[:50]
+
+
+def _preview_payload(payload: Any) -> dict:
+    if not isinstance(payload, Mapping):
+        raise ValueError("数据表样例结果无效。")
+    columns = tuple(str(value) for value in payload.get("columns", ()) if str(value))[:128]
+    rows = tuple(row for row in payload.get("rows", ()) if isinstance(row, Mapping))[:10]
+    return {
+        "source_id": str(payload.get("source_id") or ""),
+        "source_label": str(payload.get("source_label") or ""),
+        "table_id": str(payload.get("table_id") or ""),
+        "display_name": str(payload.get("display_name") or ""),
+        "columns": list(columns),
+        "rows": [{column: row.get(column) for column in columns} for row in rows],
+        "row_limit": 10,
+    }
 
 
 async def _upload_form(request: Request, max_files: int = limits.MAX_FILES_PER_BATCH, max_fields: int = 6, max_part_size: int = limits.MAX_FORM_FIELD_BYTES) -> FormData:
@@ -225,8 +298,12 @@ class _KnowledgeAPI:
     resolve_user: Callable
     rate_limit: Callable
     interpreter_factory: Optional[Callable[[dict], LLMLayoutInterpreter]] = None
+    find_tables: Optional[Callable[[str, str, str, Tuple[str, ...]], list]] = None
+    preview_table: Optional[Callable[[str, str, str], dict]] = None
+    explore_database: Optional[Callable[[str, str], dict]] = None
+    sync_database: Optional[Callable[[str, str, int, KnowledgeStore], dict]] = None
 
-    async def _store(self, request: Request) -> KnowledgeStore:
+    async def _account(self, request: Request) -> str:
         try:
             user = self.resolve_user(request)
             if inspect.isawaitable(user):
@@ -238,15 +315,20 @@ class _KnowledgeAPI:
             host = request.client.host if request.client else "unknown"
             self.rate_limit("anonymous:" + host, limits.READ_REQUESTS_PER_MINUTE)
             raise HTTPException(401, "请先登录后再访问业务知识库。")
-        importing = request.url.path.rstrip("/").endswith(("/import", "/restore"))
+        importing = request.url.path.rstrip("/").endswith(("/import", "/restore", "/apply", "/full-sync"))
         category = "import:" if importing else "read:"
         quota = limits.IMPORT_REQUESTS_PER_MINUTE if importing else limits.READ_REQUESTS_PER_MINUTE
         self.rate_limit(category + user, quota)
+        return user
 
+    async def _open_store(self, user: str) -> KnowledgeStore:
         def open_store():
             return KnowledgeStore(Path(self.get_user_config_dir(user)) / "business_knowledge")
 
         return await _safe_call(open_store)
+
+    async def _store(self, request: Request) -> KnowledgeStore:
+        return await self._open_store(await self._account(request))
 
     async def stats(self, request: Request):
         store = await self._store(request)
@@ -267,15 +349,124 @@ class _KnowledgeAPI:
     async def search(
         self, request: Request, q: str = Query(..., min_length=1, max_length=1000),
         limit: int = Query(10, ge=1, le=50), namespace: Optional[str] = Query(None, min_length=1, max_length=100),
+        scope: Literal["all", "table", "field", "meaning", "definition", "rule"] = "all",
     ):
         store = await self._store(request)
         if not q.strip():
             raise HTTPException(422, "请输入要查询的表名、字段名或业务词。")
         results = await _safe_call(
-            store.search, q.strip(), limit=limit,
+            store.search_scoped, q.strip(), scope=scope, limit=limit,
             namespace=_namespace(namespace) if namespace is not None else None,
         )
         return {"success": True, "results": results}
+
+    async def table_record_preview(
+        self, request: Request, q: str = Query(..., min_length=1, max_length=100), offset: int = Query(0, ge=0),
+    ):
+        store = await self._store(request)
+        query = _selector(q, "数据表名查询词", 100)
+        result = await _safe_call(store.preview_table_records, query, offset)
+        return {"success": True, **result}
+
+    async def table_structure_preview(
+        self, request: Request, table_name: str = Query(..., min_length=1, max_length=100),
+    ):
+        store = await self._store(request)
+        selected = _selector(table_name, "数据表名", 100)
+        structure = await _safe_call(store.preview_table_structure, selected)
+        if structure is None:
+            raise HTTPException(404, "未找到指定数据表的已导入字段结构，请重新检索后选择。")
+        return {"success": True, "structure": structure}
+
+    async def table_options(
+        self, request: Request, q: str = Query(..., min_length=1, max_length=100),
+        source_id: str = Query(..., min_length=1, max_length=200),
+    ):
+        user = await self._account(request)
+        if self.find_tables is None:
+            raise HTTPException(503, "当前服务未配置数据表样例读取能力。")
+        query = _selector(q, "表名查询词", 100)
+        source = _selector(source_id, "数据源标识", 200)
+        store = await self._open_store(user)
+        hits = await _safe_call(store.search, query, limit=50)
+        tables = await _table_call(self.find_tables, user, source, query, _known_table_names(hits))
+        return {"success": True, "tables": list(tables)[:20]}
+
+    async def table_preview(
+        self, request: Request, table_id: str = Query(..., min_length=1, max_length=300),
+        source_id: str = Query(..., min_length=1, max_length=200),
+    ):
+        user = await self._account(request)
+        if self.preview_table is None:
+            raise HTTPException(503, "当前服务未配置数据表样例读取能力。")
+        preview = await _table_call(
+            self.preview_table, user, _selector(source_id, "数据源标识", 200), _selector(table_id, "数据表标识", 300),
+        )
+        return {"success": True, "preview": _preview_payload(preview)}
+
+    async def create_reconciliation_run(self, request: Request, body: ReconciliationRunRequest):
+        user = await self._account(request)
+        if self.explore_database is None:
+            raise HTTPException(503, "当前服务未配置数据库探查能力。")
+        source_id = _selector(body.source_id, "数据源标识", 200)
+        snapshot = await _reconciliation_call(self.explore_database, user, source_id, body.sample_rows)
+        if not isinstance(snapshot, Mapping):
+            raise HTTPException(503, "数据库探查结果格式无效。")
+        tables = snapshot.get("tables")
+        if not isinstance(tables, (list, tuple)):
+            raise HTTPException(503, "数据库探查结果缺少表结构。")
+        store = await self._open_store(user)
+        facts = await _reconciliation_call(store.schema_entries)
+        report = build_reconciliation_report(
+            source_id=source_id,
+            source_label=str(snapshot.get("source_label") or source_id)[:300],
+            live_tables=tables,
+            knowledge_entries=facts,
+            table_limit=int(snapshot.get("table_limit") or len(tables) or 1),
+            tables_available=int(snapshot.get("tables_available") or len(tables)),
+        )
+        saved = await _reconciliation_call(store.create_reconciliation_run, report)
+        return {"success": True, "report": saved}
+
+    async def full_database_sync(self, request: Request, body: DatabaseFullSyncRequest):
+        user = await self._account(request)
+        if self.sync_database is None:
+            raise HTTPException(503, "当前服务未配置全量数据库结构同步能力。")
+        source_id = _selector(body.source_id, "数据源标识", 200)
+        store = await self._open_store(user)
+        result = await _reconciliation_call(self.sync_database, user, source_id, body.sample_rows, store)
+        if not isinstance(result, Mapping):
+            raise HTTPException(503, "全量数据库结构同步结果格式无效。")
+        fields = ("source_id", "source_label", "tables_available", "tables_synced", "fields_synced", "sampled_tables", "empty_tables", "failed_tables", "sample_row_limit", "document_id", "complete")
+        if any(field not in result for field in fields):
+            raise HTTPException(503, "全量数据库结构同步结果不完整。")
+        return {
+            "success": True,
+            "sync": {field: result[field] for field in fields} | {
+                "failed_table_examples": list(result.get("failed_table_examples") or ())[:50],
+            },
+        }
+
+    async def reconciliation_run(self, request: Request, run_id: str):
+        identifier = _selector(run_id, "探查报告标识", 64)
+        store = await self._store(request)
+        report = await _reconciliation_call(store.get_reconciliation_run, identifier)
+        if report is None:
+            raise HTTPException(404, "未找到该探查报告，可能已被清理。")
+        return {"success": True, "report": report}
+
+    async def apply_reconciliation_run(
+        self, request: Request, run_id: str, body: ReconciliationApplyRequest,
+    ):
+        identifier = _selector(run_id, "探查报告标识", 64)
+        if (
+            not body.finding_ids or len(body.finding_ids) > 20_000
+            or any(not item.strip() or len(item) > 160 or any(ord(char) < 32 or ord(char) == 127 for char in item) for item in body.finding_ids)
+        ):
+            raise HTTPException(422, "请至少选择一项订正建议。")
+        store = await self._store(request)
+        result = await _reconciliation_call(store.apply_reconciliation_run, identifier, body.finding_ids)
+        return {"success": True, "result": result}
 
     async def import_documents(self, request: Request):
         store = await self._store(request)
@@ -331,15 +522,26 @@ class _KnowledgeAPI:
 def create_router(
     get_user_config_dir: Callable, resolve_user: Callable,
     interpreter_factory: Optional[Callable[[dict], LLMLayoutInterpreter]] = None,
+    find_tables: Optional[Callable[[str, str, str, Tuple[str, ...]], list]] = None,
+    preview_table: Optional[Callable[[str, str, str], dict]] = None,
+    explore_database: Optional[Callable[[str, str], dict]] = None,
+    sync_database: Optional[Callable[[str, str, int, KnowledgeStore], dict]] = None,
 ) -> APIRouter:
     """Mount with the existing config directory callback and token resolver."""
     handlers = _KnowledgeAPI(
-        get_user_config_dir, resolve_user, limits.make_rate_limiter(), interpreter_factory,
+        get_user_config_dir, resolve_user, limits.make_rate_limiter(), interpreter_factory, find_tables, preview_table, explore_database, sync_database,
     )
     router = APIRouter(prefix="/api/business-knowledge", tags=["business-knowledge"])
     routes = (
         ("/stats", handlers.stats, "GET"), ("/documents", handlers.documents, "GET"),
-        ("/search", handlers.search, "GET"), ("/import", handlers.import_documents, "POST"),
+        ("/search", handlers.search, "GET"), ("/table-record-preview", handlers.table_record_preview, "GET"),
+        ("/table-record-preview/structure", handlers.table_structure_preview, "GET"),
+        ("/import", handlers.import_documents, "POST"),
+        ("/table-options", handlers.table_options, "GET"), ("/table-preview", handlers.table_preview, "GET"),
+        ("/reconciliation/runs", handlers.create_reconciliation_run, "POST"),
+        ("/reconciliation/full-sync", handlers.full_database_sync, "POST"),
+        ("/reconciliation/runs/{run_id}", handlers.reconciliation_run, "GET"),
+        ("/reconciliation/runs/{run_id}/apply", handlers.apply_reconciliation_run, "POST"),
         ("/settings", handlers.settings, "POST"), ("/documents/{document_id}", handlers.delete, "DELETE"),
         ("/export", handlers.export, "GET"), ("/restore", handlers.restore, "POST"),
     )

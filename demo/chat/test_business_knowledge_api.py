@@ -52,12 +52,28 @@ def upload(client, files=None, **kwargs):
 
 @pytest.mark.parametrize("method,path", [
     ("get", "/stats"), ("get", "/documents"), ("get", "/search?q=DECL_ID"),
+    ("get", "/table-record-preview?q=CUSTOMS_DECL"),
+    ("get", "/table-record-preview/structure?table_name=CUSTOMS_DECL"),
+    ("get", "/table-options?q=报关单&source_id=source-1"),
+    ("get", "/table-preview?table_id=CUSTOMS_DECL&source_id=source-1"),
     ("post", "/import"), ("post", "/settings"),
     ("delete", "/documents/unknown"), ("get", "/export"), ("post", "/restore"),
 ])
 def test_all_endpoints_require_authentication(service, method, path):
     client, root = service
     assert client.request(method, PREFIX + path).status_code == 401
+    assert not (root / "default").exists()
+
+
+@pytest.mark.parametrize("method,path,payload", [
+    ("post", "/reconciliation/runs", {"source_id": "source-1"}),
+    ("post", "/reconciliation/full-sync", {"source_id": "source-1"}),
+    ("get", "/reconciliation/runs/0123456789abcdef0123456789abcdef", None),
+    ("post", "/reconciliation/runs/0123456789abcdef0123456789abcdef/apply", {"finding_ids": ["item-1"]}),
+])
+def test_reconciliation_endpoints_require_authentication(service, method, path, payload):
+    client, root = service
+    assert client.request(method, PREFIX + path, json=payload).status_code == 401
     assert not (root / "default").exists()
 
 
@@ -86,9 +102,163 @@ def test_import_search_pagination_and_settings(service):
     assert client.get(PREFIX + "/documents?offset=1", headers=AUTH).json()["documents"] == []
     found = client.get(PREFIX + "/search?q=DECL_ID", headers=AUTH).json()["results"]
     assert found and "DECL_ID" in json.dumps(found)
+    scoped = client.get(PREFIX + "/search?q=DECL&scope=field&limit=50", headers=AUTH).json()["results"]
+    assert scoped and scoped[0]["field_name"] == "DECL_ID"
+    assert client.get(PREFIX + "/search?q=DECL&scope=unknown", headers=AUTH).status_code == 422
     response = client.post(PREFIX + "/settings", json={"enabled": False}, headers=AUTH)
     assert response.json() == {"success": True, "enabled": False}
     assert client.get(PREFIX + "/stats", headers=AUTH).json()["stats"]["enabled"] is False
+
+
+def test_table_record_preview_lists_candidates_then_returns_all_selected_table_fields(service):
+    client, _ = service
+    rows = "".join(
+        f"CUSTOMS_DECL,FIELD_{index},字段 {index},VARCHAR(20),\n"
+        for index in range(12)
+    )
+    payload = (
+        "表名,字段名,字段含义,数据类型,代码含义\n" + rows
+        + "OTHER_TABLE,OTHER,CUSTOMS_DECL 仅出现在字段解释,VARCHAR(20),\n"
+    ).encode("utf-8")
+    assert upload(client, files=[("files", ("preview.csv", payload, "text/csv"))]).status_code == 200
+
+    response = client.get(PREFIX + "/table-record-preview?q=customs_decl", headers=AUTH)
+    structure_response = client.get(PREFIX + "/table-record-preview/structure?table_name=CUSTOMS_DECL", headers=AUTH)
+
+    assert response.status_code == 200
+    assert response.json()["table_total"] == 1 and response.json()["limit"] == 10
+    assert response.json()["tables"] == [{"table_name": "CUSTOMS_DECL", "field_total": 12}]
+    structure = structure_response.json()["structure"]
+    assert structure_response.status_code == 200
+    assert structure["table_name"] == "CUSTOMS_DECL" and structure["field_total"] == 12
+    assert {item["field_name"] for item in structure["fields"]} == {"FIELD_{}".format(index) for index in range(12)}
+
+
+def test_table_record_preview_pages_all_fuzzy_table_name_candidates(service):
+    client, _ = service
+    rows = "".join(
+        "A_TABLE_{:02d},FIELD,字段,VARCHAR(20),\n".format(index) for index in range(12)
+    )
+    payload = ("表名,字段名,字段含义,数据类型,代码含义\n" + rows).encode("utf-8")
+    assert upload(client, files=[("files", ("tables.csv", payload, "text/csv"))]).status_code == 200
+
+    first = client.get(PREFIX + "/table-record-preview?q=a&offset=0", headers=AUTH).json()
+    second = client.get(PREFIX + "/table-record-preview?q=a&offset=10", headers=AUTH).json()
+
+    assert first["table_total"] == 12 and len(first["tables"]) == 10
+    assert first["tables"][0]["table_name"] == "A_TABLE_00"
+    assert second["offset"] == 10 and [item["table_name"] for item in second["tables"]] == ["A_TABLE_10", "A_TABLE_11"]
+
+
+def test_table_options_map_chinese_knowledge_to_a_saved_source_and_preview_only_ten_rows(tmp_path):
+    calls = []
+
+    def resolve_user(request):
+        return "alice" if request.headers.get("Authorization") == "Bearer alice-token" else None
+
+    def find_tables(username, source_id, query, known_table_names):
+        calls.append(("find", username, source_id, query, known_table_names))
+        return [{
+            "id": "CUSTOMS_DECL", "table_name": "CUSTOMS_DECL", "schema": "",
+            "display_name": "CUSTOMS_DECL", "comment": "报关单表头", "match_sources": ["离线业务知识"],
+        }]
+
+    def preview_table(username, source_id, table_id):
+        calls.append(("preview", username, source_id, table_id))
+        return {
+            "source_id": source_id, "source_label": "海关库", "table_id": table_id,
+            "display_name": "CUSTOMS_DECL", "columns": ["DECL_ID", "TRADE_MODE"],
+            "rows": [{"DECL_ID": str(index), "TRADE_MODE": "0110"} for index in range(12)],
+            "row_limit": 10,
+        }
+
+    app = FastAPI()
+    app.include_router(api.create_router(
+        lambda user: tmp_path / user, resolve_user,
+        find_tables=find_tables, preview_table=preview_table,
+    ))
+    with TestClient(app) as client:
+        assert upload(client).status_code == 200
+        options = client.get(PREFIX + "/table-options?q=报关单&source_id=source-1", headers=AUTH)
+        preview = client.get(PREFIX + "/table-preview?table_id=CUSTOMS_DECL&source_id=source-1", headers=AUTH)
+
+    assert options.json()["tables"][0]["table_name"] == "CUSTOMS_DECL"
+    assert preview.status_code == 200
+    assert len(preview.json()["preview"]["rows"]) == 10
+    assert calls[0] == ("find", "alice", "source-1", "报关单", ("CUSTOMS_DECL",))
+    assert calls[1] == ("preview", "alice", "source-1", "CUSTOMS_DECL")
+
+
+def test_database_reconciliation_requires_confirmation_before_appending_observed_schema(tmp_path):
+    calls = []
+
+    def resolve_user(request):
+        return "alice" if request.headers.get("Authorization") == "Bearer alice-token" else None
+
+    def explore_database(username, source_id, sample_rows):
+        calls.append((username, source_id, sample_rows))
+        return {
+            "source_id": source_id, "source_label": "生产报关库", "tables_available": 1, "table_limit": 50,
+            "tables": [{
+                "name": "CUSTOMS_DECL", "table_name": "CUSTOMS_DECL", "comment": "报关单表头", "sample_rows": 20,
+                "columns": [{"name": "DECL_ID", "type": "VARCHAR(24)", "nullable": False, "is_pk": True,
+                             "comment": "申报编号", "profile": {"null_count": 0, "distinct_count": 20}}],
+                "foreign_keys": [],
+            }],
+        }
+
+    app = FastAPI()
+    app.include_router(api.create_router(
+        lambda user: tmp_path / user, resolve_user, explore_database=explore_database,
+    ))
+    with TestClient(app) as client:
+        assert upload(client).status_code == 200
+        before = client.get(PREFIX + "/documents", headers=AUTH).json()["total"]
+        created = client.post(PREFIX + "/reconciliation/runs", json={"source_id": "source-1"}, headers=AUTH)
+        assert created.status_code == 200
+        report = created.json()["report"]
+        assert report["status"] == "pending" and client.get(PREFIX + "/documents", headers=AUTH).json()["total"] == before
+        proposal = next(item for item in report["findings"] if item["action"] == "append_observation")
+        applied = client.post(
+            PREFIX + "/reconciliation/runs/{}/apply".format(report["id"]),
+            json={"finding_ids": [proposal["id"]]}, headers=AUTH,
+        )
+        after = client.get(PREFIX + "/documents", headers=AUTH).json()["total"]
+
+    assert calls == [("alice", "source-1", 10)]
+    assert applied.status_code == 200 and applied.json()["result"]["applied"] == 1
+    assert after == before + 1
+
+
+def test_full_database_sync_writes_a_current_snapshot_without_replacing_uploaded_sources(tmp_path):
+    calls = []
+
+    def resolve_user(request):
+        return "alice" if request.headers.get("Authorization") == "Bearer alice-token" else None
+
+    def sync_database(username, source_id, sample_rows, store):
+        calls.append((username, source_id, sample_rows))
+        return store.sync_database_snapshot(source_id, "生产报关库", ({
+            "name": "CUSTOMS_DECL", "table_name": "CUSTOMS_DECL", "comment": "报关单表头",
+            "sample_rows": 1, "sample_state": "read", "primary_key": ["DECL_ID"],
+            "columns": [{"name": "DECL_ID", "type": "VARCHAR(24)", "nullable": False, "is_pk": True, "comment": "申报编号"}],
+            "foreign_keys": [], "unique_constraints": [], "indexes": [],
+        },), sample_rows, 1) | {"failed_tables": 0, "failed_table_examples": [], "complete": True}
+
+    app = FastAPI()
+    app.include_router(api.create_router(
+        lambda user: tmp_path / user, resolve_user, sync_database=sync_database,
+    ))
+    with TestClient(app) as client:
+        assert upload(client).status_code == 200
+        result = client.post(PREFIX + "/reconciliation/full-sync", json={"source_id": "source-1", "sample_rows": 1}, headers=AUTH)
+        documents = client.get(PREFIX + "/documents?limit=10", headers=AUTH).json()["documents"]
+        found = client.get(PREFIX + "/search?q=DECL_ID", headers=AUTH).json()["results"]
+
+    assert result.status_code == 200 and result.json()["sync"]["fields_synced"] == 1
+    assert calls == [("alice", "source-1", 1)]
+    assert any(item["source_path"].endswith("/current.json") for item in documents)
+    assert any(item["confidence"] == "database_observed" for item in found)
 
 
 def test_export_cleans_only_temporary_copy_and_delete_is_scoped(service, monkeypatch):

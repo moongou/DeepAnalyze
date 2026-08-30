@@ -3,6 +3,8 @@ import { buildApiUrl } from "@/lib/config";
 import type { ModelProviderConfig } from "@/lib/config";
 
 export const KNOWLEDGE_PAGE_SIZE = 20;
+export const KNOWLEDGE_SEARCH_SCOPES = ["all", "table", "field", "meaning", "definition", "rule"] as const;
+export type KnowledgeSearchScope = (typeof KNOWLEDGE_SEARCH_SCOPES)[number];
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const MAX_BATCH_BYTES = 48 * 1024 * 1024;
 export const MAX_BATCH_FILES = 20;
@@ -29,6 +31,7 @@ const hitSchema = z.object({
   title: z.string(), text: z.string(), table_name: z.string(), field_name: z.string(), data_type: z.string(),
   description: z.string(), code_values: z.string(), sheet_name: z.string(), row_number: count, confidence: z.string(),
   document_status: documentStatus.optional(), document_revision: count.optional(), retained_previous_version: retainedPreviousVersion.optional(),
+  table_field_total: count.optional(),
 });
 const importResultSchema = z.object({
   source_path: z.string(), namespace: z.string(), status: importStatus, document_id: count.nullable(),
@@ -37,6 +40,81 @@ const importResultSchema = z.object({
 const statsResponse = z.object({ success: z.literal(true), stats: statsSchema });
 const documentsResponse = z.object({ success: z.literal(true), documents: z.array(documentSchema).max(100), total: count });
 const searchResponse = z.object({ success: z.literal(true), results: z.array(hitSchema).max(50) });
+const tableOptionSchema = z.object({
+  id: z.string().min(1).max(300), table_name: z.string(), schema: z.string(), display_name: z.string(),
+  comment: z.string(), match_sources: z.array(z.string()).max(4),
+});
+const previewCellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const tablePreviewSchema = z.object({
+  source_id: z.string(), source_label: z.string(), table_id: z.string(), display_name: z.string(),
+  columns: z.array(z.string()).max(128), rows: z.array(z.record(z.string(), previewCellSchema)).max(10),
+  row_limit: z.literal(10),
+});
+const tableOptionsResponse = z.object({ success: z.literal(true), tables: z.array(tableOptionSchema).max(20) });
+const tablePreviewResponse = z.object({ success: z.literal(true), preview: tablePreviewSchema });
+const tableCandidateSchema = z.object({ table_name: z.string().min(1), field_total: count });
+const tableStructureSchema = z.object({ table_name: z.string().min(1), field_total: count, fields: z.array(hitSchema) });
+const tableRecordPreviewCurrentResponse = z.object({
+  success: z.literal(true), table_total: count, offset: count, limit: z.literal(10), tables: z.array(tableCandidateSchema).max(10),
+});
+const tableRecordPreviewLegacyResponse = z.object({
+  success: z.literal(true), total: count, table_count: count,
+  tables: z.array(tableStructureSchema.extend({ truncated: z.boolean() })).max(20),
+});
+const tableRecordPreviewOriginalResponse = z.object({
+  success: z.literal(true), total: count, records: z.array(hitSchema).max(10),
+});
+type TableRecordPreviewResponse = Readonly<{
+  success: true; table_total: number; offset: number; limit: 10;
+  tables: readonly { table_name: string; field_total: number }[];
+  legacy_structures: readonly z.infer<typeof tableStructureSchema>[];
+}>;
+const tableRecordPreviewResponse = z.union([
+  tableRecordPreviewCurrentResponse, tableRecordPreviewLegacyResponse, tableRecordPreviewOriginalResponse,
+]).transform((value): TableRecordPreviewResponse => {
+  if ("table_total" in value) return {
+    success: true, table_total: value.table_total, offset: value.offset, limit: value.limit, tables: value.tables, legacy_structures: [],
+  };
+  if ("table_count" in value) return {
+    success: true, table_total: value.table_count, offset: 0, limit: 10,
+    tables: value.tables.slice(0, 10).map((table) => ({ table_name: table.table_name, field_total: table.field_total })),
+    legacy_structures: value.tables,
+  };
+  const grouped = value.records.reduce<Record<string, z.infer<typeof tableStructureSchema>>>((tables, record) => {
+    const current = tables[record.table_name];
+    const fields = current ? [...current.fields, record] : [record];
+    return { ...tables, [record.table_name]: { table_name: record.table_name, field_total: fields.length, fields } };
+  }, {});
+  const structures = Object.values(grouped);
+  return {
+    success: true, table_total: structures.length, offset: 0, limit: 10,
+    tables: structures.map((table) => ({ table_name: table.table_name, field_total: table.field_total })), legacy_structures: structures,
+  };
+});
+const tableStructureResponse = z.object({ success: z.literal(true), structure: tableStructureSchema });
+const reconciliationFindingSchema = z.object({
+  id: z.string().min(1).max(160), category: z.string().min(1).max(80), severity: z.enum(["error", "warning", "info"]),
+  table_name: z.string().max(300), field_name: z.string().max(300), detail: z.string().max(2000),
+  action: z.enum(["", "append_observation"]), observation: z.record(z.unknown()),
+});
+const reconciliationReportSchema = z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/), source_id: z.string().min(1).max(200), source_label: z.string().max(300),
+  created_at: z.string(), status: z.enum(["pending", "applied"]), applied_at: z.string(), applied_document_id: count.nullable(),
+  scope: z.object({ tables_available: count, tables_examined: count, table_limit: count, truncated: z.boolean() }),
+  summary: z.object({ findings: count, applyable: count, error: count, warning: count, info: count }),
+  findings: z.array(reconciliationFindingSchema).max(20000),
+});
+const reconciliationRunResponse = z.object({ success: z.literal(true), report: reconciliationReportSchema });
+const reconciliationApplyResponse = z.object({ success: z.literal(true), result: z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/), status: z.literal("applied"), applied: count, document_id: count.nullable(),
+}) });
+const databaseFullSyncSchema = z.object({
+  source_id: z.string().min(1).max(200), source_label: z.string().min(1).max(300),
+  tables_available: count, tables_synced: count, fields_synced: count, sampled_tables: count, empty_tables: count,
+  failed_tables: count, failed_table_examples: z.array(z.string().max(300)).max(50), sample_row_limit: z.number().int().min(1).max(10),
+  document_id: count, complete: z.boolean(),
+});
+const databaseFullSyncResponse = z.object({ success: z.literal(true), sync: databaseFullSyncSchema });
 const importResponse = z.object({ success: z.literal(true), results: z.array(importResultSchema).max(MAX_BATCH_FILES) });
 const successResponse = z.object({ success: z.literal(true) });
 const restoreResponse = z.object({ success: z.literal(true), restore: z.object({
@@ -46,6 +124,14 @@ const restoreResponse = z.object({ success: z.literal(true), restore: z.object({
 export type KnowledgeStats = z.infer<typeof statsSchema>;
 export type KnowledgeDocument = z.infer<typeof documentSchema>;
 export type KnowledgeHit = z.infer<typeof hitSchema>;
+export type KnowledgeTableOption = z.infer<typeof tableOptionSchema>;
+export type KnowledgeTablePreview = z.infer<typeof tablePreviewSchema>;
+export type KnowledgeTableRecordPreview = z.infer<typeof tableRecordPreviewResponse>;
+export type KnowledgeTableCandidate = z.infer<typeof tableCandidateSchema>;
+export type KnowledgeTableStructure = z.infer<typeof tableStructureSchema>;
+export type DatabaseReconciliationFinding = z.infer<typeof reconciliationFindingSchema>;
+export type DatabaseReconciliationReport = z.infer<typeof reconciliationReportSchema>;
+export type DatabaseFullSync = z.infer<typeof databaseFullSyncSchema>;
 export type ImportResult = z.infer<typeof importResultSchema>;
 export type ImportSummary = Readonly<Record<ImportResult["status"], number>>;
 export type ImportProgress = Readonly<{
@@ -82,11 +168,11 @@ async function authenticatedFetch(path: string, token: string, options: RequestO
     response.status, Number.isFinite(retry) && retry > 0 ? Math.min(retry, 120) : 1);
 }
 
-async function request<T>(path: string, token: string, options: RequestOptions, schema: z.ZodType<T>): Promise<T> {
+async function request<T extends z.ZodTypeAny>(path: string, token: string, options: RequestOptions, schema: T): Promise<z.output<T>> {
   const response = await authenticatedFetch(path, token, options);
   const parsed = schema.safeParse(await response.json().catch(() => null));
   if (!parsed.success) throw new KnowledgeApiError("知识库返回的数据格式不正确，请检查前后端服务版本。", 502);
-  return parsed.data;
+  return parsed.data as z.output<T>;
 }
 
 export const getKnowledgeStats = (token: string, signal: AbortSignal) => request("/stats", token, { signal }, statsResponse);
@@ -97,10 +183,47 @@ export function getKnowledgeDocuments(token: string, signal: AbortSignal, page: 
   return request("/documents?" + query, token, { signal }, documentsResponse);
 }
 
-export function searchKnowledge(token: string, signal: AbortSignal, query: string, namespace: string) {
-  const parameters = new URLSearchParams({ q: query, limit: "10" });
+export function searchKnowledge(token: string, signal: AbortSignal, query: string, namespace: string, scope: KnowledgeSearchScope) {
+  const parameters = new URLSearchParams({ q: query, limit: "50" });
   if (namespace) parameters.set("namespace", namespace);
+  parameters.set("scope", scope);
   return request("/search?" + parameters, token, { signal }, searchResponse);
+}
+
+export function previewKnowledgeTableRecords(token: string, signal: AbortSignal, query: string, offset: number) {
+  return request("/table-record-preview?" + new URLSearchParams({ q: query, offset: String(offset) }), token, { signal }, tableRecordPreviewResponse);
+}
+
+export function previewKnowledgeTableStructure(token: string, signal: AbortSignal, tableName: string) {
+  return request("/table-record-preview/structure?" + new URLSearchParams({ table_name: tableName }), token, { signal }, tableStructureResponse);
+}
+
+export function findKnowledgeTables(token: string, signal: AbortSignal, sourceId: string, query: string) {
+  const parameters = new URLSearchParams({ source_id: sourceId, q: query });
+  return request("/table-options?" + parameters, token, { signal }, tableOptionsResponse);
+}
+
+export function previewKnowledgeTable(token: string, signal: AbortSignal, sourceId: string, tableId: string) {
+  const parameters = new URLSearchParams({ source_id: sourceId, table_id: tableId });
+  return request("/table-preview?" + parameters, token, { signal }, tablePreviewResponse);
+}
+
+export function createDatabaseReconciliation(token: string, signal: AbortSignal, sourceId: string, sampleRows: number) {
+  return request("/reconciliation/runs", token, {
+    signal, method: "POST", json: true, body: JSON.stringify({ source_id: sourceId, sample_rows: sampleRows }),
+  }, reconciliationRunResponse);
+}
+
+export function fullSyncDatabaseKnowledge(token: string, signal: AbortSignal, sourceId: string, sampleRows: number) {
+  return request("/reconciliation/full-sync", token, {
+    signal, method: "POST", json: true, body: JSON.stringify({ source_id: sourceId, sample_rows: sampleRows }),
+  }, databaseFullSyncResponse);
+}
+
+export function applyDatabaseReconciliation(token: string, signal: AbortSignal, runId: string, findingIds: readonly string[]) {
+  return request("/reconciliation/runs/" + encodeURIComponent(runId) + "/apply", token, {
+    signal, method: "POST", json: true, body: JSON.stringify({ finding_ids: findingIds }),
+  }, reconciliationApplyResponse);
 }
 
 async function exportKnowledge(token: string, signal: AbortSignal) {

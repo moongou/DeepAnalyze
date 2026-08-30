@@ -7,6 +7,7 @@ import json
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 import zipfile
 
 import pytest
@@ -19,6 +20,7 @@ from business_knowledge.models import (  # noqa: E402
     KnowledgeEntry, KnowledgeImportError, ParseResult,
 )
 from business_knowledge.et_conversion import converted_et  # noqa: E402
+from business_knowledge import et_conversion  # noqa: E402
 from business_knowledge.interpretation import LLMLayoutInterpreter  # noqa: E402
 from business_knowledge.parsers import parse_file  # noqa: E402
 
@@ -265,6 +267,7 @@ def test_et_converter_runs_soffice_in_an_isolated_temp_profile(tmp_path, monkeyp
 
     monkeypatch.setattr("business_knowledge.et_conversion.shutil.which", lambda name: "/usr/bin/soffice" if name == "soffice" else None)
     monkeypatch.setattr("business_knowledge.et_conversion.subprocess.run", fake_run)
+    monkeypatch.setattr(et_conversion, "sys", SimpleNamespace(platform="linux"))
 
     with converted_et(source) as converted:
         assert converted.name == "source.xlsx"
@@ -273,10 +276,12 @@ def test_et_converter_runs_soffice_in_an_isolated_temp_profile(tmp_path, monkeyp
     command = observed["command"]
     assert command[0] == "/usr/bin/soffice"
     assert "--headless" in command
+    assert {"--nologo", "--nodefault", "--nolockcheck", "--norestore"}.issubset(command)
     assert command[command.index("--convert-to") + 1] == "xlsx"
     assert any(value.startswith("-env:UserInstallation=file://") for value in command)
     assert str(source) not in command
-    assert observed["kwargs"] == {
+    assert observed["kwargs"]["env"]["SAL_USE_VCLPLUGIN"] == "svp"
+    assert {key: value for key, value in observed["kwargs"].items() if key != "env"} == {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
@@ -284,6 +289,36 @@ def test_et_converter_runs_soffice_in_an_isolated_temp_profile(tmp_path, monkeyp
         "timeout": 45,
         "check": False,
     }
+
+
+def test_et_converter_uses_launch_services_on_macos_to_avoid_direct_appkit_startup(tmp_path, monkeypatch):
+    source = tmp_path / "业务表.et"
+    source.write_bytes(b"WPS native spreadsheet")
+    observed = {}
+
+    def fake_run(command, **kwargs):
+        observed["command"] = tuple(command)
+        observed["kwargs"] = kwargs
+        output_dir = Path(command[command.index("--outdir") + 1])
+        _xlsx(output_dir, [["表名", "字段名", "类型"], ["T_ET", "code", "TEXT"]], name="source.xlsx")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr("business_knowledge.et_conversion.shutil.which", lambda _: "/opt/homebrew/bin/soffice")
+    monkeypatch.setattr("business_knowledge.et_conversion.subprocess.run", fake_run)
+    monkeypatch.setattr(et_conversion, "sys", SimpleNamespace(platform="darwin"), raising=False)
+
+    with converted_et(source) as converted:
+        assert converted.name == "source.xlsx"
+
+    command = observed["command"]
+    assert command[0] == "/usr/bin/open"
+    assert {"-n", "-W", "-g", "--args", "--headless", "--nologo", "--nodefault", "--nolockcheck", "--norestore"}.issubset(command)
+    assert "-F" not in command
+    assert command[command.index("-a") + 1] == "LibreOffice"
+    assert "SAL_USE_VCLPLUGIN=svp" not in command
+    assert "SAL_DISABLE_OPENCL=1" in command
+    assert any(value.startswith("HOME=") for value in command)
+    assert observed["kwargs"]["env"].get("SAL_USE_VCLPLUGIN") is None
 
 
 @pytest.mark.parametrize("mode", ["failed", "timeout", "no_output"])
