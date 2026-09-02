@@ -75,32 +75,40 @@ def test_discover_tables_counts_all_tables_and_pages_matching_names():
     assert result.names[-1] == "base_data.pub_table_1919"
 
 
-def test_alias_matching_supports_unknown_prefixes_and_prefers_longest_business_name():
+def test_alias_matching_only_removes_dot_qualified_prefixes():
     aliases = match_physical_table_aliases(
         (
             "base_data.mdb_company_name",
             "base_data.pub_company_name",
             "custom_zone_xyz_company_name",
+            "project.schema.company_name",
             "exact_table",
         ),
-        ("name", "company_name", "exact_table"),
+        ("company_name", "mdb_company_name", "pub_company_name", "exact_table"),
     )
 
     assert aliases == {
-        "base_data.mdb_company_name": "company_name",
-        "base_data.pub_company_name": "company_name",
-        "custom_zone_xyz_company_name": "company_name",
+        "base_data.mdb_company_name": "mdb_company_name",
+        "base_data.pub_company_name": "pub_company_name",
+        "project.schema.company_name": "company_name",
         "exact_table": "exact_table",
     }
+    assert "custom_zone_xyz_company_name" not in aliases
 
 
 def test_relevant_tables_use_offline_alias_instead_of_first_n_tables():
-    names = tuple(f"unrelated_{index:04d}" for index in range(1000)) + ("yljfxfk_base_data_company_name",)
+    names = tuple(f"unrelated_{index:04d}" for index in range(1000)) + (
+        "yljfxfk_base_data_company_name", "base_data.company_name",
+    )
 
     selected = select_relevant_table_names(names, "查询企业名称", ("company_name",), limit=20)
 
-    assert selected[0].physical_name == "yljfxfk_base_data_company_name"
+    assert selected[0].physical_name == "base_data.company_name"
     assert selected[0].business_name == "company_name"
+    assert all(
+        item.business_name == "" for item in selected
+        if item.physical_name == "yljfxfk_base_data_company_name"
+    )
     assert len(selected) <= 20
 
 

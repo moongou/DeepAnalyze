@@ -129,7 +129,7 @@ def test_maxcompute_full_sync_records_every_physical_table_without_sample_values
     import backend
     from business_knowledge.store import KnowledgeStore
 
-    names = tuple(f"base_data.pub_company_{index:04d}" for index in range(1200))
+    names = tuple(f"base_data.company_{index:04d}" for index in range(1200))
     client = _OdpsClient(names)
     monkeypatch.setattr(backend, "_saved_database_preview_source", lambda *_args: ("maxcompute", {"host": "http://private", "database": "private_project"}, "私网ODPS"))
     monkeypatch.setattr(backend, "_build_maxcompute_client", lambda _config: client)
@@ -139,7 +139,7 @@ def test_maxcompute_full_sync_records_every_physical_table_without_sample_values
 
     assert result["tables_available"] == 1200 and result["tables_synced"] == 1200
     assert result["fields_synced"] == 2400 and result["complete"] is True
-    entries = KnowledgeStore(tmp_path / "knowledge").search("base_data.pub_company_1199", limit=10)
+    entries = KnowledgeStore(tmp_path / "knowledge").search("base_data.company_1199", limit=10)
     assert entries and "敏感样例" not in repr(entries)
     assert any("对应离线业务表名=company_1199" in item["description"] for item in entries)
 

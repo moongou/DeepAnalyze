@@ -1256,7 +1256,7 @@ export function SystemSettingsDialog({
                                   {!isLoadingMaxComputeTables && maxComputeTables.length === 0 ? <p className="p-3 text-xs text-muted-foreground">没有符合条件的表名。</p> : null}
                                 </div>
                                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                  <span>每页 50 张。保存连接后，可在下方“全量结构同步”将实际表名和字段写入离线业务知识库。</span>
+                                  <span>每页 50 张。全量同步仅在完整表名相同，或去掉句点前限定前缀后完整相同时关联离线表；长度不同不会自动关联。</span>
                                   <div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={maxComputeTableOffset <= 0 || isLoadingMaxComputeTables} onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, Math.max(0, maxComputeTableOffset - 50))}>上一页</Button><Button type="button" size="sm" variant="outline" disabled={maxComputeTableOffset + maxComputeTables.length >= maxComputeTableMatched || isLoadingMaxComputeTables} onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, maxComputeTableOffset + 50)}>下一页</Button></div>
                                 </div>
                               </section>

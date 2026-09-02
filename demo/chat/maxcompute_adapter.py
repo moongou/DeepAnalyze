@@ -77,26 +77,33 @@ def discover_tables(
 def match_physical_table_aliases(
     physical_names: Sequence[str], business_names: Sequence[str],
 ) -> Dict[str, str]:
-    """Match unknown physical prefixes by an exact or identifier-boundary suffix.
+    """Match exact names after removing only dot-qualified prefixes.
 
-    The longest matching business table name wins, preventing ``name`` from
-    shadowing ``company_name``.  Substring matches without an identifier boundary
-    are intentionally rejected.
+    ``base_data.company_name`` may match ``company_name``.  A longer identifier
+    such as ``yljfxfk_base_data_company_name`` must never match merely because it
+    ends with the same characters.
     """
-    business_by_normalized = {
+    def comparison_name(value: Any) -> str:
+        return str(value or "").strip().strip("`\"[]").casefold()
+
+    business_by_name = {
         normalized: str(name).strip()
         for name in business_names
-        for normalized in (_normalized_identifier(name),)
+        for normalized in (comparison_name(name),)
         if str(name).strip() and normalized
     }
+
     def match_one(physical_name: str) -> Tuple[str, str]:
         physical = str(physical_name or "").strip()
-        normalized_physical = _normalized_identifier(physical)
+        normalized_physical = comparison_name(physical)
         if not physical or not normalized_physical:
             return "", ""
-        parts = normalized_physical.split("_")
-        for index in range(len(parts)):
-            business = business_by_normalized.get("_".join(parts[index:]))
+        exact = business_by_name.get(normalized_physical)
+        if exact:
+            return physical, exact
+        if "." in normalized_physical:
+            unqualified = normalized_physical.rsplit(".", 1)[-1].strip("`\"[]")
+            business = business_by_name.get(unqualified)
             if business:
                 return physical, business
         return "", ""
