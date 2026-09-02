@@ -48,7 +48,7 @@ pymysql
 psycopg2-binary
 pymssql
 pymongo
-pyodps
+pyodps>=0.12.0,<0.14
 clickhouse-connect
 JayDeBeApi
 JPype1

@@ -504,10 +504,10 @@ class _KnowledgeAPI:
         store = await self._store(request)
         temporary = tempfile.TemporaryDirectory(prefix="deepanalyze-knowledge-export-")
         try:
-            destination = Path(temporary.name) / "business-knowledge.sqlite3"
+            destination = Path(temporary.name) / "business-knowledge.sqlite3.gz"
             await _safe_call(store.backup, destination)
             return FileResponse(
-                str(destination), filename="business-knowledge.sqlite3", media_type="application/vnd.sqlite3",
+                str(destination), filename="business-knowledge.sqlite3.gz", media_type="application/gzip",
                 headers={"Cache-Control": "no-store"}, background=BackgroundTask(temporary.cleanup),
             )
         except Exception:

@@ -14,7 +14,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 MAX_FILES_PER_BATCH = 20
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
-MAX_RESTORE_BYTES = 512 * 1024 * 1024
+# Historical exports were raw SQLite copies and can exceed 512 MiB.  Current
+# exports use gzip, but retain enough room to restore a previous raw backup.
+MAX_RESTORE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_FORM_FIELD_BYTES = 64 * 1024
 MAX_SETTINGS_BYTES = 4096
 READ_REQUESTS_PER_MINUTE = 240

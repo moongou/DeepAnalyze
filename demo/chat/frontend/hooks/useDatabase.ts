@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { API_URLS, type ModelProviderConfig } from "@/lib/config";
 import { useToast } from "@/hooks/use-toast";
+import { getStoredAuthToken } from "@/lib/auth";
 
 interface DbConfig {
   host: string;
@@ -18,6 +19,7 @@ interface DbConfig {
   logview_host?: string;
   quota_name?: string;
   endpoint_mode?: string;
+  schema?: string;
 }
 
 interface UseDatabaseOptions {
@@ -25,6 +27,11 @@ interface UseDatabaseOptions {
   currentUser: string | null;
   modelProviderConfig: ModelProviderConfig;
   onRefreshWorkspace: () => Promise<void>;
+}
+
+export interface MaxComputeTableItem {
+  name: string;
+  display_name: string;
 }
 
 export const normalizeDbType = (type: string): string => {
@@ -99,6 +106,12 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   const [availableDatabaseNames, setAvailableDatabaseNames] = useState<string[]>([]);
   const [isLoadingDatabaseNames, setIsLoadingDatabaseNames] = useState(false);
   const [databaseListError, setDatabaseListError] = useState("");
+  const [maxComputeTables, setMaxComputeTables] = useState<MaxComputeTableItem[]>([]);
+  const [maxComputeTableTotal, setMaxComputeTableTotal] = useState(0);
+  const [maxComputeTableMatched, setMaxComputeTableMatched] = useState(0);
+  const [maxComputeTableOffset, setMaxComputeTableOffset] = useState(0);
+  const [isLoadingMaxComputeTables, setIsLoadingMaxComputeTables] = useState(false);
+  const [maxComputeTableError, setMaxComputeTableError] = useState("");
   const [dbContextSummary, setDbContextSummary] = useState("");
   const [dbKnowledgeSummary, setDbKnowledgeSummary] = useState("");
   const [dbKnowledgeUpdatedAt, setDbKnowledgeUpdatedAt] = useState<string | null>(null);
@@ -155,6 +168,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
                   tunnel_endpoint: (dbConfig.tunnel_endpoint || "").trim(),
                   logview_host: (dbConfig.logview_host || "").trim(),
                   quota_name: (dbConfig.quota_name || "").trim(),
+                  schema: (dbConfig.schema || "").trim(),
                   endpoint_mode: (dbConfig.endpoint_mode || "public").trim() },
       };
     }
@@ -269,6 +283,31 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     }
   }, [dbType, dbConfig, toast]);
 
+  const fetchMaxComputeTables = useCallback(async (query = "", offset = 0) => {
+    const payload = buildPayload();
+    if (!payload || normalizeDbType(dbType) !== "maxcompute") return;
+    setIsLoadingMaxComputeTables(true);
+    setMaxComputeTableError("");
+    try {
+      const response = await fetch(API_URLS.DB_TABLES, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, query: query.trim(), offset, limit: 50 }),
+      });
+      const data = await response.json();
+      if (!data.success) throw new Error(data.message || "无法读取 MaxCompute 表名");
+      setMaxComputeTables(Array.isArray(data.tables) ? data.tables : []);
+      setMaxComputeTableTotal(Number(data.total_available || 0));
+      setMaxComputeTableMatched(Number(data.total_matched || 0));
+      setMaxComputeTableOffset(Number(data.offset || 0));
+    } catch (error) {
+      setMaxComputeTables([]);
+      setMaxComputeTableError(error instanceof Error ? error.message : "无法读取 MaxCompute 表名");
+    } finally {
+      setIsLoadingMaxComputeTables(false);
+    }
+  }, [buildPayload, dbType]);
+
   const testConnectionMutation = useMutation({
     mutationFn: async () => {
       const payload = buildPayload();
@@ -284,10 +323,14 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       }
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       toast({ description: "数据库连接测试成功！" });
       setIsDbTested(true);
       void fetchDatabaseNames({ silent: true });
+      if (normalizeDbType(dbType) === "maxcompute") {
+        setMaxComputeTableTotal(Number(data.table_count || 0));
+        void fetchMaxComputeTables("", 0);
+      }
     },
     onError: (error) => {
       if (error.message !== "invalid_payload") {
@@ -302,7 +345,10 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       if (!payload) throw new Error("invalid_payload");
       const res = await fetch(API_URLS.DB_GENERATE_SQL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(getStoredAuthToken() ? { Authorization: `Bearer ${getStoredAuthToken()}` } : {}),
+        },
         body: JSON.stringify({
           ...payload,
           prompt: dbPrompt,
@@ -478,6 +524,11 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   useEffect(() => {
     setIsDbTested(false);
     setDbSchemaGraph(null);
+    setMaxComputeTables([]);
+    setMaxComputeTableTotal(0);
+    setMaxComputeTableMatched(0);
+    setMaxComputeTableOffset(0);
+    setMaxComputeTableError("");
   }, [dbConfig, dbType]);
 
   useEffect(() => {
@@ -569,6 +620,12 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     availableDatabaseNames,
     isLoadingDatabaseNames,
     databaseListError,
+    maxComputeTables,
+    maxComputeTableTotal,
+    maxComputeTableMatched,
+    maxComputeTableOffset,
+    isLoadingMaxComputeTables,
+    maxComputeTableError,
     dbContextSummary,
     dbKnowledgeSummary,
     dbKnowledgeUpdatedAt,
@@ -579,6 +636,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     isLoadingSchemaGraph: loadSchemaGraphMutation.isPending,
     loadSchemaGraph,
     fetchDatabaseNames,
+    fetchMaxComputeTables,
     buildPayload,
     workspaceFilesRef,
   };

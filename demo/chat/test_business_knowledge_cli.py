@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import gzip
 
 import pytest
 from openpyxl import Workbook
@@ -176,18 +177,17 @@ def test_docker_bundle_includes_restorable_knowledge_without_account_secrets(tmp
     assert result.returncode == 0, result.stderr
     bundle = tmp_path / "bundle"
     metadata = json.loads((bundle / "bundle-metadata.json").read_text())
-    assert metadata["knowledge_backup"] == "knowledge.sqlite3"
-    backup = bundle / "knowledge.sqlite3"
-    assert b"never-package-this-secret" not in backup.read_bytes()
+    assert metadata["knowledge_backup"] == "knowledge.sqlite3.gz"
+    backup = bundle / "knowledge.sqlite3.gz"
+    assert b"never-package-this-secret" not in gzip.decompress(backup.read_bytes())
     restored = KnowledgeStore(tmp_path / "restored")
     restored.restore(backup)
     assert restored.search("TRADE_ID")[0]["namespace"] == "海关"
     assert (bundle / "BUSINESS_KNOWLEDGE_GUIDE.md").is_file()
-    assert (bundle / "knowledge.sqlite3.sha256").read_text().strip().endswith("  knowledge.sqlite3")
+    assert (bundle / "knowledge.sqlite3.gz.sha256").read_text().strip().endswith("  knowledge.sqlite3.gz")
 
 
 def test_docker_bundle_checksums_are_portable_and_config_volume_survives_recreation(tmp_path):
-    import gzip
     import hashlib
 
     result = package_bundle(tmp_path)
@@ -217,3 +217,4 @@ def test_docker_bundle_rejects_a_missing_knowledge_root_instead_of_exporting_an_
     result = package_bundle(tmp_path, "--knowledge-root", str(tmp_path / "misspelled-root"))
     assert result.returncode != 0
     assert not (tmp_path / "bundle" / "knowledge.sqlite3").exists()
+    assert not (tmp_path / "bundle" / "knowledge.sqlite3.gz").exists()

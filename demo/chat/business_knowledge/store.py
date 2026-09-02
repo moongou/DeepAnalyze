@@ -248,6 +248,7 @@ def _database_snapshot_entries(source_label: str, table: Mapping[str, object], r
     if not table_name:
         return ()
     description = str(table.get("comment") or "").strip()
+    business_table_name = str(table.get("business_table_name") or "").strip()
     sample_rows = max(0, int(table.get("sample_rows") or 0))
     sample_state = str(table.get("sample_state") or "unavailable").strip()
     primary_key = "、".join(str(item) for item in table.get("primary_key") or () if str(item).strip())
@@ -276,6 +277,8 @@ def _database_snapshot_entries(source_label: str, table: Mapping[str, object], r
         "未发现样本行" if sample_state == "empty" else "样本存在性未能读取"
     )
     table_facts = "当前数据库已探查到该表；{}；{}".format(existence, constraints)
+    if business_table_name and business_table_name.casefold() != table_name.casefold():
+        table_facts += "；对应离线业务表名={}".format(business_table_name)
     entries = [KnowledgeEntry(
         kind="table", title=table_name + "（数据库全量探查）",
         text="数据源：{}；{}{}".format(source_label, table_facts, "；表说明：" + description if description else ""),
@@ -473,6 +476,20 @@ class KnowledgeStore:
                 (limit,),
             )
             return [dict(row) for row in rows]
+
+    def known_table_names(self, limit: int = 100_000) -> tuple:
+        """Return distinct imported table names for physical-name alias reconciliation."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100_000:
+            raise ValueError("数据表名数量上限必须介于 1 和 100000 之间。")
+        with schema.connect(self.root) as connection:
+            if connection is None:
+                return ()
+            rows = connection.execute(
+                "SELECT table_name FROM entries WHERE table_name<>'' AND confidence<>'database_observed' "
+                "GROUP BY lower(table_name) ORDER BY length(table_name) DESC, table_name LIMIT ?",
+                (limit,),
+            )
+            return tuple(str(row[0]) for row in rows if str(row[0] or "").strip())
 
     def create_reconciliation_run(self, report: dict) -> dict:
         """Persist a server-produced report for later review and explicit confirmation."""

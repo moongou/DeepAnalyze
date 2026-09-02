@@ -1,6 +1,7 @@
 """Authenticated offline knowledge imports, isolation, limits and lifecycle."""
 
 import asyncio
+import gzip
 from io import BytesIO
 import json
 from pathlib import Path
@@ -269,14 +270,14 @@ def test_export_cleans_only_temporary_copy_and_delete_is_scoped(service, monkeyp
     monkeypatch.setattr(api.tempfile, "tempdir", str(export_dir))
     (root / "alice" / "credentials.json").write_text("TOP_SECRET", encoding="utf-8")
     response = client.get(PREFIX + "/export", headers=AUTH)
-    assert response.status_code == 200 and response.content.startswith(b"SQLite format 3")
+    assert response.status_code == 200 and response.content.startswith(b"\x1f\x8b")
     assert b"TOP_SECRET" not in response.content
+    assert response.headers["content-type"].startswith("application/gzip")
     assert "attachment" in response.headers["content-disposition"]
     assert list(export_dir.iterdir()) == []
-    backup = root / "backup.sqlite3"
+    backup = root / "backup.sqlite3.gz"
     backup.write_bytes(response.content)
-    with sqlite3.connect(backup) as connection:
-        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert gzip.decompress(response.content).startswith(b"SQLite format 3")
     other = {"Authorization": "Bearer bob-token"}
     assert client.delete(PREFIX + "/documents/" + str(identifier), headers=other).status_code == 404
     assert client.delete(PREFIX + "/documents/" + str(identifier), headers=AUTH).status_code == 200
@@ -294,7 +295,7 @@ def test_restore_merges_uploaded_sqlite_without_overwriting_different_source_ver
     assert response.json()["summary"]["updated"] == 1
 
     restored = client.post(
-        PREFIX + "/restore", files={"backup": ("business-knowledge.sqlite3", backup, "application/vnd.sqlite3")}, headers=AUTH,
+        PREFIX + "/restore", files={"backup": ("business-knowledge.sqlite3.gz", backup, "application/gzip")}, headers=AUTH,
     )
 
     assert restored.status_code == 200

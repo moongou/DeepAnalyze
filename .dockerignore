@@ -31,11 +31,21 @@ logs/
 demo/chat/logs/
 demo/chat/deepanalyze.db
 demo/chat/deepanalyze.db-*
+
+# Dev leftover runtime databases - may contain real accounts, never ship in image
+**/workspace/*.db
+**/workspace/*.db-*
+
 demo/chat/configs/
 demo/chat/workspace/
 demo/chat/projects/
 demo/chat/yutu_zhanyilu.html
 demo/chat/yutu_backups/
+
+# Historical backup copy. Already excluded by scripts/deploy_ecs.sh (line 128)
+# and referenced by no runtime code. Carries 640MB of duplicated node_modules
+# (the root-level `node_modules/` rule does not match nested directories).
+demo/chat_v2_backup/
 
 # Temporary validation artifacts
 .coverage*

@@ -87,7 +87,7 @@ bash scripts/package_local_docker_bundle.sh \
   --output-dir exports/docker-bundles/offline-with-knowledge
 ```
 
-额外生成 `knowledge.sqlite3` 和 `knowledge.sqlite3.sha256`，元数据中记录知识备份文件名。备份采用 SQLite 一致性导出，只包含提取知识和出处，不包含原始附件或账户密钥。`--skip-build` 只能用于已包含此功能的新镜像；目标环境没有网络时，必须提前构建好全部运行依赖。
+额外生成 `knowledge.sqlite3.gz` 和 `knowledge.sqlite3.gz.sha256`，元数据中记录知识备份文件名。备份采用 SQLite 一致性导出后 gzip 压缩，只包含提取知识和出处，不包含原始附件或账户密钥。`--skip-build` 只能用于已包含此功能的新镜像；目标环境没有网络时，必须提前构建好全部运行依赖。
 
 脚本不会覆盖已有知识备份，请为新的迁移包选择新目录。操作说明见 [项目专用业务知识库设计](项目专用业务知识库设计.md)，迁移包内对应 `BUSINESS_KNOWLEDGE_GUIDE.md`。
 
@@ -180,13 +180,13 @@ docker run -d --name deepanalyze-local -p 18400:4000 -p 18200:8200 -p 18100:8100
 
 镜像默认不会把源机器上的这些敏感配置带入目标环境。
 
-若包中有 `knowledge.sqlite3`，在包目录运行（将 `rfg` 换成目标账户）：
+若包中有 `knowledge.sqlite3.gz`，在包目录运行（将 `rfg` 换成目标账户）：
 
 ```bash
-shasum -a 256 -c knowledge.sqlite3.sha256
-docker cp knowledge.sqlite3 deepanalyze-local:/tmp/knowledge.sqlite3
+shasum -a 256 -c knowledge.sqlite3.gz.sha256
+docker cp knowledge.sqlite3.gz deepanalyze-local:/tmp/knowledge.sqlite3.gz
 docker exec -w /app/demo/chat deepanalyze-local python -m business_knowledge \
-  --root configs/rfg/business_knowledge restore /tmp/knowledge.sqlite3
+  --root configs/rfg/business_knowledge restore /tmp/knowledge.sqlite3.gz
 docker exec -w /app/demo/chat deepanalyze-local python -m business_knowledge \
   --root configs/rfg/business_knowledge stats
 ```

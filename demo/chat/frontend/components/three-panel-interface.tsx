@@ -486,6 +486,7 @@ interface SavedDatabaseConnection {
     logview_host?: string;
     quota_name?: string;
     endpoint_mode?: string;
+    schema?: string;
   };
 }
 
@@ -835,6 +836,12 @@ const normalizeSavedDbConnections = (connections: unknown): SavedDatabaseConnect
       database: String(sourceConfig.database || "").trim(),
       properties: String(sourceConfig.properties || sourceConfig.jdbc_properties || "").trim(),
       region: String(sourceConfig.region || sourceConfig.region_id || "").trim(),
+      use_env_credentials: Boolean(sourceConfig.use_env_credentials),
+      tunnel_endpoint: String(sourceConfig.tunnel_endpoint || "").trim(),
+      logview_host: String(sourceConfig.logview_host || "").trim(),
+      quota_name: String(sourceConfig.quota_name || "").trim(),
+      endpoint_mode: String(sourceConfig.endpoint_mode || "").trim(),
+      schema: String(sourceConfig.schema || "").trim(),
     };
 
     if (!normalizedConfig.database) {
@@ -1742,6 +1749,12 @@ export function ThreePanelInterface() {
     availableDatabaseNames,
     isLoadingDatabaseNames,
     databaseListError,
+    maxComputeTables,
+    maxComputeTableTotal,
+    maxComputeTableMatched,
+    maxComputeTableOffset,
+    isLoadingMaxComputeTables,
+    maxComputeTableError,
     dbContextSummary,
     dbKnowledgeSummary,
     dbKnowledgeUpdatedAt,
@@ -1755,6 +1768,7 @@ export function ThreePanelInterface() {
     isLoadingSchemaGraph,
     loadSchemaGraph: handleLoadSchemaGraph,
     fetchDatabaseNames: handleFetchDatabaseNames,
+    fetchMaxComputeTables: handleFetchMaxComputeTables,
     buildPayload: buildDbRequestPayload,
     workspaceFilesRef,
   } = useDatabase({
@@ -2723,8 +2737,8 @@ export function ThreePanelInterface() {
     const normalizedConfig = {
       host: (dbConfig.host || "").trim() || "localhost",
       port: (dbConfig.port || "").trim() || getDefaultPortForDbType(normalizedType),
-      user: (dbConfig.user || "").trim(),
-      password: dbConfig.password || "",
+      user: dbConfig.use_env_credentials ? "" : (dbConfig.user || "").trim(),
+      password: dbConfig.use_env_credentials ? "" : dbConfig.password || "",
       database: (dbConfig.database || "").trim(),
       properties: (dbConfig.properties || "").trim(),
       region: (dbConfig.region || "").trim(),
@@ -2733,6 +2747,7 @@ export function ThreePanelInterface() {
       logview_host: (dbConfig.logview_host || "").trim(),
       quota_name: (dbConfig.quota_name || "").trim(),
       endpoint_mode: (dbConfig.endpoint_mode || "").trim(),
+      schema: (dbConfig.schema || "").trim(),
     };
     const connectionId = buildDatabaseConnectionId(
       normalizedType,
@@ -2842,6 +2857,7 @@ export function ThreePanelInterface() {
       logview_host: target.config.logview_host || "",
       quota_name: target.config.quota_name || "",
       endpoint_mode: target.config.endpoint_mode || "",
+      schema: target.config.schema || "",
     }));
 
     setSelectedDbSourceIds((prev) => {
@@ -10753,6 +10769,13 @@ ${analysisContent}
         availableDatabaseNames={availableDatabaseNames}
         isLoadingDatabaseNames={isLoadingDatabaseNames}
         databaseListError={databaseListError}
+        maxComputeTables={maxComputeTables}
+        maxComputeTableTotal={maxComputeTableTotal}
+        maxComputeTableMatched={maxComputeTableMatched}
+        maxComputeTableOffset={maxComputeTableOffset}
+        isLoadingMaxComputeTables={isLoadingMaxComputeTables}
+        maxComputeTableError={maxComputeTableError}
+        handleFetchMaxComputeTables={handleFetchMaxComputeTables}
         dbContextSummary={dbContextSummary}
         dbKnowledgeSummary={dbKnowledgeSummary}
         dbKnowledgeUpdatedAt={dbKnowledgeUpdatedAt}

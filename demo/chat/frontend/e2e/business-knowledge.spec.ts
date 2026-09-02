@@ -117,7 +117,7 @@ async function mockKnowledge(page: Page, options: MockOptions = {}) {
       state = { ...state, documents: documents.filter((item) => item.id !== Number(path.split("/").pop())) };
       await route.fulfill({ json: { success: true } });
     } else if (path === "/export") {
-      await route.fulfill({ body: Buffer.from("SQLite format 3\0"), contentType: "application/vnd.sqlite3" });
+      await route.fulfill({ body: Buffer.from([0x1f, 0x8b, 0x08]), contentType: "application/gzip" });
     } else if (path === "/restore") {
       state = { ...state, restoreTokens: [...state.restoreTokens, token] };
       await route.fulfill({ json: { success: true, restore: { overwritten: 1, appended: 2, settings_restored: false } } });
@@ -342,8 +342,8 @@ test("toggle, backup, restoration and confirmed deletion use the authenticated a
   await expect(page.getByRole("switch", { name: "在分析中使用" })).not.toBeChecked();
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "备份离线业务数据知识" }).click();
-  expect((await downloading).suggestedFilename()).toBe("business-knowledge.sqlite3");
-  await page.getByTestId("knowledge-restore-input").setInputFiles({ name: "business-knowledge.sqlite3", mimeType: "application/vnd.sqlite3", buffer: Buffer.from("SQLite format 3\0") });
+  expect((await downloading).suggestedFilename()).toBe("business-knowledge.sqlite3.gz");
+  await page.getByTestId("knowledge-restore-input").setInputFiles({ name: "business-knowledge.sqlite3.gz", mimeType: "application/gzip", buffer: Buffer.from([0x1f, 0x8b, 0x08]) });
   await expect(page.getByText("还原完成：覆盖 1 份，追加 2 份。", { exact: true })).toBeVisible();
   expect(mock.state().restoreTokens).toEqual(["Bearer alice-token"]);
   await page.getByRole("button", { name: "删除资料 资料/海关.xlsx" }).click();

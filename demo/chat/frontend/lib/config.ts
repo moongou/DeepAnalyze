@@ -310,6 +310,7 @@ export const API_CONFIG = {
     // 数据库连接
     DB_TEST: "/v1/database/test",
     DB_LIST: "/v1/database/list",
+    DB_TABLES: "/v1/database/tables",
     DB_CONTEXT_LOAD: "/v1/database/context/load",
     DB_SCHEMA_GRAPH: "/v1/database/schema/graph",
     DB_GENERATE_SQL: "/v1/database/generate-sql",
@@ -441,6 +442,7 @@ export const API_URLS = {
   // 数据库
   DB_TEST: buildApiUrl(API_CONFIG.ENDPOINTS.DB_TEST),
   DB_LIST: buildApiUrl(API_CONFIG.ENDPOINTS.DB_LIST),
+  DB_TABLES: buildApiUrl(API_CONFIG.ENDPOINTS.DB_TABLES),
   DB_CONTEXT_LOAD: buildApiUrl(API_CONFIG.ENDPOINTS.DB_CONTEXT_LOAD),
   DB_SCHEMA_GRAPH: buildApiUrl(API_CONFIG.ENDPOINTS.DB_SCHEMA_GRAPH),
   DB_GENERATE_SQL: buildApiUrl(API_CONFIG.ENDPOINTS.DB_GENERATE_SQL),

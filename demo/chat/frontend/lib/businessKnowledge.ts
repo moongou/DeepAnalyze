@@ -8,7 +8,7 @@ export type KnowledgeSearchScope = (typeof KNOWLEDGE_SEARCH_SCOPES)[number];
 export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const MAX_BATCH_BYTES = 48 * 1024 * 1024;
 export const MAX_BATCH_FILES = 20;
-export const MAX_RESTORE_BYTES = 512 * 1024 * 1024;
+export const MAX_RESTORE_BYTES = 2 * 1024 * 1024 * 1024;
 export const RECENT_RESULT_LIMIT = 12;
 export const KNOWLEDGE_ACCEPT = ".xlsx,.xls,.et,.csv,.docx,.doc,.txt,.md,.json";
 const PREFIX = "/v1/business-knowledge";
@@ -228,21 +228,22 @@ export function applyDatabaseReconciliation(token: string, signal: AbortSignal, 
 
 async function exportKnowledge(token: string, signal: AbortSignal) {
   const response = await authenticatedFetch("/export", token, { signal });
-  if (!/sqlite|octet-stream/.test(response.headers.get("content-type") || "")) {
+  if (!/gzip|sqlite|octet-stream/.test(response.headers.get("content-type") || "")) {
     throw new KnowledgeApiError("导出文件格式不正确，请稍后重试。", 502);
   }
   const blob = await response.blob();
   if (signal.aborted) return;
   const url = URL.createObjectURL(blob), link = document.createElement("a");
   link.href = url;
-  link.download = "business-knowledge.sqlite3";
+  link.download = "business-knowledge.sqlite3.gz";
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function restoreKnowledge(token: string, signal: AbortSignal, file: File): Promise<RestoreSummary> {
-  if (!file.name.toLowerCase().endsWith(".sqlite3")) throw new KnowledgeApiError("请选择导出的 SQLite 备份文件。", 422);
-  if (file.size === 0 || file.size > MAX_RESTORE_BYTES) throw new KnowledgeApiError("备份文件必须大于 0 且不超过 512 MiB。", 413);
+  const filename = file.name.toLowerCase();
+  if (!filename.endsWith(".sqlite3") && !filename.endsWith(".sqlite3.gz")) throw new KnowledgeApiError("请选择导出的 SQLite 或压缩 SQLite 备份文件。", 422);
+  if (file.size === 0 || file.size > MAX_RESTORE_BYTES) throw new KnowledgeApiError("备份文件必须大于 0 且不超过 2 GiB。", 413);
   const body = new FormData();
   body.append("backup", file, file.name);
   const response = await request("/restore", token, { signal, method: "POST", body }, restoreResponse);

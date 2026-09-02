@@ -40,7 +40,7 @@ function KnowledgeHeader({ knowledge }: { knowledge: Knowledge }) {
         </Button>
         <Button type="button" size="sm" variant="outline" disabled={knowledge.acting || knowledge.importing || !knowledge.stats?.documents} onClick={() => void knowledge.export()}><Download aria-hidden="true" />备份离线业务数据知识</Button>
         <Button type="button" size="sm" variant="outline" disabled={knowledge.acting || knowledge.importing} onClick={() => restoreInput.current?.click()}><Upload aria-hidden="true" />还原离线业务数据知识</Button>
-        <input ref={restoreInput} type="file" accept=".sqlite3,application/vnd.sqlite3" className="sr-only" tabIndex={-1} aria-label="选择离线业务数据知识备份" data-testid="knowledge-restore-input" disabled={knowledge.acting || knowledge.importing} onChange={selectRestore} />
+        <input ref={restoreInput} type="file" accept=".sqlite3,.sqlite3.gz,application/vnd.sqlite3,application/gzip" className="sr-only" tabIndex={-1} aria-label="选择离线业务数据知识备份" data-testid="knowledge-restore-input" disabled={knowledge.acting || knowledge.importing} onChange={selectRestore} />
       </div>
     </div>
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -49,7 +49,7 @@ function KnowledgeHeader({ knowledge }: { knowledge: Knowledge }) {
       </div>
       <Switch id={id} checked={knowledge.stats?.enabled ?? false} disabled={!knowledge.stats || knowledge.acting || knowledge.importing} onCheckedChange={(enabled) => void knowledge.toggle(enabled)} />
     </div>
-    <p className="text-xs leading-5 text-muted-foreground">备份包含提取知识、出处和启用状态，不包含原始文件、账户配置或密钥。还原时，完全一致的来源会覆盖；同一来源但内容不同会以备份版本追加，原有知识不丢失。</p>
+    <p className="text-xs leading-5 text-muted-foreground">备份默认采用 gzip 压缩，包含提取知识、出处和启用状态，不包含原始文件、账户配置或密钥；还原同时支持旧版 SQLite 备份。完全一致的来源会覆盖；同一来源但内容不同会以备份版本追加，原有知识不丢失。</p>
     {knowledge.restoreSummary && <p role="status" className="text-xs text-emerald-800 dark:text-emerald-300">还原完成：覆盖 {knowledge.restoreSummary.overwritten} 份，追加 {knowledge.restoreSummary.appended} 份。</p>}
     {knowledge.stats && !knowledge.stats.fts_available && <p role="alert" className="text-sm text-red-700">当前 SQLite 缺少 FTS5，请检查离线运行环境。</p>}
   </header>;

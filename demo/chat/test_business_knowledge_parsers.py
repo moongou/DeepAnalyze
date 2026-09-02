@@ -395,6 +395,28 @@ def test_multiple_sheets_keep_their_own_table_context(tmp_path, suffix):
     assert tuple(item.sheet_name for item in fields) == ("Sheet1", "Sheet2")
 
 
+def test_spreadsheet_with_legacy_sized_row_extent_is_imported(tmp_path):
+    """A table may begin below the old 50,000-row threshold in legacy ET files."""
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.cell(row=50_001, column=1, value="表名")
+    worksheet.cell(row=50_001, column=2, value="字段名")
+    worksheet.cell(row=50_001, column=3, value="类型")
+    worksheet.cell(row=50_002, column=1, value="T_LEGACY")
+    worksheet.cell(row=50_002, column=2, value="LEGACY_ID")
+    worksheet.cell(row=50_002, column=3, value="VARCHAR(32)")
+    path = tmp_path / "legacy-extent.xlsx"
+    workbook.save(path)
+    workbook.close()
+
+    fields = tuple(item for item in parse_file(path).entries if item.kind == "field")
+
+    assert len(fields) == 1
+    assert fields[0].table_name == "T_LEGACY"
+    assert fields[0].field_name == "LEGACY_ID"
+    assert fields[0].row_number == 50_002
+
+
 def test_formula_is_not_evaluated_or_silently_discarded(tmp_path):
     path = _xlsx(tmp_path, [["表名", "字段名", "代码枚举"], ["T_A", "CODE", "=1+1"]])
 

@@ -91,7 +91,9 @@ RUN if [ -d /app/assets/fonts ]; then \
 RUN cd /app/demo/chat/frontend \
     && npm config set registry https://registry.npmmirror.com \
     && npm ci \
-    && npm run build
+    && npm run build \
+    && rm -rf /app/demo/chat/frontend/.next/cache \
+    && rm -rf /app/demo/chat_v2_backup
 
 RUN mkdir -p /app/demo/chat/logs /app/demo/chat/workspace /app/demo/chat/projects /app/demo/chat/configs /app/demo/chat/yutu_backups
 

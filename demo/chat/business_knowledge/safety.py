@@ -11,7 +11,11 @@ from .models import KnowledgeEntry, KnowledgeImportError, MAX_FILE_BYTES, ParseR
 MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 4096
 MAX_ARCHIVE_RATIO = 200
-MAX_ROWS = 50_000
+# 65,536 is the natural row extent of legacy BIFF/ET workbooks.  A number of
+# otherwise small dictionary sheets carry that extent because of formatting or
+# a table located near the bottom of the sheet, so 50,000 rejected valid data.
+# Text and entry budgets below still bound CPU, memory, and SQLite growth.
+MAX_ROWS = 100_000
 MAX_COLUMNS = 256
 MAX_SHEETS = 256
 MAX_CELL_CHARS = 16_384

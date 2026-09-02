@@ -26,7 +26,7 @@ Options:
   --image-tag <tag>        Docker image tag. Default: VERSION file content
   --platform <platform>    Optional single target platform, e.g. linux/amd64 or linux/arm64
   --output-dir <path>      Output directory. Default: exports/docker-bundles/<image>-<tag>
-  --knowledge-root <path> Include a consistent knowledge.sqlite3 backup, without account credentials
+  --knowledge-root <path> Include a consistent compressed knowledge backup, without account credentials
   --skip-build             Export the existing local image instead of rebuilding it first
   -h, --help               Show this help message
 
@@ -83,7 +83,7 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 
-if [[ -e "$OUTPUT_DIR/knowledge.sqlite3" ]]; then
+if [[ -e "$OUTPUT_DIR/knowledge.sqlite3" || -e "$OUTPUT_DIR/knowledge.sqlite3.gz" ]]; then
   echo "Output directory already contains a knowledge backup. Choose a new --output-dir to preserve it." >&2
   exit 1
 fi
@@ -99,9 +99,9 @@ if [[ -n "$KNOWLEDGE_ROOT" ]]; then
   fi
   echo "Backing up extracted business knowledge (original files and credentials are not included)"
   PYTHONPATH="$REPO_ROOT/demo/chat${PYTHONPATH:+:$PYTHONPATH}" "$KNOWLEDGE_PYTHON" \
-    -m business_knowledge --root "$KNOWLEDGE_ROOT" backup "$OUTPUT_DIR/knowledge.sqlite3"
-  (cd "$OUTPUT_DIR" && shasum -a 256 knowledge.sqlite3 > knowledge.sqlite3.sha256)
-  KNOWLEDGE_METADATA='"knowledge.sqlite3"'
+    -m business_knowledge --root "$KNOWLEDGE_ROOT" backup "$OUTPUT_DIR/knowledge.sqlite3.gz"
+  (cd "$OUTPUT_DIR" && shasum -a 256 knowledge.sqlite3.gz > knowledge.sqlite3.gz.sha256)
+  KNOWLEDGE_METADATA='"knowledge.sqlite3.gz"'
 fi
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
@@ -180,7 +180,11 @@ docker run -d \
   -p 18400:4000 \
   -p 18200:8200 \
   -p 18100:8100 \
+  --add-host=host.docker.internal:host-gateway \
   --mount type=volume,source=deepanalyze-configs,target=/app/demo/chat/configs \
+  --mount type=volume,source=deepanalyze-workspace,target=/app/demo/chat/workspace \
+  --mount type=volume,source=deepanalyze-projects,target=/app/demo/chat/projects \
+  --mount type=volume,source=deepanalyze-logs,target=/app/demo/chat/logs \
   "\$IMAGE_REF"
 
 echo "DeepAnalyze is starting."
@@ -208,7 +212,11 @@ docker run -d `
   -p 18400:4000 `
   -p 18200:8200 `
   -p 18100:8100 `
+  --add-host=host.docker.internal:host-gateway `
   --mount type=volume,source=deepanalyze-configs,target=/app/demo/chat/configs `
+  --mount type=volume,source=deepanalyze-workspace,target=/app/demo/chat/workspace `
+  --mount type=volume,source=deepanalyze-projects,target=/app/demo/chat/projects `
+  --mount type=volume,source=deepanalyze-logs,target=/app/demo/chat/logs `
   $ImageRef | Out-Null
 
 Write-Host "DeepAnalyze is starting."
@@ -234,5 +242,5 @@ echo "Checksum: $CHECKSUM_PATH"
 echo "Run helper: $RUN_SCRIPT_PATH"
 echo "Windows run helper: $POWERSHELL_RUN_SCRIPT_PATH"
 if [[ -n "$KNOWLEDGE_ROOT" ]]; then
-  echo "Knowledge backup: $OUTPUT_DIR/knowledge.sqlite3 (restore instructions: BUSINESS_KNOWLEDGE_GUIDE.md)"
+  echo "Knowledge backup: $OUTPUT_DIR/knowledge.sqlite3.gz (restore instructions: BUSINESS_KNOWLEDGE_GUIDE.md)"
 fi

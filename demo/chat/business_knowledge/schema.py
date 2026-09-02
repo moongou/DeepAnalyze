@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 from functools import lru_cache
+import gzip
 import os
 from pathlib import Path, PurePosixPath
 import sqlite3
@@ -13,6 +14,9 @@ DATABASE_NAME = "knowledge.sqlite3"
 APPLICATION_ID = 0x44414B42
 SCHEMA_VERSION = 1
 BUSY_TIMEOUT_MS = 3000
+COMPRESSED_BACKUP_SUFFIX = ".gz"
+BACKUP_COPY_CHUNK_BYTES = 1024 * 1024
+MAX_BACKUP_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS documents (
     id INTEGER PRIMARY KEY,
@@ -176,14 +180,46 @@ def _copy_connection(source: sqlite3.Connection, output: Path) -> Path:
         staging.unlink(missing_ok=True)
 
 
+def _gzip_backup(source: Path, output: Path) -> Path:
+    """Compress a verified SQLite snapshot without retaining a second full copy."""
+    if output.exists() or output.is_symlink():
+        raise FileExistsError("目标文件已存在，请选择一个新的备份文件名。")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, staging_name = tempfile.mkstemp(prefix=".knowledge-backup-", dir=output.parent)
+    os.close(descriptor)
+    staging = Path(staging_name)
+    try:
+        with source.open("rb") as input_stream, gzip.open(staging, "wb", compresslevel=9) as output_stream:
+            while chunk := input_stream.read(BACKUP_COPY_CHUNK_BYTES):
+                output_stream.write(chunk)
+        with staging.open("rb") as handle:
+            os.fsync(handle.fileno())
+        os.link(staging, output)
+        return output
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def _compressed_backup(source: sqlite3.Connection, output: Path) -> Path:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="deepanalyze-knowledge-backup-", dir=output.parent) as directory:
+        snapshot = Path(directory) / DATABASE_NAME
+        _copy_connection(source, snapshot)
+        return _gzip_backup(snapshot, output)
+
+
 def backup(root: Path, output: Path) -> Path:
-    """Copy only the SQLite knowledge database, never adjacent account files."""
+    """Copy only the SQLite knowledge database, optionally as a gzip archive."""
     output = Path(output)
     with connect(root) as source:
         if source is not None:
+            if output.suffix.lower() == COMPRESSED_BACKUP_SUFFIX:
+                return _compressed_backup(source, output)
             return _copy_connection(source, output)
     with closing(sqlite3.connect(":memory:")) as empty:
         _initialize(empty)
+        if output.suffix.lower() == COMPRESSED_BACKUP_SUFFIX:
+            return _compressed_backup(empty, output)
         return _copy_connection(empty, output)
 
 
@@ -254,6 +290,36 @@ def _rebuild_fts(connection: sqlite3.Connection) -> None:
         )
 
 
+def _is_gzip_backup(source: Path) -> bool:
+    with source.open("rb") as handle:
+        return handle.read(2) == b"\x1f\x8b"
+
+
+def _decompress_backup(source: Path, destination: Path) -> None:
+    written = 0
+    try:
+        with gzip.open(source, "rb") as input_stream, destination.open("xb") as output_stream:
+            while chunk := input_stream.read(BACKUP_COPY_CHUNK_BYTES):
+                written += len(chunk)
+                if written > MAX_BACKUP_UNCOMPRESSED_BYTES:
+                    raise ValueError("压缩备份展开后超过 2 GiB 限制。")
+                output_stream.write(chunk)
+    except (gzip.BadGzipFile, EOFError, OSError) as error:
+        destination.unlink(missing_ok=True)
+        raise ValueError("压缩备份文件损坏或格式不正确。") from error
+
+
+@contextmanager
+def _restore_source(source: Path) -> Iterator[Path]:
+    if not _is_gzip_backup(source):
+        yield source
+        return
+    with tempfile.TemporaryDirectory(prefix="deepanalyze-knowledge-restore-") as directory:
+        destination = Path(directory) / DATABASE_NAME
+        _decompress_backup(source, destination)
+        yield destination
+
+
 def restore(root: Path, source: Path) -> dict:
     """Merge a validated backup: exact sources replace; differing sources are versioned."""
     target = Path(root) / DATABASE_NAME
@@ -263,7 +329,7 @@ def restore(root: Path, source: Path) -> dict:
     if target.exists() and source.resolve() == target.resolve():
         raise ValueError("不能把当前知识库作为还原备份。")
     try:
-        with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        with _restore_source(source) as restored_source, closing(sqlite3.connect(restored_source.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA trusted_schema = OFF")
             validate_backup(connection)
