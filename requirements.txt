@@ -67,6 +67,7 @@ sqlalchemy
 pymysql
 psycopg2-binary
 pymssql
+pyodps>=0.13.1
 
 # --- Graph Analysis ---
 networkx

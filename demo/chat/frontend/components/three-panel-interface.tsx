@@ -115,6 +115,7 @@ import {
   type AnalysisHistorySettings,
 } from "@/components/dialogs/AnalysisHistorySettingsPanel";
 import { AnalysisRuntimeSidebar } from "@/components/dialogs/AnalysisRuntimeSidebar";
+import { DockerFixHost } from "@/components/dialogs/DockerFixDialog";
 import { FileIcon, defaultStyles } from "react-file-icon";
 import {
   Select,
@@ -1817,6 +1818,9 @@ export function ThreePanelInterface() {
   const [runtimeAnalysisRun, setRuntimeAnalysisRun] = useState<AnalysisHistoryRunSummary | null>(null);
   const [runtimeAnalysisEvents, setRuntimeAnalysisEvents] = useState<AnalysisHistoryEvent[]>([]);
   const [isLoadingRuntimeAnalysisTrace, setIsLoadingRuntimeAnalysisTrace] = useState(false);
+  // 发起新分析时记录上一轮 run_id；拉取运行轨迹时排除它，避免上一轮（如模型推理超时）的
+  // 运行记录在新 run 创建前被轮询重新回填到右侧轨迹面板。
+  const runtimeTraceExcludeRunIdRef = useRef<string | null>(null);
   const [configSnapshots, setConfigSnapshots] = useState<Array<{
     id: string;
     name: string;
@@ -3572,7 +3576,12 @@ export function ThreePanelInterface() {
       }
 
       const runs = Array.isArray(payload.runs) ? payload.runs : [];
-      const latestRunForSession = runs.find((item: AnalysisHistoryRunSummary) => item.session_id === sessionId) || null;
+      const excludeRunId = runtimeTraceExcludeRunIdRef.current;
+      const latestRunForSession = runs.find((item: AnalysisHistoryRunSummary) => {
+        if (item.session_id !== sessionId) return false;
+        if (excludeRunId && item.run_id === excludeRunId) return false;
+        return true;
+      }) || null;
       if (!latestRunForSession) {
         setRuntimeAnalysisRun(null);
         setRuntimeAnalysisEvents([]);
@@ -4711,6 +4720,7 @@ ${analysisContent}
     setSideGuidanceHistory([]);
     setSelectedAnalysisHistoryRun(null);
     setAnalysisHistoryEvents([]);
+    runtimeTraceExcludeRunIdRef.current = null;
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
     setHasAnalysisCompleted(false);
@@ -8216,6 +8226,7 @@ ${analysisContent}
     }
 
     setIsAnalyzing(true);
+    runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || null;
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
     const baseMessageIndex = messages.length;
@@ -10928,6 +10939,9 @@ ${analysisContent}
         onExecuteSql={handleExecuteDbSql}
         isExecutingDbSql={isExecutingDbSql}
       />
+
+      {/* 容器/宿主机网络问题：生成 docker 修复命令并弹窗供一键复制 */}
+      <DockerFixHost />
     </>
   );
 }

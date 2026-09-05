@@ -43,6 +43,7 @@ import {
 } from "./MarketplaceSettingsPanel";
 import { UserLoginActivityPanel } from "./UserLoginActivityPanel";
 import { BusinessKnowledgePanel } from "./BusinessKnowledgePanel";
+import { CurrentDatabaseKnowledgePanel } from "./CurrentDatabaseKnowledgePanel";
 import { DatabaseTablePreview } from "./DatabaseTablePreview";
 import { DatabaseKnowledgeReconciliation } from "./DatabaseKnowledgeReconciliation";
 
@@ -1598,9 +1599,10 @@ export function SystemSettingsDialog({
 
             <TabsContent value="dictionary" className="mt-0 flex-1 min-h-0 overflow-hidden">
               <Tabs defaultValue="offline" className="h-full min-h-0">
-                <TabsList className="mt-3 grid w-full grid-cols-2">
+                <TabsList className="mt-3 grid w-full grid-cols-3">
                   <TabsTrigger value="offline">离线业务知识库</TabsTrigger>
                   <TabsTrigger value="confirmed">已确认数据字典</TabsTrigger>
+                  <TabsTrigger value="current">当前可用数据知识</TabsTrigger>
                 </TabsList>
                 <TabsContent value="offline" className="min-h-0 overflow-y-auto">
                   <BusinessKnowledgePanel currentUser={currentUser} modelProvider={modelRoleStates.parsing.config} />
@@ -1617,6 +1619,12 @@ export function SystemSettingsDialog({
                 onSaveUnderstanding={handleSaveDataDictionaryEntry}
                 onImportFile={handleImportDataDictionaryFile}
               />
+                </TabsContent>
+                <TabsContent value="current" className="min-h-0 overflow-y-auto">
+                  <CurrentDatabaseKnowledgePanel
+                    currentUser={currentUser}
+                    savedDbConnections={savedDbConnections}
+                  />
                 </TabsContent>
               </Tabs>
             </TabsContent>

@@ -5,6 +5,7 @@ import { useMutation } from "@tanstack/react-query";
 import { API_URLS, type ModelProviderConfig } from "@/lib/config";
 import { useToast } from "@/hooks/use-toast";
 import { getStoredAuthToken } from "@/lib/auth";
+import { parseDockerFix, notifyDockerFix } from "@/lib/dockerFix";
 
 interface DbConfig {
   host: string;
@@ -87,6 +88,16 @@ export const isEndpointStyleDbType = (type: string): boolean => isOdpsType(type)
 
 export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRefreshWorkspace }: UseDatabaseOptions) {
   const { toast } = useToast();
+
+  // 统一处理数据库错误：剥离 docker 修复命令标记后 toast，并把修复命令弹窗推给界面
+  const reportDbError = useCallback((error: unknown, prefix: string) => {
+    const raw = error instanceof Error ? error.message : "未知错误";
+    const { cleanMessage, commands } = parseDockerFix(raw);
+    toast({ description: `${prefix}: ${cleanMessage}`, variant: "destructive" });
+    if (commands.length > 0) {
+      notifyDockerFix({ title: prefix, message: cleanMessage, commands });
+    }
+  }, [toast]);
 
   const [showDialog, setShowDialog] = useState(false);
   const [dbType, setDbType] = useState("mysql");
@@ -272,11 +283,15 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         setDbConfig((prev) => ({ ...prev, database: firstDatabaseName }));
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "无法获取数据库列表";
+      const rawMessage = error instanceof Error ? error.message : "无法获取数据库列表";
+      const { cleanMessage, commands } = parseDockerFix(rawMessage);
       setAvailableDatabaseNames([]);
-      setDatabaseListError(message);
+      setDatabaseListError(cleanMessage);
       if (!options?.silent) {
-        toast({ description: `获取数据库列表失败: ${message}`, variant: "destructive" });
+        toast({ description: `获取数据库列表失败: ${cleanMessage}`, variant: "destructive" });
+        if (commands.length > 0) {
+          notifyDockerFix({ title: "获取数据库列表失败", message: cleanMessage, commands });
+        }
       }
     } finally {
       setIsLoadingDatabaseNames(false);
@@ -301,8 +316,13 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       setMaxComputeTableMatched(Number(data.total_matched || 0));
       setMaxComputeTableOffset(Number(data.offset || 0));
     } catch (error) {
+      const rawMessage = error instanceof Error ? error.message : "无法读取 MaxCompute 表名";
+      const { cleanMessage, commands } = parseDockerFix(rawMessage);
       setMaxComputeTables([]);
-      setMaxComputeTableError(error instanceof Error ? error.message : "无法读取 MaxCompute 表名");
+      setMaxComputeTableError(cleanMessage);
+      if (commands.length > 0) {
+        notifyDockerFix({ title: "读取 MaxCompute 表失败", message: cleanMessage, commands });
+      }
     } finally {
       setIsLoadingMaxComputeTables(false);
     }
@@ -324,17 +344,37 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       return data;
     },
     onSuccess: (data) => {
-      toast({ description: "数据库连接测试成功！" });
+      const isMc = normalizeDbType(dbType) === "maxcompute";
+      let description = "数据库连接测试成功！";
+      let variant: "default" | "destructive" | undefined = undefined;
+
+      if (isMc && data.query_ok === true) {
+        description = "数据库连接成功，查询取数验证通过！";
+      } else if (isMc && data.metadata_readable === false) {
+        description = "认证成功，但表元数据读取受限，可能无法读取表与查询数据。";
+        variant = "destructive";
+      } else if (isMc && data.metadata_readable === true) {
+        const rawQueryMessage = data.query_message ? String(data.query_message) : "";
+        const { cleanMessage, commands } = parseDockerFix(rawQueryMessage);
+        const detail = cleanMessage ? ` ${cleanMessage.slice(0, 160)}` : "";
+        description = `连接成功，可读取表元数据，但查询取数验证未通过。${detail}`;
+        variant = "destructive";
+        if (commands.length > 0) {
+          notifyDockerFix({ title: "查询取数验证失败", message: cleanMessage, commands });
+        }
+      }
+
+      toast({ description, variant });
       setIsDbTested(true);
       void fetchDatabaseNames({ silent: true });
-      if (normalizeDbType(dbType) === "maxcompute") {
+      if (isMc) {
         setMaxComputeTableTotal(Number(data.table_count || 0));
         void fetchMaxComputeTables("", 0);
       }
     },
     onError: (error) => {
       if (error.message !== "invalid_payload") {
-        toast({ description: `连接失败: ${error.message}`, variant: "destructive" });
+        reportDbError(error, "连接失败");
       }
     },
   });
@@ -363,7 +403,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       setDbGeneratedSql(data.sql);
     },
     onError: (error) => {
-      toast({ description: `生成失败: ${error.message}`, variant: "destructive" });
+      reportDbError(error, "生成失败");
     },
   });
 
@@ -399,7 +439,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       });
     },
     onError: (error) => {
-      toast({ description: `预览失败: ${error.message}`, variant: "destructive" });
+      reportDbError(error, "预览失败");
     },
   });
 
@@ -440,7 +480,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     },
     onError: (error) => {
       if (error.message !== "invalid_payload" && error.message !== "cancelled") {
-        toast({ description: `执行失败: ${error.message}`, variant: "destructive" });
+        reportDbError(error, "执行失败");
       }
     },
   });
@@ -491,7 +531,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     },
     onError: (error) => {
       if (error.message !== "invalid_payload") {
-        toast({ description: `导入数据库上下文失败: ${error.message}`, variant: "destructive" });
+        reportDbError(error, "导入数据库上下文失败");
       }
     },
   });
@@ -516,7 +556,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     },
     onError: (error) => {
       if (error.message !== "invalid_payload") {
-        toast({ description: `数据库关系图生成失败: ${error.message}`, variant: "destructive" });
+        reportDbError(error, "数据库关系图生成失败");
       }
     },
   });

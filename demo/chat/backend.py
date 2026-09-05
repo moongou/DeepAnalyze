@@ -10,7 +10,7 @@ import io
 import contextlib
 import traceback
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 import subprocess
 import sys
 import socket
@@ -28,6 +28,63 @@ import time as time_module
 import queue
 import jwt
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query, Depends, Request
+
+
+# ========== 出站代理安全防护（本地 VPN 代理残留自愈） ==========
+# 现象：Clash 等 VPN 客户端会把 macOS 系统代理设为 127.0.0.1:<port>；客户端退出时若
+# 未还原系统代理（异常退出时常见），残留的死代理会让 requests/urllib 系出站请求
+# （包括 PyODPS 访问 MaxCompute、部分模型 API 链路）全部连接失败，即使目标服务本可直连。
+# 此处在启动时检测：仅当系统代理指向本机端口且该端口已无进程监听时才剔除该代理
+# （自动回退直连）；代理存活或代理为远程地址时行为完全不变。
+def _install_dead_local_proxy_guard() -> None:
+    try:
+        import urllib.request as _urllib_request
+
+        _orig_getproxies = _urllib_request.getproxies
+
+        def _local_proxy_alive(proxy_url: str) -> bool:
+            try:
+                parsed = urlparse(str(proxy_url))
+                host = str(parsed.hostname or "").strip()
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            except Exception:
+                return True
+            if host not in ("127.0.0.1", "localhost", "::1"):
+                return True
+            try:
+                with socket.create_connection((host, port), timeout=0.5):
+                    return True
+            except Exception:
+                return False
+
+        def _safe_getproxies():
+            try:
+                proxies = dict(_orig_getproxies() or {})
+            except Exception:
+                proxies = {}
+            healthy = {k: v for k, v in proxies.items() if _local_proxy_alive(str(v))}
+            if len(healthy) != len(proxies):
+                print(
+                    "[proxy-guard] 已剔除不可达的本机系统代理（VPN 客户端可能已退出但未还原系统代理），"
+                    "相关出站请求将直连。"
+                )
+            return healthy
+
+        _urllib_request.getproxies = _safe_getproxies
+        # requests 在模块加载时通过 from-import 绑定了原始 getproxies 引用，
+        # 仅 patch urllib 不生效，必须同步替换 requests.utils 内的绑定。
+        try:
+            import requests.utils as _requests_utils
+
+            if hasattr(_requests_utils, "getproxies"):
+                _requests_utils.getproxies = _safe_getproxies
+        except Exception:
+            pass
+    except Exception as guard_error:
+        print(f"[proxy-guard] 初始化失败（不影响启动）: {guard_error}")
+
+
+_install_dead_local_proxy_guard()
 from fastapi.responses import JSONResponse, Response, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
@@ -4468,6 +4525,7 @@ def _create_chat_completion_with_retry(llm_client: openai.OpenAI, request_kwargs
     active_kwargs = dict(request_kwargs)
     dropped_extra_body = False
     dropped_response_format = False
+    dropped_stream_options = False
     for attempt in range(1, LLM_RETRY_MAX_ATTEMPTS + 1):
         try:
             return llm_client.chat.completions.create(**active_kwargs)
@@ -4484,6 +4542,13 @@ def _create_chat_completion_with_retry(llm_client: openai.OpenAI, request_kwargs
                 active_kwargs.pop("response_format", None)
                 dropped_response_format = True
                 print("[LLM] Request failed with response_format, retrying without structured output controls")
+                continue
+
+            if "stream_options" in active_kwargs and not dropped_stream_options:
+                active_kwargs = dict(active_kwargs)
+                active_kwargs.pop("stream_options", None)
+                dropped_stream_options = True
+                print("[LLM] Request failed with stream_options, retrying without token usage reporting")
                 continue
 
             if attempt >= LLM_RETRY_MAX_ATTEMPTS or not _is_retryable_llm_exception(exc):
@@ -5857,10 +5922,26 @@ PUBLIC_FILE_SERVER_BASE = (
     or os.getenv("NEXT_PUBLIC_FILE_SERVER_BASE")
     or ""
 ).strip()
+
+
+def _container_relative_file_base() -> str:
+    # docker 镜像布局（/app/demo/chat/workspace 存在）下后端无法获知宿主可访问地址，
+    # localhost 链接浏览器不可达；返回空串则 build_download_url 得到同源相对 /<rel>，
+    # 前端会归一化为 /workspace-files/<rel> 经同源代理取文件，不依赖端口直连。
+    # 本地开发环境（非容器）保持 http://localhost:<file_port> 旧行为。
+    _CONTAINER_LAYOUT_HINT = os.path.isdir("/app/demo/chat/workspace")
+    if (
+        os.getenv("DEEPANALYZE_RELATIVE_FILE_URLS", "").strip().lower()
+        in {"1", "true", "yes"}
+    ) or _CONTAINER_LAYOUT_HINT:
+        return ""
+    return f"http://localhost:{HTTP_SERVER_PORT}"
+
+
 HTTP_SERVER_BASE = (
     PUBLIC_FILE_SERVER_BASE.rstrip("/")
     if PUBLIC_FILE_SERVER_BASE
-    else f"http://localhost:{HTTP_SERVER_PORT}"
+    else _container_relative_file_base()
 )
 
 
@@ -5985,9 +6066,12 @@ _V1_REWRITE = {
     "/v1/config/marketplace/skills/register": "/api/config/marketplace/skills/register",
     "/v1/config/data-dictionary": "/api/config/data-dictionary",
     "/v1/config/data-dictionary/import": "/api/config/data-dictionary/import",
+    "/v1/config/current-database-knowledge": "/api/config/current-database-knowledge",
+    "/v1/config/current-database-knowledge/refresh": "/api/config/current-database-knowledge/refresh",
     "/v1/config/analysis-history": "/api/config/analysis-history",
     "/v1/config/snapshots":    "/api/config/snapshots",
     "/v1/config/export":          "/api/config/export",
+    "/v1/config/import":          "/api/config/import",
     "/v1/knowledge/settings":     "/api/kb/settings",
     "/v1/knowledge/test":         "/api/kb/test",
     "/v1/knowledge/discover":     "/api/kb/discover",
@@ -9002,9 +9086,11 @@ def get_compact_system_prompt_with_fonts() -> str:
         "3) 报告章节应随本次发现动态生成，禁止固定标题模板和空壳报告；在可以概括用户目标时，优先使用中文标题，不要使用 Auto Report 或 Analysis Report 作为最终标题。\n"
         "4) 每个分析点包含现状描述、推理推导、阶段性结论和对应图表；重要结论必须有可追溯数据证据。\n"
         "5) 即使本轮分析无法完整交付，也必须在最终 <Answer> 中明确写出失败或不可实现的理由。\n\n"
-        "【数据库知识使用】\n"
-        "1) 优先使用数据库知识库检索上下文，不要重复粘贴整库结构。\n"
-        "2) 若用户要求全库视角，先给摘要，再分层展开关键表字段。\n\n"
+        "【数据库知识使用与数据授权】\n"
+        "1) 取数与事实的唯一依据是「当前可用数据知识」和当前会话已显式加载的数据库结构——它们代表你已获得授权、可直接查询的真实表字段。\n"
+        "2) 其他来源（离线业务知识库、数据字典、数据库知识库等）仅作为业务语义参考，代表“数据可能存在但未必授权”，不得当作可直接取数的表，不得仅凭其中的表名/字段名生成 SQL 去查询。\n"
+        "3) 若某项分析事务所需的数据在「当前可用数据知识」中找不到，但能在其他离线知识中找到相关表字段线索，应继续给出分析方案，并在 <Answer> 中明确报告用户：该表/字段仅存在于离线知识、当前缺少对应的数据授权，需授权后才能实际取数。\n"
+        "4) 若用户要求全库视角，先给摘要，再分层展开关键表字段。\n\n"
         "【工具提示】\n"
         "- 可优先使用 agent_utils.generate_report_pdf/docx/pptx。\n"
         "- PDF 导出禁止使用 pandoc、wkhtmltopdf、weasyprint、markdown2pdf 或临时安装新导出库。\n"
@@ -9487,11 +9573,22 @@ def bot_stream(
 
     db_kb_context = ""
     data_dictionary_context = ""
+    current_db_knowledge_context = ""
     if loaded_session_db_context:
         database_data_context = (
             f"{database_data_context}\n\n" if database_data_context else ""
         ) + loaded_session_db_context
     if active_sources:
+        # 当前可用数据知识（用户主动刷新的物理表结构）优先注入，字段级事实最重要
+        current_db_knowledge_context = build_current_database_knowledge_context(
+            username=username,
+            user_query=latest_user_query,
+            analysis_language=analysis_language,
+        )
+        if current_db_knowledge_context:
+            database_data_context = (
+                f"{database_data_context}\n\n" if database_data_context else ""
+            ) + current_db_knowledge_context
         db_kb_context = build_database_knowledge_context(
             username=username,
             user_query=latest_user_query,
@@ -9513,7 +9610,7 @@ def bot_stream(
                 f"{database_data_context}\n\n" if database_data_context else ""
             ) + data_dictionary_context
     if database_data_context:
-        database_data_context = trim_text_for_budget(database_data_context, max_chars=4200)
+        database_data_context = trim_text_for_budget(database_data_context, max_chars=6400)
     if database_context_started_ts is not None:
         history_recorder.log(
             stage="database",
@@ -9529,6 +9626,7 @@ def bot_stream(
                 "has_loaded_session_context": bool(loaded_session_db_context),
                 "has_knowledge_context": bool(db_kb_context),
                 "has_data_dictionary_context": bool(data_dictionary_context),
+                "has_current_database_knowledge_context": bool(current_db_knowledge_context),
                 "duration_ms": int((time_module.time() - database_context_started_ts) * 1000),
             },
         )
@@ -9829,6 +9927,7 @@ def bot_stream(
             "temperature": effective_temperature,
             "stream": True,
             "stop": stop_sequences,
+            "stream_options": {"include_usage": True},
         }
         if _provider_supports_vllm_controls(runtime_provider):
             request_kwargs["extra_body"] = {
@@ -9880,6 +9979,8 @@ def bot_stream(
         llm_wait_started_at = time_module.time()
         llm_last_visible_progress_at = llm_wait_started_at
         llm_status_index = 0
+        llm_first_token_latency_ms: Optional[float] = None
+        llm_last_usage: Optional[Dict[str, Any]] = None
         llm_stream_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
 
         def _read_llm_stream() -> None:
@@ -9945,6 +10046,19 @@ def bot_stream(
                     raise item_payload
 
                 chunk = item_payload
+                usage_obj = getattr(chunk, "usage", None)
+                if isinstance(usage_obj, dict):
+                    llm_last_usage = {
+                        "prompt_tokens": usage_obj.get("prompt_tokens"),
+                        "completion_tokens": usage_obj.get("completion_tokens"),
+                        "total_tokens": usage_obj.get("total_tokens"),
+                    }
+                elif usage_obj is not None:
+                    llm_last_usage = {
+                        "prompt_tokens": getattr(usage_obj, "prompt_tokens", None),
+                        "completion_tokens": getattr(usage_obj, "completion_tokens", None),
+                        "total_tokens": getattr(usage_obj, "total_tokens", None),
+                    }
                 if chunk.choices:
                     choice = chunk.choices[0]
                     last_finish_reason = choice.finish_reason
@@ -9952,7 +10066,11 @@ def bot_stream(
                         delta = choice.delta.content
                         if delta == "":
                             continue
-                        llm_first_token_received = True
+                        if not llm_first_token_received:
+                            llm_first_token_received = True
+                            llm_first_token_latency_ms = round(
+                                (time_module.time() - llm_wait_started_at) * 1000, 1
+                            )
                         llm_last_visible_progress_at = time_module.time()
                         cur_res += delta
                         assistant_reply += delta
@@ -9970,6 +10088,7 @@ def bot_stream(
                                     "round": round_count,
                                     "chunk_count": stream_chunk_count,
                                     "char_count": stream_char_count,
+                                    "text_preview": (cur_res[-240:] if len(cur_res) > 240 else cur_res),
                                 },
                             )
                             next_chunk_progress += int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
@@ -10005,6 +10124,9 @@ def bot_stream(
                 "finish_reason": last_finish_reason,
                 "chunk_count": stream_chunk_count,
                 "char_count": stream_char_count,
+                "first_token_latency_ms": llm_first_token_latency_ms,
+                "usage": llm_last_usage,
+                "text_preview": (cur_res[-240:] if len(cur_res) > 240 else cur_res),
                 "saw_final_answer": saw_final_answer_this_round,
                 "has_tasktree": llm_has_tasktree,
                 "has_datadictionary": llm_has_datadictionary,
@@ -13881,7 +14003,56 @@ def list_accessible_databases(db_type: str, config: dict) -> List[str]:
     raise ValueError("当前数据库类型暂不支持自动拉取数据库名称，请手动填写数据库名称")
 
 
-def format_db_error(exc: Exception, db_type: Optional[str]) -> str:
+_ODPS_ENDPOINT_DIAGNOSTIC_TIMEOUT = 3.0
+
+
+def _diagnose_odps_endpoint_error(raw_message: str) -> str:
+    """从 ODPS 连接异常中提取 Endpoint 并做容器内 DNS/TCP 探测，生成可直接定位故障层的诊断。
+
+    只探测元数据：域名解析结果与 TCP 端口连通性，不发送任何业务数据或凭据。
+    """
+    match = re.search(r"https?://[A-Za-z0-9.\-:\[\]]+", raw_message)
+    if not match:
+        return ""
+    try:
+        parsed = urlparse(match.group(0).rstrip(".,;，。；)）"))
+    except Exception:
+        return ""
+    host = str(parsed.hostname or "").strip()
+    if not host:
+        return ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    notes: List[str] = []
+    try:
+        addr_items = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+        addrs: List[str] = []
+        for item in addr_items:
+            ip = str(item[4][0])
+            if ip not in addrs:
+                addrs.append(ip)
+    except Exception as dns_exc:
+        return (
+            f"诊断：DNS 解析 {host} 失败（{dns_exc.__class__.__name__}: {str(dns_exc)[:80]}）。"
+            "容器内无法解析该域名：请确认宿主机 DNS 可解析后在 /etc/hosts 固定映射，"
+            "或 docker run 加 --dns 指定内网 DNS，或改用 --network host"
+        )
+    notes.append(f"DNS 解析 {host} → {'、'.join(addrs[:3])}")
+    tcp_errors: List[str] = []
+    for ip in addrs[:2]:
+        try:
+            with socket.create_connection((ip, port), timeout=_ODPS_ENDPOINT_DIAGNOSTIC_TIMEOUT):
+                notes.append(f"TCP {ip}:{port} 可达，网络通路正常；失败发生在 TLS/鉴权/白名单层，请核对 Project 白名单中的 VPC 来源 IP")
+                return "诊断：" + "；".join(notes)
+        except Exception as tcp_exc:
+            tcp_errors.append(f"{ip}:{port} {tcp_exc.__class__.__name__}")
+    notes.append(
+        f"TCP 连接失败（{'；'.join(tcp_errors)}）。域名可解析但端口不通："
+        "请检查宿主机到该网段的路由、麒麟 firewalld 是否拦截 docker0 转发，以及 Endpoint 是否为当前网络可达的私网/VPC 地址"
+    )
+    return "诊断：" + "；".join(notes)
+
+
+def _format_db_error_raw(exc: Exception, db_type: Optional[str]) -> str:
     raw_message = str(exc).strip() or exc.__class__.__name__
     # 避免把连接串中的明文密码返回前端
     safe_message = re.sub(r"://([^:/@]+):([^@]+)@", r"://\1:***@", raw_message)
@@ -13898,6 +14069,13 @@ def format_db_error(exc: Exception, db_type: Optional[str]) -> str:
     if "password authentication failed" in lower or "access denied" in lower:
         return "数据库账号或密码错误，请检查连接配置"
     if normalized_type == "maxcompute":
+        if ("no module named 'odps'" in lower or 'no module named "odps"' in lower
+                or "pip install pyodps" in lower or ("no module named" in lower and "odps" in lower)):
+            return (
+                "缺少 MaxCompute 驱动 PyODPS。请安装 `pyodps>=0.13.1` 后重试：`pip install pyodps`。"
+                "若为内网离线环境，请将 pyodps 与 pyarrow 的 wheel 一并打包后离线安装："
+                "`pip install pyodps --no-index --find-links=<离线包目录>`"
+            )
         if "invalidaccesskeyid" in lower or "signature" in lower or "accessid" in lower:
             return "ODPS AccessKey ID 或 Secret 校验失败，请检查凭据或服务端环境变量"
         if "project" in lower and ("not exist" in lower or "not found" in lower or "does not exist" in lower):
@@ -13906,13 +14084,147 @@ def format_db_error(exc: Exception, db_type: Optional[str]) -> str:
             return "ODPS 权限不足，请检查 Project、表或元数据读取权限"
         if "tunnel" in lower:
             return "ODPS SQL 已提交但 Tunnel 读取失败；系统会优先回退 Result 接口。若仍失败，请检查 Tunnel Endpoint、结果集权限或关闭强制 InstanceTunnel"
-        if "endpoint" in lower or "service" in lower or "connection" in lower or "timed out" in lower:
-            return "ODPS 服务 Endpoint 无法连接，请检查当前容器到私网/VPC Endpoint 的路由、DNS 与白名单"
+        if "ssl" in lower or "certificate" in lower or "tls" in lower or "handshake" in lower or "cipher" in lower:
+            return (
+                f"ODPS 连接 TLS/证书校验失败（原始错误: {safe_message[:160]}）。"
+                "内网/VPC 私有 Endpoint 常见：请核对 Endpoint 是否应为 http 而非 https、"
+                "是否为自签证书，必要时在客户端信任对应 CA 证书"
+            )
+        if ("getaddrinfo" in lower or "name resolution" in lower or "nodename nor servname" in lower
+                or "unknown host" in lower or "could not resolve" in lower or "could not translate host name" in lower):
+            return (
+                "ODPS Endpoint 域名解析失败：容器内无法解析该域名。"
+                "请确认宿主机 DNS 可解析后在容器 /etc/hosts 固定映射，"
+                "或 docker run 加 --dns 指定内网 DNS，或改用 --network host"
+            )
+        if "proxy" in lower or "proxyerror" in lower:
+            return (
+                "检测到系统代理残留或代理错误：请求可能被代理拦截。"
+                "请检查容器内 HTTP_PROXY/HTTPS_PROXY 环境变量与系统代理设置，"
+                "内网访问私网 Endpoint 时应关闭代理或加入 no_proxy 白名单"
+            )
+        if "connection reset" in lower or "connection aborted" in lower or "broken pipe" in lower or "connection closed" in lower:
+            return (
+                f"ODPS 连接被中断（原始错误: {safe_message[:160]}）。"
+                "可能是网络代理残留、TLS 握手失败或服务端主动断开，请检查代理设置与 Endpoint 可达性"
+            )
+        if "endpoint" in lower or "service" in lower or "connection" in lower or "timed out" in lower or "timeout" in lower:
+            message = "ODPS 服务 Endpoint 无法连接，请检查当前容器到私网/VPC Endpoint 的路由、DNS 与白名单"
+            diagnosis = _diagnose_odps_endpoint_error(safe_message)
+            if diagnosis:
+                message = f"{message}。{diagnosis}"
+            return f"{message}（原始错误: {safe_message[:200]}）"
     if "connection refused" in lower or "can't connect" in lower:
         return "无法连接到数据库服务，请确认主机、端口和数据库服务状态"
     if "could not translate host name" in lower or "name or service not known" in lower:
         return "数据库主机名无法解析，请检查主机地址配置"
     return safe_message
+
+
+def _container_name() -> str:
+    """返回用户可在宿主机 docker 命令中使用的容器标识（优先容器名，回退 hostname）。"""
+    name = str(os.getenv("DEEPANALYZE_CONTAINER_NAME", "") or "").strip()
+    if name:
+        return name
+    try:
+        name = socket.gethostname().strip()
+    except Exception:
+        name = ""
+    return name or "deepanalyze-local"
+
+
+def _extract_endpoint_host_port(raw_message: str) -> Tuple[str, str]:
+    """从错误信息中提取目标主机与端口，用于生成 docker 连通性测试命令。"""
+    m = re.search(r"https?://([A-Za-z0-9.\-]+)(?::(\d+))?", raw_message or "")
+    if m:
+        return m.group(1), m.group(2) or ""
+    m = re.search(r"(?<![\w.\-])([A-Za-z0-9][A-Za-z0-9.\-]*):(\d{2,5})", raw_message or "")
+    if m:
+        return m.group(1), m.group(2)
+    return "", ""
+
+
+def _docker_fix_commands(db_type: Optional[str], raw_message: str) -> List[str]:
+    """识别容器/宿主机端口与网络衔接类错误，生成可在宿主机终端直接执行的 docker 修复命令。
+
+    返回命令列表（每项为一条可独立粘贴执行的行；以 `#` 开头的行为说明/占位符提示）。
+    无法判定错误类型时返回空列表。
+    """
+    lower = (raw_message or "").lower()
+    cname = _container_name()
+
+    # 1) 容器内缺少 MaxCompute 驱动 PyODPS
+    if ("no module named 'odps'" in lower or 'no module named "odps"' in lower
+            or "pip install pyodps" in lower or ("no module named" in lower and "odps" in lower)):
+        return [
+            f'docker exec -it {cname} sh -c "python -m pip install \'pyodps>=0.13.1\'"',
+            f'# 内网离线环境：先把 pyodps/pyarrow wheel 拷入容器再离线安装',
+            f'docker cp <wheel目录> {cname}:/tmp/wheels && docker exec -it {cname} sh -c "python -m pip install --no-index --find-links=/tmp/wheels pyodps"',
+        ]
+
+    # 2) DNS 解析失败
+    if ("getaddrinfo" in lower or "name resolution" in lower or "nodename nor servname" in lower
+            or "unknown host" in lower or "could not resolve" in lower
+            or "could not translate host name" in lower or "name or service not known" in lower):
+        host, _ = _extract_endpoint_host_port(raw_message)
+        cmds: List[str] = []
+        if host:
+            cmds.append(f'docker exec -it {cname} python -c "import socket; print(socket.gethostbyname(\'{host}\'))"')
+            cmds.append(f'# 若容器内解析失败但宿主机可解析，在宿主机执行下面命令把 IP 写入容器 hosts（把 <IP> 换成真实 IP）：')
+            cmds.append(f'docker exec -it {cname} sh -c "echo \'<IP> {host}\' >> /etc/hosts"')
+        cmds.append('# 或重建容器并追加内网 DNS / 使用宿主机网络：docker run ... --dns <内网DNS> （也可 --network host）')
+        return cmds
+
+    # 3) 系统代理残留 / 代理错误
+    if "proxy" in lower or "proxyerror" in lower:
+        return [
+            f'docker exec -it {cname} sh -c "env | grep -i proxy"',
+            '# 重建容器前在宿主机清除残留代理，并把本机/内网地址加入 no_proxy：',
+            'unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY',
+            'export no_proxy="host.docker.internal,localhost,127.0.0.1"',
+        ]
+
+    # 4) TLS / 证书校验失败
+    if "ssl" in lower or "certificate" in lower or "tls" in lower or "handshake" in lower or "cipher" in lower:
+        host, _ = _extract_endpoint_host_port(raw_message)
+        cmds: List[str] = []
+        if host:
+            cmds.append(f'docker exec -it {cname} python -c "import urllib.request; urllib.request.urlopen(\'{host}\', timeout=8)"')
+        cmds.append('# 私网/VPC Endpoint：请确认是否应为 http 而非 https，或需在客户端信任对应自签 CA')
+        return cmds
+
+    # 5) TCP 端口不通 / 连接被中断 / 超时
+    if ("connection refused" in lower or "connection reset" in lower or "connection aborted" in lower
+            or "broken pipe" in lower or "connection closed" in lower or "timed out" in lower
+            or "timeout" in lower or "can't connect" in lower):
+        host, port = _extract_endpoint_host_port(raw_message)
+        cmds: List[str] = []
+        if host and port:
+            cmds.append(f'docker exec -it {cname} python -c "import socket; s=socket.create_connection((\'{host}\',{port}),timeout=6); print(\'TCP_OK\'); s.close()"')
+        elif host:
+            cmds.append(f'docker exec -it {cname} python -c "import socket; print(socket.gethostbyname(\'{host}\'))"')
+        cmds.append('# 检查宿主机防火墙是否拦截容器网段(docker0)到目标网段的转发：')
+        cmds.append('sudo firewall-cmd --list-all 2>/dev/null || sudo iptables -L -n | head -40')
+        return cmds
+
+    return []
+
+
+def format_db_error(exc: Exception, db_type: Optional[str]) -> str:
+    """格式化数据库错误，并在命中容器/宿主机网络衔接问题时附带可直接执行的 docker 修复命令。
+
+    修复命令以 `[[DOCKER_FIX]] ... [[/DOCKER_FIX]]` 标记附加在诊断文本末尾，供前端解析后
+    一键复制到剪贴板，用户粘贴到宿主机终端即可执行。
+    """
+    message = _format_db_error_raw(exc, db_type)
+    try:
+        commands = _docker_fix_commands(db_type, str(exc) or "")
+    except Exception:
+        commands = []
+    if not commands:
+        return message
+    block = "\n\n[[DOCKER_FIX]]\n" + "\n".join(commands) + "\n[[/DOCKER_FIX]]"
+    return message + block
 
 
 # ========== MaxCompute / ODPS 专用连接器（引用下方 _escape_md_cell）==========
@@ -14095,6 +14407,9 @@ def _build_dataworks_schema_graph(config: dict) -> Dict[str, Any]:
 
 
 _ODPS_MAX_TABLES = 300  # 单次 LLM 上下文/关系图的详细结构上限；表发现与全量同步不受此限制
+_CURRENT_KNOWLEDGE_MAX_TABLES = int(
+    os.getenv("DEEPANALYZE_CURRENT_KNOWLEDGE_MAX_TABLES", "20000")
+)  # 「当前可用数据知识」全量读取的表数上限（默认 20000，可环境变量覆盖）
 
 
 def _build_maxcompute_context_snapshot(config: dict) -> Dict[str, Any]:
@@ -14280,6 +14595,81 @@ def _build_maxcompute_schema_graph(config: dict) -> Dict[str, Any]:
         "metadata_strategy": "maxcompute_batch_metadata",
         "render_limit_hint": 120,
         "summary": f"{source_label} 共 {len(physical_names)} 张表，关系图加载 {len(tables)} 张{'（已截断）' if truncated_tables else ''}",
+    }
+
+
+def _build_current_database_knowledge(config: Dict[str, Any]) -> Dict[str, Any]:
+    """读取当前账号 + Project 空间下所有表的数据字段信息，形成『当前可用数据知识』。
+
+    与离线业务知识库/关系图快照独立：这里只做最朴素的数据库元数据枚举
+    （表名、字段名、类型、注释、是否分区键），不做业务域推断，也独立存储，
+    是「直接面向当前数据库、最确定能用」的一份字段级知识。
+    """
+    odps_client = _build_maxcompute_client(config)
+    project = str(odps_client.project or config.get("database") or "").strip()
+    endpoint = str(config.get("endpoint") or config.get("host") or "").strip()
+    schema_name = _maxcompute_schema_name(config)
+
+    physical_names = maxcompute_all_table_names(odps_client, schema=schema_name)
+    total_tables = len(physical_names)
+    truncated = total_tables > _CURRENT_KNOWLEDGE_MAX_TABLES
+
+    tables: List[Dict[str, Any]] = []
+    total_columns = 0
+    failed_tables = 0
+    for table_name in physical_names[:_CURRENT_KNOWLEDGE_MAX_TABLES]:
+        try:
+            table_obj = _maxcompute_table_object(odps_client, table_name, schema_name)
+            table_schema = _maxcompute_table_schema(table_obj)
+            cols = list(getattr(table_schema, "columns", ()) or ())
+            try:
+                partition_fields = {str(p.name).strip() for p in (getattr(table_schema, "partitions", ()) or [])}
+            except Exception:
+                partition_fields = set()
+            table_comment = _maxcompute_comment(table_obj)
+        except Exception as table_exc:
+            failed_tables += 1
+            tables.append({
+                "name": table_name,
+                "comment": "",
+                "column_count": 0,
+                "columns": [],
+                "error": f"读取失败：{_format_db_error_raw(table_exc, 'maxcompute')}",
+            })
+            continue
+
+        col_records = []
+        for col in cols:
+            col_name = str(col.name or "").strip()
+            col_records.append({
+                "name": col_name,
+                "type": str(col.type or "").strip(),
+                "comment": str(col.comment or "").strip(),
+                "is_partition": col_name in partition_fields,
+            })
+        total_columns += len(col_records)
+        tables.append({
+            "name": table_name,
+            "comment": table_comment,
+            "column_count": len(col_records),
+            "columns": col_records,
+        })
+
+    loaded_table_count = len(tables) - failed_tables
+    return {
+        "source_label": f"maxcompute@{project}",
+        "db_type": "maxcompute",
+        "project": project,
+        "endpoint": endpoint,
+        "schema": schema_name,
+        "refreshed_at": datetime.now().isoformat(timespec="seconds"),
+        "table_count": total_tables,
+        "loaded_table_count": loaded_table_count,
+        "failed_table_count": failed_tables,
+        "column_count": total_columns,
+        "truncated": truncated,
+        "max_tables": _CURRENT_KNOWLEDGE_MAX_TABLES,
+        "tables": tables,
     }
 
 
@@ -14621,9 +15011,9 @@ def build_database_knowledge_context(
 
     lines: List[str] = []
     if analysis_language == "en":
-        lines.append("Database knowledge base retrieval context:")
+        lines.append("Database knowledge base retrieval context (possibly unauthorized, semantic reference only):")
     else:
-        lines.append("数据库知识库检索上下文：")
+        lines.append("数据库知识库检索上下文（可能未授权，仅语义参考）：")
 
     source_count = 0
     for source in sources:
@@ -14803,6 +15193,104 @@ def _score_context_blob(blob: str, query_tokens: List[str]) -> int:
         if token and token in normalized_blob:
             score += 3 if len(token) >= 4 else 1
     return score
+
+
+def build_current_database_knowledge_context(
+    username: str,
+    user_query: str,
+    analysis_language: str = "zh-CN",
+    max_tables: int = 10,
+    max_columns_per_table: int = 20,
+    max_chars: int = 2600,
+) -> str:
+    """从「当前可用数据知识」检索与用户问题最相关的表结构，注入为字段级事实上下文。
+
+    该知识由用户在系统设置→数据字典→「当前可用数据知识」中主动刷新生成
+    （configs/<username>/current_database_knowledge.json），代表当前账号在
+    MaxCompute Project 下最确定可用的物理表与字段。这里按用户问题对表名、
+    注释、字段名打分排序，挑选最相关的表并展开字段，供规划与 SQL 生成阶段使用。
+    """
+    if not isinstance(username, str) or not username:
+        return ""
+    knowledge = _load_user_config(username, "current_database_knowledge.json", None)
+    if not isinstance(knowledge, dict):
+        return ""
+    tables = knowledge.get("tables")
+    if not isinstance(tables, list) or not tables:
+        return ""
+
+    query_tokens = _tokenize_context_query(user_query)
+    ranked: List[Tuple[int, Dict[str, Any]]] = []
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        blob_parts = [str(table.get("name", "")), str(table.get("comment", ""))]
+        columns = table.get("columns") if isinstance(table.get("columns"), list) else []
+        blob_parts.append(
+            " ".join(
+                str(col.get("name", ""))
+                for col in columns
+                if isinstance(col, dict)
+            )
+        )
+        ranked.append((_score_context_blob(" ".join(blob_parts), query_tokens), table))
+
+    # 相关表优先，其余按表名稳定排序
+    ranked.sort(key=lambda pair: (-pair[0], str(pair[1].get("name", ""))))
+
+    lines: List[str] = []
+    included = 0
+    for _score, table in ranked:
+        if included >= max_tables:
+            break
+        name = str(table.get("name", "") or "").strip()
+        if not name:
+            continue
+        comment = str(table.get("comment", "") or "").strip()
+        columns = table.get("columns") if isinstance(table.get("columns"), list) else []
+        header = name + (f"（{comment}）" if comment else "")
+        lines.append(f"- 表 {header}")
+        if isinstance(columns, list) and columns:
+            for col in columns[:max_columns_per_table]:
+                if not isinstance(col, dict):
+                    continue
+                col_name = str(col.get("name", "") or "").strip()
+                if not col_name:
+                    continue
+                col_type = str(col.get("type", "") or "").strip()
+                col_comment = str(col.get("comment", "") or "").strip()
+                is_partition = bool(col.get("is_partition"))
+                parts = [col_name]
+                if col_type:
+                    parts.append(col_type)
+                if is_partition:
+                    parts.append("分区键")
+                if col_comment:
+                    parts.append(col_comment)
+                lines.append(f"    - {' | '.join(parts)}")
+        included += 1
+
+    if not lines:
+        return ""
+
+    source_label = str(knowledge.get("source_label", "") or "").strip()
+    refreshed_at = str(knowledge.get("refreshed_at", "") or "").strip()
+    total_count = knowledge.get("table_count")
+    truncated = bool(knowledge.get("truncated"))
+    note_parts: List[str] = []
+    if source_label:
+        note_parts.append(f"来源 {source_label}")
+    if refreshed_at:
+        note_parts.append(f"刷新于 {refreshed_at}")
+    if isinstance(total_count, int):
+        note_parts.append(f"共 {total_count} 张表")
+    if truncated:
+        note_parts.append("已截断，仅含部分表")
+
+    header = f"[当前可用数据知识·已授权]（{'；'.join(note_parts)}）以下为已授权、可直接取数的最相关表结构："
+    context_text = header + "\n" + "\n".join(lines)
+
+    return trim_text_for_budget(context_text, max_chars=max_chars)
 
 
 def build_loaded_session_database_context(
@@ -15421,9 +15909,9 @@ def build_confirmed_data_dictionary_context(
 
     lines: List[str] = []
     if analysis_language == "en":
-        lines.append("Knowledge-base data dictionary context:")
+        lines.append("Knowledge-base data dictionary context (possibly unauthorized, semantic reference only):")
     else:
-        lines.append("知识库中的数据字典理解：")
+        lines.append("知识库中的数据字典理解（可能未授权，仅语义参考）：")
 
     for item in selected_entries:
         source_label = str(item.get("source_label", "") or "").strip()
@@ -16227,13 +16715,41 @@ async def test_db_connection(body: dict = Body(...)):
                     "message": f"MaxCompute 认证成功，Project: {project}；但表元数据读取受限：{format_db_error(meta_exc, normalized_type)}",
                     "project": project,
                     "metadata_readable": False,
+                    "query_ok": False,
+                    "query_message": "表元数据不可读，未进行查询验证",
                 }
+
+            # 查询层验证：真正执行一条只读 SQL，验证「能否查询表数据」。
+            # 之前测试连通只做到 list_tables，即使元数据受限也返回 success=True，
+            # 导致用户看到“连接成功”却无法真正取数。此处补上真实取数探测。
+            query_ok = False
+            query_message = ""
+            probe_sql = ""
+            if sampled_tables:
+                probe_sql = f"SELECT * FROM {_maxcompute_qualified_table(config, sampled_tables[0])} LIMIT 1;"
+                try:
+                    _maxcompute_read_rows(odps_client, probe_sql, config, max_rows=1)
+                    query_ok = True
+                    query_message = f"查询验证通过（表 {sampled_tables[0]} LIMIT 1 可取数）"
+                except Exception as query_exc:
+                    query_message = f"查询验证失败：{format_db_error(query_exc, normalized_type)}"
+            else:
+                query_message = "当前 Project 下未读取到表，跳过查询验证"
+
             table_note = f"，可读取 {table_page.total_available} 张表；样例：{'、'.join(sampled_tables[:3])}" if sampled_tables else "，当前未读取到表"
+            message = f"MaxCompute 连接成功，Project: {project}{table_note}"
+            if query_ok:
+                message += "；查询取数验证通过"
+            elif sampled_tables:
+                message += "；但查询取数验证未通过（可读元数据，暂无法查数据）"
             return {
                 "success": True,
-                "message": f"MaxCompute 连接成功，Project: {project}{table_note}",
+                "message": message,
                 "project": project,
                 "metadata_readable": True,
+                "query_ok": query_ok,
+                "query_message": query_message,
+                "probe_sql": probe_sql,
                 "sampled_tables": sampled_tables,
                 "table_count": table_page.total_available,
             }
@@ -16463,7 +16979,7 @@ async def create_data_profile_report(body: dict = Body(...)):
                     primary_summary = str(kb_entry.get("summary") or snapshot.get("summary") or "").strip()
             except Exception as snapshot_error:
                 refreshed_knowledge_sources.append(
-                    f"{source.get('label') or source_db_type or 'database'}: {format_db_error(snapshot_error, source_db_type)}"
+                    f"{source.get('label') or source_db_type or 'database'}: {_format_db_error_raw(snapshot_error, source_db_type)}"
                 )
 
             try:
@@ -16475,7 +16991,7 @@ async def create_data_profile_report(body: dict = Body(...)):
                         "db_type": source_db_type,
                         "tables": [],
                         "relationships": [],
-                        "error": format_db_error(graph_error, source_db_type),
+                        "error": _format_db_error_raw(graph_error, source_db_type),
                     }
                 )
 
@@ -17767,6 +18283,65 @@ async def delete_user_data_dictionary(body: dict = Body(...)):
     }
 
 
+@app.get("/api/config/current-database-knowledge")
+async def get_current_database_knowledge(username: str = Query("default")):
+    data = _load_user_config(username, "current_database_knowledge.json", None)
+    if not isinstance(data, dict) or not data.get("tables"):
+        return {"success": False, "message": "尚未生成当前可用数据知识", "knowledge": None}
+    return {"success": True, "knowledge": data}
+
+
+@app.post("/api/config/current-database-knowledge/refresh")
+async def refresh_current_database_knowledge(body: dict = Body(...)):
+    username = str(body.get("username") or "default").strip() or "default"
+    source_id = str(body.get("source_id") or "").strip()
+    db_type = str(body.get("db_type") or "").strip()
+    config = body.get("config") if isinstance(body.get("config"), dict) else {}
+
+    if source_id:
+        try:
+            db_type, config, _label = _saved_database_preview_source(username, source_id)
+        except Exception as exc:
+            return {"success": False, "message": f"未找到该数据库连接：{exc}"}
+
+    if normalize_db_type(db_type) != "maxcompute":
+        return {"success": False, "message": "当前可用数据知识暂仅支持 MaxCompute 数据源"}
+
+    if not config:
+        return {"success": False, "message": "缺少数据库连接配置"}
+
+    try:
+        knowledge = _build_current_database_knowledge(config)
+    except Exception as exc:
+        return {"success": False, "message": f"读取数据库字段信息失败：{format_db_error(exc, 'maxcompute')}"}
+
+    _save_user_config(username, "current_database_knowledge.json", knowledge)
+    loaded = int(knowledge.get("loaded_table_count") or 0)
+    failed = int(knowledge.get("failed_table_count") or 0)
+    total = int(knowledge.get("table_count") or 0)
+    columns = int(knowledge.get("column_count") or 0)
+    notes: List[str] = []
+    if knowledge.get("truncated"):
+        notes.append(f"已截断，仅读取前 {_CURRENT_KNOWLEDGE_MAX_TABLES} 张表")
+    if failed > 0:
+        notes.append(f"{failed} 张表读取失败（详见面板中该表错误信息）")
+    if total == 0:
+        notes.append("当前 Project 下未读取到任何表：请确认 Project 名称、Schema 是否匹配，以及账号是否有读权限")
+    suffix = f"（{'；'.join(notes)}）" if notes else ""
+    return {
+        "success": True,
+        "message": f"已生成当前可用数据知识：{loaded} 张表 / {columns} 个字段{suffix}",
+        "knowledge": knowledge,
+    }
+
+
+@app.delete("/api/config/current-database-knowledge")
+async def delete_current_database_knowledge(body: dict = Body(...)):
+    username = str(body.get("username") or "default").strip() or "default"
+    _save_user_config(username, "current_database_knowledge.json", {"tables": []})
+    return {"success": True, "message": "已清空当前可用数据知识"}
+
+
 @app.get("/api/config/analysis-history")
 async def get_analysis_history_settings(request: Request, username: str = Query("default")):
     requester = _require_analysis_history_requester(request)
@@ -18539,19 +19114,70 @@ async def delete_case_finding_task(task_id: str, username: str = Query("default"
     return {"success": True, **result}
 
 
+_EXPORTABLE_CONFIG_FILES = (
+    "model_providers.json",
+    "database_connections.json",
+    "knowledge_settings.json",
+    "analysis_history_settings.json",
+    "case_finding/config.json",
+)
+
+
 @app.get("/api/config/export")
 async def export_user_config(username: str = Query("default")):
-    """导出用户所有配置为一个 JSON 文件（用于备份或迁移）"""
+    """导出用户的核心配置（模型/数据库/知识库/分析历史）为一个 JSON 文件，供本地备份或迁移。
+
+    仅导出体积很小的配置项，排除知识库本身（当前可用数据知识、离线业务知识库、
+    数据字典知识库等大文件）与快照存储，便于在本地保存与跨环境加载。
+    """
     config_dir = _get_user_config_dir(username)
-    result = {"username": username, "configs": {}}
-    for fname in os.listdir(config_dir):
-        if fname.endswith(".json"):
-            try:
-                with open(os.path.join(config_dir, fname), "r", encoding="utf-8") as f:
-                    result["configs"][fname] = json.load(f)
-            except Exception:
-                result["configs"][fname] = {}
-    return result
+    configs: Dict[str, Any] = {}
+    for relative_name in _EXPORTABLE_CONFIG_FILES:
+        file_path = os.path.join(config_dir, *relative_name.split("/"))
+        try:
+            if os.path.isfile(file_path):
+                with open(file_path, "r", encoding="utf-8") as handle:
+                    configs[relative_name] = json.load(handle)
+        except Exception:
+            configs[relative_name] = {}
+    return {
+        "format": "deepanalyze-config-export",
+        "version": 1,
+        "username": username,
+        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "configs": configs,
+    }
+
+
+@app.post("/api/config/import")
+async def import_user_config(body: Optional[dict] = Body(default=None)):
+    """从本地导出的配置文件内容恢复用户的核心配置（仅接受白名单内的小配置项）。"""
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求体必须为 JSON 对象")
+    username = body.get("username") if isinstance(body.get("username"), str) and body.get("username") else "default"
+    incoming = body.get("configs") if isinstance(body.get("configs"), dict) else body.get("files")
+    if not isinstance(incoming, dict) or not incoming:
+        raise HTTPException(status_code=400, detail="缺少 configs 字段")
+
+    config_dir = Path(_get_user_config_dir(username)).resolve()
+    restored: List[str] = []
+    for relative_name, payload in incoming.items():
+        normalized = str(relative_name or "").strip().lstrip("/")
+        if normalized not in _EXPORTABLE_CONFIG_FILES:
+            continue
+        destination = (config_dir / normalized).resolve()
+        if config_dir != destination and config_dir not in destination.parents:
+            continue
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+        restored.append(normalized)
+
+    return {
+        "success": True,
+        "restored": restored,
+        "message": f"已从本地文件恢复 {len(restored)} 项配置",
+    }
 
 
 if __name__ == "__main__":
