@@ -1,0 +1,68 @@
+{
+  "baseline": {
+    "open": 922,
+    "critical": 33,
+    "high": 396,
+    "medium": 377,
+    "low": 116
+  },
+  "assessment": {
+    "upgraded_outside_range": 449,
+    "retired_training_component": 444,
+    "dependency_removed": 29,
+    "remaining": 0
+  },
+  "audits": {
+    "main-npm": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 0,
+        "moderate": 0,
+        "high": 0,
+        "critical": 0,
+        "total": 0
+      },
+      "dependencies": {
+        "prod": 321,
+        "dev": 40,
+        "optional": 72,
+        "peer": 0,
+        "peerOptional": 0,
+        "total": 409
+      }
+    },
+    "backup-npm": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 0,
+        "moderate": 0,
+        "high": 0,
+        "critical": 0,
+        "total": 0
+      },
+      "dependencies": {
+        "prod": 315,
+        "dev": 40,
+        "optional": 72,
+        "peer": 0,
+        "peerOptional": 0,
+        "total": 403
+      }
+    },
+    "python-resolved": {
+      "dependencies": 107,
+      "vulnerabilities": 0,
+      "skipped": 0
+    },
+    "jupyter": {
+      "dependencies": 200,
+      "vulnerabilities": 0,
+      "skipped": 0
+    },
+    "python-combined": {
+      "dependencies": 109,
+      "vulnerabilities": 0,
+      "skipped": 0
+    }
+  }
+}

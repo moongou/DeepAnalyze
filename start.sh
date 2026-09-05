@@ -73,8 +73,7 @@ normalize_backend() {
 	raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
 	case "$raw" in
 		1|mlx|apple|apple_silicon) echo "mlx" ;;
-		2|gpu|cuda|nvidia) echo "gpu" ;;
-		3|cpu|remote|only_cpu|cpu_only) echo "cpu" ;;
+		2|cpu|remote|only_cpu|cpu_only) echo "cpu" ;;
 		*) echo "" ;;
 	esac
 }
@@ -83,7 +82,7 @@ detect_default_backend() {
 	if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
 		echo "mlx"
 	else
-		echo "gpu"
+		echo "cpu"
 	fi
 }
 
@@ -104,7 +103,7 @@ apply_backend_profile() {
 		export DEEPANALYZE_DEFAULT_MODEL_NAME="${DEEPANALYZE_MLX_MODEL:-$mlx_model_dir}"
 		export DEEPANALYZE_STARTUP_MODE="auto"
 		export DEEPANALYZE_MODEL_AUTOSTART="${DEEPANALYZE_MODEL_AUTOSTART:-auto}"
-	elif [[ "$backend" == "cpu" ]]; then
+	else
 		export DEEPANALYZE_COMPUTE_BACKEND="cpu"
 		export DEEPANALYZE_STARTUP_MODE="cpu_only"
 		export DEEPANALYZE_MODEL_AUTOSTART="off"
@@ -113,16 +112,6 @@ apply_backend_profile() {
 		export DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="${DEEPANALYZE_CPU_PROVIDER_DESCRIPTION:-仅 CPU 模式，需配置远程 API 模型}"
 		export DEEPANALYZE_DEFAULT_MODEL_BASE_URL="${DEEPANALYZE_CPU_BASE_URL:-https://api.openai.com/v1}"
 		export DEEPANALYZE_DEFAULT_MODEL_NAME="${DEEPANALYZE_CPU_MODEL:-gpt-5}"
-	else
-		export DEEPANALYZE_GPU_MODEL_DIR="${DEEPANALYZE_GPU_MODEL_DIR:-$SCRIPT_DIR/DeepAnalyze-8B}"
-		export DEEPANALYZE_COMPUTE_BACKEND="gpu"
-		export DEEPANALYZE_DEFAULT_PROVIDER_TYPE="${DEEPANALYZE_GPU_PROVIDER_TYPE:-deepanalyze}"
-		export DEEPANALYZE_DEFAULT_PROVIDER_LABEL="${DEEPANALYZE_GPU_PROVIDER_LABEL:-DeepAnalyze GPU}"
-		export DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="${DEEPANALYZE_GPU_PROVIDER_DESCRIPTION:-项目默认本地 GPU vLLM 服务}"
-		export DEEPANALYZE_DEFAULT_MODEL_BASE_URL="${DEEPANALYZE_GPU_BASE_URL:-http://localhost:8000/v1}"
-		export DEEPANALYZE_DEFAULT_MODEL_NAME="${DEEPANALYZE_GPU_MODEL:-DeepAnalyze-8B}"
-		export DEEPANALYZE_STARTUP_MODE="auto"
-		export DEEPANALYZE_MODEL_AUTOSTART="${DEEPANALYZE_MODEL_AUTOSTART:-auto}"
 	fi
 
 	# Frontend runtime defaults (picked up by Next.js dev server at startup)
@@ -148,26 +137,8 @@ warn_if_backend_mismatch() {
 		if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
 			ask_continue "MLX profile is best for Apple Silicon (Darwin arm64)." || exit 1
 		fi
-	elif [[ "$DEEPANALYZE_COMPUTE_BACKEND" == "cpu" ]]; then
-		echo "CPU-only startup selected; local MLX/vLLM autostart is disabled."
 	else
-		local gpu_detected="false"
-		local cuda_version=""
-		if command -v nvidia-smi >/dev/null 2>&1; then
-			gpu_detected="true"
-			cuda_version="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: \([0-9.]*\).*/\1/p' | head -1)"
-			echo "Detected NVIDIA GPU via nvidia-smi${cuda_version:+ (CUDA $cuda_version)}"
-			nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader 2>/dev/null | head -5 || true
-		elif command -v clinfo >/dev/null 2>&1; then
-			gpu_detected="true"
-			echo "Detected OpenCL runtime via clinfo"
-		elif [[ -d "/usr/lib/wsl" || -f "/usr/lib/libdirectml.so" ]]; then
-			gpu_detected="true"
-			echo "Detected DirectML (WSL) runtime"
-		fi
-		if [[ "$gpu_detected" == "false" ]]; then
-			ask_continue "No CUDA/OpenCL/DirectML tool detected. GPU profile may still work with remote endpoints." || exit 1
-		fi
+		echo "CPU-only startup selected; local MLX autostart is disabled."
 	fi
 }
 
@@ -191,8 +162,7 @@ if [[ -z "$SELECTED_BACKEND" ]]; then
 	DEFAULT_BACKEND="$(detect_default_backend)"
 	echo "DeepAnalyze startup profile selection"
 	echo "1) Apple Silicon / MLX"
-	echo "2) GPU / CUDA/OpenCL"
-	echo "3) ONLY CPU / Remote API"
+	echo "2) ONLY CPU / Remote API"
 	if [[ "$DEFAULT_BACKEND" == "mlx" ]]; then
 		read -t 12 -p "Choose backend [1]: " CHOICE
 		CHOICE="${CHOICE:-1}"
@@ -204,7 +174,7 @@ if [[ -z "$SELECTED_BACKEND" ]]; then
 fi
 
 if [[ -z "$SELECTED_BACKEND" ]]; then
-	echo "Invalid backend choice. Use --backend mlx|gpu|cpu"
+	echo "Invalid backend choice. Use --backend mlx|cpu"
 	exit 1
 fi
 

@@ -1,0 +1,31 @@
+components/dialogs/CurrentDatabaseKnowledgePanel.tsx(108,11): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(input: string | URL | Request, init?: RequestInit | undefined): Promise<Response>', gave the following error.
+    Type '{ Authorization: string; } | { Authorization?: undefined; }' is not assignable to type 'HeadersInit | undefined'.
+      Type '{ Authorization?: undefined; }' is not assignable to type 'HeadersInit | undefined'.
+        Type '{ Authorization?: undefined; }' is not assignable to type 'Record<string, string>'.
+          Property 'Authorization' is incompatible with index signature.
+            Type 'undefined' is not assignable to type 'string'.
+  Overload 2 of 2, '(input: URL | RequestInfo, init?: RequestInit | undefined): Promise<Response>', gave the following error.
+    Type '{ Authorization: string; } | { Authorization?: undefined; }' is not assignable to type 'HeadersInit | undefined'.
+      Type '{ Authorization?: undefined; }' is not assignable to type 'HeadersInit | undefined'.
+        Type '{ Authorization?: undefined; }' is not assignable to type 'Record<string, string>'.
+          Property 'Authorization' is incompatible with index signature.
+            Type 'undefined' is not assignable to type 'string'.
+components/dialogs/CurrentDatabaseKnowledgePanel.tsx(139,9): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(input: string | URL | Request, init?: RequestInit | undefined): Promise<Response>', gave the following error.
+    Type '{ Authorization: string; "Content-Type": string; } | { Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'HeadersInit | undefined'.
+      Type '{ Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'HeadersInit | undefined'.
+        Type '{ Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'undefined'.
+  Overload 2 of 2, '(input: URL | RequestInfo, init?: RequestInit | undefined): Promise<Response>', gave the following error.
+    Type '{ Authorization: string; "Content-Type": string; } | { Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'HeadersInit | undefined'.
+      Type '{ Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'HeadersInit | undefined'.
+        Type '{ Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'undefined'.
+components/dialogs/CurrentDatabaseKnowledgePanel.tsx(168,9): error TS2769: No overload matches this call.
+  Overload 1 of 2, '(input: string | URL | Request, init?: RequestInit | undefined): Promise<Response>', gave the following error.
+    Type '{ Authorization: string; "Content-Type": string; } | { Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'HeadersInit | undefined'.
+      Type '{ Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'HeadersInit | undefined'.
+        Type '{ Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'undefined'.
+  Overload 2 of 2, '(input: URL | RequestInfo, init?: RequestInit | undefined): Promise<Response>', gave the following error.
+    Type '{ Authorization: string; "Content-Type": string; } | { Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'HeadersInit | undefined'.
+      Type '{ Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'HeadersInit | undefined'.
+        Type '{ Authorization?: undefined; "Content-Type": string; }' is not assignable to type 'undefined'.

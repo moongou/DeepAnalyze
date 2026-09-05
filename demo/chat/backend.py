@@ -1454,7 +1454,7 @@ API_BASE = os.getenv("DEEPANALYZE_DEFAULT_MODEL_BASE_URL", "http://localhost:800
 MODEL_PATH = os.getenv("DEEPANALYZE_DEFAULT_MODEL_NAME", "DeepAnalyze-8B")
 DEFAULT_PROVIDER_TYPE = (os.getenv("DEEPANALYZE_DEFAULT_PROVIDER_TYPE", "deepanalyze") or "deepanalyze").strip()
 DEFAULT_PROVIDER_LABEL = (os.getenv("DEEPANALYZE_DEFAULT_PROVIDER_LABEL", "DeepAnalyze 默认") or "DeepAnalyze 默认").strip()
-DEFAULT_PROVIDER_DESCRIPTION = (os.getenv("DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION", "项目默认本地 vLLM 服务") or "项目默认本地 vLLM 服务").strip()
+DEFAULT_PROVIDER_DESCRIPTION = (os.getenv("DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION", "DeepAnalyze 默认服务") or "DeepAnalyze 默认服务").strip()
 DEFAULT_PROVIDER_API_KEY = (os.getenv("DEEPANALYZE_DEFAULT_MODEL_API_KEY", "") or "").strip()
 MAX_AGENT_ROUNDS = 30
 MAX_EMPTY_LLM_ROUNDS = 3
@@ -4441,7 +4441,7 @@ def _build_streaming_answer_error(message: str) -> str:
         "模型服务调用失败，当前分析已中止。\n"
         f"错误详情：{safe_message}\n"
         "建议：\n"
-        "1. 检查模型服务是否正常（例如本地 vLLM 端口 8000）。\n"
+        "1. 检查模型服务是否正常（例如本地模型服务端口 8000）。\n"
         "2. 若使用第三方模型，请检查 baseUrl、模型名与 API Key。\n"
         "3. 修复后重新发送同一问题继续分析。\n"
         "</Answer>\n"
@@ -6214,12 +6214,8 @@ if os.getenv("DEEPANALYZE_DISABLE_FILE_SERVER", "").strip().lower() not in {"1",
 
 @app.get("/api/settings/hardware")
 async def settings_hardware():
-    """检测当前硬件加速能力"""
+    """检测当前硬件加速能力（仅 MLX，CPU/远程 API 为默认）"""
     mlx_available = False
-    cuda_available = False
-    opencl_available = False
-    directml_available = False
-    gpu_info = "N/A"
 
     try:
         import mlx  # noqa: F401
@@ -6227,39 +6223,10 @@ async def settings_hardware():
     except ImportError:
         pass
 
-    try:
-        import torch
-        cuda_available = torch.cuda.is_available()
-        if cuda_available:
-            gpu_info = torch.cuda.get_device_name(0)
-    except ImportError:
-        pass
-
-    try:
-        import pyopencl  # noqa: F401
-        opencl_available = True
-    except ImportError:
-        pass
-
-    try:
-        import torch_directml  # noqa: F401
-        directml_available = True
-    except ImportError:
-        pass
-
-    if mlx_available:
-        recommended = "mlx"
-    elif cuda_available:
-        recommended = "gpu"
-    else:
-        recommended = "cpu"
+    recommended = "mlx" if mlx_available else "cpu"
 
     return {
         "mlx_available": mlx_available,
-        "cuda_available": cuda_available,
-        "opencl_available": opencl_available,
-        "directml_available": directml_available,
-        "gpu_info": gpu_info,
         "recommended": recommended,
     }
 
@@ -6269,10 +6236,8 @@ async def settings_defaults():
     """返回前端默认设置"""
     if DEFAULT_COMPUTE_BACKEND in {"mlx", "apple", "apple_silicon"}:
         model_version = "mlx"
-    elif DEFAULT_COMPUTE_BACKEND in {"gpu", "cuda", "nvidia"}:
-        model_version = "gpu"
     else:
-        model_version = "mlx" if "mlx" in MODEL_PATH.lower() else "gpu"
+        model_version = "mlx" if "mlx" in MODEL_PATH.lower() else "cpu"
 
     return {
         "analysis_mode": "full_agent",
@@ -9133,6 +9098,91 @@ def trim_text_for_budget(text: str, max_chars: int, tail_marker: str = "\n...(�
     return text[:safe_max] + tail_marker
 
 
+# ========== 预置分析库清单（分析之初注入提示词，告知模型可用库） ==========
+# 白名单只列出与数据分析相关的关键库（而非全部依赖），避免提示词噪音。
+_ANALYTICS_PY_MODULES = [
+    "pandas", "numpy", "polars", "pyarrow", "scipy", "statsmodels",
+    "sklearn", "xgboost", "lightgbm", "catboost", "imblearn",
+    "pingouin", "factor_analyzer", "scikit_posthocs", "shap", "statsforecast",
+    "prophet", "arch", "ruptures", "matplotlib", "seaborn", "plotly",
+    "plotnine", "pyecharts", "wordcloud", "folium", "geopandas", "shapely",
+    "graphviz", "kaleido", "jieba", "snownlp", "transformers", "sqlalchemy",
+    "pymysql", "psycopg2", "pymssql", "odps", "duckdb", "sqlparse",
+    "neo4j", "networkx", "reportlab", "docx", "pptx", "fpdf",
+    "pdfplumber", "pypdf", "cv2", "PIL", "chinese_calendar", "holidays",
+]
+
+_ANALYTICS_R_PACKAGES = [
+    "tidyverse", "dplyr", "ggplot2", "tidyr", "readr", "purrr", "tibble",
+    "stringr", "forcats", "data.table", "forecast", "tseries", "zoo",
+    "car", "lmtest", "multcomp", "lme4", "nlme", "patchwork", "ggrepel",
+    "jsonlite", "lubridate", "scales", "RColorBrewer", "readxl", "arrow", "broom",
+]
+
+_INSTALLED_LIBRARY_CACHE: Optional[Dict[str, List[str]]] = None
+
+
+def _scan_installed_analytics_libraries() -> Dict[str, List[str]]:
+    """扫描实际已安装的分析库（Python 模块 + R 包），结果缓存供提示词注入复用。"""
+    import importlib.util as _ilu
+
+    py_mods: List[str] = []
+    for _name in _ANALYTICS_PY_MODULES:
+        try:
+            if _ilu.find_spec(_name) is not None:
+                py_mods.append(_name)
+        except Exception:
+            pass
+
+    r_pkgs: List[str] = []
+    try:
+        _rscript = shutil.which("Rscript")
+        if _rscript:
+            _proc = subprocess.run(
+                [_rscript, "-e", "cat(rownames(installed.packages()), sep='\\n')"],
+                capture_output=True, text=True, timeout=20,
+            )
+            if _proc.returncode == 0:
+                _installed = {_l.strip() for _l in _proc.stdout.splitlines() if _l.strip()}
+                r_pkgs = [_p for _p in _ANALYTICS_R_PACKAGES if _p in _installed]
+    except Exception:
+        r_pkgs = []
+
+    return {"py": py_mods, "r": r_pkgs}
+
+
+def _build_installed_library_prompt(analysis_language: str = "zh-CN") -> str:
+    """生成「预置分析库」提示词段落，只列出实际可用的库，并在分析之初告知模型。"""
+    global _INSTALLED_LIBRARY_CACHE
+    if _INSTALLED_LIBRARY_CACHE is None:
+        try:
+            _INSTALLED_LIBRARY_CACHE = _scan_installed_analytics_libraries()
+        except Exception:
+            _INSTALLED_LIBRARY_CACHE = {"py": [], "r": []}
+
+    py_mods = _INSTALLED_LIBRARY_CACHE.get("py", []) or []
+    r_pkgs = _INSTALLED_LIBRARY_CACHE.get("r", []) or []
+    if not py_mods and not r_pkgs:
+        return ""
+
+    py_line = ", ".join(py_mods)
+    r_line = ", ".join(r_pkgs) if r_pkgs else "（未检测到 R 环境）"
+
+    if analysis_language == "en":
+        return (
+            "\n\n**Preinstalled analytics libraries (already available; do NOT pip install / install.packages)**"
+            "\n- Python (import names): " + py_line +
+            "\n- R (package names): " + r_line +
+            "\n- SQL drivers via SQLAlchemy: pymysql (MySQL), psycopg2 (PostgreSQL), pymssql (SQL Server), pyodps/odps (MaxCompute), duckdb (local analytical SQL), neo4j (graph DB)."
+        )
+    return (
+        "\n\n**预置分析库（已安装，直接 import / library 使用，禁止再 pip install 或 install.packages）**"
+        "\n- Python 可导入模块：" + py_line +
+        "\n- R 可用包：" + r_line +
+        "\n- SQL 驱动（经 SQLAlchemy）：pymysql(MySQL)、psycopg2(PostgreSQL)、pymssql(SQL Server)、pyodps/odps(MaxCompute)、duckdb(本地分析型 SQL)、neo4j(图数据库)。"
+    )
+
+
 def assemble_system_prompt(modules: List[str], max_chars: int = 5600) -> str:
     prompt = "\n\n".join(part.strip() for part in modules if str(part or "").strip())
     return trim_text_for_budget(prompt, max_chars=max_chars)
@@ -9645,6 +9695,7 @@ def bot_stream(
         "\n- SQL：使用 `<Code>```sql ...```</Code>` 做只读数据库取数；仅允许 SELECT/WITH/EXPLAIN，查询结果会自动物化到当前 session 的 `generated/` 目录，供后续 Python/R 分析读取。"
         "\n- R：使用 `<Code>```r ...```</Code>` 做统计检验、时间序列和适合 R 包的建模任务。"
     )
+    runtime_library_prompt = _build_installed_library_prompt(analysis_language)
     sql_first_prompt = ""
     if active_sources:
         sql_first_prompt = (
@@ -9758,6 +9809,7 @@ def bot_stream(
             report_prompt,
             database_source_prompt,
             runtime_language_prompt,
+            runtime_library_prompt,
             sql_first_prompt,
             data_scale_processing_skill_prompt,
             data_dictionary_prompt,

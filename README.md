@@ -19,6 +19,8 @@
 
 **Private deployment / data connectivity notice**: for enterprise/private deployments, offline dependency preparation, MaxCompute/DataWorks access, database connector behavior, and the strengthened intellectual-property notice, see [docs/DATABASE_CONNECTIVITY_PRIVATE_DEPLOYMENT_GUIDE.md](docs/DATABASE_CONNECTIVITY_PRIVATE_DEPLOYMENT_GUIDE.md).
 
+**Current application scope**: this branch uses externally configured model APIs and does not train or maintain its own model. Vendored SkyRL and ms-swift training components have been removed. The upstream model, research, and local inference descriptions below are retained as historical reference.
+
 **观雨** is the first agentic LLM for autonomous data science. It can autonomously complete a wide range of data-centric tasks without human intervention, supporting:
 - 🛠 **Entire data science pipeline**: Automatically perform any data science tasks such as data preparation, analysis, modeling, visualization, and report generation.
 - 🔍 **Open-ended data research**: Conduct deep research on diverse data sources, including structured data (Databases, CSV, Excel), semi-structured data (JSON, XML, YAML), and unstructured data (TXT, Markdown), and finally produce analyst-grade research reports.
@@ -245,13 +247,8 @@ After launching, the API service can be accessed via `http://localhost:8000/v1/c
     conda activate deepanalyze
     pip install -r requirements.txt
     
-    # For training
-    (cd ./deepanalyze/ms-swift/ && pip install -e .)
-    (cd ./deepanalyze/SkyRL/ && pip install -e .)
     ```
 - [`requirements.txt`](requirements.txt) lists the minimal dependencies required for 观雨 inference.
-For training, please refer to [`./deepanalyze/ms-swift/requirements.txt`](./deepanalyze/ms-swift/requirements.txt) and [`./deepanalyze/SkyRL/pyproject.toml`](./deepanalyze/SkyRL/pyproject.toml)
-- We recommend separating the inference and training environments to avoid dependency conflicts.
 
 ### Command Interaction
 
@@ -340,36 +337,11 @@ For training, please refer to [`./deepanalyze/ms-swift/requirements.txt`](./deep
   
 - Refer to API/README.md for details.
 
-## 🎈 Develop Your Own 观雨
+## 🎈 Upstream Training and Evaluation (Historical Reference)
 
-### 1. Download Model and Training Data
-- Download [DeepSeek-R1-0528-Qwen3-8B](https://huggingface.co/deepseek-ai/DeepSeek-R1-0528-Qwen3-8B). Or you can directly finetune based on [DeepAnalyze-8B](https://huggingface.co/RUC-DataLab/DeepAnalyze-8B).
+The original research used curriculum-based training and the [DataScience-Instruct-500K](https://huggingface.co/datasets/RUC-DataLab/DataScience-Instruct-500K) dataset. Training scripts, tokenizer modification tools, and vendored training frameworks are no longer shipped in this application branch.
 
-  - If you use DeepSeek-R1-0528-Qwen3-8B as the base model, you should add the special tokens, using:
-
-    ```shell
-    MODEL_PATH=path_to_DeepSeek-R1-0528-Qwen3-8B
-    SAVE_PATH=path_to_save_DeepSeek-R1-0528-Qwen3-8B-addvocab
-    
-    python deepanalyze/add_vocab.py \
-      --model_path "$MODEL_PATH" \
-      --save_path "$SAVE_PATH" \
-      --add_tags
-    ```
-
-- Download training data [DataScience-Instruct-500K](https://huggingface.co/datasets/RUC-DataLab/DataScience-Instruct-500K).
-  
-  - unzip `DataScience-Instruct-500K/RL/data.zip`
-
-
-### 2. Curriculum-based Agentic Training
-- Single-ability Fine-tuning: [./scripts/single.sh](./scripts/single.sh)
-- Multi-ability Agentic Training (cold start): [./scripts/multi_coldstart.sh](./scripts/multi_coldstart.sh)
-- Multi-ability Agentic Training (RL): [./scripts/multi_rl.sh](./scripts/multi_rl.sh)
-
-### 3. Evaluation
-
-- We have unified the evaluation of most existing data science benchmarks using vLLM (with more being continuously added...). You can directly follow the introduction in [./playground](./playground) to quickly evaluate 观雨 or your own agent.
+The existing [evaluation examples](./playground) are retained for reference.
 
 ## 👏 Contribution
 
@@ -392,7 +364,7 @@ For training, please refer to [`./deepanalyze/ms-swift/requirements.txt`](./deep
 
 ## 🤝 Acknowledgement
 
-- **Training Frameworks:** [ms-swift](https://github.com/modelscope/ms-swift), [SkyRL](https://github.com/NovaSky-AI/SkyRL)
+- **Upstream Training Frameworks (historical):** [ms-swift](https://github.com/modelscope/ms-swift), [SkyRL](https://github.com/NovaSky-AI/SkyRL)
 
 - **Sources of Training Data:** [Reasoning-Table](https://github.com/MJinXiang/Reasoning-Table), [Spider](https://yale-lily.github.io/spider), [BIRD](https://bird-bench.github.io/), [DABStep](https://huggingface.co/blog/dabstep)
 

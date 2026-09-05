@@ -34,7 +34,6 @@ RESTART_POLICY="unless-stopped"
 PORT_FRONTEND="4000:4000"
 PORT_BACKEND="8200:8200"
 PORT_FILESERVER="8100:8100"
-PORT_MODEL="8000:8000"
 DATA_DIR=""
 COMPUTE_BACKEND="cpu"
 MODEL_BASE_URL="https://api.openai.com/v1"
@@ -137,7 +136,6 @@ ensure_image() {
   if [[ -n "$BUILD_CONTEXT" && -d "$BUILD_CONTEXT" ]]; then
     info "从源码本地构建镜像: $BUILD_CONTEXT"
     local df="$BUILD_CONTEXT/docker/Dockerfile.local"
-    [[ "$COMPUTE_BACKEND" == "gpu" ]] && df="$BUILD_CONTEXT/docker/Dockerfile"
     docker build -t "$IMAGE_TAG" -f "$df" "$BUILD_CONTEXT" || die "本地构建失败"
     ok "构建成功"
     return 0
@@ -155,7 +153,6 @@ build_run_args() {
   args+=(-p "$PORT_FRONTEND")
   args+=(-p "$PORT_BACKEND")
   args+=(-p "$PORT_FILESERVER")
-  [[ "$COMPUTE_BACKEND" == "gpu" ]] && args+=(-p "$PORT_MODEL" --gpus all)
 
   # 数据持久化
   if [[ -n "$DATA_DIR" ]]; then
@@ -168,8 +165,8 @@ build_run_args() {
   # 环境变量
   args+=(-e "TZ=$TZ")
   args+=(-e "DEEPANALYZE_COMPUTE_BACKEND=$COMPUTE_BACKEND")
-  args+=(-e "DEEPANALYZE_STARTUP_MODE=$([[ $COMPUTE_BACKEND == cpu ]] && echo cpu_only || echo auto)")
-  args+=(-e "DEEPANALYZE_DEFAULT_PROVIDER_TYPE=$([[ $COMPUTE_BACKEND == cpu ]] && echo openai || echo deepanalyze)")
+  args+=(-e "DEEPANALYZE_STARTUP_MODE=cpu_only")
+  args+=(-e "DEEPANALYZE_DEFAULT_PROVIDER_TYPE=openai")
   args+=(-e "DEEPANALYZE_DEFAULT_MODEL_BASE_URL=$MODEL_BASE_URL")
   args+=(-e "DEEPANALYZE_DEFAULT_MODEL_NAME=$MODEL_NAME")
   args+=(-e "NEXT_PUBLIC_AI_API_URL=$MODEL_BASE_URL")
@@ -225,7 +222,6 @@ print_access() {
   echo " 前端 Web UI : http://${host_ip}:${PORT_FRONTEND%%:*}"
   echo " 后端 API    : http://${host_ip}:${PORT_BACKEND%%:*}/health"
   echo " 文件服务    : http://${host_ip}:${PORT_FILESERVER%%:*}"
-  [[ "$COMPUTE_BACKEND" == "gpu" ]] && echo " 本地模型 API: http://${host_ip}:${PORT_MODEL%%:*}/v1/models"
   echo " 查看日志    : bash deploy.sh logs"
   echo " 停止服务    : bash deploy.sh stop"
   echo "========================================="

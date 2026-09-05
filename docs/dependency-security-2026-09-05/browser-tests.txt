@@ -1,0 +1,165 @@
+(node:30951) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:30957) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:30984) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:30985) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:30985) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+Running 25 tests using 3 workers
+
+(node:31041) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31039) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31040) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31040) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:31041) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:31039) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:31040) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31041) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31039) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   3 e2e/business-knowledge.spec.ts:162:5 › real system settings keeps the original dictionary panel and all of its actions (44ms)
+(node:31054) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31054) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:31054) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   1 e2e/haisee-handoff.spec.ts:3:5 › automatically logs in before loading a HaiSee handoff into a new session (248ms)
+  ✓   4 e2e/business-knowledge.spec.ts:191:5 › empty state explains offline limits and recovers from loading failure (2.1s)
+  ✓   2 e2e/marketplace-install-form.spec.ts:4:7 › Marketplace external install form › normalizes URL and accepts Key: Value headers (3.0s)
+  ✓   5 e2e/business-knowledge.spec.ts:202:5 › uploads sequential batches, reports conversion, and skips successful files on reselection (767ms)
+  ✓   7 e2e/business-knowledge.spec.ts:220:5 › large import guide explains hybrid CLI layout understanding (624ms)
+  ✓   6 e2e/marketplace-install-form.spec.ts:28:7 › Marketplace external install form › shows validation feedback for invalid headers (1.3s)
+  ✓   8 e2e/business-knowledge.spec.ts:233:5 › search displays provenance, codes, and untrusted excerpts as text (936ms)
+  ✘   9 e2e/business-knowledge.spec.ts:249:5 › search category cards show ten table rows by default and paginate (5.7s)
+(node:31175) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:31175) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:31175) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  10 e2e/business-knowledge.spec.ts:264:5 › table-name search shows one concise table summary instead of its fields (814ms)
+  ✓  11 e2e/business-knowledge.spec.ts:282:5 › table structure preview pages candidates and shows every field after selection (864ms)
+  ✓  12 e2e/business-knowledge.spec.ts:296:5 › database settings preview resolves a Chinese table name and displays read-only sample rows (1.1s)
+  ✓  13 e2e/business-knowledge.spec.ts:312:5 › database exploration generates a reviewable report and appends only confirmed corrections (1.1s)
+  ✓  14 e2e/business-knowledge.spec.ts:324:5 › full database structure sync records every readable table with a one-row existence probe (713ms)
+  ✓  15 e2e/business-knowledge.spec.ts:337:5 › toggle, backup, restoration and confirmed deletion use the authenticated account (1.2s)
+  ✓  16 e2e/business-knowledge.spec.ts:357:5 › cancelling waits for current batch and leaves remaining files unsent (729ms)
+  ✓  17 e2e/business-knowledge.spec.ts:373:5 › oversize file is visible as failed while valid files still import (2.1s)
+  ✓  18 e2e/business-knowledge.spec.ts:385:5 › document pagination stays bounded and fits a narrow viewport (773ms)
+  ✓  19 e2e/business-knowledge.spec.ts:398:5 › account switch aborts stale requests and clears prior private knowledge (630ms)
+  ✓  20 e2e/business-knowledge.spec.ts:411:5 › batch packing respects both file count and 48 MiB without changing input (1ms)
+  ✓  21 e2e/business-knowledge.spec.ts:420:5 › folder selection preserves the complete relative source path (576ms)
+  ✓  22 e2e/business-knowledge.spec.ts:431:5 › server rate limiting pauses then resumes the same batch (2.5s)
+  ✓  23 e2e/business-knowledge.spec.ts:447:5 › business rules show source snippet numbers and accept SQLite false flags (722ms)
+  ✓  24 e2e/business-knowledge.spec.ts:460:5 › failed deletion keeps its confirmation open and explains recovery inside the dialog (1.4s)
+  ✓  25 e2e/business-knowledge.spec.ts:473:5 › stopping future batches does not hide a failure in the current upload (719ms)
+
+
+  1) e2e/business-knowledge.spec.ts:162:5 › real system settings keeps the original dictionary panel and all of its actions 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 0
+    + Received  + 1
+
+      Array [
+        "offline",
+        "confirmed",
+    +   "current",
+      ]
+
+      186 |     onSaveUnderstanding: "handleSaveDataDictionaryEntry", onImportFile: "handleImportDataDictionaryFile",
+      187 |   });
+    > 188 |   expect(jsxElements(dictionary!, "TabsTrigger").map((element) => jsxProps(element).value)).toEqual(["offline", "confirmed"]);
+          |                                                                                             ^
+      189 | });
+      190 |
+      191 | test("empty state explains offline limits and recovers from loading failure", async ({ page }) => {
+        at /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/frontend/e2e/business-knowledge.spec.ts:188:93
+
+    Error Context: test-results/business-knowledge-real-sy-78095-anel-and-all-of-its-actions/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/business-knowledge-real-sy-78095-anel-and-all-of-its-actions/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/business-knowledge-real-sy-78095-anel-and-all-of-its-actions/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) e2e/business-knowledge.spec.ts:249:5 › search category cards show ten table rows by default and paginate 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByTestId('knowledge-search-results').getByRole('tab', { name: /英文字段名/ })
+    Expected: visible
+    Timeout: 5000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 5000ms
+      - waiting for getByTestId('knowledge-search-results').getByRole('tab', { name: /英文字段名/ })
+
+
+      255 |   await page.getByRole("button", { name: "检索知识", exact: true }).click();
+      256 |   const search = page.getByTestId("knowledge-search-results");
+    > 257 |   await expect(search.getByRole("tab", { name: /英文字段名/ })).toBeVisible();
+          |                                                            ^
+      258 |   const table = search.getByTestId("knowledge-search-result-table");
+      259 |   await expect(table.locator("tbody tr")).toHaveCount(10);
+      260 |   await search.getByRole("button", { name: "下一页", exact: true }).click();
+        at /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/frontend/e2e/business-knowledge.spec.ts:257:60
+
+    Error Context: test-results/business-knowledge-search--4df91-ows-by-default-and-paginate/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/business-knowledge-search--4df91-ows-by-default-and-paginate/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/business-knowledge-search--4df91-ows-by-default-and-paginate/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3) e2e/haisee-handoff.spec.ts:3:5 › automatically logs in before loading a HaiSee handoff into a new session 
+
+    Error: apiRequestContext.post: read ECONNRESET
+    Call log:
+      - → POST http://127.0.0.1:8200/api/integrations/haisee/handoffs
+        - user-agent: Playwright/1.59.1 (arm64; macOS 26.6) node/26.0
+        - accept: */*
+        - accept-encoding: gzip,deflate,br
+        - content-type: application/json
+        - content-length: 118
+
+
+      3 | test("automatically logs in before loading a HaiSee handoff into a new session", async ({ page, request }) => {
+      4 |   const prompt = "请核验本次 HaiSee 交接的风险线索。";
+    > 5 |   const handoffResponse = await request.post("http://127.0.0.1:8200/api/integrations/haisee/handoffs", {
+        |                                         ^
+      6 |     data: { source_task_id: "task_e2e", title: "HaiSee 联调任务", prompt },
+      7 |   });
+      8 |   expect(handoffResponse.status()).toBe(201);
+        at /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/frontend/e2e/haisee-handoff.spec.ts:5:41
+
+    Error Context: test-results/haisee-handoff-automatical-841ef--handoff-into-a-new-session/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/haisee-handoff-automatical-841ef--handoff-into-a-new-session/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/haisee-handoff-automatical-841ef--handoff-into-a-new-session/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3 failed
+    e2e/business-knowledge.spec.ts:162:5 › real system settings keeps the original dictionary panel and all of its actions 
+    e2e/business-knowledge.spec.ts:249:5 › search category cards show ten table rows by default and paginate 
+    e2e/haisee-handoff.spec.ts:3:5 › automatically logs in before loading a HaiSee handoff into a new session 
+  22 passed (34.2s)

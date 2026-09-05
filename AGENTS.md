@@ -2,6 +2,7 @@
 
 ## Architecture
 
+- 本分支通过外部模型 API 提供分析能力，不维护自有模型或 GPU 训练栈；SkyRL、ms-swift 与训练脚本已退出本分支。业务数据分析依赖仍须保留。依赖安全修复不得顺带改变业务功能，额外优化应单列建议。
 - 面向 `https://rainforgrain.top:8420` 的真实 ECS Web 栈是 `demo/chat/backend.py` 加 `demo/chat/frontend`。`API/` 目录下的独立服务不是当前公网登录页对应的部署目标。
 - ECS 部署与运维入口集中在 `scripts/`，详细流程和人工接管命令见 `docs/ECS_DEPLOYMENT_GUIDE.md`。
 
