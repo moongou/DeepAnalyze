@@ -44,3 +44,10 @@
 - 保留原人工确认字典和分析/报告链路；新上下文有固定预算，无命中/禁用/故障不改变旧分析。失败更新保留旧知识时必须标记旧版本；推测表名不能当已验证事实，代码前导零不可丢失。
 - 2 万文件优先用 `PYTHONPATH=demo/chat .venv/bin/python -m business_knowledge --root <知识目录> import <资料目录> --namespace <知识域>`；增量标识为知识域+相对路径。HTTP 不提供任意服务器目录导入。
 - JSON 配置快照不包含业务知识 SQLite；用专用 backup/export。Docker 打包支持 `--knowledge-root`，运行脚本持久化 `deepanalyze-configs` 卷；restore 对完全一致来源覆盖，对不同版本追加为可追溯备份来源。离线分析仍需内网/本机模型；ET 先直接读取，不兼容的专有格式由内置 LibreOffice 自动转 XLSX 后解析。
+
+## Parquet and Intranet Runtime
+
+- SQL 自动物化优先 Parquet，并保留兼容 CSV 与 metadata；数据库原生 Decimal/代码字符串须直接写入 Arrow，不能先经 DataFrame 推断转浮点。字段不支持时明确记录 CSV 降级；手动 Parquet 当前不支持 append。
+- 工作区文件 URL 统一使用 `frontend/lib/workspace-file-url.ts`，同源路径直接 fetch；不得重复添加 `/workspace-files` 或猜测插入 `generated`。Docker 内部 API 固定 8200，宿主映射可配置；Next 文件代理使用后端 `/workspace-files`。
+- 运行侧栏停滞时间按本地单调时钟观测事件变化，不得以浏览器时间直接减无时区服务器时间；新任务/停止/切换会话必须隔离旧异步结果。模型连接心跳不计作实际 token，连接失败及取消必须终止重试并清理迟到响应。
+- 离线 ARM64 打包及运维见 `docker/OFFLINE_OPERATIONS.md`；目标麒麟实机部署验收不能由 macOS 回归结果替代。

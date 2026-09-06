@@ -54,9 +54,9 @@
             <h1>📖 雨途斩棘录</h1>
             <p>记录已真实跑通、已验证有效的错误修复方法</p>
             <div class="stats">
-                <div class="stat-item"><span class="stat-number">134</span><span class="stat-label">错误记录</span></div>
-                <div class="stat-item"><span class="stat-number">230</span><span class="stat-label">验证成功次数</span></div>
-                <div class="stat-item"><span class="stat-number">194</span><span class="stat-label">失败观测次数</span></div>
+                <div class="stat-item"><span class="stat-number">154</span><span class="stat-label">错误记录</span></div>
+                <div class="stat-item"><span class="stat-number">252</span><span class="stat-label">验证成功次数</span></div>
+                <div class="stat-item"><span class="stat-number">214</span><span class="stat-label">失败观测次数</span></div>
                 <div class="stat-item"><span class="stat-number">0</span><span class="stat-label">环境待办未确认</span></div>
             </div>
         </div>
@@ -67,6 +67,967 @@
                 <div class="entry-header">
                     <div class="entry-left">
                         <span class="serial">1</span>
+                        <span class="error-type default">SQLError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">6e8c4c0180bd0e29</span>
+                </div>
+                <div class="error-message">(psycopg2.errors.AmbiguousColumn) column reference &quot;declaration_no&quot; is ambiguous</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788735162914_dsgac7fbr
+代码片段: SELECT
+  company_name,
+  COUNT(*) AS decl_cnt,
+  COUNT(DISTINCT declaration_no) AS distinct_decl,
+  SUM(total_value) AS sum_total_value,
+  SUM(declared_amount) AS sum_declared_amount,
+  MIN(declaration_date) AS min_date,
+  MAX(declaration_date) AS max_date,
+  COUNT(DISTINCT trade_mode) AS trade_mode_cnt,
+  COUNT(DISTINCT port_of_entry) AS port_cnt,
+  COUNT(DISTINCT destination_port) AS dest_port_cnt
+FROM customs_declarations d
+JOIN (
+  SELECT declaration_no, SUM(declared_amount) AS declared_amount
+  FROM customs_declaration_items
+  GROUP BY declaration_no
+) a ON a.declaration_no = d.declaration_no
+WHERE d.i_e_flag = 'I'
+GROUP BY company_name
+ORDER BY decl_cnt DESC;</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>WITH item_agg AS (
+  SELECT declaration_no, SUM(declared_amount) AS declared_amount
+  FROM customs_declaration_items
+  GROUP BY declaration_no
+)
+SELECT
+  d.company_name,
+  d.company_code,
+  COUNT(*) AS decl_cnt,
+  COUNT(DISTINCT d.declaration_no) AS distinct_decl,
+  SUM(d.total_value) AS sum_total_value,
+  SUM(ia.declared_amount) AS sum_declared_amount,
+  MIN(d.declaration_date) AS min_date,
+  MAX(d.declaration_date) AS max_date,
+  COUNT(DISTINCT d.trade_mode) AS trade_mode_cnt,
+  COUNT(DISTINCT d.port_of_entry) AS port_cnt,
+  COUNT(DISTINCT d.destination_port) AS dest_port_cnt
+FROM customs_declarations d
+JOIN item_agg ia ON ia.declaration_no = d.declaration_no
+WHERE d.i_e_flag = 'I'
+GROUP BY d.company_name, d.company_code
+ORDER BY decl_cnt DESC;</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：[SQL OK] source=postgresql@postgres@localhost:5432/cus, dialect=postgresql, rows=4926, columns=11, truncated=false, duration_ms=103, sql_notes=none
+[SQL Output] generated/sql_result_postgresql_postgres_localhost_5432_cus_20260907_065401.parquet
+[CSV Compatibility] generated/sql_result_postgresql_postgres_localhost_5432_cus_20260907_065401.csv
+[Dataset Metadata] generated/sql_result_postgresql_post...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 22:53:52</span>
+                    <span>🕒 更新时间: 2026-09-06 22:54:01</span>
+                    <span>✅ 最近验证: 2026-09-06 22:54:01</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 0</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">2</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">81de851934ad01ac</span>
+                </div>
+                <div class="error-message">s=&quot;replace&quot;)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob
+
+# 找 .runtime_bin 下所有文件真实路径
+for p in glob.glob(__import__('artifact_paths').resolve_artifact_path(os.path.join(os.getcwd(), &quot;.runtime_bin&quot;, &quot;*&quot;), '/Users/m4max/IdeaProjects...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os
+
+GENERATED_DIR = os.environ.get(&quot;GENERATED_DIR&quot;, os.path.join(os.getcwd(), &quot;generated&quot;))
+md_path = os.path.join(GENERATED_DIR, &quot;山东企业进口行为特点分析报告.md&quot;)
+
+report = &quot;&quot;&quot;# 山东企业进口行为特点分析报告
+
+## 一、分析概览与范围
+
+本报告以 cus 数据库（PostgreSQL@localhost:5432/cus）为分析对象，覆盖 customs_declarations（报关单表头，10000 票）、customs_declaration_items（报关单表体，29909 行）两张核心业务表，并与 manifests、manifest_declarations 的关联结构核对。申报时间范围为 2026-01-26 至 2026-04-25。
+
+### 山东企业识别口径
+
+对全量企业名称进行山东省 16 个地市及省名关键词匹配，结果仅有“青岛”相关名称命中，共识别出 1250 票、1 个企业名称（青岛远洋贸易），其余 8750 票不含山东省内其他行政区划关键词。company_code 字段（C0001-C9999 等）虽每个编号对应一票，但同一企业名称名下出现 1250 个不同 company_code，无法作为注册地或企业唯一标识使用，故本报告以“企业名称含青岛”作为山东企业操作化口径，并在正文中同步说明其覆盖面局限。
+
+## 二、核心发现摘要
+
+一、山东（青岛）企业样本共 1250 票，占全库 12.5%，进口金额 6.50 亿元，占全库 12.76%，单企业规模居全库第一。
+
+二、样本呈现高度单一的企业画像：全部由青岛远洋贸易一家企业申报，全部采用跨境电商贸易方式，100% 人民币结算；与之相对，全库其他企业贸易方式呈 8 类等分、币制 4 类等分结构。
+
+三、商品结构覆盖 20 个 HS 编码，电机电气设备类（HS85）项数最多，占全部明细项的四分之一；高频商品为汽车零部件、纺织面料、光学镜头、食品原料、钢材制品等，单票含 1 至 5 项商品。
+
+四、来源地呈“十国均分”结构：新加坡、意大利、日本、美国、澳大利亚、英国、中国、德国、法国、韩国各占约 10%。其中存在原产国登记为中国的进口明细（372 项、320 票），与正常进口原产国逻辑偏离，值得注意。
+
+五、物流路径高度固化：1250 票全部为青岛港进境、目的地西安，无任何第二路径；而全库其余 7 家企业各对应单一港口组合，青岛样本只是其中之一，但口岸单一性本身构成行为特征。
+
+六、进口时间呈周期脉冲特征：13 个自然周内票数在 83、84、111、112 四档间交替，周与周之间的“83/111 交替”模式稳定，与真实进口需求的连续波动特征不完全吻合。
+
+## 三、山东企业识别口径与总体进口概况
+
+### 3.1 样本量与口径核对
+
+全库报关单 10000 票；企业名称去重 8 家，各 1250 票。青岛远洋贸易为唯一山东口径企业，1250 票、进口金额 650,334,273.54 元，票均金额 520,267.42 元，略高于全库其他企业均值 508,015.10 元。
+
+重要数据事实：青岛远洋贸易对应 1250 个不同的 company_code，证明该字段在本库中为“票号级序号”而非“企业编码”，不能用于企业身份归并。按公司名称口径，全库仅 8 家企业，每家企业 1250 票，企业间票数完全均等，集中度指标 CR8=100%。
+
+### 3.2 进口规模与时间趋势
+
+青岛企业月度票数与金额随全库同步变化：2026 年 1 月 83 票（4525 万元）、2 月 389 票（2.02 亿元）、3 月 416 票（2.19 亿元）、4 月 362 票（1.84 亿元），月度金额占比稳定在 12.6%-15.3% 之间。周度数据显示更细的周期：83/84 票与 111/112 票交替出现，形成“低周-高周”脉冲，而非逐周平滑变化。
+
+![山东企业月度进口趋势](chart_1_shandong_monthly_trend.png)
+
+图 1 山东（青岛）企业月度进口票数与金额趋势。左图为票数趋势，右图为金额趋势（百万元）。青岛企业走势与全库其他企业基本同步，但周度呈固定档位脉冲式分布。
+
+## 四、进口商品结构特点
+
+### 4.1 商品品类与 HS 分布
+
+青岛企业 1250 票对应商品明细 3764 项，单票平均 3.01 项、最多 5 项。HS 编码去重 20 个，商品名称去重 20 个，呈“一类商品对应一个 HS4 编码”的完全平行结构。
+
+HS 前 2 位分布显示：电机电气设备（85，939 项）一枝独秀，占 24.9%；其后为车辆及其零件（87，213 项）、化学纤维长丝（54，210 项）、光学/医疗仪器（90，207 项）、杂项食品（21，201 项）、肥料（31，200 项）、钢铁制品（73，200 项）等，各占 5% 左右。前 10 个 HS 大类合计 2524 项，占 67%。
+
+主要进口商品（按明细项数）：汽车零部件（213 项）、纺织面料（210 项）、光学镜头（207 项）、食品原料（201 项）、钢材制品（200 项）、化工原料（200 项）、锂电池（197 项）、集成电路芯片（194 项）、化妆品（194 项）、塑料制品（192 项）。申报单价中位数集中在 4400-5500 元区间，波动较小。
+
+![山东企业商品结构](chart_2_shandong_product_structure.png)
+
+图 2 山东（青岛）企业进口商品结构。左图为 HS 大类前 10 项数分布，右图为商品名称频次前 10。电机电气设备类显著领先。
+
+### 4.2 量价结构与数据约束说明
+
+对表体申报单价和第一法定数量做汇总校验发现：单价×数量合计与表头总价比值中位数为 141 倍，说明表体数量单位与金额字段并非与表头总价同一口径，无法用表体还原各商品金额。因此本报告对商品结构的判断基于项数、频次、申报单价分布，金额层面仅使用表头 total_value。这是本次分析最重要的数据质量边界。
+
+## 五、来源地结构特点
+
+### 5.1 原产国分布
+
+青岛企业原产国覆盖 10 个代码，呈罕见的高度均匀分布：新加坡 408 项（10.84%）、意大利 383 项（10.18%）、日本 382 项（10.15%）、美国 379 项（10.07%）、澳大利亚 376 项（9.99%）、英国 373 项（9.91%）、中国 372 项（9.88%）、德国 366 项（9.72%）、法国 365 项（9.70%）、韩国 360 项（9.56%）。
+
+从票维度看，73% 的票含 2-4 个原产国，单票含 5 国的占 6%；含中国为原产国的票共 320 票。原产国多样性高于常规单一贸易主体的实际来源集中度，且“中国作为原产国的进口行为”需要业务解释或数据订正。
+
+![山东企业原产国分布](chart_3_shandong_or</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：MD 报告已写入: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx/generated/山东企业进口行为特点分析报告.md
+字符数: 6160
+</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 14:10:03</span>
+                    <span>🕒 更新时间: 2026-09-06 14:10:48</span>
+                    <span>✅ 最近验证: 2026-09-06 14:10:48</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">3</span>
+                        <span class="error-type ValueError">ValueError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">b9fe365f790864f1</span>
+                </div>
+                <div class="error-message">Unexpected value for 'dtype': 'datetime64[D]'. Must be 'datetime64[s]', 'datetime64[ms]', 'datetime64[us]', 'datetime64[ns]' or DatetimeTZDtype'.</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+font_dirs = [&quot;/Users/m4max/IdeaProjects/De...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+font_dirs = [&quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts&quot;]
+for d in font_dirs:
+    if os.path.isdir(__import__('artifact_paths').resolve_artifact_path(d, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        for f in os.listdir(__import__('artifact_paths').resolve_artifact_path(d, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+            if f.endswith((&quot;.ttf&quot;, &quot;.otf&quot;, &quot;.ttc&quot;)):
+                try:
+                    font_manager.fontManager.addfont(os.path.join(d, f))
+                except Exception:
+                    pass
+avail = {f.name for f in font_manager.fontManager.ttflist}
+use_font = next((c for c in [&quot;PingFang SC&quot;,&quot;SimHei&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,&quot;Hiragino Sans GB&quot;] if c in avail), None)
+if use_font:
+    plt.rcParams[&quot;font.sans-serif&quot;] = [use_font]
+plt.rcParams[&quot;axes.unicode_minus&quot;] = False
+
+GENERATED_DIR = os.environ.get(&quot;GENERATED_DIR&quot;, os.path.join(os.getcwd(), &quot;generated&quot;))
+df = pd.read_csv(__import__('artifact_paths').resolve_artifact_path(os.path.join(GENERATED_DIR, &quot;generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_220744.csv&quot;), '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx'))
+qd = pd.read_csv(__import__('artifact_paths').resolve_artifact_path(os.path.join(GENERATED_DIR, &quot;generated/qd_items_analysis_base.csv&quot;), '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx'))
+uniq = df.drop_duplicates(&quot;declaration_no&quot;).copy()
+uniq[&quot;declaration_date&quot;] = pd.to_datetime(uniq[&quot;declaration_date&quot;])
+qd_uniq = uniq[uniq.shandong_flag == &quot;青岛(山东)&quot;].copy()
+other_uniq = uniq[uniq.shandong_flag != &quot;青岛(山东)&quot;].copy()
+
+# ---- 周分布（修复） ----
+qd_uniq[&quot;period&quot;] = qd_uniq.declaration_date.dt.to_period(&quot;W&quot;).astype(str)
+other_uniq[&quot;period&quot;] = other_uniq.declaration_date.dt.to_period(&quot;W&quot;).astype(str)
+week_qd = qd_uniq.groupby(&quot;period&quot;).size().rename(&quot;青岛&quot;)
+week_ot = other_uniq.groupby(&quot;period&quot;).size().rename(&quot;其他&quot;)
+week = pd.concat([week_qd, week_ot], axis=1).fillna(0).astype(int)
+print(&quot;== 周度分布（票数）==&quot;)
+print(week.to_string())
+
+# ---- 票额×项数交叉 ----
+item_per = qd.groupby(&quot;declaration_no&quot;).size().rename(&quot;每票项数&quot;)
+per = qd_uniq.set_index(&quot;declaration_no&quot;).join(item_per)
+print(&quot;\n== 票额×每票项数(青岛) ==&quot;)
+print(per.groupby(&quot;每票项数&quot;).total_value.agg([&quot;count&quot;,&quot;mean&quot;,&quot;min&quot;,&quot;max&quot;]).round(2).to_string())
+
+# ---- 金额分段（青岛 vs 其他） ----
+def seg(v):
+    return pd.cut(v, bins=[0, 1e5, 3e5, 5e5, 7e5, 1e6, 1e7],
+                  labels=[&quot;~10万&quot;,&quot;10-30万&quot;,&quot;30-50万&quot;,&quot;50-70万&quot;,&quot;70-100万&quot;,&quot;&gt;100万&quot;])
+uniq[&quot;金额段&quot;] = seg(uniq.total_value)
+cross = pd.crosstab(uniq.金额段, uniq.shandong_flag, normalize=&quot;columns&quot;) * 100
+print(&quot;\n== 金额段结构（列占比%） ==&quot;)
+print(cross.round(2).to_string())
+
+# ---- 币制对比（青岛vs其他，青岛全CNY已确认，其他展示） ----
+</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：== 周度分布（票数）==
+                        青岛   其他
+period                         
+2026-01-26/2026-02-01   83  694
+2026-02-02/2026-02-08  111  666
+2026-02-09/2026-02-15   83  694
+2026-02-16/2026-02-22  111  666
+2026-02-23/2026-03-01   84  693
+2026-03-02/2026-03-08  111  666
+2026-03-09/2026-03-15   83  694
+2026-03-16/2026-03-22  111  666
+2026-03-23/2026-03-29   83  694
+2026-03-30/2026-04-05  111  666
+20...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 14:09:31</span>
+                    <span>🕒 更新时间: 2026-09-06 14:09:42</span>
+                    <span>✅ 最近验证: 2026-09-06 14:09:42</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">4</span>
+                        <span class="error-type TypeError">TypeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">312dbc5abea444f5</span>
+                </div>
+                <div class="error-message">ufunc 'divide' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+font_dirs = [&quot;/Users/m4max/IdeaProjects/De...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+font_dirs = [&quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts&quot;]
+for d in font_dirs:
+    if os.path.isdir(__import__('artifact_paths').resolve_artifact_path(d, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        for f in os.listdir(__import__('artifact_paths').resolve_artifact_path(d, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+            if f.endswith((&quot;.ttf&quot;, &quot;.otf&quot;, &quot;.ttc&quot;)):
+                try: font_manager.fontManager.addfont(os.path.join(d, f))
+                except Exception: pass
+avail = {f.name for f in font_manager.fontManager.ttflist}
+use_font = next((c for c in [&quot;PingFang SC&quot;,&quot;SimHei&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,&quot;Hiragino Sans GB&quot;] if c in avail), None)
+if use_font:
+    plt.rcParams[&quot;font.sans-serif&quot;] = [use_font]
+plt.rcParams[&quot;axes.unicode_minus&quot;] = False
+
+GENERATED_DIR = os.environ.get(&quot;GENERATED_DIR&quot;, os.path.join(os.getcwd(), &quot;generated&quot;))
+df = pd.read_csv(__import__('artifact_paths').resolve_artifact_path(os.path.join(GENERATED_DIR, &quot;generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_220744.csv&quot;), '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx'))
+uniq = df.drop_duplicates(&quot;declaration_no&quot;).copy()
+
+comp = uniq.groupby([&quot;company_name&quot;, &quot;shandong_flag&quot;]).agg(
+    票数=(&quot;declaration_no&quot;, &quot;count&quot;),
+    总金额=(&quot;total_value&quot;, &quot;sum&quot;)
+).sort_values(&quot;总金额&quot;, ascending=False).reset_index()
+comp[&quot;金额占比%&quot;] = (100 * comp.总金额 / comp.总金额.sum()).round(3)
+comp[&quot;累计占比%&quot;] = comp[&quot;金额占比%&quot;].cumsum().round(3)
+comp[&quot;票数占比%&quot;] = (100 * comp.票数 / comp.票数.sum()).round(3)
+
+total_val = comp.总金额.sum()
+def cr(n):
+    return 100.0 * comp.head(n).总金额.sum() / total_val
+
+print(&quot;== 全库8家企业（名）金额结构 ==&quot;)
+print(comp[[&quot;company_name&quot;,&quot;shandong_flag&quot;,&quot;票数&quot;,&quot;总金额&quot;,&quot;金额占比%&quot;,&quot;累计占比%&quot;]].to_string(index=False))
+print(f&quot;\nCR5(金额): {cr(5):.2f}%&quot;)
+print(f&quot;CR8(金额): {cr(8):.2f}%&quot;)
+print(&quot;企业数(名称):&quot;, len(comp))
+
+# 青岛远洋贸易是全库最大进口企业（第1名），票数占比 12.5%，金额占比 12.76%
+qd = comp[comp.company_name == &quot;青岛远洋贸易&quot;].iloc[0]
+print(&quot;\n青岛远洋贸易: 金额全库第1, 金额占比 %.3f%%, 票数占比 %.2f%%&quot; % (qd[&quot;金额占比%&quot;], qd[&quot;票数占比%&quot;]))
+
+# 青岛企业编码异常提示
+code_stats = uniq.groupby([&quot;company_name&quot;, &quot;shandong_flag&quot;]).agg(唯一编码数=(&quot;company_code&quot;, &quot;nunique&quot;), 票数=(&quot;declaration_no&quot;, &quot;count&quot;)).reset_index()
+print(&quot;\n企业名与company_code 关系:&quot;)
+print(code_stats.to_string(index=False))
+
+# 保存企业排名表
+comp.to_csv(__import__('artifact_paths').resolve_artifact_path(os.path.join(GENERATED_DIR, &quot;company_ranking.csv&quot;), '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx'), index=False, encoding=&quot;utf-8-sig&quot;)
+
+# 图
+fig, axes = plt.subplots(1, 2, figsize=(15, 5.5))
+comp_sorted = comp.sort_values(&quot;总金额&quot;, ascending=True)
+colors = [&quot;#C0392B&quot; if f == &quot;青岛(山东)&quot; else &quot;#5D6D7E&quot; for f in comp_sorted.shandong_fla</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：== 全库8家企业（名）金额结构 ==
+company_name shandong_flag   票数          总金额  金额占比%  累计占比%
+      青岛远洋贸易        青岛(山东) 1250 650334273.54 12.763 12.763
+     宁波进出口集团            其他 1250 646221811.81 12.682 25.445
+      大连航运公司            其他 1250 643117878.12 12.621 38.066
+    深圳科技贸易公司            其他 1250 635568826.91 12.473 50.539
+      广州国际物流            其他 1250 632700857.41 12.417 62.956
+      厦门贸易集团            其他...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 14:09:03</span>
+                    <span>🕒 更新时间: 2026-09-06 14:09:13</span>
+                    <span>✅ 最近验证: 2026-09-06 14:09:13</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">5</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">b989b08b239779ae</span>
+                </div>
+                <div class="error-message">Column(s) [</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+font_dirs = [&quot;/Users/m4max/IdeaProjects/De...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+font_dirs = [&quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts&quot;]
+for d in font_dirs:
+    if os.path.isdir(__import__('artifact_paths').resolve_artifact_path(d, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        for f in os.listdir(__import__('artifact_paths').resolve_artifact_path(d, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+            if f.endswith((&quot;.ttf&quot;, &quot;.otf&quot;, &quot;.ttc&quot;)):
+                try: font_manager.fontManager.addfont(os.path.join(d, f))
+                except Exception: pass
+avail = {f.name for f in font_manager.fontManager.ttflist}
+use_font = next((c for c in [&quot;PingFang SC&quot;,&quot;SimHei&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,&quot;Hiragino Sans GB&quot;] if c in avail), None)
+if use_font:
+    plt.rcParams[&quot;font.sans-serif&quot;] = [use_font]
+plt.rcParams[&quot;axes.unicode_minus&quot;] = False
+
+GENERATED_DIR = os.environ.get(&quot;GENERATED_DIR&quot;, os.path.join(os.getcwd(), &quot;generated&quot;))
+qd = pd.read_csv(__import__('artifact_paths').resolve_artifact_path(os.path.join(GENERATED_DIR, &quot;generated/qd_items_analysis_base.csv&quot;), '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx'))
+print(&quot;qd列名:&quot;, list(qd.columns))
+
+uniq_qd = qd.drop_duplicates(&quot;declaration_no&quot;).copy()
+print(&quot;青岛企业票数:&quot;, len(uniq_qd), &quot;票总金额:&quot;, uniq_qd.total_value.sum().round(2))
+print(&quot;总项行数:&quot;, len(qd), &quot;商品名称去重:&quot;, qd.product_name.nunique(), &quot;HS去重:&quot;, qd.hs_code.nunique())
+
+qd[&quot;hs2&quot;] = qd.hs_code.astype(str).str[:2]
+qd[&quot;hs4&quot;] = qd.hs_code.astype(str).str[:4]
+hs2_map = {
+    &quot;26&quot;:&quot;矿砂/矿渣&quot;, &quot;27&quot;:&quot;矿物燃料&quot;, &quot;28&quot;:&quot;无机化学品&quot;, &quot;29&quot;:&quot;有机化学品&quot;, &quot;30&quot;:&quot;药品&quot;,
+    &quot;31&quot;:&quot;肥料&quot;, &quot;38&quot;:&quot;杂项化学品&quot;, &quot;39&quot;:&quot;塑料及其制品&quot;, &quot;40&quot;:&quot;橡胶及其制品&quot;,
+    &quot;54&quot;:&quot;化学纤维长丝&quot;, &quot;72&quot;:&quot;钢铁&quot;, &quot;84&quot;:&quot;机械器具&quot;, &quot;85&quot;:&quot;电机电气设备&quot;,
+    &quot;87&quot;:&quot;车辆及其零件&quot;, &quot;90&quot;:&quot;光学/医疗仪器&quot;, &quot;94&quot;:&quot;家具寝具&quot;, &quot;10&quot;:&quot;谷物&quot;,
+    &quot;52&quot;:&quot;棉花&quot;, &quot;73&quot;:&quot;钢铁制品&quot;, &quot;20&quot;:&quot;蔬菜水果制品&quot;, &quot;33&quot;:&quot;精油及化妆盥洗品&quot;,
+    &quot;22&quot;:&quot;饮料酒醋&quot;, &quot;02&quot;:&quot;肉及食用杂碎&quot;, &quot;21&quot;:&quot;杂项食品&quot;, &quot;32&quot;:&quot;鞣料/染料/颜料&quot;,
+    &quot;34&quot;:&quot;洗涤剂/蜡&quot;, &quot;35&quot;:&quot;蛋白类胶&quot;, &quot;36&quot;:&quot;炸药火柴&quot;, &quot;37&quot;:&quot;照相用品&quot;, &quot;41&quot;:&quot;生革及皮革&quot;,
+    &quot;42&quot;:&quot;皮革制品&quot;, &quot;44&quot;:&quot;木及木制品&quot;, &quot;48&quot;:&quot;纸及纸板&quot;, &quot;61&quot;:&quot;针织服装&quot;, &quot;62&quot;:&quot;非针织服装&quot;,
+    &quot;63&quot;:&quot;其他纺织制品&quot;, &quot;64&quot;:&quot;鞋靴&quot;, &quot;70&quot;:&quot;玻璃及其制品&quot;, &quot;82&quot;:&quot;贱金属工具&quot;, &quot;83&quot;:&quot;贱金属杂项制品&quot;,
+    &quot;86&quot;:&quot;铁道车辆&quot;, &quot;88&quot;:&quot;航空器&quot;, &quot;89&quot;:&quot;船舶&quot;, &quot;91&quot;:&quot;钟表&quot;, &quot;92&quot;:&quot;乐器&quot;, &quot;95&quot;:&quot;玩具运动用品&quot;, &quot;96&quot;:&quot;杂项制品&quot;
+}
+qd[&quot;hs2_name&quot;] = qd.hs2.map(hs2_map).fillna(&quot;其他/未归类&quot;)
+
+print(&quot;\n== HS大类（前2位）项数分布 TOP15 ==&quot;)
+hs2_stat = qd.groupby([&quot;hs2&quot;,&quot;hs2_name&quot;]).size().rename(&quot;项次数&quot;).reset_index().sort_values(&quot;项次数&quot;, ascending=False).head(15)
+print(hs2_stat.to_string(index=False))
+
+item_cnt = qd.groupby(&quot;declaration_no&quot;).size().rename(&quot;每票项数&quot;)
+per = uniq_qd.set_index(&quot;declaration_no&quot;).join(item_cnt)
+print(&quot;\n== 票级结构（每票总金额/项数）描述统计 ==&quot;)
+print(per[[&quot;total_value&quot;,&quot;每票项数&quot;]].describe().round(2).to_string())
+
+# 表体金额估算 vs 表头总价 —— 该校验表体单价×数量是否近似等于表头金额
+est = qd.assign(item_val=lambda d: d.declared_price * d.first_qty</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：qd列名: ['decl_id', 'declaration_no', 'company_name', 'company_code', 'customs_code', 'trade_mode', 'currency', 'port_of_entry', 'destination_port', 'total_value', 'declaration_date', 'shandong_flag', 'item_no', 'product_name', 'hs_code', 'specification', 'origin_country', 'first_qty', 'first_unit', 'second_qty', 'second_unit', 'declared_price', 'item_value_est']
+青岛企业票数: 1250 票总金额: 650334273.54
+总项行数...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 14:08:32</span>
+                    <span>🕒 更新时间: 2026-09-06 14:08:43</span>
+                    <span>✅ 最近验证: 2026-09-06 14:08:43</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">6</span>
+                        <span class="error-type TypeError">TypeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">a0118e60493cc92c</span>
+                </div>
+                <div class="error-message">Object of type Timestamp is not JSON serializable</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import pandas as pd, numpy as np, psycopg2, json, os
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+BASE = &quot;/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated&quot;
+print(&quot;BASE =&quot;, BASE, &quot;exists =&quot;, os.path.isdir(BASE))
+
+font_dir = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+if os.path.isdir(font_dir):
+    for fname in os.listdir(font_dir):
+        if fname.lower()...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, json
+import pandas as pd
+import numpy as np
+import psycopg2
+
+BASE = &quot;/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated&quot;
+
+conn = psycopg2.connect(host='127.0.0.1', port=5432, database='cus',
+                        user='postgres', password='yuanmugui8', connect_timeout=6)
+decl = pd.read_sql('SELECT * FROM customs_declarations', conn)
+items = pd.read_sql('SELECT * FROM customs_declaration_items', conn)
+mans = pd.read_sql('SELECT * FROM manifests', conn)
+md = pd.read_sql('SELECT * FROM manifest_declarations', conn)
+conn.close()
+decl['declaration_date'] = pd.to_datetime(decl['declaration_date'])
+
+SD_KW = r'青岛|烟台|济南|威海|潍坊|日照|临沂|淄博|东营|济宁|泰安|德州|聊城|滨州|菏泽|枣庄|山东'
+GD_KW = r'广东|广州|深圳|珠海|汕头|佛山|韶关|湛江|肇庆|江门|茂名|惠州|梅州|汕尾|河源|阳江|清远|东莞|中山|潮州|揭阳|云浮'
+decl['is_sd'] = decl['company_name'].astype(str).str.contains(SD_KW, regex=True, na=False)
+decl['is_gd'] = decl['company_name'].astype(str).str.contains(GD_KW, regex=True, na=False)
+sd_imp = decl[(decl['is_sd']) &amp; (decl['i_e_flag'] == 'I')].copy()
+gd_imp = decl[(decl['is_gd']) &amp; (decl['i_e_flag'] == 'I')].copy()
+sd_items = items[items['declaration_no'].isin(sd_imp['declaration_no'])].copy()
+gd_items = items[items['declaration_no'].isin(gd_imp['declaration_no'])].copy()
+sd_imp['month'] = sd_imp['declaration_date'].dt.to_period('M').astype(str)
+
+def records(df):
+    return json.loads(df.astype(object).to_json(orient='records', force_ascii=False))
+
+# T1
+t1 = sd_imp.groupby('month').agg(票数=('declaration_no', 'count'), 总金额=('total_value', 'sum')).reset_index()
+# T2
+def mode_tab(df):
+    g = df.groupby('trade_mode').agg(票数=('declaration_no', 'count'), 金额=('total_value', 'sum')).reset_index()
+    g['金额占比%'] = (g['金额'] / g['金额'].sum() * 100).round(2)
+    g['票数占比%'] = (g['票数'] / g['票数'].sum() * 100).round(2)
+    return g.sort_values('金额', ascending=False)
+tm_sd = mode_tab(sd_imp); tm_gd = mode_tab(gd_imp)
+# T3
+hs_sum = (sd_items.assign(hs2=sd_items['hs_code'].astype(str).str[:2])
+          .groupby(['hs2', 'product_name'])
+          .agg(商品项数=('item_no', 'count'), 进口报关单数=('declaration_no', 'nunique'))
+          .reset_index().sort_values('商品项数', ascending=False))
+# T4
+occ_sd = (sd_items.groupby('origin_country').agg(商品项数_山东=('item_no', 'count'), 进口报关单数_山东=('declaration_no', 'nunique')).reset_index())
+occ_sd['占山东比重%'] = (occ_sd['商品项数_山东'] / occ_sd['商品项数_山东'].sum() * 100).round(2)
+occ_gd = (gd_items.groupby('origin_country').agg(商品项数_广东=('item_no', 'count'), 进口报关单数_广东=('declaration_no', 'nunique')).reset_index())
+occ_gd['占广东比重%'] = (occ_gd['商品项数_广东'] / occ_gd['商品项数_广东'].sum() * 100).round(2)
+occ_m = occ_sd.merge(occ_gd, on='origin_country', how='outer').fillna(0).sort_values('商品项数_山东', ascending=False)
+occ15 = occ_m.head(15)
+# T5
+pp = (sd_imp.groupby('port_of_entry').agg(票数=('declaration_no', 'count'), 金额=('total_value', 'sum')).reset_index().sort_values('票数', ascending=False))
+dp = (sd_imp.groupby('destination_port').agg(票数=('declaration_no', 'count'), 金额=('total_value', 'sum')).reset_index().sort_values('票数', ascending=False))
+md_merged = md.merge(decl[['id', 'declaration_no']], left_on='declaration_id', right_on='id', how='left')
+sd_md = md_merged[md_merged['declaration_no'].isin(sd_imp['declaration_no'])]
+sd_man = sd_md.merge(mans, left_on='man</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：汇总已保存: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated/sd_import_analysis_summary.json
+
+===== T4 原产国对比 =====
+origin_country  商品项数_山东  进口报关单数_山东  占山东比重%  商品项数_广东  进口报关单数_广东  占广东比重%
+            SG      195        172   10.92      361        320    9.67
+            GB      182        159   10.19      401        354   10.74
+            IT      18...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 12:15:02</span>
+                    <span>🕒 更新时间: 2026-09-06 12:15:13</span>
+                    <span>✅ 最近验证: 2026-09-06 12:15:13</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">7</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">1361943d7fa24b11</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated/generated/raw_customs_declarations.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, re
+import pandas as pd
+import numpy as np
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+out_dir = os.environ.get(&quot;GENERATED_DIR&quot;, &quot;generated&quot;)
+os.makedirs(out_dir, exist_ok=True)
+
+font_dir = &quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts&quot;
+if os.path.isdir(font_dir):
+    for f in os.listdir(font_dir):
+        if f.lower().endswith(('.ttf', '.otf', '.ttc')):
+            try:
+                font_mana...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob
+from pathlib import Path
+
+print(&quot;cwd =&quot;, os.getcwd())
+print(&quot;GENERATED_DIR =&quot;, os.environ.get(&quot;GENERATED_DIR&quot;))
+print(&quot;exists(GENERATED_DIR) =&quot;, os.path.exists(os.environ.get(&quot;GENERATED_DIR&quot;, &quot;&quot;)))
+
+# 列出当前目录结构（不超过4层）
+def walk(p, depth=4):
+    p = Path(p)
+    if not p.exists():
+        return
+    for f in sorted(p.rglob('*'))[:300]:
+        if f.is_file() and ('raw_customs' in f.name or f.name.endswith('.csv')):
+            rel = f.relative_to(p)
+            parts = rel.parts
+            if len(parts) &lt;= depth:
+                print(&quot; FILE:&quot;, f)
+
+for root in [&quot;.&quot;, &quot;generated&quot;, os.environ.get(&quot;GENERATED_DIR&quot;, &quot;&quot;)]:
+    if root and os.path.exists(root):
+        print(&quot;\n=== 扫描目录:&quot;, os.path.abspath(root), &quot;===&quot;)
+        walk(root)
+
+# 全局查找 raw 文件
+print(&quot;\n=== 全盘查找 raw_customs_declarations.csv ===&quot;)
+for f in glob.glob(&quot;/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_*/**/raw_customs_declarations.csv&quot;, recursive=True):
+    print(&quot;找到:&quot;, f)</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：cwd = /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm
+GENERATED_DIR = /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated
+exists(GENERATED_DIR) = True
+
+=== 扫描目录: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm ===
+ FILE: generated/raw_customs_declaration_i...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 12:10:46</span>
+                    <span>🕒 更新时间: 2026-09-06 12:11:07</span>
+                    <span>✅ 最近验证: 2026-09-06 12:11:07</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">8</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -113,7 +1074,756 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">2</span>
+                        <span class="serial">9</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">48d7e3d5e6d89216</span>
+                </div>
+                <div class="error-message">hs2</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788675460375_2r4mlkdto
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, warnings, math
+import pandas as pd
+import numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+
+warnings.filterwarnings(&quot;ignore&quot;)
+
+# ---- 稳定输出目录 ----
+ROOT = os.getcwd()
+OUT = os.path.join(ROOT, &quot;generated&quot;)
+os.makedirs(OUT, exist_ok=True)
+print(&quot;ROOT =&quot;, ROOT)
+print(&quot;OUT =&quot;, OUT)
+
+# ---- 定位 4 个 SQL CSV（从 OUT 目录搜） ----
+sql_files = sorted(glob.glob(os.path.join(OUT, &quot;sql_result_*.csv&quot;)))
+print(&quot;发现物化 CSV 数量:&quot;, len(sql_files))
+for fp in s...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, warnings
+import pandas as pd
+import numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+
+warnings.filterwarnings(&quot;ignore&quot;)
+ROOT = os.getcwd()
+OUT = os.path.join(ROOT, &quot;generated&quot;)
+os.makedirs(OUT, exist_ok=True)
+
+# 定位 SQL 物化文件
+files = sorted(glob.glob(os.path.join(OUT, &quot;sql_result_*.csv&quot;)))
+mp = {&quot;dec&quot;: None, &quot;items&quot;: None, &quot;manifests&quot;: None, &quot;md&quot;: None}
+for fp in files:
+    b = os.path.basename(fp)
+    if &quot;141949&quot; in b: mp[&quot;dec&quot;] = fp
+    elif &quot;141951&quot; in b: mp[&quot;items&quot;] = fp
+    elif &quot;141955&quot; in b: mp[&quot;manifests&quot;] = fp
+    elif &quot;141957&quot; in b: mp[&quot;md&quot;] = fp
+assert all(mp.values())
+
+df_dec = pd.read_csv(mp[&quot;dec&quot;], parse_dates=[&quot;declaration_date&quot;])
+df_items = pd.read_csv(mp[&quot;items&quot;], dtype={&quot;hs_code&quot;: str})
+df_gd_hdr = df_dec[df_dec[&quot;company_name&quot;].str.contains(&quot;广州|深圳&quot;, na=False)].copy()
+gd_decl_nos = set(df_gd_hdr[&quot;declaration_no&quot;])
+df_gd_items = df_items[df_items[&quot;declaration_no&quot;].isin(gd_decl_nos)].copy()
+hs2 = df_gd_items[&quot;hs_code&quot;].astype(str).str.replace(&quot;.&quot;, &quot;&quot;, regex=False).str[:2]
+df_gd_items[&quot;hs2&quot;] = hs2
+
+# ---------- 补齐：HS 集中度 ----------
+print(&quot;广东企业 HS2 章商品明细 TOP10：&quot;)
+top_ch = df_gd_items.groupby(&quot;hs2&quot;).size().sort_values(ascending=False)
+print(top_ch.head(10).to_string())
+total_gd_items = len(df_gd_items)
+print(f&quot;广东企业商品明细总条数 = {total_gd_items}&quot;)
+print(f&quot;TOP5 HS章 商品明细占比 = {top_ch.head(5).sum() / total_gd_items * 100:.2f}%&quot;)
+print(f&quot;TOP10 HS章 商品明细占比 = {top_ch.head(10).sum() / total_gd_items * 100:.2f}%&quot;)
+
+# ---------- 贸易方式对比图 ----------
+fig, ax = plt.subplots(figsize=(9, 4.5))
+tw_all = df_dec[&quot;trade_mode&quot;].value_counts().sort_index()
+tw_gd = df_gd_hdr[&quot;trade_mode&quot;].value_counts().sort_index()
+x = tw_all.index
+x_pos = np.arange(len(x))
+bw = 0.38
+ax.bar(x_pos - bw / 2, tw_all.values, width=bw, color=&quot;#8FAADC&quot;, label=&quot;全体企业&quot;)
+gd_vals = [tw_gd.get(v, 0) for v in x]
+ax.bar(x_pos + bw / 2, gd_vals, width=bw, color=&quot;#C0504D&quot;, label=&quot;广东企业（广州/深圳）&quot;)
+for i, v in enumerate(tw_all.values):
+    ax.text(i - bw / 2, v + 8, int(v), ha=&quot;center&quot;, fontsize=8)
+for i, v in enumerate(gd_vals):
+    if v &gt; 0:
+        ax.text(i + bw / 2, v + 8, int(v), ha=&quot;center&quot;, fontsize=8)
+ax.set_xticks(x_pos)
+ax.set_xticklabels(x, rotation=30, ha=&quot;right&quot;, fontsize=9)
+ax.set_ylabel(&quot;报关单量（单）&quot;)
+ax.set_title(&quot;贸易方式报关单量对比：全体 vs 广东企业&quot;, fontsize=13)
+ax.legend()
+fig.tight_layout()
+p6 = os.path.join(OUT, &quot;task6_贸易方式对比.png&quot;)
+fig.savefig(p6, dpi=130)
+plt.close(fig)
+print(&quot;已保存:&quot;, p6)
+
+# ---------- 广东原产国/来源地 汇总数据 ----------
+print(&quot;\n广东企业原产国分布（含item与报关单数）：&quot;)
+oc_gd = df_gd_items.groupby(&quot;origin_country&quot;).agg(
+    item数=(&quot;item_no&quot;, &quot;count&quot;),
+    报关单数=(&quot;declaration_no&quot;, &quot;nunique&quot;)
+).sort_values(&quot;item数&quot;, ascending=False)
+print(oc_gd.to_string())
+
+# ---------- 汇总关键数值（供报告使用） ----------
+summary = {
+    &quot;数据范围&quot;: &quot;2026-01-26 ~ 2026-04-25&quot;,
+    &quot;总报关单数&quot;: int(len(df_dec)),
+    &quot;广东企业报关单数&quot;: int(len(df_gd_hdr)),
+    &quot;广东企业占比&quot;: round(len(df_gd_hdr) / len(df_dec) * 100, 2),
+    &quot;广东企业名单&quot;: df_gd_hdr[&quot;company_name&quot;].value_counts().to_dict(),
+    &quot;广东企业贸易方式&quot;: df_gd_hdr[&quot;trade_mode&quot;].value_counts().to_dict(),
+    &quot;广东企业币制&quot;: df_gd_hdr[&quot;currency&quot;].value_counts().to_dict(),
+    &quot;广东企业进境口岸&quot;: df_gd_hdr[&quot;port_of_entry&quot;].value_counts().to_dict(),
+    &quot;广东企业目的地&quot;: df_gd_hdr[&quot;destination_port&quot;].value_counts().to_dict(),
+    &quot;广东企业商品明细条数&quot;: int(total_gd_items),
+  </code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：广东企业 HS2 章商品明细 TOP10：
+hs2
+85    1881
+26     408
+31     400
+94     385
+39     379
+44     377
+90     373
+87     370
+88     369
+33     367
+广东企业商品明细总条数 = 7464
+TOP5 HS章 商品明细占比 = 46.26%
+TOP10 HS章 商品明细占比 = 71.13%
+已保存: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788675460375_2r4mlkdto/generated/task6_贸易方式对比.png
+
+广东企业原产国分布（含item与报关单数）：
+                item数  报关单数
+origin_country  ...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 06:22:43</span>
+                    <span>🕒 更新时间: 2026-09-06 06:23:00</span>
+                    <span>✅ 最近验证: 2026-09-06 06:23:00</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">10</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">92d48b7f17c7895d</span>
+                </div>
+                <div class="error-message">匹配率</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np, matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+
+for fname in ['STHeiti.ttf', 'simhei.ttf']:
+    fp = os.path.join('/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts', fname)
+    if os.path.exists(fp):
+        fm.fontManager.addfont(fp)
+        plt.rcParams['font.family'] = fm.FontProperties(fname=fp).get_name()
+        break
+plt.rcParams['axes.unicode_minus'] = False
+
+gdir = os.environ['GE...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np, matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+
+for fname in ['STHeiti.ttf', 'simhei.ttf']:
+    fp = os.path.join('/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts', fname)
+    if os.path.exists(fp):
+        fm.fontManager.addfont(fp)
+        plt.rcParams['font.family'] = fm.FontProperties(fname=fp).get_name()
+        break
+plt.rcParams['axes.unicode_minus'] = False
+
+gdir = os.environ['GENERATED_DIR']
+def get_sql_csv(tag, dtype=None):
+    cs = [f for f in os.listdir(gdir) if tag in f and f.endswith('.csv')]
+    assert len(cs) == 1, f'{tag}: {cs}'
+    return pd.read_csv(os.path.join(gdir, cs[0]), dtype=dtype)
+
+# 舱单关联汇总（SQL输出：141235）
+mf = get_sql_csv('141235')
+mf['匹配率'] = (mf['有关联舱单数'] / mf['报关单数'] * 100).round(1)
+print('各企业舱单关联率:')
+print(mf[['企业','报关单数','有关联舱单数','匹配率']].sort_values('匹配率').to_string(index=False))
+
+fig, ax = plt.subplots(figsize=(9, 5))
+sub = mf.sort_values('匹配率')
+colors = ['#d62728' if c in ('广州国际物流', '深圳科技贸易公司') else '#1f77b4' for c in sub['企业']]
+bars = ax.barh(sub['企业'], sub['匹配率'], color=colors)
+for bar, v in zip(bars, sub['匹配率']):
+    ax.text(bar.get_width() + 0.2, bar.get_y() + bar.get_height() / 2, f'{v:.1f}%', va='center', fontsize=9)
+ax.set_xlabel('舱单关联率(%)')
+ax.set_title('各企业进口报关单与舱单关联率对比（每企业1250票）')
+ax.set_xlim(0, 65)
+plt.tight_layout()
+fig_path = os.path.join(gdir, '广东企业舱单关联率.png')
+plt.savefig(fig_path, dpi=120)
+print('舱单关联率图已保存:', fig_path)
+
+# 主明细
+df = get_sql_csv('141104', dtype={
+    'declaration_no': str, 'company_name': str, 'customs_code': str,
+    'company_code': str, 'trade_mode': str, 'currency': str,
+    'port_of_entry': str, 'destination_port': str, 'product_name': str,
+    'hs_code': str, 'origin_country': str, 'first_unit': str, 'second_unit': str,
+})
+df['is_gd'] = df['company_name'].isin(['广州国际物流', '深圳科技贸易公司'])
+decl = df.drop_duplicates('declaration_no').copy()
+decl['declaration_date'] = pd.to_datetime(decl['declaration_date'])
+
+# 月度构成
+decl['month'] = decl['declaration_date'].dt.to_period('M').astype(str)
+decl['主体'] = np.where(decl['is_gd'], '广东', '其他')
+monthly = decl.groupby(['month', '主体'])['declaration_no'].count().unstack(fill_value=0)
+monthly['广东占比%'] = monthly['广东'] / monthly.sum(axis=1) * 100
+print('\n月度构成及广东占比:')
+print(monthly.round(1).to_string())
+
+fig, ax1 = plt.subplots(figsize=(10, 5))
+x = np.arange(len(monthly))
+w = 0.35
+ax1.bar(x - w/2, monthly['其他'], w, label='其他企业', color='#d3d3d3')
+ax1.bar(x + w/2, monthly['广东'], w, label='广东企业', color='#1f77b4')
+ax1.set_xticks(x); ax1.set_xticklabels(monthly.index)
+ax1.set_ylabel('报关单票数')
+ax1.set_title('月度进口报关单票数：广东企业 vs 其他企业')
+ax1.legend(loc='upper left')
+for i, (o, g) in enumerate(zip(monthly['其他'], monthly['广东'])):
+    ax1.text(i + w/2, g + 18, f'{g}', ha='center', fontsize=9, color='#1f77b4')
+    ax1.text(i - w/2, o + 18, f'{o}', ha='center', fontsize=9, color='grey')
+plt.tight_layout()
+fig_path2 = os.path.join(gdir, '广东企业月度规模对比.png')
+plt.savefig(fig_path2, dpi=120)
+print('月度对比图已保存:', fig_path2)
+
+# 原产国 HHI
+print('\n=== 原产国集中度(按商品项数) ===')
+def hhi(s):
+    p = s / s.sum()
+    return round((p ** 2).sum(), 4)
+for name, sub in [('广东企业', df[df['is_gd']]), ('其他企业', df[~df['is_gd']])]:
+    s = sub.groupby('origin_country')['item_no'].count()
+    p</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：各企业舱单关联率:
+      企业  报关单数  有关联舱单数  匹配率
+  青岛远洋贸易  1250     610 48.8
+  厦门贸易集团  1250     611 48.9
+  广州国际物流  1250     613 49.0
+ 宁波进出口集团  1250     614 49.1
+深圳科技贸易公司  1250     617 49.4
+上海外贸有限公司  1250     635 50.8
+  大连航运公司  1250     636 50.9
+  天津港务集团  1250     649 51.9
+舱单关联率图已保存: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t/generated/广东企业舱单关联率.png
+
+月度构成及广东占...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 06:13:38</span>
+                    <span>🕒 更新时间: 2026-09-06 06:13:47</span>
+                    <span>✅ 最近验证: 2026-09-06 06:13:47</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">11</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">376aed115e047fe6</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t/generated/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_141104.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np
+
+gdir = os.environ['GENERATED_DIR']
+df = pd.read_csv(os.path.join(gdir, 'generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_141104.csv'),
+                 dtype={'declaration_no': str, 'customs_code': str, 'hs_code': str,
+                        'company_name': str, 'company_code': str, 'trade_mode': str,
+                        'currency': str, 'port_of_entry': str, 'destination_port': str,
+                        'product_nam...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, pandas as pd, numpy as np
+
+gdir = os.environ['GENERATED_DIR']
+# 先列出真实文件，再定位目标
+cands = [f for f in os.listdir(gdir) if '141104' in f and f.endswith('.csv')]
+print('候选文件:', cands)
+assert len(cands) == 1, f'期望1个目标CSV，实际{len(cands)}'
+filepath = os.path.join(gdir, cands[0])
+print('实际读取路径:', filepath)
+
+df = pd.read_csv(filepath, dtype={
+    'declaration_no': str, 'company_name': str, 'customs_code': str,
+    'company_code': str, 'trade_mode': str, 'currency': str,
+    'port_of_entry': str, 'destination_port': str, 'product_name': str,
+    'hs_code': str, 'origin_country': str, 'first_unit': str, 'second_unit': str,
+})
+df['declaration_date'] = pd.to_datetime(df['declaration_date'])
+df['is_gd'] = df['company_name'].isin(['广州国际物流', '深圳科技贸易公司'])
+
+print('加载行数:', len(df))
+
+# 总体结构表：广东 vs 非广东
+def summarize(sub, label):
+    n_decl = sub['declaration_no'].nunique()
+    n_items = len(sub)
+    n_company = sub['company_code'].nunique()
+    money = sub.drop_duplicates('declaration_no').groupby('currency')['total_value'].sum()
+    return {
+        '主体类别': label,
+        '报关单票数': n_decl,
+        '商品项数': n_items,
+        '企业数': n_company,
+        '每票平均项数': round(n_items / n_decl, 2),
+        '申报数量合计(万)': round(sub['first_qty'].sum() / 10000, 1),
+        '币制及申报价值(原始币)': '; '.join([f&quot;{k}={v:,.0f}&quot; for k, v in money.items()]),
+    }
+
+summary = pd.DataFrame([
+    summarize(df[df['is_gd']], '广东企业(广州+深圳)'),
+    summarize(df[~df['is_gd']], '非广东企业(其余6家)'),
+    summarize(df, '全样本'),
+])
+print('\n总体结构对比:')
+print(summary.to_string(index=False))
+
+# 两家广东企业逐户关键指标
+print('\n广东企业分户指标:')
+for name in ['广州国际物流', '深圳科技贸易公司']:
+    sub = df[df['company_name'] == name]
+    dsub = sub.drop_duplicates('declaration_no')
+    print(f&quot;\n{name}:&quot;)
+    print(f&quot;  报关单 {dsub.shape[0]} 票 | 商品项 {sub.shape[0]} 项 | 每票平均项数 {sub.shape[0]/dsub.shape[0]:.2f}&quot;)
+    print(f&quot;  贸易方式: {dsub['trade_mode'].unique().tolist()} | 币制: {dsub['currency'].unique().tolist()}&quot;)
+    print(f&quot;  申报价值合计: {dsub['total_value'].sum():,.2f} {dsub['currency'].iloc[0]}&quot;)
+    print(f&quot;  申报数量合计: {sub['first_qty'].sum():,.0f} {sub['first_unit'].mode().iloc[0]}&quot;)
+    print(f&quot;  企业编码: {dsub['company_code'].unique().tolist()} | 进口口岸: {dsub['port_of_entry'].unique().tolist()}&quot;)
+    print(f&quot;  时间范围: {dsub['declaration_date'].min().date()} ~ {dsub['declaration_date'].max().date()}&quot;)
+
+# 广东内部两企业占比
+print('\n广东内部构成(票数占比):')
+gd = df[df['is_gd']].drop_duplicates('declaration_no')['company_name'].value_counts()
+print((gd / gd.sum() * 100).round(1).to_string())
+
+# 全国/广东票数时间覆盖核验
+print('\n各主体票数平衡性:')
+balance = df.drop_duplicates('declaration_no').groupby('company_name').size()
+print(balance.to_string())</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：候选文件: ['sql_result_postgresql_postgres_localhost_5432_cus_20260906_141104.csv']
+实际读取路径: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t/generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_141104.csv
+加载行数: 29909
+
+总体结构对比:
+       主体类别  报关单票数  商品项数  企业数  每票平均项数  申报数量合计(万)                                                               币制及申报价...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 06:11:31</span>
+                    <span>🕒 更新时间: 2026-09-06 06:11:37</span>
+                    <span>✅ 最近验证: 2026-09-06 06:11:37</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">12</span>
+                        <span class="error-type default">SQLError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">8ced6ec1c0ae9855</span>
+                </div>
+                <div class="error-message">(psycopg2.errors.UndefinedColumn) column d.port_of_discharge does not exist</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t
+代码片段: -- 表头+表体核心字段联查，物化全部明细供Python分析
+SELECT
+  d.declaration_no,
+  d.company_name,
+  d.customs_code,
+  d.company_code,
+  d.declaration_date,
+  d.trade_mode,
+  d.currency,
+  d.total_value,
+  d.port_of_entry,
+  d.port_of_discharge,
+  d.destination_port,
+  i.item_no,
+  i.product_name,
+  i.hs_code,
+  i.origin_country,
+  i.first_qty,
+  i.first_unit,
+  i.second_qty,
+  i.second_unit,
+  i.declared_price
+FROM customs_declarations d
+JOIN customs_declaration_items i ON d.declaration_no = i.declaration_no
+ORDER BY d.declaration_no, i.item_no</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>-- 表头+表体核心字段联查（修正字段，不引用舱单表）
+SELECT
+  d.declaration_no,
+  d.company_name,
+  d.customs_code,
+  d.company_code,
+  d.declaration_date,
+  d.trade_mode,
+  d.currency,
+  d.total_value,
+  d.port_of_entry,
+  d.destination_port,
+  i.item_no,
+  i.product_name,
+  i.hs_code,
+  i.origin_country,
+  i.first_qty,
+  i.first_unit,
+  i.second_qty,
+  i.second_unit,
+  i.declared_price
+FROM customs_declarations d
+JOIN customs_declaration_items i ON d.declaration_no = i.declaration_no
+ORDER BY d.declaration_no, i.item_no</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：[SQL OK] source=postgresql@postgres@localhost:5432/cus, dialect=postgresql, rows=29909, columns=19, truncated=false, duration_ms=237, sql_notes=none
+[SQL Output] generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_141104.csv
+[SQL Columns] declaration_no, company_name, customs_code, company_code, declaration_date, trade_mode, currency, total_value, port_of_entry, destination_port, ...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 06:11:02</span>
+                    <span>🕒 更新时间: 2026-09-06 06:11:04</span>
+                    <span>✅ 最近验证: 2026-09-06 06:11:04</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">13</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">40dc95c132f167d5</span>
+                </div>
+                <div class="error-message">: CSV 未找到</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, pandas as pd
+
+# 定位本 SQL 物化 CSV（禁止重复拼 generated/ 前缀，用 GENERATED_DIR 绝对路径）
+gdir = os.environ['GENERATED_DIR']
+pattern = os.path.join(gdir, 'generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_141006.csv')
+files = glob.glob(pattern)
+print('匹配文件:', files)
+assert files, 'CSV 未找到'
+
+df = pd.read_csv(files[0], sep=',')
+print('CSV 行数:', len(df))
+print('列名:', list(df.columns))
+
+# 查看 8 个企业名称与关区、口岸的组合
+g = df.groupby(['company_name', 'customs_code', 'port_of_en...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob
+
+gdir = os.environ.get('GENERATED_DIR', 'generated')
+print('GENERATED_DIR =', gdir)
+
+# 直接列出目录中的全部文件（若相对/绝对路径不同都检查）
+for base in [gdir, 'generated', '.']:
+    if os.path.isdir(base):
+        files = os.listdir(base)
+        print(f'\n[{base}] 共 {len(files)} 个文件:')
+        for f in files:
+            print(' ', f)
+    else:
+        print(f'\n[{base}] 不是目录')</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：GENERATED_DIR = /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t/generated
+
+[/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788674948100_1bedwzl4t/generated] 共 5 个文件:
+  markdown2pdf
+  sql_result_postgresql_postgres_localhost_5432_cus_20260906_141004.csv
+  sql_result_postgresql_postgres_localhost_5432_cus_20260906_141006.csv
+  sql...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 06:10:17</span>
+                    <span>🕒 更新时间: 2026-09-06 06:10:20</span>
+                    <span>✅ 最近验证: 2026-09-06 06:10:20</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">14</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -275,7 +1985,7 @@ if md_path:
                     <span>✅ 最近验证: 2026-09-06 05:13:17</span>
                     <span>👤 创建者: system_auto</span>
                     <span>🗂️ 分类: runtime_code_generation</span>
-                    <span>🔁 验证成功: 0</span>
+                    <span>🔁 验证成功: 1</span>
                     <span>🧪 失败观测: 1</span>
                     <span>📊 使用次数: 1</span>
                     <span>🎯 置信度: 85%</span>
@@ -288,7 +1998,7 @@ if md_path:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">3</span>
+                        <span class="serial">15</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -447,7 +2157,7 @@ linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/sessi
                     <span>✅ 最近验证: 2026-09-06 05:11:39</span>
                     <span>👤 创建者: system_auto</span>
                     <span>🗂️ 分类: runtime_code_generation</span>
-                    <span>🔁 验证成功: 0</span>
+                    <span>🔁 验证成功: 1</span>
                     <span>🧪 失败观测: 1</span>
                     <span>📊 使用次数: 1</span>
                     <span>🎯 置信度: 85%</span>
@@ -460,7 +2170,7 @@ linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/sessi
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">4</span>
+                        <span class="serial">16</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -494,7 +2204,7 @@ linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/sessi
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">5</span>
+                        <span class="serial">17</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -528,7 +2238,7 @@ linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/sessi
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">6</span>
+                        <span class="serial">18</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -562,7 +2272,7 @@ linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/sessi
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">7</span>
+                        <span class="serial">19</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -596,7 +2306,7 @@ linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/sessi
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">8</span>
+                        <span class="serial">20</span>
                         <span class="error-type default">IndexError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -630,7 +2340,7 @@ linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/sessi
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">9</span>
+                        <span class="serial">21</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -664,7 +2374,7 @@ linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/sessi
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">10</span>
+                        <span class="serial">22</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -711,7 +2421,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">11</span>
+                        <span class="serial">23</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -745,7 +2455,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">12</span>
+                        <span class="serial">24</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -779,7 +2489,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">13</span>
+                        <span class="serial">25</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -813,7 +2523,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">14</span>
+                        <span class="serial">26</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -847,7 +2557,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">15</span>
+                        <span class="serial">27</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -881,7 +2591,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">16</span>
+                        <span class="serial">28</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -915,7 +2625,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">17</span>
+                        <span class="serial">29</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -949,7 +2659,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">18</span>
+                        <span class="serial">30</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -983,7 +2693,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">19</span>
+                        <span class="serial">31</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1017,7 +2727,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">20</span>
+                        <span class="serial">32</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1051,7 +2761,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">21</span>
+                        <span class="serial">33</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1085,7 +2795,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">22</span>
+                        <span class="serial">34</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1119,7 +2829,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">23</span>
+                        <span class="serial">35</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1153,7 +2863,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">24</span>
+                        <span class="serial">36</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1187,7 +2897,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">25</span>
+                        <span class="serial">37</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1221,7 +2931,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">26</span>
+                        <span class="serial">38</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1255,7 +2965,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">27</span>
+                        <span class="serial">39</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1289,7 +2999,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">28</span>
+                        <span class="serial">40</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1323,7 +3033,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">29</span>
+                        <span class="serial">41</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1357,7 +3067,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">30</span>
+                        <span class="serial">42</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1391,7 +3101,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">31</span>
+                        <span class="serial">43</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1425,7 +3135,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">32</span>
+                        <span class="serial">44</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1459,7 +3169,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">33</span>
+                        <span class="serial">45</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1493,7 +3203,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">34</span>
+                        <span class="serial">46</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1527,7 +3237,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">35</span>
+                        <span class="serial">47</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1561,7 +3271,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">36</span>
+                        <span class="serial">48</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1595,7 +3305,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">37</span>
+                        <span class="serial">49</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1642,7 +3352,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">38</span>
+                        <span class="serial">50</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1676,7 +3386,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">39</span>
+                        <span class="serial">51</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1710,7 +3420,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">40</span>
+                        <span class="serial">52</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1744,7 +3454,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">41</span>
+                        <span class="serial">53</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1778,7 +3488,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">42</span>
+                        <span class="serial">54</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1812,7 +3522,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">43</span>
+                        <span class="serial">55</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1846,7 +3556,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">44</span>
+                        <span class="serial">56</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1880,7 +3590,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">45</span>
+                        <span class="serial">57</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1914,7 +3624,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">46</span>
+                        <span class="serial">58</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1948,7 +3658,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">47</span>
+                        <span class="serial">59</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1995,7 +3705,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">48</span>
+                        <span class="serial">60</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2042,7 +3752,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">49</span>
+                        <span class="serial">61</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2076,7 +3786,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">50</span>
+                        <span class="serial">62</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2110,7 +3820,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">51</span>
+                        <span class="serial">63</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2144,7 +3854,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">52</span>
+                        <span class="serial">64</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2178,7 +3888,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">53</span>
+                        <span class="serial">65</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2212,7 +3922,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">54</span>
+                        <span class="serial">66</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2246,7 +3956,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">55</span>
+                        <span class="serial">67</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2280,7 +3990,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">56</span>
+                        <span class="serial">68</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2314,7 +4024,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">57</span>
+                        <span class="serial">69</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2361,7 +4071,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">58</span>
+                        <span class="serial">70</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2395,7 +4105,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">59</span>
+                        <span class="serial">71</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2429,7 +4139,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">60</span>
+                        <span class="serial">72</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2463,7 +4173,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">61</span>
+                        <span class="serial">73</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2497,7 +4207,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">62</span>
+                        <span class="serial">74</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2531,7 +4241,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">63</span>
+                        <span class="serial">75</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2565,7 +4275,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">64</span>
+                        <span class="serial">76</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2599,7 +4309,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">65</span>
+                        <span class="serial">77</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2633,7 +4343,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">66</span>
+                        <span class="serial">78</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2667,7 +4377,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">67</span>
+                        <span class="serial">79</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2701,7 +4411,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">68</span>
+                        <span class="serial">80</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2735,7 +4445,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">69</span>
+                        <span class="serial">81</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2769,7 +4479,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">70</span>
+                        <span class="serial">82</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2803,7 +4513,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">71</span>
+                        <span class="serial">83</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2837,7 +4547,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">72</span>
+                        <span class="serial">84</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2871,7 +4581,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">73</span>
+                        <span class="serial">85</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2905,7 +4615,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">74</span>
+                        <span class="serial">86</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2939,7 +4649,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">75</span>
+                        <span class="serial">87</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2973,7 +4683,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">76</span>
+                        <span class="serial">88</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3007,7 +4717,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">77</span>
+                        <span class="serial">89</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3041,7 +4751,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">78</span>
+                        <span class="serial">90</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3075,7 +4785,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">79</span>
+                        <span class="serial">91</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3109,7 +4819,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">80</span>
+                        <span class="serial">92</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3156,7 +4866,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">81</span>
+                        <span class="serial">93</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3203,7 +4913,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">82</span>
+                        <span class="serial">94</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3237,7 +4947,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">83</span>
+                        <span class="serial">95</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3271,7 +4981,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">84</span>
+                        <span class="serial">96</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3305,7 +5015,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">85</span>
+                        <span class="serial">97</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3351,7 +5061,7 @@ summary = build_summary(df, metrics, top_n=5)
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">86</span>
+                        <span class="serial">98</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3398,7 +5108,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">87</span>
+                        <span class="serial">99</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3432,7 +5142,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">88</span>
+                        <span class="serial">100</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3466,7 +5176,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">89</span>
+                        <span class="serial">101</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3500,7 +5210,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">90</span>
+                        <span class="serial">102</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3534,7 +5244,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">91</span>
+                        <span class="serial">103</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3568,7 +5278,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">92</span>
+                        <span class="serial">104</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3602,7 +5312,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">93</span>
+                        <span class="serial">105</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3690,7 +5400,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">94</span>
+                        <span class="serial">106</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3724,7 +5434,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">95</span>
+                        <span class="serial">107</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3758,7 +5468,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">96</span>
+                        <span class="serial">108</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3792,7 +5502,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">97</span>
+                        <span class="serial">109</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3826,7 +5536,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">98</span>
+                        <span class="serial">110</span>
                         <span class="error-type default">IndexError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3860,7 +5570,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">99</span>
+                        <span class="serial">111</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3894,7 +5604,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">100</span>
+                        <span class="serial">112</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3928,7 +5638,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">101</span>
+                        <span class="serial">113</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3962,7 +5672,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">102</span>
+                        <span class="serial">114</span>
                         <span class="error-type ImportError">ImportError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4007,7 +5717,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">103</span>
+                        <span class="serial">115</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4041,7 +5751,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">104</span>
+                        <span class="serial">116</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4075,7 +5785,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">105</span>
+                        <span class="serial">117</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4109,7 +5819,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">106</span>
+                        <span class="serial">118</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4143,7 +5853,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">107</span>
+                        <span class="serial">119</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4231,7 +5941,7 @@ NameError: name 'generate_report_pdf' is not defined
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">108</span>
+                        <span class="serial">120</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4265,7 +5975,7 @@ NameError: name 'generate_report_pdf' is not defined
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">109</span>
+                        <span class="serial">121</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4490,7 +6200,7 @@ analysis_end_confirmation.txt: 可正常访问
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">110</span>
+                        <span class="serial">122</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4729,7 +6439,7 @@ Execution did not start. Fix the Python code before retrying.
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">111</span>
+                        <span class="serial">123</span>
                         <span class="error-type ImportError">ImportError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4990,7 +6700,7 @@ Traceback (most recent call last):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">112</span>
+                        <span class="serial">124</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5024,7 +6734,7 @@ Traceback (most recent call last):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">113</span>
+                        <span class="serial">125</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5058,7 +6768,7 @@ Traceback (most recent call last):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">114</span>
+                        <span class="serial">126</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5105,7 +6815,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">115</span>
+                        <span class="serial">127</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5152,7 +6862,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">116</span>
+                        <span class="serial">128</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5186,7 +6896,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">117</span>
+                        <span class="serial">129</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5220,7 +6930,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">118</span>
+                        <span class="serial">130</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5254,7 +6964,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">119</span>
+                        <span class="serial">131</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5288,7 +6998,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">120</span>
+                        <span class="serial">132</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5322,7 +7032,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">121</span>
+                        <span class="serial">133</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5356,7 +7066,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">122</span>
+                        <span class="serial">134</span>
                         <span class="error-type default">MemoryError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5390,7 +7100,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">123</span>
+                        <span class="serial">135</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5424,7 +7134,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">124</span>
+                        <span class="serial">136</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5458,7 +7168,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">125</span>
+                        <span class="serial">137</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5492,7 +7202,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">126</span>
+                        <span class="serial">138</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5526,7 +7236,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">127</span>
+                        <span class="serial">139</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5560,7 +7270,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">128</span>
+                        <span class="serial">140</span>
                         <span class="error-type default">FPDFException</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5599,7 +7309,7 @@ pdf.cell(0, 10, '标题', ln=True)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">129</span>
+                        <span class="serial">141</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5639,7 +7349,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">130</span>
+                        <span class="serial">142</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5673,7 +7383,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">131</span>
+                        <span class="serial">143</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5707,7 +7417,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">132</span>
+                        <span class="serial">144</span>
                         <span class="error-type ImportError">ImportError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5742,7 +7452,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">133</span>
+                        <span class="serial">145</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5784,7 +7494,626 @@ with open('file.csv', 'rb') as f:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">134</span>
+                        <span class="serial">146</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">ba81260c328b75e4</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx/.runtime_bin/generated/markdown2pdf'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx').exists(__import__('artifact_paths').resolve_artifact_path(_font_path, '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788703184858_nlpldj8hx')):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os
+
+rt = os.path.join(os.getcwd(), &quot;.runtime_bin&quot;, &quot;generated/markdown2pdf&quot;)
+print(&quot;exists:&quot;, __import__('artifact_paths').resolve_artifact_path(os.path, '/Users/m4max/IdeaProjects/...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 14:10:00</span>
+                    <span>🕒 更新时间: 2026-09-06 14:10:00</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">147</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">e14a14b6bc3dc1c0</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated/generated/sd_import_monthly_trend.png'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, json
+import pandas as pd
+import numpy as np
+import psycopg2
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+# 使用显式字符串拼接，避免 os.path.join 被环境二次拼接
+GEN_ABS = &quot;/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated&quot;
+print(&quot;GEN_ABS =&quot;, GEN_ABS, &quot;| 目录存在 =&quot;, os.path.isdir(GEN_ABS))
+
+# 中文字体
+font_dir = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+if os.path.isdir(f...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 12:14:30</span>
+                    <span>🕒 更新时间: 2026-09-06 12:14:30</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">148</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">400062bf4836d7f8</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated/generated/sd_vs_gd_origin_country.png'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, json
+import pandas as pd
+import numpy as np
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+GEN_ABS = &quot;/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated&quot;
+os.makedirs(GEN_ABS, exist_ok=True)
+
+# 字体
+font_dir = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+if os.path.isdir(font_dir):
+    for fname in os.listdir(font_dir):
+        if fname.lower().endswith...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 12:13:53</span>
+                    <span>🕒 更新时间: 2026-09-06 12:13:53</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">149</span>
+                        <span class="error-type default">KeyError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">14db5334495b2f86</span>
+                </div>
+                <div class="error-message">[</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, json
+import pandas as pd
+import numpy as np
+import psycopg2
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+# 显式绝对目标目录
+GEN_ABS = &quot;/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm/generated&quot;
+os.makedirs(GEN_ABS, exist_ok=True)
+print(&quot;GEN_ABS =&quot;, GEN_ABS)
+
+# 中文字体
+font_dir = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+if os.path.isdir(font_dir):
+    for fname i...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查字典键是否存在，使用 .get() 方法或先检查键是否存在。</p>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 12:13:40</span>
+                    <span>🕒 更新时间: 2026-09-06 12:13:40</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">150</span>
+                        <span class="error-type TypeError">TypeError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">c34f3e4387f555c6</span>
+                </div>
+                <div class="error-message">Only valid with DatetimeIndex, TimedeltaIndex or PeriodIndex, but got an instance of 'Index'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788696038800_0hzld10gm
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, re
+import pandas as pd
+import psycopg2
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+
+out_dir = os.environ.get(&quot;GENERATED_DIR&quot;, &quot;generated&quot;)
+os.makedirs(out_dir, exist_ok=True)
+
+# 1. 注册中文字体（仅使用预置字体目录）
+font_dir = &quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts&quot;
+if os.path.isdir(font_dir):
+    for f in os.listdir(font_dir):
+        if f.lower().endswith(('.ttf', '.otf', '.ttc')):
+            try:
+     ...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查变量类型，确保操作符两边的数据类型兼容。</p>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 12:10:37</span>
+                    <span>🕒 更新时间: 2026-09-06 12:10:37</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">151</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">c111205534b30e89</span>
+                </div>
+                <div class="error-message">(rf&quot;Cannot save file into a non-existent directory: '{parent}'&quot;)</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788675460375_2r4mlkdto
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, warnings
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+warnings.filterwarnings(&quot;ignore&quot;)
+print(&quot;当前工作目录:&quot;, os.getcwd())
+
+def find_files(pattern, base=None):
+    base = base or os.getcwd()
+    hits = []
+    for root, dirs, files in os.walk(base):
+        # 限制深度，避免扫描过深
+        depth = root[len(base):].count(os.sep)
+        if depth &gt; 4:
+            dirs[:] = []
+            continue
+        for f in files:
+            if glob.fnmatch.fnmatch(f...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 06:22:01</span>
+                    <span>🕒 更新时间: 2026-09-06 06:22:01</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">152</span>
+                        <span class="error-type RuntimeError">RuntimeError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">fcd1fa202a9b8ea7</span>
+                </div>
+                <div class="error-message">: 找不到 analysis_declarations_with_gd.csv</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788675460375_2r4mlkdto
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, warnings
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+warnings.filterwarnings(&quot;ignore&quot;)
+GENERATED_DIR = os.environ.get(&quot;GENERATED_DIR&quot;, os.path.abspath(&quot;generated&quot;))
+
+# 修正：直接读取 GENERATED_DIR 下的中间文件
+csv_file = os.path.join(GENERATED_DIR, &quot;generated/analysis_declarations_with_gd.csv&quot;)
+print(&quot;尝试读取:&quot;, csv_file, &quot;存在:&quot;, os.path.exists(csv_file))
+
+if not os.path.exists(csv_file):
+    # 若不存在，用 glob 定位
+    candidates = glob.glob(os.path.join(GENER...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>遇到 RuntimeError 错误，请检查代码逻辑并参考错误消息进行修复。</p>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 06:21:39</span>
+                    <span>🕒 更新时间: 2026-09-06 06:21:39</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">153</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">53146af468b9a709</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788675460375_2r4mlkdto/generated/generated/analysis_declarations_with_gd.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788675460375_2r4mlkdto
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, warnings
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+warnings.filterwarnings(&quot;ignore&quot;)
+GENERATED_DIR = os.environ.get(&quot;GENERATED_DIR&quot;, os.path.abspath(&quot;generated&quot;))
+
+# 读取已保存的带 gd 标记的表头数据
+df = pd.read_csv(os.path.join(GENERATED_DIR, &quot;generated/analysis_declarations_with_gd.csv&quot;),
+                 parse_dates=[&quot;declaration_date&quot;])
+for c in [&quot;declaration_no&quot;, &quot;company_name&quot;, &quot;port_of_entry&quot;, &quot;destination_port&quot;,
+          &quot;customs_code&quot;, &quot;tr...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查文件路径是否正确，确保文件存在于指定位置。</p>
+
+                    <pre><code># 解决方案：检查文件是否存在，或使用绝对路径
+import os
+
+file_path = &quot;your_file.csv&quot;
+if os.path.exists(file_path):
+    # 读取文件
+    pass
+else:
+    print(f&quot;文件不存在: {file_path}&quot;)
+    # 列出工作区文件帮助调试
+    print(&quot;工作区文件:&quot;, os.listdir(&quot;.&quot;))
+</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 06:21:30</span>
+                    <span>🕒 更新时间: 2026-09-06 06:21:30</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 1</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">154</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">待验证</span>
                     </div>
@@ -5844,7 +8173,7 @@ main_files = sorted(glob.glob(os.path.join...</div>
                     <span>✅ 最近验证: -</span>
                     <span>👤 创建者: system_auto</span>
                     <span>🗂️ 分类: runtime_code_generation</span>
-                    <span>🔁 验证成功: 0</span>
+                    <span>🔁 验证成功: 1</span>
                     <span>🧪 失败观测: 1</span>
                     <span>📊 使用次数: 1</span>
                     <span>🎯 置信度: 50%</span>

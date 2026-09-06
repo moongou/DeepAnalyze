@@ -14,6 +14,8 @@ export type ModelProviderType =
   | "openai_compatible"
   | string;
 
+export type ModelConnectionStatus = "success" | "failed" | "untested";
+
 export interface ModelProviderConfig {
   id: string;
   providerType: ModelProviderType;
@@ -25,13 +27,33 @@ export interface ModelProviderConfig {
   headers?: Record<string, string>;
   isLocal?: boolean;
   supportsOpenAICompatible?: boolean;
+  enabled?: boolean;
+  connectionStatus?: ModelConnectionStatus;
+  testedAt?: string | null;
+  /** 保存时记录的提供商家族名（如 "自定义兼容接口"、"DeepSeek"），用于列表字段展示 */
+  providerLabel?: string;
 }
 
 export type ModelConfigRole = "analysis" | "vector" | "parsing";
 
+/**
+ * Provider 协议类型下拉选项（默认 openai_compatible）。
+ * 注意：后端对所有提供商统一使用 OpenAI 兼容协议（openai SDK）调用，
+ * 此处仅列出运行时真正有区分的类型；各厂商预设（DeepSeek/Qwen 等）
+ * 自带的 providerType 值会在下拉中动态显示，但本质上都走 OpenAI 兼容协议。
+ */
+export const MODEL_PROVIDER_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "openai_compatible", label: "openai_compatible（OpenAI 兼容接口，默认）" },
+  { value: "openai", label: "openai（OpenAI 官方）" },
+  { value: "ollama", label: "ollama（本地 Ollama）" },
+  { value: "deepanalyze", label: "deepanalyze（项目内置服务）" },
+];
+
 export interface ModelProviderRoleState {
   providers: ModelProviderConfig[];
   selectedId: string;
+  /** 当前生效配置（可能与 providers 中的条目不同：未保存的预设草稿） */
+  config?: ModelProviderConfig;
 }
 
 export type ModelProviderRoles = Record<ModelConfigRole, ModelProviderRoleState>;
@@ -156,6 +178,16 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderConfig[] = [
     supportsOpenAICompatible: true,
   },
   {
+    id: "deepseek-chat",
+    providerType: "deepseek",
+    label: "DeepSeek",
+    description: "DeepSeek 官方 OpenAI 兼容接口",
+    baseUrl: "https://api.deepseek.com",
+    model: "deepseek-chat",
+    apiKey: "",
+    supportsOpenAICompatible: true,
+  },
+  {
     id: "zhipu-glm",
     providerType: "zhipu",
     label: "智谱 GLM",
@@ -250,6 +282,62 @@ export const parseModelHeadersInput = (value: string): Record<string, string> =>
 export const getModelProviderPreset = (id: string) => {
   const preset = MODEL_PROVIDER_PRESETS.find((item) => item.id === id);
   return cloneModelProviderConfig(preset || MODEL_PROVIDER_PRESETS[0]);
+};
+
+const normalizeComparableBaseUrl = (value?: string | null) =>
+  String(value || "")
+    .trim()
+    .replace(/\/+$/, "")
+    .toLowerCase();
+
+/**
+ * 推导配置所属的提供商家族名（用于已保存模型列表的「提供商」字段）。
+ * 优先按预设 id 匹配，其次按 providerType + baseUrl 匹配；
+ * 无法识别的 openai_compatible 归为「自定义兼容接口」，其余回退协议类型。
+ */
+export const getModelProviderFamilyLabel = (
+  config?: Partial<ModelProviderConfig> | null
+): string => {
+  const source = config && typeof config === "object" ? config : {};
+  const byId = MODEL_PROVIDER_PRESETS.find((item) => item.id === source.id);
+  if (byId) return byId.label;
+
+  const providerType = String(source.providerType || "").trim();
+  const comparableUrl = normalizeComparableBaseUrl(source.baseUrl);
+  if (comparableUrl) {
+    const byUrl = MODEL_PROVIDER_PRESETS.find(
+      (item) =>
+        item.providerType === providerType &&
+        normalizeComparableBaseUrl(item.baseUrl) === comparableUrl
+    );
+    if (byUrl) return byUrl.label;
+  }
+
+  if (providerType === "openai_compatible") return "自定义兼容接口";
+  const byType = MODEL_PROVIDER_PRESETS.find((item) => item.providerType === providerType);
+  return byType?.label || providerType || "自定义模型";
+};
+
+export type ModelConnectionDot = "green" | "red" | "blue" | "gray";
+
+export const isModelProviderConfigured = (
+  config?: Partial<ModelProviderConfig> | null
+): boolean => {
+  if (!config) return false;
+  return Boolean(String(config.baseUrl || "").trim()) && Boolean(String(config.model || "").trim());
+};
+
+export const isModelProviderEnabled = (
+  config?: Partial<ModelProviderConfig> | null
+): boolean => Boolean(config) && config?.enabled !== false;
+
+export const getModelConnectionDot = (
+  config?: Partial<ModelProviderConfig> | null
+): ModelConnectionDot => {
+  // 绿=已连通且有回传；红=测试失败无响应；蓝=未经测试（含配置不完整，允许先保存后测试）
+  if (config?.connectionStatus === "success") return "green";
+  if (config?.connectionStatus === "failed") return "red";
+  return "blue";
 };
 
 const stripTrailingSlash = (value: string) => value.replace(/\/+$/, "");

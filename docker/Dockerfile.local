@@ -1,5 +1,9 @@
-ARG BASE_IMAGE=python:3.11-bookworm
+# syntax=docker/dockerfile:1.7
+ARG BASE_IMAGE=python:3.12-bookworm
 FROM ${BASE_IMAGE}
+ARG TARGETARCH
+ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+ARG NPM_REGISTRY=https://registry.npmmirror.com
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -7,7 +11,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
     DEEPANALYZE_DB_PATH=/app/demo/chat/state/deepanalyze.db \
-    PIP_NO_CACHE_DIR=1 \
     MPLBACKEND=Agg \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
@@ -20,7 +23,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DEEPANALYZE_DEFAULT_MODEL_BASE_URL=https://api.openai.com/v1 \
     DEEPANALYZE_DEFAULT_MODEL_NAME=gpt-5 \
     DEEPANALYZE_INTERNAL_BACKEND_URL=http://127.0.0.1:8200 \
-    DEEPANALYZE_INTERNAL_FILE_SERVER_BASE=http://127.0.0.1:8100 \
+    DEEPANALYZE_INTERNAL_FILE_SERVER_BASE=http://127.0.0.1:8200/workspace-files \
     NEXT_PUBLIC_AI_API_URL=https://api.openai.com/v1 \
     NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE=openai \
     NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="Remote API (CPU Only)" \
@@ -76,13 +79,18 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debia
 
 COPY requirements.txt requirements_python.txt /app/
 
-RUN python -m pip install --upgrade pip wheel setuptools -i https://mirrors.aliyun.com/pypi/simple/ \
+RUN --mount=type=cache,id=deepanalyze-pip-${TARGETARCH},target=/root/.cache/pip python -m pip install --upgrade pip wheel setuptools -i "$PIP_INDEX_URL" \
     && grep -Ev '^(mlx|mlx-lm|mlx-metal)([<>=].*)?$' /app/requirements.txt > /tmp/requirements-core-linux.txt \
     && grep -Ev '^(mlx|mlx-lm|mlx-metal)([<>=].*)?$' /app/requirements_python.txt > /tmp/requirements-linux.txt \
-    && python -m pip install -r /tmp/requirements-core-linux.txt -r /tmp/requirements-linux.txt -i https://mirrors.aliyun.com/pypi/simple/ \
-    && python -m pip install --no-deps xgboost==3.2.0 -i https://mirrors.aliyun.com/pypi/simple/
+    && python -m pip install --only-binary=pyarrow -r /tmp/requirements-core-linux.txt -r /tmp/requirements-linux.txt -i "$PIP_INDEX_URL" \
+    && python -m pip install --no-deps xgboost==3.2.0 -i "$PIP_INDEX_URL"
+
+COPY demo/chat/frontend/package.json demo/chat/frontend/package-lock.json /app/demo/chat/frontend/
+RUN --mount=type=cache,id=deepanalyze-npm-${TARGETARCH},target=/root/.npm cd /app/demo/chat/frontend \
+    && npm ci --registry="$NPM_REGISTRY" --no-audit --no-fund
 
 COPY . /app/
+RUN python /app/docker/parquet_smoke.py
 
 RUN rm -f /app/demo/chat/deepanalyze.db /app/demo/chat/deepanalyze.db-* /app/demo/chat/yutu_zhanyilu.html \
     && rm -rf /app/demo/chat/configs
@@ -93,11 +101,8 @@ RUN if [ -d /app/assets/fonts ]; then \
       fc-cache -fv; \
     fi
 
-RUN cd /app/demo/chat/frontend \
-    && npm config set registry https://registry.npmmirror.com \
-    && npm ci \
+RUN --mount=type=cache,id=deepanalyze-next-${TARGETARCH},target=/app/demo/chat/frontend/.next/cache cd /app/demo/chat/frontend \
     && npm run build \
-    && rm -rf /app/demo/chat/frontend/.next/cache \
     && rm -rf /app/demo/chat_v2_backup
 
 RUN mkdir -p /app/demo/chat/logs /app/demo/chat/workspace /app/demo/chat/projects /app/demo/chat/configs /app/demo/chat/yutu_backups /app/demo/chat/state

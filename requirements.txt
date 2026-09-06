@@ -112,3 +112,6 @@ wordcloud
 # --- Office & Font Support ---
 pillow>=12.3.0
 fonttools
+
+# Typed offline analytics artifacts; binary wheels are required in Docker.
+pyarrow==22.0.0

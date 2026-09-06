@@ -10,7 +10,7 @@ VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
 
 IMAGE_NAME="deepanalyze-local"
 IMAGE_TAG="$VERSION"
-PLATFORM=""
+PLATFORM="linux/arm64"
 SKIP_BUILD=0
 OUTPUT_DIR=""
 KNOWLEDGE_ROOT=""
@@ -24,7 +24,7 @@ Usage:
 Options:
   --image-name <name>      Docker image name. Default: deepanalyze-local
   --image-tag <tag>        Docker image tag. Default: VERSION file content
-  --platform <platform>    Optional single target platform, e.g. linux/amd64 or linux/arm64
+  --platform <platform>    Single target platform. Default: linux/arm64 (Kylin V10)
   --output-dir <path>      Output directory. Default: exports/docker-bundles/<image>-<tag>
   --knowledge-root <path> Include a consistent compressed knowledge backup, without account credentials
   --skip-build             Export the existing local image instead of rebuilding it first
@@ -119,7 +119,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   BUILD_ARGS+=("$REPO_ROOT")
 
   echo "[1/4] Building image $IMAGE_REF${PLATFORM:+ for $PLATFORM}"
-  "${BUILD_ARGS[@]}"
+  "${BUILD_ARGS[@]}" < /dev/null
 else
   echo "[1/4] Skipping build and reusing local image $IMAGE_REF"
   docker image inspect "$IMAGE_REF" >/dev/null 2>&1 || {
@@ -130,6 +130,10 @@ fi
 
 IMAGE_OS="$(docker image inspect "$IMAGE_REF" --format '{{.Os}}')"
 IMAGE_ARCH="$(docker image inspect "$IMAGE_REF" --format '{{.Architecture}}')"
+if [[ "$IMAGE_OS/$IMAGE_ARCH" != "$PLATFORM" ]]; then
+  echo "Image platform does not match requested target: $IMAGE_OS/$IMAGE_ARCH != $PLATFORM" >&2
+  exit 1
+fi
 PLATFORM_SUFFIX="${IMAGE_OS}-${IMAGE_ARCH}"
 ARCHIVE_BASENAME="${IMAGE_NAME}-${IMAGE_TAG}-${PLATFORM_SUFFIX}.tar.gz"
 ARCHIVE_PATH="$OUTPUT_DIR/$ARCHIVE_BASENAME"
@@ -141,7 +145,7 @@ RUN_SCRIPT_PATH="$OUTPUT_DIR/load-and-run.sh"
 POWERSHELL_RUN_SCRIPT_PATH="$OUTPUT_DIR/load-and-run.ps1"
 
 echo "[2/4] Exporting image archive to $ARCHIVE_PATH"
-docker save "$IMAGE_REF" | gzip -c > "$ARCHIVE_PATH"
+docker save "$IMAGE_REF" | gzip -1 -c > "$ARCHIVE_PATH"
 
 echo "[3/4] Writing checksum and metadata"
 (cd "$OUTPUT_DIR" && shasum -a 256 "$ARCHIVE_BASENAME" > "${ARCHIVE_BASENAME}.sha256")
@@ -165,6 +169,9 @@ cp "$REPO_ROOT/scripts/offline_bundle.py" "$OUTPUT_DIR/offline_bundle.py"
 cp "$REPO_ROOT/scripts/offline_job_launcher.py" "$OUTPUT_DIR/offline_job_launcher.py"
 mkdir -p "$OUTPUT_DIR/demo/chat/analysis_assurance"
 cp "$REPO_ROOT/demo/chat/analysis_assurance/executor.py" "$OUTPUT_DIR/demo/chat/analysis_assurance/executor.py"
+cp "$REPO_ROOT/requirements.txt" "$OUTPUT_DIR/requirements.txt"
+cp "$REPO_ROOT/docker/runtime.env.example" "$OUTPUT_DIR/runtime.env.example"
+cp "$REPO_ROOT/docker/nginx-intranet.conf.example" "$OUTPUT_DIR/nginx-intranet.conf.example"
 cp "$REPO_ROOT/requirements_python.txt" "$OUTPUT_DIR/requirements_python.txt"
 cp "$REPO_ROOT/demo/chat/frontend/package-lock.json" "$OUTPUT_DIR/frontend-package-lock.json"
 cp "$REPO_ROOT/docker/OFFLINE_OPERATIONS.md" "$OUTPUT_DIR/OFFLINE_OPERATIONS.md"
@@ -172,14 +179,14 @@ chmod +x "$RUN_SCRIPT_PATH"
 # Fixed executor image shares the verified analytics dependency environment.
 EXECUTOR_REF="${IMAGE_NAME}-executor:${IMAGE_TAG}"
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
-  docker build --pull=false --build-arg "APP_IMAGE=$IMAGE_REF" -f "$REPO_ROOT/docker/Dockerfile.executor" -t "$EXECUTOR_REF" "$REPO_ROOT"
+  docker build --pull=false --platform "$IMAGE_OS/$IMAGE_ARCH" --build-arg "APP_IMAGE=$IMAGE_REF" -f "$REPO_ROOT/docker/Dockerfile.executor" -t "$EXECUTOR_REF" "$REPO_ROOT" < /dev/null
 else
   docker image inspect "$EXECUTOR_REF" >/dev/null 2>&1 || {
     echo "Missing executor image $EXECUTOR_REF; build docker/Dockerfile.executor before --skip-build." >&2
     exit 1
   }
 fi
-docker save "$EXECUTOR_REF" | gzip -c > "$OUTPUT_DIR/executor-image.tar.gz"
+docker save "$EXECUTOR_REF" | gzip -1 -c > "$OUTPUT_DIR/executor-image.tar.gz"
 
 if [[ -f "$GUIDE_SRC" ]]; then
   cp "$GUIDE_SRC" "$GUIDE_DEST"

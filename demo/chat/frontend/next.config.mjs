@@ -1,14 +1,20 @@
 const stripTrailingSlash = (value) => value.replace(/\/+$/, "")
 
+// Browser-relative bases are not upstreams: rewriting to the same route loops.
+const absoluteHttpBase = (value) => {
+  if (!value || !/^https?:\/\//i.test(value)) return undefined
+  return stripTrailingSlash(value)
+}
+
 const backendTarget = stripTrailingSlash(
-  process.env.DEEPANALYZE_INTERNAL_BACKEND_URL
-    || process.env.NEXT_PUBLIC_BACKEND_URL
+  absoluteHttpBase(process.env.DEEPANALYZE_INTERNAL_BACKEND_URL)
+    || absoluteHttpBase(process.env.NEXT_PUBLIC_BACKEND_URL)
     || "http://127.0.0.1:8200"
 )
 
 const fileServerTarget = stripTrailingSlash(
-  process.env.DEEPANALYZE_INTERNAL_FILE_SERVER_BASE
-    || process.env.NEXT_PUBLIC_FILE_SERVER_BASE
+  absoluteHttpBase(process.env.DEEPANALYZE_INTERNAL_FILE_SERVER_BASE)
+    || absoluteHttpBase(process.env.NEXT_PUBLIC_FILE_SERVER_BASE)
     || `${backendTarget}/workspace-files`
 )
 

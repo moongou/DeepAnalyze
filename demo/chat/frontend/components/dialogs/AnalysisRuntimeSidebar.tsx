@@ -1,5 +1,6 @@
 "use client";
 
+import { activityIdleMs, observeActivity, type ActivityObservation } from "@/lib/analysis-activity-clock";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -273,7 +274,7 @@ function buildEventGroups(events: AnalysisHistoryEvent[]): AnalysisEventGroup[] 
   return groups;
 }
 
-function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: AnalysisHistoryEvent[], isAnalyzing: boolean, nowMs: number): StallSignal | null {
+function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: AnalysisHistoryEvent[], isAnalyzing: boolean, idleMs: number): StallSignal | null {
   const active = Boolean(isAnalyzing || run?.status === "running");
   if (!run && !active) return null;
 
@@ -321,13 +322,12 @@ function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: Analysi
     };
   }
 
-  const idleMs = Math.max(0, nowMs - (latestTimestampMs || nowMs));
   if (idleMs >= rule.criticalMs) {
     return {
       level: "critical",
       idleMs,
       label: rule.criticalTitle,
-      message: `${formatLag(idleMs)} 未写入新事件，当前停留在${stageLabel}。${buildStageAdvice(activeStage, "critical", run)}`,
+      message: `${formatLag(idleMs)} 本页未观察到事件更新，当前停留在${stageLabel}。${buildStageAdvice(activeStage, "critical", run)}`,
       latestEvent,
       stage: activeStage,
       stageLabel,
@@ -339,7 +339,7 @@ function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: Analysi
       level: "warning",
       idleMs,
       label: rule.warningTitle,
-      message: `${formatLag(idleMs)} 未写入新事件，当前停留在${stageLabel}。${buildStageAdvice(activeStage, "warning", run)}`,
+      message: `${formatLag(idleMs)} 本页未观察到事件更新，当前停留在${stageLabel}。${buildStageAdvice(activeStage, "warning", run)}`,
       latestEvent,
       stage: activeStage,
       stageLabel,
@@ -350,7 +350,7 @@ function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: Analysi
     level: "healthy",
     idleMs,
     label: `${rule.label}正常`,
-    message: `最近 ${formatLag(idleMs)} 内仍有新事件，当前阶段为${stageLabel}。${buildStageAdvice(activeStage, "healthy", run)}`,
+    message: `最近 ${formatLag(idleMs)} 内本页观察到事件更新，当前阶段为${stageLabel}。${buildStageAdvice(activeStage, "healthy", run)}`,
     latestEvent,
     stage: activeStage,
     stageLabel,
@@ -424,23 +424,31 @@ function buildStreamMonitor(events: AnalysisHistoryEvent[]): StreamMonitorSummar
 }
 
 export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, onOpenFullHistory }: AnalysisRuntimeSidebarProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => performance.now());
   const [selectedGroup, setSelectedGroup] = useState<AnalysisEventGroup | null>(null);
   const [showRunOverview, setShowRunOverview] = useState(true);
   const [showEventFlow, setShowEventFlow] = useState(true);
   const [showStreamMonitor, setShowStreamMonitor] = useState(false);
 
   useEffect(() => {
-    setNowMs(Date.now());
+    setNowMs(performance.now());
     const active = Boolean(isAnalyzing || run?.status === "running");
     if (!active) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const timer = window.setInterval(() => setNowMs(performance.now()), 1000);
     return () => window.clearInterval(timer);
   }, [isAnalyzing, run?.status, run?.updated_at, events.length]);
 
   const orderedEvents = useMemo(() => [...events].sort((left, right) => left.sequence - right.sequence), [events]);
   const groupedEvents = useMemo(() => buildEventGroups(orderedEvents).slice(-18).reverse(), [orderedEvents]);
-  const stallSignal = useMemo(() => buildStallSignal(run, orderedEvents, isAnalyzing, nowMs), [run, orderedEvents, isAnalyzing, nowMs]);
+  const lastEvent = orderedEvents[orderedEvents.length - 1];
+  const activityKey = `${run?.run_id || "pending"}:${lastEvent?.sequence || 0}:${lastEvent?.timestamp || run?.updated_at || ""}`;
+  const [observation, setObservation] = useState<ActivityObservation | null>(null);
+  useEffect(() => {
+    setObservation(previous => observeActivity(previous, activityKey, performance.now()));
+  }, [activityKey]);
+  useEffect(() => { setSelectedGroup(null); }, [run?.run_id]);
+  const observedIdleMs = activityIdleMs(observation, activityKey, nowMs);
+  const stallSignal = useMemo(() => buildStallSignal(run, orderedEvents, isAnalyzing, observedIdleMs), [run, orderedEvents, isAnalyzing, observedIdleMs]);
   const streamMonitor = useMemo(() => buildStreamMonitor(orderedEvents), [orderedEvents]);
   const syncing = Boolean(isAnalyzing || (run?.status === "running" && stallSignal?.level !== "critical"));
   const needsAttention = Boolean(!isAnalyzing && run?.status === "running" && stallSignal?.level === "critical");

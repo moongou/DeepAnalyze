@@ -29,7 +29,7 @@ if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   docker rename "$CONTAINER_NAME" "$PREVIOUS"
 fi
 ARGS=(--pull never --name "$CONTAINER_NAME" --restart unless-stopped -d
-  -p 18400:4000 -p 18200:8200 -p 18100:8100
+  -p 18400:4000 -p 127.0.0.1:18200:8200 -p 127.0.0.1:18100:8100
   --add-host=host.docker.internal:host-gateway -e TZ=Asia/Shanghai
   -e DEEPANALYZE_OFFLINE=1 -e DEEPANALYZE_DB_PATH=/app/demo/chat/state/deepanalyze.db)
 if [[ -n "${DEEPANALYZE_RUNTIME_ENV:-}" ]]; then ARGS+=(--env-file "$DEEPANALYZE_RUNTIME_ENV"); fi

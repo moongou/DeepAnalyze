@@ -734,6 +734,25 @@ def _extract_headings_for_toc(blocks: List[Dict[str, Any]]) -> List[Dict[str, An
     return headings
 
 
+_HEADING_NUMBER = re.compile(
+    r"^(?:第[零〇一二三四五六七八九十百千万\d]+[章节篇部]|"
+    r"[（(][零〇一二三四五六七八九十百千万\d]+[）)]|"
+    r"[零〇一二三四五六七八九十百千万]+[、．.]|"
+    r"\d+(?:\.\d+)+(?=\s)|\d+[、．)]|\d+\.(?=\s)|\d+(?=\s))\s*"
+)
+
+
+def _clean_heading_text(text: str) -> str:
+    """Preserve authored section numbers; prose cleanup strips list prefixes."""
+    raw = re.sub(r"\*\*|`", "", str(text).strip())
+    match = _HEADING_NUMBER.match(raw)
+    if match:
+        return match.group(0) + clean_inline_markdown(raw[match.end():])
+    # A heading such as "3.5%税率" is not a list: shield its numeric prefix
+    # from the prose cleaner's list-marker removal without changing that API.
+    return clean_inline_markdown("§" + raw)[1:]
+
+
 def _prepare_toc_entries(headings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     counters = [0, 0, 0, 0, 0, 0]
     used_anchors: Dict[str, int] = {}
@@ -744,7 +763,9 @@ def _prepare_toc_entries(headings: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         for pos in range(level, len(counters)):
             counters[pos] = 0
         number = ".".join(str(item) for item in counters[:level] if item)
-        text = str(heading.get("text") or "").strip()
+        text = _clean_heading_text(str(heading.get("text") or ""))
+        if _HEADING_NUMBER.match(text):
+            number = ""
         anchor_seed = re.sub(r"[^A-Za-z0-9_\-]+", "_", text).strip("_") or f"heading_{index + 1}"
         anchor_base = f"toc_{level}_{anchor_seed[:48]}"
         anchor_count = used_anchors.get(anchor_base, 0) + 1
@@ -1028,7 +1049,7 @@ def generate_pdf(
             nonlocal toc_entry_index
             entry = toc_entries[toc_entry_index] if toc_entry_index < len(toc_entries) else None
             toc_entry_index += 1
-            display_text = clean_inline_markdown(content_text)
+            display_text = _clean_heading_text(content_text)
             if entry and entry.get("number"):
                 display_text = f"{entry.get('number')} {display_text}"
             para = Paragraph(display_text, style)

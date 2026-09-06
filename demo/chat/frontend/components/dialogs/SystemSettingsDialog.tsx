@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { DatasetExportFormat } from "./DatasetExportFormat";
+import type { DatasetExportFormat as ExportFormat } from "@/lib/dataset-export";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -21,9 +24,9 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { API_URLS, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelConfigRole, type ModelProviderConfig, type StartupMode } from "@/lib/config";
+import { API_URLS, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_TYPE_OPTIONS, parseModelHeadersInput, stringifyModelHeaders, isModelProviderEnabled, getModelConnectionDot, getModelProviderFamilyLabel, cloneModelProviderConfig, type ModelConfigRole, type ModelConnectionDot, type ModelProviderConfig, type StartupMode } from "@/lib/config";
 import { isSuperUserUsername } from "@/lib/userRoles";
-import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight, HelpCircle, Search } from "lucide-react";
+import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight, HelpCircle, Search, Plus, Trash2, Pencil, XCircle } from "lucide-react";
 import {
   AnalysisHistorySettingsPanel,
   type AnalysisHistoryEvent,
@@ -47,7 +50,9 @@ import { CurrentDatabaseKnowledgePanel } from "./CurrentDatabaseKnowledgePanel";
 import { DatabaseTablePreview } from "./DatabaseTablePreview";
 import { DatabaseKnowledgeReconciliation } from "./DatabaseKnowledgeReconciliation";
 
-export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "loginActivity";
+import { RuntimeDiagnosticsPanel } from "./RuntimeDiagnosticsPanel";
+
+export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "loginActivity" | "runtime";
 
 interface DbConfig {
   host: string;
@@ -176,6 +181,8 @@ interface ModelRolePanelState {
   isFetchingModelList: boolean;
   isTestingModelConnection: boolean;
   modelTestStatus: ModelTestStatus;
+  savedModels: ModelProviderConfig[];
+  selectedId: string;
 }
 
 interface SystemSettingsDialogProps {
@@ -190,9 +197,15 @@ interface SystemSettingsDialogProps {
   applyModelPresetForRole: (role: ModelConfigRole, presetId: string) => void;
   setShowRawModelHeadersByRole: (role: ModelConfigRole, value: boolean) => void;
   setModelHeadersInputByRole: (role: ModelConfigRole, value: string) => void;
-  handleFetchModelListForRole: (role: ModelConfigRole) => void;
-  handleTestModelConnectionForRole: (role: ModelConfigRole) => void;
+  handleFetchModelListForRole: (role: ModelConfigRole, configOverride?: ModelProviderConfig | null) => void;
+  handleTestModelConnectionForRole: (role: ModelConfigRole, configOverride?: ModelProviderConfig | null) => void;
   handleSaveModelConfigForRole: (role: ModelConfigRole) => void;
+  handleSaveModelAsForRole: (role: ModelConfigRole, name: string, configOverride?: ModelProviderConfig | null) => Promise<{ ok: boolean; message: string }>;
+  handleSaveModelEditForRole: (role: ModelConfigRole, modelId: string, config: ModelProviderConfig) => Promise<{ ok: boolean; message: string }>;
+  handleToggleModelEnabledForRole: (role: ModelConfigRole, modelId: string, enabled: boolean) => void;
+  handleApplySavedModelForRole: (role: ModelConfigRole, modelId: string) => void;
+  handleDeleteSavedModelForRole: (role: ModelConfigRole, modelId: string) => void;
+  handleTestSavedModelForRole: (role: ModelConfigRole, modelId: string) => void;
   // Database tab
   dbType: string;
   handleDbTypeChange: (type: string) => void;
@@ -226,6 +239,8 @@ interface SystemSettingsDialogProps {
   setDbGeneratedSql: (v: string) => void;
   dbDatasetName: string;
   setDbDatasetName: (v: string) => void;
+  dbExportFormat: ExportFormat;
+  setDbExportFormat: (format: ExportFormat) => void;
   dbExecuteMode: "overwrite" | "append";
   setDbExecuteMode: (v: any) => void;
   dbPreviewColumns: string[];
@@ -367,6 +382,20 @@ const KB_CONNECTORS_WITH_INDEX = new Set(["elasticsearch"]);
 const KB_CONNECTORS_WITH_HEALTH_PATH = new Set(["ragflow", "fastgpt", "flowise", "generic_http", "mcp"]);
 const KB_CONNECTORS_WITH_QUERY_PATH = new Set(["ragflow", "fastgpt", "flowise", "generic_http", "mcp"]);
 
+const MODEL_DOT_COLORS: Record<ModelConnectionDot, string> = {
+  green: "bg-green-500",
+  red: "bg-red-500",
+  blue: "bg-blue-500",
+  gray: "bg-gray-300 dark:bg-gray-600",
+};
+
+const MODEL_DOT_LABELS: Record<ModelConnectionDot, string> = {
+  green: "已连通且有回传",
+  red: "测试失败，无响应",
+  blue: "未经测试",
+  gray: "尚未测试",
+};
+
 interface ModelRecommendationItem {
   modelName: string;
   score: number;
@@ -482,6 +511,8 @@ export function SystemSettingsDialog({
   modelRoleStates, setModelProviderConfigByRole, applyModelPresetForRole,
   setShowRawModelHeadersByRole, setModelHeadersInputByRole,
   handleFetchModelListForRole, handleTestModelConnectionForRole, handleSaveModelConfigForRole,
+  handleSaveModelAsForRole, handleSaveModelEditForRole, handleToggleModelEnabledForRole, handleApplySavedModelForRole,
+  handleDeleteSavedModelForRole, handleTestSavedModelForRole,
   dbType, handleDbTypeChange, dbConfig, setDbConfig, getDefaultPort,
   availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
   maxComputeTables, maxComputeTableTotal, maxComputeTableMatched, maxComputeTableOffset,
@@ -491,7 +522,7 @@ export function SystemSettingsDialog({
   handleTestConnection, isTestingDb, isDbTested,
   dbPrompt, setDbPrompt, handleGenerateSql, isGeneratingSql,
   dbGeneratedSql, setDbGeneratedSql, dbDatasetName, setDbDatasetName,
-  dbExecuteMode, setDbExecuteMode,
+  dbExecuteMode, setDbExecuteMode, dbExportFormat, setDbExportFormat,
   dbPreviewColumns, dbPreviewRows, dbPreviewRowCount, dbPreviewTruncated, dbPreviewMaxRows,
   handlePreviewSql, isPreviewingDbSql,
   handleExecuteDbSql, isExecutingDbSql,
@@ -525,6 +556,7 @@ export function SystemSettingsDialog({
   handleRefreshMarketplace, handleInstallMarketplaceItem, handleUpdateMarketplaceItemStatus,
   handleUninstallMarketplaceItem, handleRegisterMarketplaceSkill,
 }: SystemSettingsDialogProps) {
+  const { toast } = useToast();
   const [showOdpsHelp, setShowOdpsHelp] = useState(false);
   const [maxComputeTableQuery, setMaxComputeTableQuery] = useState("");
   const isSuperUser = isSuperUserUsername(currentUser);
@@ -553,6 +585,126 @@ export function SystemSettingsDialog({
     () => buildModelRecommendations(activeModelRole, activeModelRoleState.availableModels),
     [activeModelRole, activeModelRoleState.availableModels]
   );
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [saveAsName, setSaveAsName] = useState("");
+  const [saveAsMessage, setSaveAsMessage] = useState<string | null>(null);
+  const [isSavingAs, setIsSavingAs] = useState(false);
+  const activeSavedModels = activeModelRoleState.savedModels;
+  const enabledSavedModelCount = activeSavedModels.filter((item) => isModelProviderEnabled(item)).length;
+
+  // ===== 编辑态（草稿隔离）：编辑已保存模型时不影响当前启用模型，保存后生效 =====
+  const [editingModelId, setEditingModelId] = useState<string | null>(null);
+  const [draftConfig, setDraftConfig] = useState<ModelProviderConfig | null>(null);
+  const [draftHeadersInput, setDraftHeadersInput] = useState("");
+  const [editSaveMessage, setEditSaveMessage] = useState<string | null>(null);
+  const [isCommittingEdit, setIsCommittingEdit] = useState(false);
+
+  const exitEditMode = useCallback(() => {
+    setEditingModelId(null);
+    setDraftConfig(null);
+    setDraftHeadersInput("");
+    setEditSaveMessage(null);
+  }, []);
+
+  const enterEditMode = (modelId: string) => {
+    const target = activeSavedModels.find((item) => item.id === modelId);
+    if (!target) return;
+    setEditingModelId(modelId);
+    setDraftConfig(cloneModelProviderConfig(target));
+    setDraftHeadersInput(stringifyModelHeaders(target.headers));
+    setEditSaveMessage(null);
+    setSaveAsOpen(false);
+    setSaveAsMessage(null);
+  };
+
+  // 表单绑定目标：编辑中绑定草稿副本，平时绑定当前启用配置
+  const formConfig = editingModelId && draftConfig ? draftConfig : activeModelProviderConfig;
+
+  const updateFormConfig = (updater: (prev: ModelProviderConfig) => ModelProviderConfig) => {
+    if (editingModelId && draftConfig) {
+      setDraftConfig((prev) => updater(prev || draftConfig));
+      return;
+    }
+    setModelProviderConfigByRole(activeModelRole, updater);
+  };
+
+  // 显示名称校验：必填，且不能与现有已保存模型重名（编辑时排除自身）
+  const trimmedFormLabel = formConfig.label.trim();
+  const labelDuplicate =
+    trimmedFormLabel.length > 0 &&
+    activeSavedModels.some(
+      (item) =>
+        item.id !== editingModelId &&
+        String(item.label || "").trim().toLowerCase() === trimmedFormLabel.toLowerCase()
+    );
+  const labelInvalid = trimmedFormLabel.length === 0 || labelDuplicate;
+
+  // 切换角色 / 关闭对话框时放弃未保存的编辑
+  useEffect(() => {
+    exitEditMode();
+  }, [activeModelRole, exitEditMode]);
+
+  useEffect(() => {
+    if (!open) exitEditMode();
+  }, [open, exitEditMode]);
+
+  const commitModelSave = async () => {
+    const targetLabel = String(
+      (editingModelId && draftConfig ? draftConfig.label : activeModelProviderConfig.label) || ""
+    ).trim();
+    if (!targetLabel) {
+      toast({ description: "显示名称为必填项，请填写后再保存。", variant: "destructive", placement: "system" });
+      return;
+    }
+    const duplicate = activeSavedModels.some(
+      (item) =>
+        item.id !== editingModelId &&
+        String(item.label || "").trim().toLowerCase() === targetLabel.toLowerCase()
+    );
+    if (duplicate) {
+      toast({
+        description: `显示名称“${targetLabel}”已存在，请使用不重复的名称。`,
+        variant: "destructive",
+        placement: "system",
+      });
+      return;
+    }
+    if (editingModelId && draftConfig) {
+      setIsCommittingEdit(true);
+      try {
+        const result = await handleSaveModelEditForRole(activeModelRole, editingModelId, draftConfig);
+        if (result.ok) {
+          toast({ description: result.message, placement: "system" });
+          exitEditMode();
+        } else {
+          setEditSaveMessage(result.message);
+        }
+      } finally {
+        setIsCommittingEdit(false);
+      }
+      return;
+    }
+    await handleSaveModelConfigForRole(activeModelRole);
+  };
+
+  const commitSaveAs = async () => {
+    setIsSavingAs(true);
+    try {
+      const result = await handleSaveModelAsForRole(
+        activeModelRole,
+        saveAsName,
+        editingModelId ? draftConfig : undefined
+      );
+      setSaveAsMessage(result.message);
+      if (result.ok) {
+        setSaveAsName("");
+        setSaveAsOpen(false);
+        exitEditMode();
+      }
+    } finally {
+      setIsSavingAs(false);
+    }
+  };
 
   useEffect(() => {
     if (!open || systemSettingsTab !== "database") {
@@ -787,15 +939,20 @@ export function SystemSettingsDialog({
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
           <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as SystemSettingsTab)} className="h-full flex flex-col">
-            <TabsList className={`grid w-full max-w-[1280px] ${isSuperUser ? "grid-cols-7" : "grid-cols-6"}`}>
+            <TabsList className={`grid w-full max-w-[1280px] ${isSuperUser ? "grid-cols-8" : "grid-cols-7"}`}>
               <TabsTrigger value="model">模型设置</TabsTrigger>
               <TabsTrigger value="database">数据库设置</TabsTrigger>
               <TabsTrigger value="knowledge">知识库设置</TabsTrigger>
               <TabsTrigger value="marketplace">工具与技能</TabsTrigger>
               <TabsTrigger value="dictionary">数据字典</TabsTrigger>
               <TabsTrigger value="history">分析历史</TabsTrigger>
+              <TabsTrigger value="runtime">运行诊断</TabsTrigger>
               {isSuperUser ? <TabsTrigger value="loginActivity">登录管理</TabsTrigger> : null}
             </TabsList>
+
+            <TabsContent value="runtime" className="mt-4 flex-1 overflow-y-auto">
+              <RuntimeDiagnosticsPanel />
+            </TabsContent>
 
             <TabsContent value="model" className="mt-4 flex-1 overflow-y-auto">
               <section className="space-y-4">
@@ -844,7 +1001,7 @@ export function SystemSettingsDialog({
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => handleFetchModelListForRole(activeModelRole)}
+                        onClick={() => handleFetchModelListForRole(activeModelRole, editingModelId ? draftConfig : undefined)}
                         disabled={activeModelRoleState.isFetchingModelList}
                       >
                         {activeModelRoleState.isFetchingModelList ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
@@ -853,14 +1010,31 @@ export function SystemSettingsDialog({
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => handleTestModelConnectionForRole(activeModelRole)}
+                        onClick={() => handleTestModelConnectionForRole(activeModelRole, editingModelId ? draftConfig : undefined)}
                         disabled={activeModelRoleState.isTestingModelConnection}
                       >
                         {activeModelRoleState.isTestingModelConnection ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
                         连通测试
                       </Button>
-                      <Button size="sm" onClick={() => handleSaveModelConfigForRole(activeModelRole)}>
-                        保存当前提供商
+                      <Button size="sm" onClick={commitModelSave} disabled={isCommittingEdit}>
+                        {editingModelId ? "保存编辑" : "保存当前模型"}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSaveAsOpen((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              setSaveAsName(formConfig.label || "");
+                            }
+                            return next;
+                          });
+                          setSaveAsMessage(null);
+                        }}
+                      >
+                        <Plus className="mr-2 h-3 w-3" />
+                        另存为
                       </Button>
                     </div>
                   </div>
@@ -876,14 +1050,97 @@ export function SystemSettingsDialog({
                   </div>
                 </div>
 
+                {saveAsOpen ? (
+                  <div className="rounded-lg border border-dashed border-cyan-200 bg-cyan-50/50 p-3 dark:border-cyan-900 dark:bg-cyan-950/20">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <Input
+                        value={saveAsName}
+                        onChange={(e) => {
+                          setSaveAsName(e.target.value);
+                          setSaveAsMessage(null);
+                        }}
+                        placeholder="输入独立名称（如：内网 Qwen-Max）"
+                        className="sm:max-w-xs"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitSaveAs();
+                          }
+                        }}
+                      />
+                      <Button size="sm" disabled={isSavingAs} onClick={() => void commitSaveAs()}>
+                        确认另存
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setSaveAsOpen(false)}>
+                        取消
+                      </Button>
+                    </div>
+                    {saveAsMessage ? (
+                      <div className="mt-2 text-xs text-cyan-700 dark:text-cyan-300">{saveAsMessage}</div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {editingModelId && draftConfig ? (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900 dark:bg-amber-950/20">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-start gap-2">
+                        <Pencil className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+                        <div className="text-xs leading-5 text-amber-800 dark:text-amber-200">
+                          正在编辑已保存模型「{draftConfig.label || draftConfig.model || editingModelId}」，修改
+                          <span className="font-semibold">保存后生效</span>，不会改变列表顺序；点「取消编辑」可放弃修改。
+                        </div>
+                      </div>
+                      <Button variant="outline" size="sm" onClick={exitEditMode} className="shrink-0">
+                        <XCircle className="mr-1.5 h-3 w-3" />
+                        取消编辑
+                      </Button>
+                    </div>
+                    {editSaveMessage ? (
+                      <div className="mt-2 text-xs text-amber-700 dark:text-amber-300">{editSaveMessage}</div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                   <div className="space-y-1.5">
                     <Label htmlFor={`model-preset-${activeModelRole}`}>提供商预设</Label>
-                    <Select value={activeModelProviderConfig.id} onValueChange={(value) => applyModelPresetForRole(activeModelRole, value)}>
+                    <Select
+                      value={formConfig.id}
+                      onValueChange={(value) => {
+                        // 选择预设 = 起草一份新配置（退出编辑态），不会自动保存进下方列表
+                        exitEditMode();
+                        if (value === "custom-openai-compatible") {
+                          // 自定义兼容接口：重置为空白草稿（不保留上一模型参数），
+                          // 下拉保持选中「自定义兼容接口」，焦点跳到显示名称
+                          const preset = MODEL_PROVIDER_PRESETS.find((item) => item.id === value);
+                          setModelProviderConfigByRole(activeModelRole, {
+                            ...(preset ? cloneModelProviderConfig(preset) : ({} as ModelProviderConfig)),
+                            baseUrl: "",
+                            model: "",
+                            apiKey: "",
+                            label: "",
+                            headers: {},
+                            connectionStatus: "untested",
+                            testedAt: null,
+                          });
+                          requestAnimationFrame(() => {
+                            document.getElementById(`model-label-${activeModelRole}`)?.focus();
+                          });
+                          return;
+                        }
+                        applyModelPresetForRole(activeModelRole, value);
+                      }}
+                    >
                       <SelectTrigger id={`model-preset-${activeModelRole}`}>
                         <SelectValue placeholder="选择提供商预设" />
                       </SelectTrigger>
                       <SelectContent>
+                        {!availablePresets.some((preset) => preset.id === formConfig.id) ? (
+                          <SelectItem key={formConfig.id} value={formConfig.id}>
+                            {`${getModelProviderFamilyLabel(formConfig)}（已保存配置）`}
+                          </SelectItem>
+                        ) : null}
                         {availablePresets.map((preset) => (
                           <SelectItem key={preset.id} value={preset.id}>
                             {preset.label}
@@ -892,37 +1149,73 @@ export function SystemSettingsDialog({
                       </SelectContent>
                     </Select>
                     <div className="text-[11px] text-gray-500 dark:text-gray-400">
-                      {activeModelProviderConfig.description || "选择预设后可继续微调模型、Base URL 与认证信息。"}
+                      {formConfig.description || "选择预设起草配置；点「保存当前模型 / 另存为」后才会加入已保存列表。"}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`model-label-${activeModelRole}`}>
+                      <span className="text-red-500">*</span> 显示名称
+                    </Label>
+                    <Input
+                      id={`model-label-${activeModelRole}`}
+                      aria-label="显示名称"
+                      title="显示名称（必填，且不能与现有名称重名）"
+                      value={formConfig.label}
+                      placeholder="自定义命名（如：我的内网网关）"
+                      className={
+                        labelInvalid
+                          ? "border-red-500 focus-visible:ring-red-500 dark:border-red-500"
+                          : undefined
+                      }
+                      onChange={(e) =>
+                        updateFormConfig((prev) => ({ ...prev, label: e.target.value }))
+                      }
+                    />
+                    <div
+                      className={`text-[11px] ${
+                        labelInvalid
+                          ? "text-red-500 dark:text-red-400"
+                          : "text-gray-500 dark:text-gray-400"
+                      }`}
+                    >
+                      {trimmedFormLabel.length === 0
+                        ? "显示名称为必填项，请填写。"
+                        : labelDuplicate
+                          ? "该名称已存在，请使用不重复的名称。"
+                          : "列表中的唯一名称；同一预设可多次保存为不同名称的独立模型。"}
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
                     <Label htmlFor={`model-provider-type-${activeModelRole}`}>Provider 协议类型</Label>
-                    <Input
-                      id={`model-provider-type-${activeModelRole}`}
-                      aria-label="Provider 协议类型"
-                      title="Provider 协议类型"
-                      value={activeModelProviderConfig.providerType}
-                      onChange={(e) =>
-                        setModelProviderConfigByRole(activeModelRole, (prev) => ({
-                          ...prev,
-                          providerType: e.target.value,
-                        }))
+                    <Select
+                      value={formConfig.providerType}
+                      onValueChange={(value) =>
+                        updateFormConfig((prev) => ({ ...prev, providerType: value }))
                       }
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor={`model-label-${activeModelRole}`}>显示名称</Label>
-                    <Input
-                      id={`model-label-${activeModelRole}`}
-                      aria-label="显示名称"
-                      title="显示名称"
-                      value={activeModelProviderConfig.label}
-                      onChange={(e) =>
-                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, label: e.target.value }))
-                      }
-                    />
+                    >
+                      <SelectTrigger
+                        id={`model-provider-type-${activeModelRole}`}
+                        aria-label="Provider 协议类型"
+                        title="Provider 协议类型"
+                      >
+                        <SelectValue placeholder="openai_compatible（默认）" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {formConfig.providerType &&
+                        !MODEL_PROVIDER_TYPE_OPTIONS.some((option) => option.value === formConfig.providerType) ? (
+                          <SelectItem key={formConfig.providerType} value={formConfig.providerType}>
+                            {`${formConfig.providerType}（${getModelProviderFamilyLabel(formConfig)}）`}
+                          </SelectItem>
+                        ) : null}
+                        {MODEL_PROVIDER_TYPE_OPTIONS.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div className="space-y-1.5">
@@ -931,17 +1224,17 @@ export function SystemSettingsDialog({
                       id={`model-name-${activeModelRole}`}
                       aria-label="模型名"
                       title="模型名"
-                      value={activeModelProviderConfig.model}
+                      value={formConfig.model}
                       onChange={(e) =>
-                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, model: e.target.value }))
+                        updateFormConfig((prev) => ({ ...prev, model: e.target.value }))
                       }
                       placeholder="可手动输入模型名称"
                     />
                     {activeModelRoleState.availableModels.length > 0 ? (
                       <Select
-                        value={activeModelProviderConfig.model}
+                        value={formConfig.model}
                         onValueChange={(value) =>
-                          setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, model: value }))
+                          updateFormConfig((prev) => ({ ...prev, model: value }))
                         }
                       >
                         <SelectTrigger id={`model-name-select-${activeModelRole}`}>
@@ -969,13 +1262,13 @@ export function SystemSettingsDialog({
                         </div>
                         <div className="mt-3 space-y-2">
                           {activeModelRecommendations.map((recommendation, index) => {
-                            const selected = recommendation.modelName === activeModelProviderConfig.model;
+                            const selected = recommendation.modelName === formConfig.model;
                             return (
                               <button
                                 key={recommendation.modelName}
                                 type="button"
                                 onClick={() =>
-                                  setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, model: recommendation.modelName }))
+                                  updateFormConfig((prev) => ({ ...prev, model: recommendation.modelName }))
                                 }
                                 className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors ${selected ? "border-cyan-400 bg-white dark:border-cyan-700 dark:bg-slate-900/80" : "border-cyan-100 bg-white/80 hover:border-cyan-300 hover:bg-white dark:border-cyan-950 dark:bg-slate-900/60 dark:hover:border-cyan-800"}`}
                               >
@@ -1009,9 +1302,9 @@ export function SystemSettingsDialog({
                       id={`model-base-url-${activeModelRole}`}
                       aria-label="Base URL"
                       title="Base URL"
-                      value={activeModelProviderConfig.baseUrl}
+                      value={formConfig.baseUrl}
                       onChange={(e) =>
-                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, baseUrl: e.target.value }))
+                        updateFormConfig((prev) => ({ ...prev, baseUrl: e.target.value }))
                       }
                     />
                   </div>
@@ -1023,9 +1316,9 @@ export function SystemSettingsDialog({
                       aria-label="API Key"
                       title="API Key"
                       type="password"
-                      value={activeModelProviderConfig.apiKey}
+                      value={formConfig.apiKey}
                       onChange={(e) =>
-                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, apiKey: e.target.value }))
+                        updateFormConfig((prev) => ({ ...prev, apiKey: e.target.value }))
                       }
                     />
                   </div>
@@ -1036,9 +1329,9 @@ export function SystemSettingsDialog({
                       id={`model-description-${activeModelRole}`}
                       aria-label="模型描述"
                       title="模型描述"
-                      value={activeModelProviderConfig.description}
+                      value={formConfig.description}
                       onChange={(e) =>
-                        setModelProviderConfigByRole(activeModelRole, (prev) => ({ ...prev, description: e.target.value }))
+                        updateFormConfig((prev) => ({ ...prev, description: e.target.value }))
                       }
                     />
                   </div>
@@ -1058,9 +1351,16 @@ export function SystemSettingsDialog({
                   </div>
                   {activeModelRoleState.showRawModelHeaders ? (
                     <Textarea
-                      value={activeModelRoleState.modelHeadersInput}
+                      value={editingModelId ? draftHeadersInput : activeModelRoleState.modelHeadersInput}
                       onChange={(e) => {
                         const nextValue = e.target.value;
+                        if (editingModelId) {
+                          setDraftHeadersInput(nextValue);
+                          setDraftConfig((prev) =>
+                            prev ? { ...prev, headers: parseModelHeadersInput(nextValue) } : prev
+                          );
+                          return;
+                        }
                         setModelHeadersInputByRole(activeModelRole, nextValue);
                         setModelProviderConfigByRole(activeModelRole, (prev) => ({
                           ...prev,
@@ -1071,6 +1371,135 @@ export function SystemSettingsDialog({
                       placeholder={"Authorization: Bearer xxx\nX-Trace-Id: demo"}
                     />
                   ) : null}
+                </div>
+
+                <div className="rounded-lg border bg-white p-4 dark:bg-gray-950">
+                  <div className="space-y-1">
+                    <div className="text-sm font-medium">已保存模型管理</div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400">
+                      共 {activeSavedModels.length} 个已保存模型，已启用 {enabledSavedModelCount} 个。仅「保存当前模型 / 另存为」会新增条目；列表顺序固定为保存先后，启用、编辑都不会改变排序。
+                      <span className="ml-1 inline-flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-green-500" />已连通有回传
+                        <span className="h-2 w-2 rounded-full bg-red-500" />测试失败
+                        <span className="h-2 w-2 rounded-full bg-blue-500" />未经测试
+                      </span>
+                    </div>
+                  </div>
+
+                  {activeSavedModels.length === 0 ? (
+                    <div className="mt-3 rounded-md border border-dashed border-slate-200 p-4 text-center text-xs text-gray-500 dark:border-slate-800 dark:text-gray-400">
+                      尚未保存任何模型。在上方选择提供商预设并填写参数后，点击「保存当前模型」或「另存为」才会加入本列表；同一提供商（含自定义兼容接口）可反复保存为多个独立命名的模型。
+                    </div>
+                  ) : (
+                    <div className="mt-3 overflow-x-auto">
+                      <div className="min-w-[640px] space-y-2">
+                        <div className="grid grid-cols-[24px_minmax(110px,0.9fr)_minmax(140px,1.1fr)_minmax(150px,1.2fr)_minmax(60px,auto)_minmax(230px,auto)] items-center gap-x-3 border-b border-slate-200 px-3 pb-1.5 text-[11px] font-medium text-gray-500 dark:border-slate-800 dark:text-gray-400">
+                          <span />
+                          <span>提供商</span>
+                          <span>显示名称</span>
+                          <span>模型名称</span>
+                          <span className="text-center">启用</span>
+                          <span>操作</span>
+                        </div>
+                        {activeSavedModels.map((saved) => {
+                          const dot = getModelConnectionDot(saved);
+                          const isSelected = saved.id === activeModelRoleState.selectedId;
+                          const isEnabled = isModelProviderEnabled(saved);
+                          const isEditing = saved.id === editingModelId;
+                          const familyLabel = saved.providerLabel || getModelProviderFamilyLabel(saved);
+                          return (
+                            <div
+                              key={saved.id}
+                              onDoubleClick={() => enterEditMode(saved.id)}
+                              title="双击进入编辑（不影响当前启用）"
+                              className={`grid cursor-pointer grid-cols-[24px_minmax(110px,0.9fr)_minmax(140px,1.1fr)_minmax(150px,1.2fr)_minmax(60px,auto)_minmax(230px,auto)] items-center gap-x-3 rounded-lg border p-3 transition-colors ${
+                                isEditing
+                                  ? "border-amber-300 bg-amber-50/60 dark:border-amber-800 dark:bg-amber-950/20"
+                                  : isSelected
+                                    ? "border-cyan-300 bg-cyan-50/60 dark:border-cyan-700 dark:bg-cyan-950/30"
+                                    : "border-slate-200 bg-gray-50/60 dark:border-slate-800 dark:bg-slate-900/30"
+                              }`}
+                            >
+                              <span
+                                title={MODEL_DOT_LABELS[dot]}
+                                className={`h-2.5 w-2.5 shrink-0 rounded-full ${MODEL_DOT_COLORS[dot]}`}
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate text-[13px] text-slate-700 dark:text-slate-300">
+                                  {familyLabel}
+                                </div>
+                                <div className="mt-0.5 truncate text-[10px] text-gray-400 dark:text-gray-500">
+                                  {saved.baseUrl || "未配置 Base URL"}
+                                </div>
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                                    {saved.label || saved.model || saved.id}
+                                  </span>
+                                  {isSelected ? (
+                                    <span className="shrink-0 rounded-full bg-cyan-100 px-2 py-0.5 text-[10px] font-medium text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-200">
+                                      当前启用
+                                    </span>
+                                  ) : null}
+                                  {!isEnabled ? (
+                                    <span className="shrink-0 rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                                      已停用
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </div>
+                              <div className="min-w-0">
+                                <span className="truncate text-[13px] text-slate-700 dark:text-slate-300">
+                                  {saved.model || "-"}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-center">
+                                <Switch
+                                  checked={isEnabled}
+                                  onCheckedChange={(checked) => handleToggleModelEnabledForRole(activeModelRole, saved.id, checked)}
+                                />
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => enterEditMode(saved.id)}
+                                >
+                                  <Pencil className="mr-1 h-3 w-3" />
+                                  编辑
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleApplySavedModelForRole(activeModelRole, saved.id)}
+                                >
+                                  应用并启用
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleTestSavedModelForRole(activeModelRole, saved.id)}
+                                >
+                                  <Play className="mr-1 h-3 w-3" />
+                                  测试
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="text-red-600 hover:text-red-700 dark:text-red-400"
+                                  onClick={() => handleDeleteSavedModelForRole(activeModelRole, saved.id)}
+                                >
+                                  <Trash2 className="mr-1 h-3 w-3" />
+                                  删除
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </section>
             </TabsContent>
@@ -1488,6 +1917,7 @@ export function SystemSettingsDialog({
                               <div className="space-y-1.5">
                                 <Label htmlFor="system-dataset-name">保存为数据集名称</Label>
                                 <Input id="system-dataset-name" value={dbDatasetName} onChange={(e) => setDbDatasetName(e.target.value)} />
+                                <DatasetExportFormat format={dbExportFormat} onChange={setDbExportFormat} />
                               </div>
                               <div className="space-y-1.5">
                                 <Label>执行模式</Label>
@@ -1497,7 +1927,7 @@ export function SystemSettingsDialog({
                                   </SelectTrigger>
                                   <SelectContent>
                                     <SelectItem value="overwrite">覆盖现有文件</SelectItem>
-                                    <SelectItem value="append">追加到现有文件</SelectItem>
+                                    <SelectItem value="append" disabled={dbExportFormat === "parquet"}>追加到现有文件</SelectItem>
                                   </SelectContent>
                                 </Select>
                               </div>
@@ -2129,7 +2559,9 @@ export function SystemSettingsDialog({
           </div>
           <div className="flex items-center gap-2">
             {systemSettingsTab === "model" ? (
-              <Button onClick={() => handleSaveModelConfigForRole(activeModelRole)}>保存模型配置</Button>
+              <Button onClick={() => void commitModelSave()} disabled={isCommittingEdit}>
+                {editingModelId ? "保存编辑" : "保存模型配置"}
+              </Button>
             ) : null}
             {systemSettingsTab === "database" ? (
               <Button onClick={handleSaveDatabaseConfig}>保存数据库配置</Button>
