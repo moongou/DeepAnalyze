@@ -35,7 +35,6 @@ matplotlib
 plotly
 statsmodels
 scipy
-xgboost
 lightgbm
 catboost
 

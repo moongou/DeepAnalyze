@@ -75,7 +75,8 @@ COPY requirements.txt requirements_python.txt /app/
 RUN python -m pip install --upgrade pip wheel setuptools -i https://mirrors.aliyun.com/pypi/simple/ \
     && grep -Ev '^(mlx|mlx-lm|mlx-metal)([<>=].*)?$' /app/requirements.txt > /tmp/requirements-core-linux.txt \
     && grep -Ev '^(mlx|mlx-lm|mlx-metal)([<>=].*)?$' /app/requirements_python.txt > /tmp/requirements-linux.txt \
-    && python -m pip install -r /tmp/requirements-core-linux.txt -r /tmp/requirements-linux.txt -i https://mirrors.aliyun.com/pypi/simple/
+    && python -m pip install -r /tmp/requirements-core-linux.txt -r /tmp/requirements-linux.txt -i https://mirrors.aliyun.com/pypi/simple/ \
+    && python -m pip install --no-deps xgboost==3.2.0 -i https://mirrors.aliyun.com/pypi/simple/
 
 COPY . /app/
 

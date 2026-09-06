@@ -1786,12 +1786,12 @@ export function ThreePanelInterface() {
   const [pendingDataSourceSelection, setPendingDataSourceSelection] = useState<DataSourceSelectionState>({
     selectedDbSourceIds: [],
     allowFilesOnly: false,
-    generateContext: true,
+    generateContext: false,
   });
   const [dataSourceSelection, setDataSourceSelection] = useState<DataSourceSelectionState>({
     selectedDbSourceIds: [],
     allowFilesOnly: false,
-    generateContext: true,
+    generateContext: false,
   });
   const [pendingSendOverrideMessage, setPendingSendOverrideMessage] = useState<string | null>(null);
   const [deletingDbConnectionId, setDeletingDbConnectionId] = useState<string | null>(null);
@@ -5680,7 +5680,7 @@ ${analysisContent}
         const restoreDataSourceSelection = (connections: SavedDatabaseConnection[]) => {
           if (typeof window === "undefined") {
             setSelectedDbSourceIds([]);
-            setDataSourceSelection({ selectedDbSourceIds: [], allowFilesOnly: false, generateContext: true });
+            setDataSourceSelection({ selectedDbSourceIds: [], allowFilesOnly: false, generateContext: false });
             setSourceSelectionExplicit(false);
             return;
           }
@@ -5699,7 +5699,7 @@ ${analysisContent}
                 storedSelection = {
                   selectedDbSourceIds: parsedIds,
                   allowFilesOnly: Boolean(parsed.allowFilesOnly),
-                  generateContext: parsed.generateContext !== false,
+                  generateContext: false,
                 };
               }
             } catch {
@@ -5714,7 +5714,7 @@ ${analysisContent}
           setDataSourceSelection({
             selectedDbSourceIds: restoredIds,
             allowFilesOnly: Boolean(storedSelection?.allowFilesOnly),
-            generateContext: storedSelection?.generateContext !== false,
+            generateContext: false,
           });
           setSourceSelectionExplicit(restoredIds.length > 0 || Boolean(storedSelection?.allowFilesOnly));
         };
@@ -7991,7 +7991,7 @@ ${analysisContent}
     setPendingDataSourceSelection({
       selectedDbSourceIds: effectiveSelectedDbSourceIds,
       allowFilesOnly: dataSourceSelection.allowFilesOnly || hasWorkspaceDataSource,
-      generateContext: dataSourceSelection.generateContext !== false,
+      generateContext: false,
     });
     setPendingSendOverrideMessage(overrideMessage ?? null);
     setShowDataSourceDialog(true);
@@ -8020,30 +8020,13 @@ ${analysisContent}
     setDataSourceSelection({
       selectedDbSourceIds: nextIds,
       allowFilesOnly: pendingDataSourceSelection.allowFilesOnly,
-      generateContext: pendingDataSourceSelection.generateContext,
+      generateContext: false,
     });
     setSourceSelectionExplicit(true);
     setShowDataSourceDialog(false);
 
     const queuedOverride = pendingSendOverrideMessage ?? undefined;
     setPendingSendOverrideMessage(null);
-
-    if (pendingDataSourceSelection.generateContext && nextIds.length > 0) {
-      const contextLoadResult = await loadSelectedDatabaseContextsIntoSession(nextIds, { silent: true });
-      if (contextLoadResult.errors.length) {
-        toast({
-          description: `部分数据源上下文生成失败：${contextLoadResult.errors[0]}`,
-          variant: "destructive",
-        });
-      } else if (contextLoadResult.loaded > 0 || contextLoadResult.reused > 0) {
-        toast({
-          description:
-            contextLoadResult.loaded > 0
-              ? `已生成 ${contextLoadResult.loaded} 个数据源上下文`
-              : "所选数据源上下文已就绪",
-        });
-      }
-    }
 
     const shouldSendNow =
       typeof queuedOverride === "string"
@@ -8210,20 +8193,6 @@ ${analysisContent}
     }
 
     const databaseSourcesForRequest = selectedSourcesForRequest;
-
-    if (
-      dataSourceSelection.generateContext !== false
-      && selectedSourceIdsForRequest.length > 0
-      && !options?.sourceSelectionConfirmed
-    ) {
-      const contextLoadResult = await loadSelectedDatabaseContextsIntoSession(selectedSourceIdsForRequest, { silent: true });
-      if (contextLoadResult.errors.length) {
-        toast({
-          description: `部分数据源上下文生成失败：${contextLoadResult.errors[0]}`,
-          variant: "destructive",
-        });
-      }
-    }
 
     setIsAnalyzing(true);
     runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || null;
@@ -10413,23 +10382,9 @@ ${analysisContent}
           <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-3 text-xs text-gray-600 dark:text-gray-300">
             文件数据源状态: {hasWorkspaceDataSource ? "已检测到已上传文件，可与数据库联合分析或单独分析。" : "当前未检测到已上传文件。"}
           </div>
-          <label className="flex items-start gap-3 rounded-md border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/30">
-            <Checkbox
-              checked={pendingDataSourceSelection.generateContext}
-              onCheckedChange={(nextChecked) => {
-                setPendingDataSourceSelection((prev) => ({
-                  ...prev,
-                  generateContext: Boolean(nextChecked),
-                }));
-              }}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-sky-900 dark:text-sky-100">生成此数据源的上下文</div>
-              <div className="mt-1 text-xs leading-5 text-sky-700 dark:text-sky-300">
-                确认后会先把所选数据库结构写入当前分析 session，上屏时可直接带上表、字段和关系事实。默认开启。
-              </div>
-            </div>
-          </label>
+          <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-gray-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-gray-400">
+            数据库表结构上下文已迁移至「系统设置 → 数据字典 → 当前可用数据知识」，按需生成与检索，无需在每次分析前全量生成。
+          </div>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="outline" onClick={cancelDataSourcePicker}>取消</Button>
             <Button onClick={confirmDataSourcePicker}>开始分析</Button>

@@ -178,6 +178,7 @@ from yutu_zhanyilu import (
     add_error_solution,
     search_errors,
     get_error_by_hash,
+    compute_error_hash,
     update_error_solution,
     delete_error,
     get_yutu_html,
@@ -216,7 +217,45 @@ def _is_obsolete_yutu_runtime_error(error_type: str, error_message: str, exe_out
     return any(pattern in normalized for pattern in _OBSOLETE_YUTU_ERROR_PATTERNS)
 
 
-def detect_and_record_error(exe_output: str, code_str: str, workspace_dir: str) -> dict:
+# session_id -> 最近一次待验证错误哈希（报错后等待同一 session 后续成功运行确认）
+_SESSION_PENDING_ERROR_HASH: Dict[str, str] = {}
+
+
+def _promote_pending_error_after_success(
+    session_id: str,
+    success_code: str,
+    success_output: str,
+) -> bool:
+    """同一 session 代码成功运行后，把最近一条 pending 错误升级为已验证。"""
+    if not session_id:
+        return False
+    error_hash = _SESSION_PENDING_ERROR_HASH.pop(str(session_id), "")
+    if not error_hash:
+        return False
+    try:
+        evidence = _truncate_history_text(success_output, 400)
+        update_error_solution(
+            error_hash=error_hash,
+            solution="该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。",
+            solution_code=(success_code or "")[:4000],
+            confidence=0.85,
+            updated_by="system_auto",
+            verification_status="verified",
+            resolution_evidence=f"同一 session 后续成功运行自动确认：{evidence}",
+        )
+        print(f"[雨途斩棘录] 待验证错误已升级为已验证: {error_hash}")
+        return True
+    except Exception as e:
+        print(f"[雨途斩棘录] 待验证错误升级失败: {e}")
+        return False
+
+
+def detect_and_record_error(
+    exe_output: str,
+    code_str: str,
+    workspace_dir: str,
+    session_id: str = "",
+) -> dict:
     """
     检测代码执行输出中的错误，并自动记录到雨途斩棘录
 
@@ -240,6 +279,26 @@ def detect_and_record_error(exe_output: str, code_str: str, workspace_dir: str) 
     # 如果没有输出或输出为空，认为没有错误
     if not exe_output or not exe_output.strip():
         return result
+
+    error_type = "Unknown"
+    error_message = ""
+
+    # 优先检测平台级错误前缀（SQL / R / Marketplace / 超时 / 通用），这些不会命中 Python traceback 模式
+    platform_patterns = [
+        (r"\[SQL Error\]:\s*(.+?)(?:\n|$)", "SQLError"),
+        (r"\[R Error\]:\s*(.+?)(?:\n|$)", "RError"),
+        (r"\[Marketplace Error\]:\s*(.+?)(?:\n|$)", "MarketplaceError"),
+        (r"\[Timeout\]:\s*(.+?)(?:\n|$)", "TimeoutError"),
+        (r"\[Error\]:\s*(.+?)(?:\n|$)", "RuntimeError"),
+    ]
+    platform_matched = False
+    for pattern, err_type in platform_patterns:
+        match = re.search(pattern, exe_output, re.IGNORECASE | re.DOTALL)
+        if match:
+            error_type = err_type
+            error_message = (match.group(1) if match.lastindex else match.group(0)).strip()[:500]
+            platform_matched = True
+            break
 
     # 检测常见的Python错误模式
     error_patterns = [
@@ -279,23 +338,22 @@ def detect_and_record_error(exe_output: str, code_str: str, workspace_dir: str) 
         (r"Traceback \(most recent call last\):(.+?)(?:\n\n|\Z)", "PythonError"),
     ]
 
-    error_type = "Unknown"
-    error_message = ""
-
-    # 遍历错误模式进行匹配
-    for pattern, err_type in error_patterns:
-        match = re.search(pattern, exe_output, re.IGNORECASE | re.DOTALL)
-        if match:
-            error_type = err_type
-            # 提取错误消息，清理格式
-            error_msg = match.group(1) if match.lastindex else match.group(0)
-            # 限制错误消息长度，避免过长
-            error_msg = error_msg.strip()[:500] if error_msg else exe_output[:500]
-            error_message = error_msg
-            break
+    # 未命中平台级前缀时，再按 Python traceback 模式匹配
+    if not platform_matched:
+        for pattern, err_type in error_patterns:
+            match = re.search(pattern, exe_output, re.IGNORECASE | re.DOTALL)
+            if match:
+                error_type = err_type
+                # 提取错误消息，清理格式
+                error_msg = match.group(1) if match.lastindex else match.group(0)
+                # 限制错误消息长度，避免过长
+                error_msg = error_msg.strip()[:500] if error_msg else exe_output[:500]
+                error_message = error_msg
+                break
 
     # 检查是否确实有错误（排除 "Success" 等正常输出）
     has_error = (
+        platform_matched or
         error_type != "Unknown" or
         ("Error" in exe_output and "Success" not in exe_output) or
         ("error" in exe_output.lower() and "0 error" not in exe_output.lower())
@@ -332,42 +390,45 @@ def detect_and_record_error(exe_output: str, code_str: str, workspace_dir: str) 
     result["error_type"] = error_type
     result["error_message"] = error_message
 
-    # 检查是否已有相似的错误记录（避免重复记录）
+    # 精确去重：仅当 error_type + error_message 完全一致时视为已存在。
+    # 旧逻辑用“3 个共同关键词”做相似判定，Python 报错充满通用词，极易把本质不同的错误误判为
+    # “相似”而漏记，是雨途斩棘录长期不增长的主要原因。现改为精确哈希去重，让每个新错误都能入库。
     try:
-        similar_errors = search_errors(keywords=[error_type], page_size=1)
-        if similar_errors and similar_errors.get("items"):
-            for item in similar_errors["items"]:
-                # 检查错误消息是否相似
-                if item.get("error_message") and error_message:
-                    # 简单的相似性检查：是否包含相同的关键词
-                    msg_keywords = set(error_message.lower().split())
-                    existing_keywords = set(item["error_message"].lower().split())
-                    common = msg_keywords.intersection(existing_keywords)
-                    if len(common) >= 3:  # 有3个以上共同关键词
-                        result["similar_found"] = True
-                        break
+        error_hash = compute_error_hash(error_type, error_message)
+        if get_error_by_hash(error_hash):
+            result["similar_found"] = True
     except Exception as e:
-        print(f"检查相似错误失败: {e}")
+        print(f"检查重复错误失败: {e}")
 
-    # 自动记录错误到雨途斩棘录（如果没有相似记录）
+    # 自动记录错误到雨途斩棘录（以“待验证”状态入库；同一 session 后续成功运行后再升级为已验证）
     if not result["similar_found"]:
         try:
-            # 生成解决方案建议
             solution = generate_solution_suggestion(error_type, error_message, code_str)
             solution_code = generate_fix_code(error_type, error_message, code_str)
+            code_snippet = _truncate_history_text(code_str, 1200)
 
-            # 记录错误
             add_error_solution(
                 error_type=error_type,
                 error_message=error_message,
-                error_context=f"工作区: {workspace_dir}\n代码长度: {len(code_str)} 字符",
+                error_context=f"工作区: {workspace_dir}\n代码片段: {code_snippet}",
                 solution=solution,
                 solution_code=solution_code,
-                confidence=0.7,  # 自动记录的置信度稍低
-                created_by="system_auto"
+                confidence=0.5,  # 报错瞬间尚待验证，置信度放低
+                created_by="system_auto",
+                verification_status="pending",
+                verified_count=0,
+                failure_count=1,
+                resolution_evidence="待验证：需同一 session 后续代码成功运行后自动确认",
             )
             result["recorded"] = True
-            print(f"[雨途斩棘录] 自动记录错误: {error_type} - {error_message[:50]}...")
+            if session_id:
+                try:
+                    _SESSION_PENDING_ERROR_HASH[str(session_id)] = compute_error_hash(
+                        error_type, error_message
+                    )
+                except Exception:
+                    pass
+            print(f"[雨途斩棘录] 记录待验证错误: {error_type} - {error_message[:50]}...")
         except Exception as e:
             print(f"[雨途斩棘录] 自动记录失败: {e}")
 
@@ -553,6 +614,13 @@ def execute_code_safe(
             child_env["PATH"] = f"{runtime_bin_dir}:{child_env.get('PATH', '')}".rstrip(":")
 
         child_env.pop("DISPLAY", None)
+
+        # 注入确定性的工作目录/产物目录环境变量：模型代码可直接用 os.environ 取绝对路径，
+        # 避免依赖对 cwd 的猜测而把 generated/ 前缀重复拼接（如 generated/generated/xxx.csv）。
+        generated_dir = os.path.join(exec_cwd, "generated")
+        os.makedirs(generated_dir, exist_ok=True)
+        child_env["WORKSPACE_DIR"] = exec_cwd
+        child_env["GENERATED_DIR"] = generated_dir
 
         completed = subprocess.run(
             [sys.executable, tmp_path],
@@ -1322,6 +1390,11 @@ def execute_r_code_safe(code_str: str, workspace_dir: str = None, timeout_sec: i
             f.write(code_str)
         child_env = os.environ.copy()
         child_env.setdefault("R_DEFAULT_DEVICE", "pdf")
+        # 注入确定性路径环境变量，供 R 代码用 Sys.getenv 取绝对路径，避免相对路径前缀重复拼接
+        generated_dir = os.path.join(exec_cwd, "generated")
+        os.makedirs(generated_dir, exist_ok=True)
+        child_env["WORKSPACE_DIR"] = exec_cwd
+        child_env["GENERATED_DIR"] = generated_dir
         completed = subprocess.run(
             ["Rscript", tmp_path],
             cwd=exec_cwd,
@@ -8722,11 +8795,15 @@ def get_system_prompt_with_fonts() -> str:
 
 ---
 
-**文件名与路径管理原则**：
+**文件名与路径管理原则（极重要，直接决定代码能否正确读到数据）**：
+- **代码工作目录已确定**：每段 Python / R 代码都在当前 session 的 `WORKSPACE_DIR` 下执行，`os.getcwd()` 返回的就是它，`generated/` 是它的子目录。
+- **确定性绝对路径（首选）**：执行环境已注入 `WORKSPACE_DIR` 与 `GENERATED_DIR` 两个环境变量，分别指向工作区根目录和 `WORKSPACE_DIR/generated`。读取任何产物时优先用 `os.environ["GENERATED_DIR"]`（R 用 `Sys.getenv("GENERATED_DIR")`）拼接绝对路径，从根本上避免相对路径前缀拼接错误。
+- **SQL 结果路径语义**：SQL 执行后返回的 `[SQL Output] generated/xxx.csv`，其中 `generated/xxx.csv` **已经是相对 `WORKSPACE_DIR` 的完整相对路径（已含 `generated/` 前缀）**，读取时原样使用即可，**禁止再拼一层 `generated/`**；`generated/generated/xxx.csv` 是错误路径。
 - 所有由代码生成的文件，应在生成后立即打印其完整路径。
 - 所有 PDF、DOCX、PPTX、PNG、CSV 等分析产物必须写入当前 session 的 `GENERATED_DIR`，也就是 `WORKSPACE_DIR/generated`；禁止写入 `/opt/deepanalyze/workspace/generated` 或任何其他全局 generated 目录。
 - 后续代码引用这些文件时，**必须使用之前打印的完整路径**，禁止重新猜测文件名。
 - 报告 markdown、case-finding 扩展 markdown、SQL 导出 CSV 等文件路径都必须以当前 session 中已打印的完整路径为准；禁止自行拼接 `deliveries/case-finding/...`、`generated/sql_result_*.csv` 之类猜测路径。
+- 读取 SQL 物化 CSV 的标准范式：先用 `glob.glob(os.path.join(os.environ["GENERATED_DIR"], "sql_result_*.csv"))` 或 `os.listdir(os.environ["GENERATED_DIR"])` 定位**真实存在的文件名**再读取，不要凭记忆拼 `sql_result_*.csv`。
 - 使用 `os.listdir()` 或 `glob` 验证文件存在性。
 - **已生成的图表和数据不得重复生成**，直接引用已有文件路径。
 
@@ -9043,8 +9120,9 @@ def get_compact_system_prompt_with_fonts() -> str:
         "2) 仅可使用真实字段；字段缺失时要明确说明并给替代分析方案。\n"
         "3) 图表需有中文标题/坐标轴/图例，保存后给出文件路径；一般情况下，只要任务涉及对比、排名、趋势、分布、关系结构或地区/主体差异，就必须生成图表。\n"
         "4) 复用 generated 目录中的图表、报告或中间文件前，必须先检查文件是否存在；不存在时应重新生成或明确跳过，禁止直接打开不存在文件。\n"
-        "5) 产出文件统一放在 generated 目录，并避免重复生成同类文件。\n\n"
-        "6) 编写 SQL 时优先使用跨数据库兼容写法：PostgreSQL 等数据库的 GROUP BY 不要依赖 SELECT 别名，必须直接使用原始表达式；除非已确认数据源支持，否则不要使用方言专属语法。\n\n"
+        "5) 产出文件统一放在 generated 目录，并避免重复生成同类文件。\n"
+        "6) 路径规则：每段 Python/R 的 cwd 就是当前 session 工作区根目录，generated 是其子目录，环境变量 GENERATED_DIR 指向它；SQL 返回的 generated/xxx.csv 已是完整相对路径，禁止再拼 generated/ 前缀；读 SQL 物化 CSV 时优先用 os.environ['GENERATED_DIR'] 拼绝对路径并用 glob/os.listdir 定位真实文件。\n\n"
+        "7) 编写 SQL 时优先使用跨数据库兼容写法：PostgreSQL 等数据库的 GROUP BY 不要依赖 SELECT 别名，必须直接使用原始表达式；除非已确认数据源支持，否则不要使用方言专属语法。\n\n"
         "【报告交付】\n"
         "1) 结果要体现 数据事实→推理→结论，默认生成非模板化专业报告。\n"
         "2) 最终报告按用户勾选格式交付（PDF/DOCX/PPTX）。\n"
@@ -9686,13 +9764,13 @@ def bot_stream(
         "\n\n**Executable runtime capabilities**:"
         "\n- Python: use `<Code>```python ...```</Code>` for local data processing, modeling, visualization, and report generation."
         "\n- Marketplace: use `<Code>```marketplace {\"kind\": \"tool\"|\"skill\", \"id\": \"...\", \"action\": \"...\", ...}```</Code>` when an installed marketplace tool/skill should be executed directly."
-        "\n- SQL: use `<Code>```sql ...```</Code>` for read-only database extraction. Only SELECT/WITH/EXPLAIN statements are allowed; results are materialized automatically under the current session's `generated/` directory for later Python/R analysis."
+        "\n- SQL: use `<Code>```sql ...```</Code>` for read-only database extraction. Only SELECT/WITH/EXPLAIN statements are allowed; results are materialized automatically under the current session's `generated/` directory. The returned `[SQL Output] generated/xxx.csv` is already the full path relative to the code cwd — use it as-is, never prepend another `generated/` prefix."
         "\n- R: use `<Code>```r ...```</Code>` for statistical tests, time series, and modeling when R packages are suitable."
         if analysis_language == "en"
         else "\n\n**可执行运行时能力**："
         "\n- Python：使用 `<Code>```python ...```</Code>` 做本地数据处理、建模、可视化和报告生成。"
         "\n- Marketplace：当需要直接调用已安装的工具市场/技能市场能力时，使用 `<Code>```marketplace {\"kind\": \"tool\"|\"skill\", \"id\": \"...\", \"action\": \"...\", ...}```</Code>`，用 JSON 指明能力类型、ID、动作和参数。"
-        "\n- SQL：使用 `<Code>```sql ...```</Code>` 做只读数据库取数；仅允许 SELECT/WITH/EXPLAIN，查询结果会自动物化到当前 session 的 `generated/` 目录，供后续 Python/R 分析读取。"
+        "\n- SQL：使用 `<Code>```sql ...```</Code>` 做只读数据库取数；仅允许 SELECT/WITH/EXPLAIN，查询结果会自动物化到当前 session 的 `generated/` 目录。返回的 `[SQL Output] generated/xxx.csv` 已是相对代码 cwd 的完整路径，读取时原样使用、**禁止再加一层 `generated/` 前缀**，供后续 Python/R 分析读取。"
         "\n- R：使用 `<Code>```r ...```</Code>` 做统计检验、时间序列和适合 R 包的建模任务。"
     )
     runtime_library_prompt = _build_installed_library_prompt(analysis_language)
@@ -10444,13 +10522,16 @@ def bot_stream(
 
                     # ========== 自动检测并记录错误到雨途斩棘录 ==========
                     try:
-                        error_info = detect_and_record_error(exe_output, code_str, WORKSPACE_DIR)
+                        error_info = detect_and_record_error(exe_output, code_str, WORKSPACE_DIR, session_id)
                         if error_info.get("has_error"):
                             print(f"[雨途斩棘录] 检测到错误: {error_info.get('error_type')}")
                             if error_info.get("recorded"):
-                                print(f"[雨途斩棘录] 已自动记录到知识库")
+                                print(f"[雨途斩棘录] 已记录为待验证")
                             elif error_info.get("similar_found"):
-                                print(f"[雨途斩棘录] 发现相似错误记录，跳过重复记录")
+                                print(f"[雨途斩棘录] 已存在完全一致错误，跳过重复记录")
+                        else:
+                            # 代码成功运行后，把同一 session 最近一条待验证错误升级为已验证
+                            _promote_pending_error_after_success(session_id, code_str, exe_output)
                     except Exception as e:
                         print(f"[雨途斩棘录] 错误检测失败: {e}")
                     # ========== 错误检测结束 ==========
