@@ -10,7 +10,11 @@ BACKEND_PORT="${DEEPANALYZE_API_PORT:-8200}"
 FILE_PORT="${DEEPANALYZE_HTTP_SERVER_PORT:-8100}"
 FRONTEND_PORT="${FRONTEND_PORT:-4000}"
 
-mkdir -p "$LOG_DIR" "$CHAT_DIR/workspace" "$CHAT_DIR/projects"
+mkdir -p "$LOG_DIR" "$CHAT_DIR/workspace" "$CHAT_DIR/projects" "$CHAT_DIR/state"
+export DEEPANALYZE_OFFLINE="${DEEPANALYZE_OFFLINE:-1}"
+if [[ "$DEEPANALYZE_OFFLINE" == "1" ]]; then
+  export PIP_NO_INDEX=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+fi
 
 cleanup() {
   local exit_code=$?

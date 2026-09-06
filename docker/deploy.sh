@@ -41,6 +41,7 @@ MODEL_NAME="gpt-5"
 MODEL_API_KEY=""
 TZ="Asia/Shanghai"
 BUILD_CONTEXT=""
+OFFLINE_MODE="1"
 
 # 可选 Mongo
 DEEPANALYZE_MONGO_URI="${DEEPANALYZE_MONGO_URI:-}"
@@ -104,9 +105,9 @@ ensure_image() {
     if [[ -n "$sum_candidate" && -f "$sum_candidate" ]]; then
       info "校验 SHA256: $sum_candidate"
       if command -v sha256sum >/dev/null 2>&1; then
-        (cd "$SCRIPT_DIR" && sha256sum -c "$(basename "$sum_candidate")") || warn "校验未通过，仍继续导入（可选）"
+        (cd "$SCRIPT_DIR" && sha256sum -c "$(basename "$sum_candidate")") || die "校验未通过，拒绝导入镜像"
       else
-        (cd "$SCRIPT_DIR" && shasum -a 256 -c "$(basename "$sum_candidate")") || warn "校验未通过，仍继续导入（可选）"
+        (cd "$SCRIPT_DIR" && shasum -a 256 -c "$(basename "$sum_candidate")") || die "校验未通过，拒绝导入镜像"
       fi
     fi
     info "导入镜像中（较大文件可能需要几分钟）..."
@@ -121,6 +122,8 @@ ensure_image() {
     warn "导入完成但未找到 $IMAGE_TAG，可能包内 tag 不同。运行 docker images 查看。"
     return 1
   fi
+
+  [[ "$OFFLINE_MODE" == "1" ]] && die "离线模式没有找到已安装镜像或离线包，禁止联网拉取和构建。"
 
   # 2) 在线拉取
   if [[ "$IMAGE_TAG" == */* ]]; then
@@ -155,12 +158,18 @@ build_run_args() {
   args+=(-p "$PORT_FILESERVER")
 
   # 数据持久化
-  if [[ -n "$DATA_DIR" ]]; then
-    mkdir -p "$DATA_DIR"
-    args+=(-v "$DATA_DIR:/app/demo/chat")
-  else
-    args+=(-v "deepanalyze-data:/app/demo/chat")
-  fi
+  local part
+  for part in configs workspace projects logs state yutu_backups; do
+    if [[ -n "$DATA_DIR" ]]; then
+      mkdir -p "$DATA_DIR/$part"
+      args+=(--mount "type=bind,source=$DATA_DIR/$part,target=/app/demo/chat/$part")
+    else
+      args+=(--mount "type=volume,source=deepanalyze-$part,target=/app/demo/chat/$part")
+    fi
+  done
+  args+=(--pull never)
+  args+=(-e "DEEPANALYZE_OFFLINE=$OFFLINE_MODE")
+  args+=(-e "DEEPANALYZE_DB_PATH=/app/demo/chat/state/deepanalyze.db")
 
   # 环境变量
   args+=(-e "TZ=$TZ")
@@ -329,12 +338,16 @@ cmd_upgrade() {
     *.tar)          docker load -i "$new_pkg" ;;
     *) die "不支持的包格式: $new_pkg" ;;
   esac
+  # Legacy all-code mounts need an explicit data migration before replacement.
+  if docker inspect "$CONTAINER_NAME" --format '{{range .Mounts}}{{println .Destination}}{{end}}' 2>/dev/null | grep -qx '/app/demo/chat'; then
+    die "旧容器挂载整个代码目录；请按离线升级指南先备份并迁移运行数据，禁止直接升级。"
+  fi
   # 替换容器（保留数据卷/绑定目录，所以数据不丢）
   info "替换运行中的容器（数据保留）..."
   docker stop "$CONTAINER_NAME" >/dev/null 2>&1 || true
   docker rm "$CONTAINER_NAME" >/dev/null 2>&1 || true
   create_container
-  wait_health || true
+  wait_health || die "新版本未通过健康检查，请执行回滚流程；不能判定升级成功"
   ok "升级完成"
   print_access
 }

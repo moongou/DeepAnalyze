@@ -82,6 +82,7 @@ import { isSuperUserUsername } from "@/lib/userRoles";
 import { getStoredAuthToken } from "@/lib/auth";
 import { AgentIntroDialog } from "@/components/dialogs/AgentIntroDialog";
 import { SideGuidanceDialog } from "@/components/dialogs/SideGuidanceDialog";
+import { isAnalysisCancelled } from "@/lib/analysis-stream";
 import { TaskTreeDialog, type TaskTreeNode, parseTaskTreeContent } from "@/components/dialogs/TaskTreeDialog";
 import { parseDataDictionaryContent } from "@/components/dialogs/DataDictionaryDialog";
 import { ProjectSaveDialog } from "@/components/dialogs/ProjectSaveDialog";
@@ -5261,6 +5262,7 @@ ${analysisContent}
       abortControllerRef.current = null;
     }
     setIsTyping(false);
+    setIsAnalyzing(false);
     setStreamingMessageId(null);
     if (streamRafRef.current) {
       cancelAnimationFrame(streamRafRef.current);
@@ -8234,6 +8236,7 @@ ${analysisContent}
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
     try {
       const response = await fetch(API_URLS.CHAT_COMPLETIONS, {
@@ -8308,6 +8311,7 @@ ${analysisContent}
 
       // 情况2: 流式响应 (NDJSON / SSE)
       const reader = response.body?.getReader();
+      streamReader = reader;
       const decoder = new TextDecoder();
       if (!reader) {
         setIsTyping(false);
@@ -8400,6 +8404,7 @@ ${analysisContent}
         }
       }
 
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       const tail = `${buffer}${decoder.decode()}`;
       if (tail.trim()) {
         const deltaContent = extractStreamingDelta(tail);
@@ -8459,17 +8464,31 @@ ${analysisContent}
       await loadWorkspaceTree();
       void loadAnalysisHistory({ silent: true });
       void loadRuntimeAnalysisTrace({ silent: true });
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       setIsTyping(false); // 结束加载状态
       setIsAnalyzing(false);
       setStreamingMessageId(null);
 
     } catch (error) {
+      if (isAnalysisCancelled(controller.signal)) return;
+      if (abortControllerRef.current !== controller) return;
       console.error("Error sending message:", error);
+      toast({ description: "分析连接中断，请查看分析历史中的最后执行步骤后重试。", variant: "destructive" });
       void loadAnalysisHistory({ silent: true });
       void loadRuntimeAnalysisTrace({ silent: true });
-      setIsTyping(false);
-      setIsAnalyzing(false);
-      setStreamingMessageId(null);
+    } finally {
+      streamReader?.releaseLock();
+      // A cancelled older request must never clear a newer request's state.
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        if (streamRafRef.current) {
+          cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
+        setIsTyping(false);
+        setIsAnalyzing(false);
+        setStreamingMessageId(null);
+      }
     }
   };
 

@@ -151,3 +151,45 @@ def test_normalize_rule_requires_term_and_definition():
     assert normalize_rule({"term": "", "definition": "x" * 10}) is None
     assert normalize_rule({"term": "x", "definition": "短"}) is None
     assert normalize_rule({"term": "活跃企业", "definition": "近 30 天有申报记录"}) is not None
+
+
+def test_harvest_only_creates_inactive_candidates(tmp_path):
+    store = _store(tmp_path)
+    rows = store.harvest_from_session('rfg', [SOURCE], 'Sales = SUM(deals.amount)', 'session1')
+    assert rows and all(row['status'] == 'INACTIVE' for row in rows)
+    assert rows[0]['review_status'] == 'pending'
+    assert store.build_memory_prompt('rfg', [SOURCE]) == ''
+
+
+def test_multisource_harvest_never_duplicates_unattributed_rules(tmp_path):
+    store = _store(tmp_path)
+    other = {'id': 'db2'}
+    rows = store.harvest_from_session('rfg', [SOURCE, other], 'Sales = SUM(deals.amount)')
+    assert len(rows) == 1
+    assert rows[0]['source_id'] == '__unassigned__'
+    assert not store.list_rules('rfg', SOURCE['id'])
+    assert not store.list_rules('rfg', 'db2')
+
+
+def test_harvest_does_not_deactivate_existing_manual_rule(tmp_path):
+    store = _store(tmp_path)
+    store.upsert_rule('rfg', SOURCE['id'], {'term':'Sales', 'definition':'SUM(deals.amount)'})
+    store.harvest_from_session('rfg', [SOURCE], 'Sales = SUM(deals.amount)')
+    assert store.list_rules('rfg', SOURCE['id'], only_active=True)
+
+
+def test_pending_candidates_cannot_be_activated_through_legacy_methods(tmp_path):
+    store = _store(tmp_path)
+    row = store.harvest_from_session('rfg', [SOURCE], 'Sales = SUM(deals.amount)')[0]
+    assert not store.set_rule_status('rfg', SOURCE['id'], row['id'], 'ACTIVE')
+    assert not store.upsert_rule('rfg', SOURCE['id'], {
+        'id':row['id'], 'term':row['term'], 'definition':row['definition'], 'status':'ACTIVE'})
+    assert not store.build_memory_prompt('rfg', [SOURCE])
+
+
+def test_extra_rule_explicit_source_binding_is_respected(tmp_path):
+    store = _store(tmp_path)
+    rows = store.harvest_from_session('rfg', [SOURCE, {'id':'db2'}], '', extra_rules=[
+        {'term':'金额', 'definition':'按完成交易金额汇总统计', 'source_id':'db2'}])
+    assert len(rows) == 1 and rows[0]['source_id'] == 'db2'
+    assert not store.list_rules('rfg', SOURCE['id'])

@@ -6,66 +6,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { ListTree } from "lucide-react";
 
-export interface TaskTreeNode {
-  id: string;
-  name: string;
-  description: string;
-  children?: TaskTreeNode[];
-}
-
-/**
- * Robustly extract task tree JSON from content that may contain
- * extra text, markdown code fences, or other non-JSON material.
- * Returns parsed { tasks: TaskTreeNode[] } or null.
- */
-export function parseTaskTreeContent(raw: string): { tasks: TaskTreeNode[] } | null {
-  if (!raw) return null;
-  let text = raw.trim();
-
-  // Strip markdown code fences if present (```json ... ``` or ``` ... ```)
-  text = text.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?\s*```\s*$/, "");
-  text = text.trim();
-
-  // Try direct parse first (ideal case: content is pure JSON)
-  try {
-    const parsed = JSON.parse(text);
-    if (parsed && Array.isArray(parsed.tasks)) return parsed;
-  } catch { /* continue to heuristic extraction */ }
-
-  // Heuristic: find the outermost { ... } that contains "tasks"
-  const firstBrace = text.indexOf("{");
-  if (firstBrace === -1) return null;
-
-  // Find matching closing brace by counting
-  let depth = 0;
-  let lastBrace = -1;
-  for (let i = firstBrace; i < text.length; i++) {
-    if (text[i] === "{") depth++;
-    else if (text[i] === "}") {
-      depth--;
-      if (depth === 0) { lastBrace = i; break; }
-    }
-  }
-
-  if (lastBrace === -1) return null;
-
-  try {
-    const jsonStr = text.slice(firstBrace, lastBrace + 1);
-    const parsed = JSON.parse(jsonStr);
-    if (parsed && Array.isArray(parsed.tasks)) return parsed;
-  } catch { /* fall through */ }
-
-  // Last resort: try to find a JSON array for "tasks" key
-  const tasksMatch = text.match(/"tasks"\s*:\s*(\[[\s\S]*\])/);
-  if (tasksMatch) {
-    try {
-      const tasks = JSON.parse(tasksMatch[1]);
-      if (Array.isArray(tasks)) return { tasks };
-    } catch { /* give up */ }
-  }
-
-  return null;
-}
+import { type TaskTreeNode } from "@/lib/task-tree";
+export { parseTaskTreeContent, type TaskTreeNode } from "@/lib/task-tree";
 
 // TaskTree 任务节点组件
 export const TaskTreeItem = memo(function TaskTreeItem({

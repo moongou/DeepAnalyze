@@ -1,0 +1,8 @@
+# Build while connected, then ship together with the application image.
+ARG APP_IMAGE=deepanalyze-local:latest
+FROM ${APP_IMAGE}
+ENV DEEPANALYZE_OFFLINE=1 PIP_NO_INDEX=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+USER 65534:65534
+WORKDIR /output
+ENTRYPOINT ["python", "-I"]
+CMD ["/input/main.py"]

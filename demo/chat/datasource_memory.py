@@ -7,7 +7,7 @@
 设计要点（对应方法论）：
 - 绑定对象是数据源 source_id，不是会话 / 用户的聊天记录。
 - 存的是「算法 + 业务定义 + 状态」，不是对话，也不是会过期的答案数字。
-- 任务结束自动沉淀（harvest），plan 阶段自动加载（build_memory_prompt）。
+- 任务结束提取待审核候选（harvest），plan 阶段只加载已生效口径。
 - 同名多口径（如销售口径 / 财务口径）并列保留，提示 Agent 并列计算并交叉校验。
 
 本模块为纯逻辑 + 本地 JSON 持久化，无任何服务副作用，兼容 Python 3.9。
@@ -98,6 +98,9 @@ def normalize_rule(rule: Any) -> Optional[Dict[str, Any]]:
     if status not in VALID_RULE_STATUS:
         status = "ACTIVE"
 
+    if rule.get("review_status") == "pending":
+        status = "INACTIVE"
+
     now = _now_iso()
     normalized: Dict[str, Any] = {
         "id": str(rule.get("id") or "").strip() or _new_rule_id(),
@@ -112,6 +115,9 @@ def normalize_rule(rule: Any) -> Optional[Dict[str, Any]]:
         "created_at": str(rule.get("created_at") or "").strip() or now,
         "updated_at": str(rule.get("updated_at") or "").strip() or now,
         "hit_count": int(rule.get("hit_count") or 0),
+        "review_status": str(rule.get("review_status") or "legacy"),
+        "provenance": str(rule.get("provenance") or "legacy_manual_or_unclassified"),
+        "candidate_source_ids": [str(value)[:200] for value in (rule.get("candidate_source_ids") or [])[:32]],
     }
     return normalized
 
@@ -327,6 +333,9 @@ class DataSourceMemoryStore:
                 normalized["hit_count"] = current_norm["hit_count"]
                 break
 
+        if (matched_index is not None and existing_rules[matched_index].get("review_status") == "pending"
+                and normalized["status"] == "ACTIVE"):
+            return None
         normalized["updated_at"] = _now_iso()
         if matched_index is not None:
             existing_rules[matched_index] = normalized
@@ -350,6 +359,8 @@ class DataSourceMemoryStore:
         changed = False
         for rule in bucket.get("rules", []):
             if str(rule.get("id")) == str(rule_id):
+                if rule.get("review_status") == "pending" and status == "ACTIVE":
+                    return False
                 rule["status"] = status
                 rule["updated_at"] = _now_iso()
                 changed = True
@@ -448,44 +459,33 @@ class DataSourceMemoryStore:
         origin_session: str = "",
         extra_rules: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
-        """任务结束自动沉淀：从对话文本抽取口径并绑定到所选数据源。返回新增/更新的规则。"""
-        if not sources:
+        """提取未审核候选；混合对话不视作人工确认，多源不推断归属。"""
+        valid_sources = tuple(source for source in sources if str((source or {}).get("id") or "").strip())
+        if not valid_sources:
             return []
-        harvested = extract_caliber_rules(conversation_text or "")
-        if extra_rules:
-            for item in extra_rules:
-                normalized = normalize_rule(item)
-                if normalized:
-                    harvested.append(normalized)
-        if not harvested:
-            return []
-
+        harvested = [*extract_caliber_rules(conversation_text or ""), *(extra_rules or [])]
+        known_ids = tuple(str(source["id"]) for source in valid_sources)
         stored: List[Dict[str, Any]] = []
-        for source in sources:
-            source_id = str((source or {}).get("id") or "").strip()
-            if not source_id:
+        for candidate in harvested:
+            if not isinstance(candidate, dict):
                 continue
-            label = str((source or {}).get("label") or "").strip()
-            db_type = str((source or {}).get("db_type") or "").strip()
-            existing_keys = {
-                _rule_dedupe_key(rule) for rule in self.list_rules(username, source_id)
-            }
-            for candidate in harvested:
-                candidate = dict(candidate)
-                candidate["origin_session"] = origin_session
-                normalized = normalize_rule(candidate)
-                if not normalized:
-                    continue
-                # 已存在完全相同口径则跳过，避免无意义写入
-                if _rule_dedupe_key(normalized) in existing_keys:
-                    continue
-                saved = self.upsert_rule(
-                    username,
-                    source_id,
-                    normalized,
-                    source_label=label,
-                    db_type=db_type,
-                )
-                if saved:
-                    stored.append({"source_id": source_id, **saved})
+            explicit = str(candidate.get("source_id") or "").strip()
+            source_id = explicit if explicit in known_ids else (
+                known_ids[0] if len(known_ids) == 1 and not explicit else "__unassigned__")
+            rule = normalize_rule({
+                **candidate, "status": "INACTIVE", "review_status": "pending",
+                "origin_session": origin_session,
+                "provenance": "mixed_conversation_unverified",
+                "candidate_source_ids": list(known_ids),
+            })
+            if not rule:
+                continue
+            existing = {_rule_dedupe_key(item) for item in self.list_rules(username, source_id)}
+            if _rule_dedupe_key(rule) in existing:
+                continue
+            source = next((item for item in valid_sources if str(item["id"]) == source_id), {})
+            saved = self.upsert_rule(username, source_id, rule,
+                                     source_label=source.get("label"), db_type=source.get("db_type"))
+            if saved:
+                stored = [*stored, {"source_id": source_id, **saved}]
         return stored

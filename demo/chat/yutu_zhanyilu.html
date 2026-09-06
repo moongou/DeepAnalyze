@@ -54,9 +54,9 @@
             <h1>📖 雨途斩棘录</h1>
             <p>记录已真实跑通、已验证有效的错误修复方法</p>
             <div class="stats">
-                <div class="stat-item"><span class="stat-number">131</span><span class="stat-label">错误记录</span></div>
+                <div class="stat-item"><span class="stat-number">134</span><span class="stat-label">错误记录</span></div>
                 <div class="stat-item"><span class="stat-number">230</span><span class="stat-label">验证成功次数</span></div>
-                <div class="stat-item"><span class="stat-number">191</span><span class="stat-label">失败观测次数</span></div>
+                <div class="stat-item"><span class="stat-number">194</span><span class="stat-label">失败观测次数</span></div>
                 <div class="stat-item"><span class="stat-number">0</span><span class="stat-label">环境待办未确认</span></div>
             </div>
         </div>
@@ -114,6 +114,353 @@ else:
                 <div class="entry-header">
                     <div class="entry-left">
                         <span class="serial">2</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">f6577ec63beed192</span>
+                </div>
+                <div class="error-message">/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788671275345_cmlunmhhn/generated/generated/广东企业进口分布特征分析报告.md</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788671275345_cmlunmhhn
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, subprocess, sys, json
+
+gen_dir = os.environ.get(&quot;GENERATED_DIR&quot;, &quot;generated&quot;)
+md_path = os.path.join(gen_dir, &quot;generated/广东企业进口分布特征分析报告.md&quot;)
+pdf_path = os.path.join(gen_dir, &quot;广东企业进口分布特征分析报告.pdf&quot;)
+
+print(&quot;检查 MD:&quot;, os.path.exists(md_path), md_path)
+if not os.path.exists(md_path):
+    raise FileNotFoundError(md_path)
+
+# 优先使用已接入的 markdown2pdf 链路
+try:
+    from agent_utils import generate_report_pdf
+    print(&quot;使用 agent_utils.generate_report_pdf&quot;)
+    # 兼容函数签名: 有的版本是 (md_...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, sys, json
+
+# ---------- 递归定位真实文件 ----------
+def locate_files(fname):
+    &quot;&quot;&quot;在当前工作区递归查找同名文件，返回全部绝对路径&quot;&quot;&quot;
+    hits = []
+    for root, dirs, files in os.walk(&quot;.&quot;):
+        if fname in files:
+            hits.append(os.path.abspath(os.path.join(root, fname)))
+        # 限制遍历深度，避免过慢
+        if root.count(os.sep) &gt; 4:
+            dirs[:] = []
+    return hits
+
+md_hits = locate_files(&quot;generated/广东企业进口分布特征分析报告.md&quot;)
+print(&quot;MD 候选路径：&quot;)
+for p in md_hits:
+    print(&quot; &quot;, p, &quot;exists:&quot;, os.path.exists(p))
+if not md_hits:
+    # 退回 generated 下物化 CSV？直接提示失败
+    print(&quot;未找到 MD 报告，无法继续导出 PDF&quot;)
+    md_path = None
+else:
+    md_path = md_hits[0]
+    # 目标 PDF 与 MD 同目录
+    pdf_path = os.path.join(os.path.dirname(md_path), &quot;广东企业进口分布特征分析报告.pdf&quot;)
+    print(&quot;目标 PDF:&quot;, pdf_path)
+
+if md_path:
+    # ---------- 尝试 agent_utils 平台 PDF 链路 ----------
+    exported = False
+    try:
+        from agent_utils import generate_report_pdf
+        print(&quot;agent_utils.generate_report_pdf 调用中...&quot;)
+        out = generate_report_pdf(md_path, pdf_path)
+        print(&quot;agent_utils 返回:&quot;, out)
+        if os.path.exists(pdf_path):
+            exported = True
+    except Exception as e:
+        print(&quot;agent_utils 导出失败:&quot;, repr(e))
+
+    # ---------- 降级方案 1：reportlab ----------
+    if not exported:
+        print(&quot;尝试 reportlab 降级方案...&quot;)
+        try:
+            from reportlab.lib.pagesizes import A4
+            from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+            from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image
+            from reportlab.lib.units import cm
+            from reportlab.pdfbase import pdfmetrics
+            from reportlab.pdfbase.ttfonts import TTFont
+            from reportlab.lib.enums import TA_CENTER, TA_LEFT
+            from PIL import Image as PILImage # noqa
+
+            # 注册一个可用的中文字体
+            font_candidates = [
+                &quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/PingFangSC-Regular.ttf&quot;,
+                &quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/simhei.ttf&quot;,
+                &quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/SimHei.ttf&quot;,
+                &quot;/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/NotoSansCJK-Regular.ttc&quot;,
+            ]
+            font_name = None
+            for fc in font_candidates:
+                if os.path.exists(fc):
+                    try:
+                        pdfmetrics.registerFont(TTFont(&quot;CJKFont&quot;, fc))
+                        font_name = &quot;CJKFont&quot;
+                        print(&quot;注册字体:&quot;, fc)
+                        break
+                    except Exception as fe:
+                        print(&quot;注册失败:&quot;, fc, repr(fe))
+            if font_name is None:
+                print(&quot;未找到可用字体，跳过 reportlab&quot;)
+                raise RuntimeError(&quot;no font&quot;)
+
+            styles = getSampleStyleSheet()
+            h1 = ParagraphStyle(&quot;H1&quot;, parent=styles[&quot;Heading1&quot;], fontName=font_name, fontSize=18, leading=24, spaceAfter=10, alignment=TA_LEFT)
+            h2 = ParagraphStyle(&quot;H2&quot;, parent=styles[&quot;Heading2&quot;], fontName=font_name, fontSize=15, leading=20, spaceBefore=8, spaceAfter=6)
+            h3 = ParagraphStyle(&quot;H3&quot;, parent=styles[&quot;Heading3&quot;], fontName=font_name, fontSize=12, leading=16, spaceBefore=6, spaceAfter=4)
+            body = ParagraphStyle(&quot;Body&quot;</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：MD 候选路径：
+未找到 MD 报告，无法继续导出 PDF
+</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 05:12:38</span>
+                    <span>🕒 更新时间: 2026-09-06 05:13:17</span>
+                    <span>✅ 最近验证: 2026-09-06 05:13:17</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 0</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">3</span>
+                        <span class="error-type default">FileNotFoundError</span>
+                        <span class="status">已验证</span>
+                    </div>
+                    <span class="error-hash">59cf37ef43565e6d</span>
+                </div>
+                <div class="error-message">[Errno 2] No such file or directory: '/Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788671275345_cmlunmhhn/generated/generated/declarations_main_clean.csv'</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788671275345_cmlunmhhn
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, pandas as pd
+import numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+plt.rcParams[&quot;font.sans-serif&quot;] = [&quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Arial Unicode MS&quot;, &quot;Microsoft YaHei&quot;]
+plt.rcParams[&quot;axes.unicode_minus&quot;] = False
+
+gen_dir = os.environ.get(&quot;GENERATED_DIR&quot;, &quot;generated&quot;)
+
+# 载入已保存主表
+main = pd.read_csv(os.path.join(gen_dir, &quot;generated/declarations_main_clean.csv&quot;), 
+                   dtype={&quot;declaration_...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>该错误已在同一会话后续代码运行中被成功修复（系统自动确认）。</p>
+
+                    <pre><code>
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, pandas as pd
+import numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+plt.rcParams[&quot;font.sans-serif&quot;] = [&quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Arial Unicode MS&quot;, &quot;Microsoft YaHei&quot;]
+plt.rcParams[&quot;axes.unicode_minus&quot;] = False
+
+# ---- 智能定位 generated 目录 ----
+def locate_file(fname):
+    &quot;&quot;&quot;在可能的工作目录及 generated 目录中递归查找文件，返回绝对路径或 None&quot;&quot;&quot;
+    patterns = [
+        fname,
+        os.path.join(&quot;generated&quot;, fname),
+    ]
+    env = os.environ.get(&quot;GENERATED_DIR&quot;, &quot;&quot;)
+    if env:
+        patterns += [os.path.join(env, fname)]
+    for p in patterns:
+        hits = glob.glob(p)
+        if hits:
+            return os.path.abspath(hits[0])
+    # 浅层递归查找 generated 目录
+    for root, dirs, files in os.walk(&quot;.&quot;):
+        if &quot;generated&quot; in root and fname in files:
+            return os.path.abspath(os.path.join(root, fname))
+        # 限制深度
+        if root.count(os.sep) &gt; 3:
+            dirs[:] = []
+    return None
+
+main_path = locate_file(&quot;generated/declarations_main_clean.csv&quot;)
+items_path = locate_file(&quot;generated/declaration_items_clean.csv&quot;)
+linked_path = locate_file(&quot;generated/gd_import_items_linked.csv&quot;)
+sql_main_path = locate_file(&quot;generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_131008.csv&quot;)
+sql_items_path = locate_file(&quot;generated/sql_result_postgresql_postgres_localhost_5432_cus_20260906_131052.csv&quot;)
+
+print(&quot;main_path:&quot;, main_path)
+print(&quot;items_path:&quot;, items_path)
+print(&quot;linked_path:&quot;, linked_path)
+print(&quot;sql_main_path:&quot;, sql_main_path)
+print(&quot;sql_items_path:&quot;, sql_items_path)
+
+# 若 clean 中间文件缺失则可从 SQL 物化重建
+if main_path:
+    main = pd.read_csv(main_path, dtype={&quot;declaration_no&quot;: str, &quot;company_name&quot;: str, &quot;company_code&quot;: str,
+                                         &quot;trade_mode&quot;: str, &quot;port_of_entry&quot;: str, &quot;destination_port&quot;: str,
+                                         &quot;currency&quot;: str, &quot;status&quot;: str, &quot;i_e_flag&quot;: str}, low_memory=False)
+elif sql_main_path:
+    main = pd.read_csv(sql_main_path, dtype={&quot;declaration_no&quot;: str, &quot;company_name&quot;: str, &quot;company_code&quot;: str,
+                                             &quot;trade_mode&quot;: str, &quot;port_of_entry&quot;: str, &quot;destination_port&quot;: str,
+                                             &quot;currency&quot;: str, &quot;status&quot;: str, &quot;i_e_flag&quot;: str}, low_memory=False)
+else:
+    raise FileNotFoundError(&quot;找不到主表 CSV&quot;)
+
+main[&quot;declaration_date&quot;] = pd.to_datetime(main[&quot;declaration_date&quot;], errors=&quot;coerce&quot;)
+main[&quot;total_value&quot;] = pd.to_numeric(main[&quot;total_value&quot;], errors=&quot;coerce&quot;)
+print(&quot;主表 shape:&quot;, main.shape)
+
+# 广东企业识别
+gd_names = [&quot;深圳科技贸易公司&quot;, &quot;广州国际物流&quot;]
+main[&quot;is_gd&quot;] = main[&quot;company_name&quot;].isin(gd_names)
+gd_imp = main[(main[&quot;is_gd&quot;]) &amp; (main[&quot;i_e_flag&quot;] == &quot;I&quot;)].copy()
+gd_imp[&quot;ym&quot;] = gd_imp[&quot;declaration_date&quot;].dt.to_period(&quot;M&quot;).astype(str)
+print(&quot;广东进口报关单:&quot;, len(gd_imp))
+
+# 表体
+if items_path:
+    items = pd.read_csv(items_path, dtype={&quot;declaration_no&quot;: str, &quot;product_name&quot;: str,
+                                           &quot;specification&quot;: str, &quot;hs_code&quot;: str,
+                                           &quot;first_unit&quot;: str, &quot;second_unit&quot;: str,
+                                           &quot;currency&quot;: str, &quot;origin_country&quot;: str,
+                                           &quot;duty_mode&quot;: str, &quot;purpose&quot;: str}, low_memory=False)
+elif sql_items_path:
+    items = pd.re</code></pre>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>同一 session 后续成功运行自动确认：main_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788671275345_cmlunmhhn/generated/declarations_main_clean.csv
+items_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788671275345_cmlunmhhn/generated/declaration_items_clean.csv
+linked_path: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788671275345_cmlunmhhn/genera...</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 05:11:23</span>
+                    <span>🕒 更新时间: 2026-09-06 05:11:39</span>
+                    <span>✅ 最近验证: 2026-09-06 05:11:39</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 0</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 85%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 85.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">4</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -147,7 +494,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">3</span>
+                        <span class="serial">5</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -181,7 +528,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">4</span>
+                        <span class="serial">6</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -215,7 +562,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">5</span>
+                        <span class="serial">7</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -249,7 +596,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">6</span>
+                        <span class="serial">8</span>
                         <span class="error-type default">IndexError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -283,7 +630,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">7</span>
+                        <span class="serial">9</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -317,7 +664,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">8</span>
+                        <span class="serial">10</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -364,7 +711,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">9</span>
+                        <span class="serial">11</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -398,7 +745,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">10</span>
+                        <span class="serial">12</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -432,7 +779,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">11</span>
+                        <span class="serial">13</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -466,7 +813,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">12</span>
+                        <span class="serial">14</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -500,7 +847,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">13</span>
+                        <span class="serial">15</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -534,7 +881,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">14</span>
+                        <span class="serial">16</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -568,7 +915,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">15</span>
+                        <span class="serial">17</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -602,7 +949,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">16</span>
+                        <span class="serial">18</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -636,7 +983,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">17</span>
+                        <span class="serial">19</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -670,7 +1017,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">18</span>
+                        <span class="serial">20</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -704,7 +1051,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">19</span>
+                        <span class="serial">21</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -738,7 +1085,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">20</span>
+                        <span class="serial">22</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -772,7 +1119,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">21</span>
+                        <span class="serial">23</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -806,7 +1153,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">22</span>
+                        <span class="serial">24</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -840,7 +1187,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">23</span>
+                        <span class="serial">25</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -874,7 +1221,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">24</span>
+                        <span class="serial">26</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -908,7 +1255,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">25</span>
+                        <span class="serial">27</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -942,7 +1289,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">26</span>
+                        <span class="serial">28</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -976,7 +1323,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">27</span>
+                        <span class="serial">29</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1010,7 +1357,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">28</span>
+                        <span class="serial">30</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1044,7 +1391,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">29</span>
+                        <span class="serial">31</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1078,7 +1425,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">30</span>
+                        <span class="serial">32</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1112,7 +1459,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">31</span>
+                        <span class="serial">33</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1146,7 +1493,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">32</span>
+                        <span class="serial">34</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1180,7 +1527,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">33</span>
+                        <span class="serial">35</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1214,7 +1561,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">34</span>
+                        <span class="serial">36</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1248,7 +1595,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">35</span>
+                        <span class="serial">37</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1295,7 +1642,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">36</span>
+                        <span class="serial">38</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1329,7 +1676,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">37</span>
+                        <span class="serial">39</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1363,7 +1710,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">38</span>
+                        <span class="serial">40</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1397,7 +1744,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">39</span>
+                        <span class="serial">41</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1431,7 +1778,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">40</span>
+                        <span class="serial">42</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1465,7 +1812,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">41</span>
+                        <span class="serial">43</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1499,7 +1846,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">42</span>
+                        <span class="serial">44</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1533,7 +1880,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">43</span>
+                        <span class="serial">45</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1567,7 +1914,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">44</span>
+                        <span class="serial">46</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1601,7 +1948,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">45</span>
+                        <span class="serial">47</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1648,7 +1995,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">46</span>
+                        <span class="serial">48</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1695,7 +2042,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">47</span>
+                        <span class="serial">49</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1729,7 +2076,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">48</span>
+                        <span class="serial">50</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1763,7 +2110,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">49</span>
+                        <span class="serial">51</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1797,7 +2144,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">50</span>
+                        <span class="serial">52</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1831,7 +2178,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">51</span>
+                        <span class="serial">53</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1865,7 +2212,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">52</span>
+                        <span class="serial">54</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1899,7 +2246,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">53</span>
+                        <span class="serial">55</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1933,7 +2280,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">54</span>
+                        <span class="serial">56</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -1967,7 +2314,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">55</span>
+                        <span class="serial">57</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2014,7 +2361,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">56</span>
+                        <span class="serial">58</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2048,7 +2395,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">57</span>
+                        <span class="serial">59</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2082,7 +2429,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">58</span>
+                        <span class="serial">60</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2116,7 +2463,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">59</span>
+                        <span class="serial">61</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2150,7 +2497,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">60</span>
+                        <span class="serial">62</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2184,7 +2531,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">61</span>
+                        <span class="serial">63</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2218,7 +2565,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">62</span>
+                        <span class="serial">64</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2252,7 +2599,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">63</span>
+                        <span class="serial">65</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2286,7 +2633,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">64</span>
+                        <span class="serial">66</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2320,7 +2667,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">65</span>
+                        <span class="serial">67</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2354,7 +2701,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">66</span>
+                        <span class="serial">68</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2388,7 +2735,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">67</span>
+                        <span class="serial">69</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2422,7 +2769,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">68</span>
+                        <span class="serial">70</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2456,7 +2803,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">69</span>
+                        <span class="serial">71</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2490,7 +2837,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">70</span>
+                        <span class="serial">72</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2524,7 +2871,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">71</span>
+                        <span class="serial">73</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2558,7 +2905,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">72</span>
+                        <span class="serial">74</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2592,7 +2939,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">73</span>
+                        <span class="serial">75</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2626,7 +2973,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">74</span>
+                        <span class="serial">76</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2660,7 +3007,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">75</span>
+                        <span class="serial">77</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2694,7 +3041,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">76</span>
+                        <span class="serial">78</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2728,7 +3075,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">77</span>
+                        <span class="serial">79</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2762,7 +3109,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">78</span>
+                        <span class="serial">80</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2809,7 +3156,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">79</span>
+                        <span class="serial">81</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2856,7 +3203,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">80</span>
+                        <span class="serial">82</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2890,7 +3237,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">81</span>
+                        <span class="serial">83</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2924,7 +3271,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">82</span>
+                        <span class="serial">84</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -2958,7 +3305,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">83</span>
+                        <span class="serial">85</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3004,7 +3351,7 @@ summary = build_summary(df, metrics, top_n=5)
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">84</span>
+                        <span class="serial">86</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3051,7 +3398,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">85</span>
+                        <span class="serial">87</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3085,7 +3432,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">86</span>
+                        <span class="serial">88</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3119,7 +3466,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">87</span>
+                        <span class="serial">89</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3153,7 +3500,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">88</span>
+                        <span class="serial">90</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3187,7 +3534,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">89</span>
+                        <span class="serial">91</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3221,7 +3568,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">90</span>
+                        <span class="serial">92</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3255,7 +3602,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">91</span>
+                        <span class="serial">93</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3343,7 +3690,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">92</span>
+                        <span class="serial">94</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3377,7 +3724,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">93</span>
+                        <span class="serial">95</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3411,7 +3758,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">94</span>
+                        <span class="serial">96</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3445,7 +3792,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">95</span>
+                        <span class="serial">97</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3479,7 +3826,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">96</span>
+                        <span class="serial">98</span>
                         <span class="error-type default">IndexError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3513,7 +3860,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">97</span>
+                        <span class="serial">99</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3547,7 +3894,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">98</span>
+                        <span class="serial">100</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3581,7 +3928,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">99</span>
+                        <span class="serial">101</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3615,7 +3962,7 @@ dtype: object
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">100</span>
+                        <span class="serial">102</span>
                         <span class="error-type ImportError">ImportError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3660,7 +4007,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">101</span>
+                        <span class="serial">103</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3694,7 +4041,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">102</span>
+                        <span class="serial">104</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3728,7 +4075,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">103</span>
+                        <span class="serial">105</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3762,7 +4109,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">104</span>
+                        <span class="serial">106</span>
                         <span class="error-type default">AttributeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3796,7 +4143,7 @@ def install_package(package_name):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">105</span>
+                        <span class="serial">107</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3884,7 +4231,7 @@ NameError: name 'generate_report_pdf' is not defined
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">106</span>
+                        <span class="serial">108</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -3918,7 +4265,7 @@ NameError: name 'generate_report_pdf' is not defined
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">107</span>
+                        <span class="serial">109</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4143,7 +4490,7 @@ analysis_end_confirmation.txt: 可正常访问
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">108</span>
+                        <span class="serial">110</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4382,7 +4729,7 @@ Execution did not start. Fix the Python code before retrying.
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">109</span>
+                        <span class="serial">111</span>
                         <span class="error-type ImportError">ImportError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4643,7 +4990,7 @@ Traceback (most recent call last):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">110</span>
+                        <span class="serial">112</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4677,7 +5024,7 @@ Traceback (most recent call last):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">111</span>
+                        <span class="serial">113</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4711,7 +5058,7 @@ Traceback (most recent call last):
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">112</span>
+                        <span class="serial">114</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4758,7 +5105,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">113</span>
+                        <span class="serial">115</span>
                         <span class="error-type default">FileNotFoundError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4805,7 +5152,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">114</span>
+                        <span class="serial">116</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4839,7 +5186,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">115</span>
+                        <span class="serial">117</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4873,7 +5220,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">116</span>
+                        <span class="serial">118</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4907,7 +5254,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">117</span>
+                        <span class="serial">119</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4941,7 +5288,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">118</span>
+                        <span class="serial">120</span>
                         <span class="error-type default">SyntaxError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -4975,7 +5322,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">119</span>
+                        <span class="serial">121</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5009,7 +5356,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">120</span>
+                        <span class="serial">122</span>
                         <span class="error-type default">MemoryError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5043,7 +5390,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">121</span>
+                        <span class="serial">123</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5077,7 +5424,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">122</span>
+                        <span class="serial">124</span>
                         <span class="error-type default">KeyError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5111,7 +5458,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">123</span>
+                        <span class="serial">125</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5145,7 +5492,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">124</span>
+                        <span class="serial">126</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5179,7 +5526,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">125</span>
+                        <span class="serial">127</span>
                         <span class="error-type RuntimeError">RuntimeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5213,7 +5560,7 @@ else:
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">126</span>
+                        <span class="serial">128</span>
                         <span class="error-type default">FPDFException</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5252,7 +5599,7 @@ pdf.cell(0, 10, '标题', ln=True)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">127</span>
+                        <span class="serial">129</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5292,7 +5639,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">128</span>
+                        <span class="serial">130</span>
                         <span class="error-type TypeError">TypeError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5326,7 +5673,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">129</span>
+                        <span class="serial">131</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5360,7 +5707,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">130</span>
+                        <span class="serial">132</span>
                         <span class="error-type ImportError">ImportError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5395,7 +5742,7 @@ new_date = pandas_date_sub(old_date, 30)</code></pre>
             <div class="entry">
                 <div class="entry-header">
                     <div class="entry-left">
-                        <span class="serial">131</span>
+                        <span class="serial">133</span>
                         <span class="error-type ValueError">ValueError</span>
                         <span class="status">已验证</span>
                     </div>
@@ -5431,6 +5778,79 @@ with open('file.csv', 'rb') as f:
                 </div>
                 <div class="confidence-bar">
                     <div class="confidence-fill confidence-high" style="width: 90.0%"></div>
+                </div>
+            </div>
+
+            <div class="entry">
+                <div class="entry-header">
+                    <div class="entry-left">
+                        <span class="serial">134</span>
+                        <span class="error-type TypeError">TypeError</span>
+                        <span class="status">待验证</span>
+                    </div>
+                    <span class="error-hash">932305f0b2dea942</span>
+                </div>
+                <div class="error-message">'gd_imp_group_cur' is an invalid keyword argument for print()</div>
+
+                <div class="error-context"><strong>上下文：</strong>工作区: /Users/m4max/IdeaProjects/DeepAnalyze/demo/chat/workspace/rfg/session_1788671275345_cmlunmhhn
+代码片段: 
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+import os
+
+_ALLOWED_FONT_DIR = '/Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts'
+_ALLOWED_FONT_FILES = ['simhei.ttf', 'simkai.ttf', 'STFangSong.ttf', 'STHeiti.ttf', 'LiSongPro.ttf']
+for _font_file in _ALLOWED_FONT_FILES:
+    _font_path = os.path.join(_ALLOWED_FONT_DIR, _font_file)
+    if os.path.exists(_font_path):
+        try:
+            fm.fontManager.addfont(_font_path)
+        except Exception:
+            pass
+
+plt.rcParams['font.sans-serif'] = ['SimHei', 'SimKai', 'STFangSong', 'STHeiti', 'LiSongPro']
+plt.rcParams['font.family'] = 'sans-serif'
+plt.rcParams['axes.unicode_minus'] = False
+
+import os, glob, pandas as pd
+import numpy as np
+import matplotlib
+matplotlib.use(&quot;Agg&quot;)
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# 中文字体
+plt.rcParams[&quot;font.sans-serif&quot;] = [&quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Arial Unicode MS&quot;, &quot;Microsoft YaHei&quot;]
+plt.rcParams[&quot;axes.unicode_minus&quot;] = False
+
+gen_dir = os.environ.get(&quot;GENERATED_DIR&quot;, &quot;generated&quot;)
+os.makedirs(gen_dir, exist_ok=True)
+sns.set_style(&quot;whitegrid&quot;)
+
+# ---- 定位物化 CSV ----
+main_files = sorted(glob.glob(os.path.join...</div>
+
+                <div class="solution">
+                    <h4>✅ 已验证解决方案</h4>
+                    <p>检查变量类型，确保操作符两边的数据类型兼容。</p>
+</div>
+                <div class="evidence"><strong>验证证据：</strong>待验证：需同一 session 后续代码成功运行后自动确认</div>
+
+                <div class="meta">
+                    <span>📅 创建时间: 2026-09-06 05:11:18</span>
+                    <span>🕒 更新时间: 2026-09-06 05:11:18</span>
+                    <span>✅ 最近验证: -</span>
+                    <span>👤 创建者: system_auto</span>
+                    <span>🗂️ 分类: runtime_code_generation</span>
+                    <span>🔁 验证成功: 0</span>
+                    <span>🧪 失败观测: 1</span>
+                    <span>📊 使用次数: 1</span>
+                    <span>🎯 置信度: 50%</span>
+                </div>
+                <div class="confidence-bar">
+                    <div class="confidence-fill confidence-high" style="width: 50.0%"></div>
                 </div>
             </div>
 

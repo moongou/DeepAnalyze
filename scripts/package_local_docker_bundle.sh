@@ -159,120 +159,34 @@ cat > "$METADATA_PATH" <<EOF
 }
 EOF
 
-cat > "$RUN_SCRIPT_PATH" <<EOF
-#!/bin/bash
-
-set -euo pipefail
-
-ARCHIVE_NAME="${ARCHIVE_BASENAME}"
-IMAGE_REF="${IMAGE_REF}"
-CONTAINER_NAME="deepanalyze-local"
-
-if [[ ! -f "\$ARCHIVE_NAME" ]]; then
-  echo "Missing archive: \$ARCHIVE_NAME" >&2
-  exit 1
-fi
-
-# 1) 校验归档完整性
-if [[ -f "\${ARCHIVE_NAME}.sha256" ]]; then
-  echo "[1/5] Verifying archive checksum ..."
-  sha256sum -c "\${ARCHIVE_NAME}.sha256"
-fi
-
-# 2) 若已有旧容器，先确认数据在命名卷（防止误删容器可写层数据）
-if docker ps -a --format '{{.Names}}' | grep -qx "\$CONTAINER_NAME"; then
-  mounts="\$(docker inspect "\$CONTAINER_NAME" --format '{{range .Mounts}}{{.Type}}={{.Name}} {{end}}' 2>/dev/null || true)"
-  if [[ "\$mounts" != *"volume=deepanalyze-configs"* || "\$mounts" != *"volume=deepanalyze-workspace"* ]]; then
-    echo "ERROR: 旧容器未挂载标准命名卷，数据可能残留在容器内。已中止，请先按 UPGRADE_TO_2.0.31.md 第 3.3 节核对后再手动执行。" >&2
-    exit 1
-  fi
-  echo "检测到旧容器（数据在命名卷，将安全替换）。"
-fi
-
-# 3) 加载新镜像
-echo "[2/5] Loading image ..."
-docker load -i "\$ARCHIVE_NAME"
-
-# 4) 停旧容器并启动新容器（沿用同名卷，数据自动延续）
-echo "[3/5] Replacing container ..."
-docker rm -f "\$CONTAINER_NAME" >/dev/null 2>&1 || true
-docker run -d \
-  --name "\$CONTAINER_NAME" \
-  --restart unless-stopped \
-  -p 18400:4000 \
-  -p 18200:8200 \
-  -p 18100:8100 \
-  --add-host=host.docker.internal:host-gateway \
-  -e TZ=Asia/Shanghai \
-  --mount type=volume,source=deepanalyze-configs,target=/app/demo/chat/configs \
-  --mount type=volume,source=deepanalyze-workspace,target=/app/demo/chat/workspace \
-  --mount type=volume,source=deepanalyze-projects,target=/app/demo/chat/projects \
-  --mount type=volume,source=deepanalyze-logs,target=/app/demo/chat/logs \
-  "\$IMAGE_REF"
-
-# 5) 等待后端就绪
-echo "[4/5] Waiting for backend ..."
-ready=0
-for i in \$(seq 1 30); do
-  if curl -fsS http://127.0.0.1:18200/health >/dev/null 2>&1; then
-    ready=1
-    break
-  fi
-  sleep 5
-done
-if [[ "\$ready" != "1" ]]; then
-  echo "WARN: 后端未在 150 秒内就绪，请执行 docker logs \$CONTAINER_NAME 排查。" >&2
-fi
-
-echo "[5/5] Done."
-echo "Frontend: http://127.0.0.1:18400"
-echo "Backend health: http://127.0.0.1:18200/health"
-echo "File service: http://127.0.0.1:18100/"
-EOF
+cp "$REPO_ROOT/docker/offline-load-and-run.sh" "$RUN_SCRIPT_PATH"
+cp "$REPO_ROOT/docker/offline-load-and-run.ps1" "$POWERSHELL_RUN_SCRIPT_PATH"
+cp "$REPO_ROOT/scripts/offline_bundle.py" "$OUTPUT_DIR/offline_bundle.py"
+cp "$REPO_ROOT/scripts/offline_job_launcher.py" "$OUTPUT_DIR/offline_job_launcher.py"
+mkdir -p "$OUTPUT_DIR/demo/chat/analysis_assurance"
+cp "$REPO_ROOT/demo/chat/analysis_assurance/executor.py" "$OUTPUT_DIR/demo/chat/analysis_assurance/executor.py"
+cp "$REPO_ROOT/requirements_python.txt" "$OUTPUT_DIR/requirements_python.txt"
+cp "$REPO_ROOT/demo/chat/frontend/package-lock.json" "$OUTPUT_DIR/frontend-package-lock.json"
+cp "$REPO_ROOT/docker/OFFLINE_OPERATIONS.md" "$OUTPUT_DIR/OFFLINE_OPERATIONS.md"
 chmod +x "$RUN_SCRIPT_PATH"
-
-cat > "$POWERSHELL_RUN_SCRIPT_PATH" <<'EOF'
-$ErrorActionPreference = "Stop"
-$ArchiveName = "__ARCHIVE_BASENAME__"
-$ImageRef = "__IMAGE_REF__"
-$ContainerName = "deepanalyze-local"
-$ArchivePath = Join-Path $PSScriptRoot $ArchiveName
-
-if (-not (Test-Path $ArchivePath)) {
-  throw "Missing archive: $ArchivePath"
-}
-
-docker load -i $ArchivePath
-docker rm -f $ContainerName 2>$null | Out-Null
-docker run -d `
-  --name $ContainerName `
-  --restart unless-stopped `
-  -p 18400:4000 `
-  -p 18200:8200 `
-  -p 18100:8100 `
-  --add-host=host.docker.internal:host-gateway `
-  -e TZ=Asia/Shanghai `
-  --mount type=volume,source=deepanalyze-configs,target=/app/demo/chat/configs `
-  --mount type=volume,source=deepanalyze-workspace,target=/app/demo/chat/workspace `
-  --mount type=volume,source=deepanalyze-projects,target=/app/demo/chat/projects `
-  --mount type=volume,source=deepanalyze-logs,target=/app/demo/chat/logs `
-  $ImageRef | Out-Null
-
-Write-Host "DeepAnalyze is starting."
-Write-Host "Frontend: http://127.0.0.1:18400"
-Write-Host "Backend health: http://127.0.0.1:18200/health"
-Write-Host "File service: http://127.0.0.1:18100/"
-EOF
-sed -i.bak \
-  -e "s|__ARCHIVE_BASENAME__|$ARCHIVE_BASENAME|g" \
-  -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-  "$POWERSHELL_RUN_SCRIPT_PATH"
-rm -f "$POWERSHELL_RUN_SCRIPT_PATH.bak"
+# Fixed executor image shares the verified analytics dependency environment.
+EXECUTOR_REF="${IMAGE_NAME}-executor:${IMAGE_TAG}"
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  docker build --pull=false --build-arg "APP_IMAGE=$IMAGE_REF" -f "$REPO_ROOT/docker/Dockerfile.executor" -t "$EXECUTOR_REF" "$REPO_ROOT"
+else
+  docker image inspect "$EXECUTOR_REF" >/dev/null 2>&1 || {
+    echo "Missing executor image $EXECUTOR_REF; build docker/Dockerfile.executor before --skip-build." >&2
+    exit 1
+  }
+fi
+docker save "$EXECUTOR_REF" | gzip -c > "$OUTPUT_DIR/executor-image.tar.gz"
 
 if [[ -f "$GUIDE_SRC" ]]; then
   cp "$GUIDE_SRC" "$GUIDE_DEST"
 fi
 cp "$REPO_ROOT/docs/项目专用业务知识库设计.md" "$OUTPUT_DIR/BUSINESS_KNOWLEDGE_GUIDE.md"
+
+python3 "$OUTPUT_DIR/offline_bundle.py" manifest "$OUTPUT_DIR" --platform "$IMAGE_OS/$IMAGE_ARCH" --image "$IMAGE_REF"
 
 echo "[4/4] Bundle ready"
 echo "Output directory: $OUTPUT_DIR"

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import openai
+from execution_progress import run_with_progress
+from task_tree_protocol import TaskTreeStream, parse_task_tree, task_tree_action
 from typing import Optional, List, Dict, Any, Tuple
 import json
 import os
@@ -559,7 +561,7 @@ def execute_code_safe(
         child_env.setdefault("QT_QPA_PLATFORM", "offscreen")
         # 显式设置 R 环境路径，解决 libRblas.dylib 加载问题
         try:
-            r_home = subprocess.check_output(["R", "RHOME"], text=True).strip()
+            r_home = subprocess.check_output(["R", "RHOME"], text=True, timeout=5).strip()
             if r_home and os.path.exists(r_home):
                 child_env.setdefault("R_HOME", r_home)
                 r_lib = os.path.join(r_home, "lib")
@@ -3825,13 +3827,14 @@ class AnalysisHistoryRecorder:
     def finalize(self, status: str, message: str = "", details: Optional[Dict[str, Any]] = None) -> None:
         if not self.enabled:
             return
-        normalized_status = status if status in {"completed", "failed", "warning"} else "completed"
+        normalized_status = status if status in {"completed", "failed", "warning", "waiting_input"} else "completed"
         self.current_status = normalized_status
         if normalized_status == "completed":
             self.summary.pop("last_problem", None)
         self.log(
             stage="session",
-            event="session_completed" if normalized_status == "completed" else "session_finished_with_issues",
+            event=("session_waiting_input" if normalized_status == "waiting_input" else
+                   "session_completed" if normalized_status == "completed" else "session_finished_with_issues"),
             status=normalized_status,
             message=message,
             details=details or {},
@@ -9911,6 +9914,15 @@ def bot_stream(
     if len(messages) < 2 or messages[1].get("role") != "system" or messages[1].get("content") != language_enforcer_prompt:
         messages.insert(1, {"role": "system", "content": language_enforcer_prompt})
 
+    # Control protocol must survive the general prompt's character budget.
+    protocol_prompt = (
+        '当前交互模式：尚未选择任务时，只输出 <TaskTree>{"tasks":[{"id":"1","name":"任务名","description":"说明"}]}</TaskTree>。'
+        '标签内必须是合法JSON；禁止Markdown列表或代码。用户选择后不要再次输出任务树，继续执行至<Answer>及报告交付。'
+        if str(analysis_mode).lower() == "interactive" else
+        '当前为自动分析：不要输出TaskTree或等待任务选择；持续执行查询、分析、图表和报告，最终输出<Answer>。'
+    )
+    messages.insert(2, {"role": "system", "content": protocol_prompt})
+
     original_cwd = os.getcwd()
     WORKSPACE_DIR = get_session_workspace(session_id, username)
     os.makedirs(WORKSPACE_DIR, exist_ok=True)
@@ -9995,6 +10007,8 @@ def bot_stream(
     history_final_status = "completed"
     history_final_message = "analysis session finished"
     sql_materialized_this_run = False
+    waiting_for_task_selection = False
+    invalid_tasktree_rounds = 0
     while not finished and round_count < MAX_AGENT_ROUNDS:
         round_count += 1
         history_recorder.log(
@@ -10072,7 +10086,7 @@ def bot_stream(
             message=f"llm request started for round {round_count}",
             details={
                 "round": round_count,
-                "provider": runtime_provider,
+                "provider": _sanitize_model_provider_for_history(runtime_provider),
                 "model": llm_model,
                 "message_count": len(request_messages),
                 "raw_message_count": len(messages),
@@ -10099,6 +10113,7 @@ def bot_stream(
             break
 
         cur_res = ""
+        tasktree_stream = TaskTreeStream()
         last_finish_reason = None
         saw_final_answer_this_round = False
         stream_chunk_count = 0
@@ -10159,7 +10174,7 @@ def bot_stream(
                             message=status_text,
                             details={
                                 "round": round_count,
-                                "provider": runtime_provider,
+                                "provider": _sanitize_model_provider_for_history(runtime_provider),
                                 "model": llm_model,
                                 "waited_seconds": waited_seconds,
                                 "heartbeat_index": llm_status_index,
@@ -10203,7 +10218,6 @@ def bot_stream(
                             )
                         llm_last_visible_progress_at = time_module.time()
                         cur_res += delta
-                        assistant_reply += delta
                         stream_chunk_count += 1
                         stream_char_count += len(delta)
                         if analysis_history_settings.get("capture_stream_progress", True) and (
@@ -10223,15 +10237,16 @@ def bot_stream(
                             )
                             next_chunk_progress += int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
                             next_char_progress += int(analysis_history_settings.get("stream_progress_char_interval", 500))
-                        yield delta
+                        visible_delta = tasktree_stream.feed(delta)
+                        assistant_reply += visible_delta
+                        if visible_delta:
+                            yield visible_delta
 
                 if re.search(r"</answer>", cur_res, re.IGNORECASE):
                     saw_final_answer_this_round = True
                     break
                 # ---- TaskTree 检测（流式中途发现完整闭合标签） ----
                 if re.search(r"</tasktree>", cur_res, re.IGNORECASE):
-                    messages.append({"role": "assistant", "content": cur_res})
-                    finished = True
                     break
                 # ---- DataDictionary 检测（流式中途发现完整闭合标签） ----
                 if re.search(r"</datadictionary>", cur_res, re.IGNORECASE):
@@ -10239,7 +10254,17 @@ def bot_stream(
                     finished = True
                     break
         finally:
-            pass
+            close_stream = getattr(response, "close", None)
+            if callable(close_stream):
+                try:
+                    close_stream()
+                except Exception:
+                    history_recorder.log(stage="llm", event="llm_stream_close_failed",
+                                         status="running", message="model stream cleanup failed", details={})
+        stream_tail = tasktree_stream.finish()
+        assistant_reply += stream_tail
+        if stream_tail:
+            yield stream_tail
         llm_has_tasktree = bool(re.search(r"<tasktree>", cur_res, re.IGNORECASE))
         llm_has_datadictionary = bool(re.search(r"<datadictionary>", cur_res, re.IGNORECASE))
         llm_has_code = bool(re.search(r"<code>|```", cur_res, re.IGNORECASE))
@@ -10305,12 +10330,17 @@ def bot_stream(
                 yield empty_round_block
                 finished = True
                 continue
+            needs_selection = (
+                str(analysis_mode).lower() == "interactive"
+                and not _has_user_task_selection(messages)
+            )
             recovery_prompt = (
-                "上一轮模型返回了空响应。请继续推进分析，不要停在空输出。\n"
-                "要求：\n"
-                "1. 若处于 interactive 模式且尚未给出任务清单，请先输出 <TaskTree>。\n"
-                "2. 若已收到用户任务选择，请继续输出下一步 <Analyze>/<Code> 或直接给出 <Answer>。\n"
-                "3. 禁止返回空内容。"
+                "上一轮模型返回了空响应，请继续推进，不要返回空内容。\n"
+                + (
+                    '当前交互模式尚未选择任务，请输出合法JSON任务清单<TaskTree>{"tasks":[{"id":"1","name":"任务名称","description":"说明"}]}</TaskTree>。'
+                    if needs_selection else
+                    "当前任务已进入执行阶段，不要输出TaskTree或要求重新选择；请继续下一步<Analyze>/<Code>，完成分析及报告后输出<Answer>。"
+                )
             )
             messages.append({"role": "user", "content": recovery_prompt})
             history_recorder.log(
@@ -10331,24 +10361,38 @@ def bot_stream(
             # 已因 </Answer> / </TaskTree> / </DataDictionary> 结束，跳过后续代码执行逻辑
             continue
 
-        # ---- TaskTree 检测（stop sequence 截断时，LLM 输出了 <TaskTree> 但未闭合） ----
-        has_tasktree_open = re.search(r"<tasktree>", cur_res, re.IGNORECASE) is not None
-        has_tasktree_close = re.search(r"</tasktree>", cur_res, re.IGNORECASE) is not None
-        if has_tasktree_open and not has_tasktree_close:
-            # stop sequence 截断了 </TaskTree>，手动补上闭合标签
-            closing_tag = "</TaskTree>"
-            cur_res += closing_tag
-            assistant_reply += closing_tag
-            yield closing_tag
-            messages.append({"role": "assistant", "content": cur_res})
-            history_recorder.log(
-                stage="planner",
-                event="tasktree_completed",
-                status="running",
-                message="task tree output was auto-closed after stop sequence",
-                details={"round": round_count},
-            )
-            finished = True
+        has_tasktree_open = llm_has_tasktree
+        if has_tasktree_open:
+            raw_tree = re.split(r"<tasktree>", cur_res, flags=re.IGNORECASE)[1]
+            raw_tree = re.split(r"</tasktree>", raw_tree, flags=re.IGNORECASE)[0]
+            parsed_tree = parse_task_tree(raw_tree)
+            action = task_tree_action(analysis_mode, _has_user_task_selection(messages), bool(parsed_tree))
+            if action == "wait":
+                tree_block = "<TaskTree>" + json.dumps(parsed_tree, ensure_ascii=False) + "</TaskTree>"
+                assistant_reply += tree_block
+                yield tree_block
+                messages.append({"role": "assistant", "content": tree_block})
+                waiting_for_task_selection = True
+                history_final_status = "waiting_input"
+                history_final_message = "任务清单已校验，等待用户选择后继续分析"
+                finished = True
+            elif action == "repair":
+                invalid_tasktree_rounds += 1
+                history_recorder.log(stage="planner", event="tasktree_validation_failed",
+                                     status="running", message="invalid task tree; requesting bounded repair",
+                                     details={"attempt": invalid_tasktree_rounds})
+                if invalid_tasktree_rounds >= 2:
+                    history_final_status = "warning"
+                    history_final_message = "模型两次返回无效任务清单，尚未执行分析，请重试或切换模型"
+                    finished = True
+                else:
+                    messages.append({"role": "user", "content":
+                        '任务树格式未通过校验。只重新输出合法JSON：<TaskTree>{"tasks":[{"id":"1","name":"任务名称","description":"说明"}]}</TaskTree>；不要包含代码或Markdown列表。'})
+            else:
+                messages.append({"role": "user", "content":
+                    "本轮不需要等待任务选择。请按当前目标及已选任务继续实际执行分析，完成报告并输出<Answer>；不要再次生成TaskTree。"})
+                history_recorder.log(stage="planner", event="tasktree_ignored_during_execution",
+                                     status="running", message="continue analysis without interactive pause", details={})
             continue
 
         has_dictionary_open = re.search(r"<datadictionary>", cur_res, re.IGNORECASE) is not None
@@ -10487,37 +10531,54 @@ def bot_stream(
                     )
                     assistant_reply += execution_start_block
                     yield execution_start_block
-                    # 执行前快照（路径 -> (size, mtime)），过滤运行时噪声文件
-                    before_state = _collect_workspace_file_state(WORKSPACE_DIR)
-                    # 在固定工作区按语言执行
-                    if code_language == "sql":
-                        exe_output = execute_sql_safe(code_str, WORKSPACE_DIR, selected_sql_source)
-                        if str(exe_output or "").startswith("[SQL OK]"):
-                            sql_materialized_this_run = True
-                    elif sql_first_guard_output:
-                        exe_output = sql_first_guard_output
-                    elif code_language == "r":
-                        exe_output = execute_r_code_safe(code_str, WORKSPACE_DIR)
-                    elif code_language == "marketplace":
-                        marketplace_context = {
-                            "username": username,
-                            "session_id": session_id,
-                            "workspace_dir": WORKSPACE_DIR,
-                            "generated_dir": GENERATED_DIR,
-                            "objective": next(
-                                (
-                                    str(message.get("content") or "")
-                                    for message in reversed(messages)
-                                    if str(message.get("role") or "") == "user"
+                    def execute_current_block():
+                        before = _collect_workspace_file_state(WORKSPACE_DIR)
+                        # 在固定工作区按语言执行
+                        if code_language == "sql":
+                            exe_output = execute_sql_safe(code_str, WORKSPACE_DIR, selected_sql_source)
+                        elif sql_first_guard_output:
+                            exe_output = sql_first_guard_output
+                        elif code_language == "r":
+                            exe_output = execute_r_code_safe(code_str, WORKSPACE_DIR)
+                        elif code_language == "marketplace":
+                            marketplace_context = {
+                                "username": username,
+                                "session_id": session_id,
+                                "workspace_dir": WORKSPACE_DIR,
+                                "generated_dir": GENERATED_DIR,
+                                "objective": next(
+                                    (
+                                        str(message.get("content") or "")
+                                        for message in reversed(messages)
+                                        if str(message.get("role") or "") == "user"
+                                    ),
+                                    "",
                                 ),
-                                "",
-                            ),
-                            "active_sources": active_sources,
-                            "installed_marketplace_items": _build_marketplace_catalog(username).get("installed", []),
-                        }
-                        exe_output = execute_marketplace_code_safe(code_str, WORKSPACE_DIR, marketplace_context)
-                    else:
-                        exe_output = execute_code_safe(code_str, WORKSPACE_DIR)
+                                "active_sources": active_sources,
+                                "installed_marketplace_items": _build_marketplace_catalog(username).get("installed", []),
+                            }
+                            exe_output = execute_marketplace_code_safe(code_str, WORKSPACE_DIR, marketplace_context)
+                        else:
+                            exe_output = execute_code_safe(code_str, WORKSPACE_DIR)
+                        return before, exe_output
+
+                    try:
+                        for progress_kind, progress_value in run_with_progress(execute_current_block):
+                            if progress_kind == "result":
+                                before_state, exe_output = progress_value
+                                break
+                            progress_text = f"{execution_label} 仍在执行，已等待 {progress_value} 秒。"
+                            history_recorder.log(stage=execution_stage, event="execution_progress",
+                                                 status="running", message=progress_text,
+                                                 details={"round": round_count, "elapsed_seconds": progress_value})
+                            progress_block = "\n<Execute>\n" + progress_text + "\n</Execute>\n"
+                            assistant_reply += progress_block
+                            yield progress_block
+                    except Exception as execution_error:
+                        before_state = {}
+                        exe_output = f"[Error]: 工具执行失败（{type(execution_error).__name__}）"
+                    if code_language == "sql" and str(exe_output or "").startswith("[SQL OK]"):
+                        sql_materialized_this_run = True
                     error_info: Dict[str, Any] = {}
 
                     # ========== 自动检测并记录错误到雨途斩棘录 ==========
@@ -10868,7 +10929,7 @@ def bot_stream(
         print(f"Auto report fallback failed: {auto_report_error}")
 
     final_has_answer = re.search(r"</answer>", assistant_reply, re.IGNORECASE) is not None
-    if not final_has_answer:
+    if not final_has_answer and not waiting_for_task_selection:
         fallback_reason = history_final_message or "analysis finished without a complete </Answer> block"
         fallback_answer_block = _build_missing_conclusion_answer(fallback_reason, analysis_language)
         assistant_reply += fallback_answer_block

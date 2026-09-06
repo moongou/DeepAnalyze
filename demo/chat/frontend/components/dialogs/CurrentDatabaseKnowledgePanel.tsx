@@ -95,8 +95,12 @@ export function CurrentDatabaseKnowledgePanel({
   const [expandedTables, setExpandedTables] = useState<Set<string>>(new Set());
   const [expandedAll, setExpandedAll] = useState(false);
 
-  const authHeaders = useMemo(
-    () => (getStoredAuthToken() ? { Authorization: `Bearer ${getStoredAuthToken()}` } : {}),
+  const authHeaders = useMemo<Record<string, string>>(
+    (): Record<string, string> => {
+      const token = getStoredAuthToken();
+      if (!token) return {};
+      return { Authorization: `Bearer ${token}` };
+    },
     [],
   );
 

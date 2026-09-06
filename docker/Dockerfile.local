@@ -3,6 +3,10 @@ FROM ${BASE_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
+    DEEPANALYZE_OFFLINE=1 \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    DEEPANALYZE_DB_PATH=/app/demo/chat/state/deepanalyze.db \
     PIP_NO_CACHE_DIR=1 \
     MPLBACKEND=Agg \
     LANG=C.UTF-8 \
@@ -96,7 +100,7 @@ RUN cd /app/demo/chat/frontend \
     && rm -rf /app/demo/chat/frontend/.next/cache \
     && rm -rf /app/demo/chat_v2_backup
 
-RUN mkdir -p /app/demo/chat/logs /app/demo/chat/workspace /app/demo/chat/projects /app/demo/chat/configs /app/demo/chat/yutu_backups
+RUN mkdir -p /app/demo/chat/logs /app/demo/chat/workspace /app/demo/chat/projects /app/demo/chat/configs /app/demo/chat/yutu_backups /app/demo/chat/state
 
 COPY docker/local-entrypoint.sh /usr/local/bin/deepanalyze-local-entrypoint
 RUN chmod +x /usr/local/bin/deepanalyze-local-entrypoint
