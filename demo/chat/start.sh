@@ -31,17 +31,17 @@ resolve_compute_backend() {
         if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
             echo "mlx"
         else
-            echo "gpu"
+            echo "cpu"
         fi
         return 0
     fi
 
     case "$backend" in
-        mlx|gpu|cpu)
+        mlx|cpu)
             echo "$backend"
             ;;
         *)
-            echo "gpu"
+            echo "cpu"
             ;;
     esac
 }
@@ -50,7 +50,7 @@ resolve_compute_backend() {
 DEEPANALYZE_COMPUTE_BACKEND="$(resolve_compute_backend "${DEEPANALYZE_COMPUTE_BACKEND:-auto}")"
 DEEPANALYZE_DEFAULT_PROVIDER_TYPE="${DEEPANALYZE_DEFAULT_PROVIDER_TYPE:-deepanalyze}"
 DEEPANALYZE_DEFAULT_PROVIDER_LABEL="${DEEPANALYZE_DEFAULT_PROVIDER_LABEL:-DeepAnalyze 默认}"
-DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="${DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION:-项目默认本地 vLLM 服务}"
+DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="${DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION:-DeepAnalyze 默认服务}"
 DEEPANALYZE_DEFAULT_MODEL_BASE_URL="${DEEPANALYZE_DEFAULT_MODEL_BASE_URL:-http://localhost:8000/v1}"
 DEEPANALYZE_DEFAULT_MODEL_NAME="${DEEPANALYZE_DEFAULT_MODEL_NAME:-DeepAnalyze-8B}"
 if [ "$DEEPANALYZE_COMPUTE_BACKEND" = "cpu" ]; then
@@ -68,7 +68,7 @@ if [ "$DEEPANALYZE_COMPUTE_BACKEND" = "mlx" ]; then
     if [ "$DEEPANALYZE_DEFAULT_PROVIDER_LABEL" = "DeepAnalyze 默认" ]; then
         DEEPANALYZE_DEFAULT_PROVIDER_LABEL="DeepAnalyze MLX"
     fi
-    if [ "$DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION" = "项目默认本地 vLLM 服务" ]; then
+    if [ "$DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION" = "DeepAnalyze 默认服务" ]; then
         DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="项目默认本地 MLX 服务"
     fi
     if [ "$DEEPANALYZE_DEFAULT_MODEL_NAME" = "DeepAnalyze-8B" ]; then
@@ -82,7 +82,7 @@ elif [ "$DEEPANALYZE_COMPUTE_BACKEND" = "cpu" ]; then
     if [ "$DEEPANALYZE_DEFAULT_PROVIDER_LABEL" = "DeepAnalyze 默认" ]; then
         DEEPANALYZE_DEFAULT_PROVIDER_LABEL="Remote API (CPU Only)"
     fi
-    if [ "$DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION" = "项目默认本地 vLLM 服务" ]; then
+    if [ "$DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION" = "DeepAnalyze 默认服务" ]; then
         DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="仅 CPU 模式，需配置远程 API 模型"
     fi
     if [ "$DEEPANALYZE_DEFAULT_MODEL_BASE_URL" = "http://localhost:8000/v1" ]; then
@@ -209,7 +209,6 @@ wait_for_model_ready() {
 start_model_server_if_needed() {
     local backend
     local mlx_model_dir
-    local gpu_model_dir
 
     backend="$(printf '%s' "$DEEPANALYZE_COMPUTE_BACKEND" | tr '[:upper:]' '[:lower:]')"
 
@@ -222,9 +221,6 @@ start_model_server_if_needed() {
             export DEEPANALYZE_DEFAULT_MODEL_NAME="$mlx_model_dir"
             export NEXT_PUBLIC_DEFAULT_MODEL_NAME="$DEEPANALYZE_DEFAULT_MODEL_NAME"
         fi
-    else
-        gpu_model_dir="${DEEPANALYZE_GPU_MODEL_DIR:-$PROJECT_ROOT/DeepAnalyze-8B}"
-        export DEEPANALYZE_GPU_MODEL_DIR="$gpu_model_dir"
     fi
 
     if [ "$backend" = "cpu" ]; then
@@ -255,48 +251,26 @@ start_model_server_if_needed() {
 
     echo "Starting local model server for backend profile: $backend"
 
-    if [ "$backend" = "mlx" ]; then
-        if [ ! -d "$mlx_model_dir" ]; then
-            echo "Error: MLX model directory not found."
-            echo "Checked: $PROJECT_ROOT/DeepAnalyze-8B-MLX-FP16 and $PROJECT_ROOT/DeepAnalyze-8B-MLX-4bit"
-            return 1
-        fi
-
-        if ! "$PYTHON_BIN" -c "import mlx_lm" >/dev/null 2>&1; then
-            echo "Error: mlx_lm not available in current Python environment."
-            echo "Please install mlx-lm or switch to GPU profile."
-            return 1
-        fi
-
-        export HF_HUB_CACHE="${HF_HUB_CACHE:-$PROJECT_ROOT/.cache/huggingface}"
-        mkdir -p "$HF_HUB_CACHE"
-
-        nohup "$PYTHON_BIN" -m mlx_lm.server \
-            --model "$mlx_model_dir" \
-            --port "$MODEL_PORT" \
-            --max-tokens 32768 \
-            --trust-remote-code > "$MODEL_LOG_FILE" 2>&1 &
-    else
-        if [ ! -d "$gpu_model_dir" ]; then
-            echo "Error: GPU/vLLM model directory not found: $gpu_model_dir"
-            return 1
-        fi
-
-        if ! "$PYTHON_BIN" -c "import vllm" >/dev/null 2>&1; then
-            echo "Error: vllm not available in current Python environment."
-            echo "Please install vllm or switch to MLX profile."
-            return 1
-        fi
-
-        nohup "$PYTHON_BIN" -m vllm.entrypoints.openai.api_server \
-            --model "$gpu_model_dir" \
-            --served-model-name "$DEEPANALYZE_DEFAULT_MODEL_NAME" \
-            --max-model-len 8192 \
-            --max-num-batched-tokens 8192 \
-            --gpu-memory-utilization 0.90 \
-            --port "$MODEL_PORT" \
-            --trust-remote-code > "$MODEL_LOG_FILE" 2>&1 &
+    if [ ! -d "$mlx_model_dir" ]; then
+        echo "Error: MLX model directory not found."
+        echo "Checked: $PROJECT_ROOT/DeepAnalyze-8B-MLX-FP16 and $PROJECT_ROOT/DeepAnalyze-8B-MLX-4bit"
+        return 1
     fi
+
+    if ! "$PYTHON_BIN" -c "import mlx_lm" >/dev/null 2>&1; then
+        echo "Error: mlx_lm not available in current Python environment."
+        echo "Please install mlx-lm."
+        return 1
+    fi
+
+    export HF_HUB_CACHE="${HF_HUB_CACHE:-$PROJECT_ROOT/.cache/huggingface}"
+    mkdir -p "$HF_HUB_CACHE"
+
+    nohup "$PYTHON_BIN" -m mlx_lm.server \
+        --model "$mlx_model_dir" \
+        --port "$MODEL_PORT" \
+        --max-tokens 32768 \
+        --trust-remote-code > "$MODEL_LOG_FILE" 2>&1 &
 
     local model_pid=$!
     echo "$model_pid" > "$MODEL_PID_FILE"

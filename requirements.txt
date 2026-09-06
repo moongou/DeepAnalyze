@@ -3,22 +3,22 @@
 # ==============================================================================
 # Install: pip install -r requirements.txt
 # For pinned versions (reproducible builds): pip install -r requirements_python.txt
+# R analytics packages (if R is present): Rscript scripts/install_r_analytics_packages.R
 # ==============================================================================
 
-# --- Model Inference ---
-# vllm>=0.8.5           # GPU (CUDA) backend - uncomment for GPU mode
+# Models are accessed through a configured OpenAI-compatible service.
+
+# --- Local Model Inference (Apple Silicon / MLX only) ---
+# Only needed for the local MLX mode on macOS (arm64).
+# The Linux Docker build (docker/Dockerfile.local) filters these out automatically.
 mlx>=0.22.0              # Apple Silicon backend
 mlx-lm>=0.10.0           # MLX language model serving
-transformers>=4.40.0
-safetensors
-sentencepiece
-huggingface_hub
 
 # --- API Server ---
 fastapi
 uvicorn
-python-multipart
-PyJWT>=2.0.0
+python-multipart>=0.0.31
+PyJWT>=2.13.0
 bcrypt>=4.0.0
 pydantic
 
@@ -35,14 +35,28 @@ matplotlib
 plotly
 statsmodels
 scipy
-xgboost
 lightgbm
 catboost
+
+# --- Advanced Analytics (Stats / ML / Forecasting / Geospatial) ---
+shap
+imbalanced-learn
+scikit-posthocs
+pingouin
+factor-analyzer
+arch
+ruptures
+statsforecast
+prophet
+geopandas
+folium
+chinese-calendar
+holidays
 
 # --- Web UI & API ---
 requests
 websockets
-python-multipart
+python-multipart>=0.0.31
 pymongo
 uvicorn
 fastapi
@@ -55,7 +69,7 @@ python-docx
 fpdf2
 reportlab
 pypandoc
-lxml
+lxml>=6.1.0
 
 # --- PDF Processing ---
 pdfplumber
@@ -67,6 +81,9 @@ sqlalchemy
 pymysql
 psycopg2-binary
 pymssql
+pyodps>=0.13.1
+duckdb
+sqlparse
 
 # --- Graph Analysis ---
 networkx
@@ -88,7 +105,10 @@ rpy2
 graphviz
 xlsxwriter
 tabulate
+kaleido
+pyecharts
+wordcloud
 
 # --- Office & Font Support ---
-pillow
+pillow>=12.3.0
 fonttools

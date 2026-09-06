@@ -2,8 +2,8 @@
 
 本文档讲解如何把 DeepAnalyze 打包成 Docker 镜像，并在任意一台装有 Docker 的机器上**一键部署、启动、管理**该应用服务。覆盖端口规划、镜像管理、数据持久化、离线/在线分发、常见排障。
 
-> 适用镜像：CPU 全栈镜像（`docker/Dockerfile.local`，推荐，约 3–4GB）与 GPU 镜像（`docker/Dockerfile`，含 vLLM，约 17GB）。
-> 应用栈：后端 API（FastAPI，端口 8200）+ 文件服务（8100）+ 前端（Next.js，端口 4000）。CPU 模式下推理走远程 OpenAI 兼容 API，无需本地显卡。
+> 适用镜像：CPU 全栈镜像（`docker/Dockerfile.local`，约 3–4GB）。本地 MLX 推理仅 macOS 本机使用，不进入镜像。
+> 应用栈：后端 API（FastAPI，端口 8200）+ 文件服务（8100）+ 前端（Next.js，端口 4000）。推理走远程 OpenAI 兼容 API，无需本地显卡。
 
 ---
 
@@ -14,7 +14,6 @@
 | 前端 Web UI | 4000       | 4000           | 浏览器访问入口                |
 | 后端 API    | 8200       | 8200           | `/health` 健康检查、业务接口  |
 | 文件服务    | 8100       | 8100           | 工作区文件读写                |
-| 本地模型 API| 8000       | 8000           | **仅 GPU 镜像** 用（vLLM）    |
 
 所有端口均可在 `deploy.env` 中改为 `宿主机端口:容器端口` 形式自由映射。例如只想对外暴露前端：
 ```
@@ -29,7 +28,7 @@ PORT_FILESERVER="127.0.0.1:8100:8100"
 
 ### 目标机器
 - **Docker** 20.10+（含 `docker` CLI 与 daemon）。安装：https://docs.docker.com/engine/install/
-- **内存** ≥ 4GB（CPU 镜像）；GPU 镜像建议 ≥ 16GB + NVIDIA GPU + [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
+- **内存** ≥ 4GB（CPU 镜像）
 - **磁盘**：CPU 镜像约 4GB，运行时数据另算
 - `curl`（健康检查用，多数系统自带）
 - 当前用户有 docker 权限（否则用 `sudo`，或 `sudo usermod -aG docker $USER` 后重新登录）
@@ -48,19 +47,13 @@ PORT_FILESERVER="127.0.0.1:8100:8100"
 # 1) 构建 CPU 镜像（默认，推荐用于通用部署）
 bash docker/build_image.sh
 
-# 2) 构建 GPU 镜像（含 vLLM，需要可拉 nvidia/cuda 基础镜像）
-bash docker/build_image.sh --gpu
-
-# 3) 构建并导出离线分发包到 dist/（推荐！目标机无需联网）
+# 2) 构建并导出离线分发包到 dist/（推荐！目标机无需联网）
 bash docker/build_image.sh --export
 
-# 4) GPU + 导出
-bash docker/build_image.sh --gpu --export
-
-# 5) 不用缓存重建（依赖变动时）
+# 3) 不用缓存重建（依赖变动时）
 bash docker/build_image.sh --no-cache
 
-# 6) 构建并推送到远程仓库（需先 docker login）
+# 4) 构建并推送到远程仓库（需先 docker login）
 bash docker/build_image.sh --push facdbe/deepanalyze
 ```
 
@@ -145,9 +138,8 @@ BUILD_CONTEXT="/path/to/DeepAnalyze"
 | `PORT_FRONTEND` | `4000:4000` | 前端端口映射 |
 | `PORT_BACKEND` | `8200:8200` | 后端端口映射 |
 | `PORT_FILESERVER` | `8100:8100` | 文件服务端口映射 |
-| `PORT_MODEL` | `8000:8000` | 模型 API 端口（仅 GPU） |
 | `DATA_DIR` | 空 | 留空用 Docker 卷；填路径则绑定到该目录 |
-| `COMPUTE_BACKEND` | `cpu` | `cpu` 或 `gpu` |
+| `COMPUTE_BACKEND` | `cpu` | 固定 `cpu`（远程 API 模式） |
 | `MODEL_BASE_URL` | `https://api.openai.com/v1` | 远程模型 API 地址 |
 | `MODEL_NAME` | `gpt-5` | 模型名 |
 | `MODEL_API_KEY` | 空 | 远程模型 API Key（CPU 推理必填） |
@@ -225,7 +217,7 @@ docker system prune -a             # 谨慎：删除所有未被使用的镜像/
 
 ## 八、容器内启动流程（了解即可）
 
-镜像入口为 `docker/local-entrypoint.sh`（CPU 版）或 `start_all.sh`（GPU 版），自动完成：
+镜像入口为 `docker/local-entrypoint.sh`，自动完成：
 
 1. 创建 `logs/`、`workspace/`、`projects/` 目录
 2. 后台启动 `python backend.py`（监听 8200 + 8100）
@@ -270,10 +262,7 @@ bash deploy.sh uninstall        # 删容器时选 y 删除数据卷
 # 绑定目录模式：手动 rm -rf $DATA_DIR 内容后重新 setup
 ```
 
-### Q7: GPU 模式容器起不来 / `--gpus all` 报错
-→ 宿主机需装 NVIDIA 驱动 + NVIDIA Container Toolkit，并 `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`。验证：`docker run --rm --gpus all nvidia/cuda:12.1.0-base-ubuntu22.04 nvidia-smi`。
-
-### Q8: 离线包太大，传输慢
+### Q7: 离线包太大，传输慢
 镜像包 `tar.gz` 通常压缩到原大小的 60–70%。可改用 `split` 分卷传输后合并：
 ```bash
 # 发送端

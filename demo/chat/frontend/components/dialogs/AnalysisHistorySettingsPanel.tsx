@@ -657,7 +657,7 @@ export function AnalysisHistorySettingsPanel({
                               {truncateText(session.sessionId, 34) || session.sessionId}
                             </div>
                           </div>
-                          <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] ${statusTone[run.status] || statusTone.info}`}>{run.status}</span>
+                          <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] ${statusTone[run.status] || statusTone.info}`}>{run.status === "waiting_input" ? "待选择任务" : run.status}</span>
                         </div>
 
                         <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">时间 {formatDateTime(run.started_at)}</div>

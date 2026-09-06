@@ -2,6 +2,7 @@
 
 ## Architecture
 
+- 本分支通过外部模型 API 提供分析能力，不维护自有模型或 GPU 训练栈；SkyRL、ms-swift 与训练脚本已退出本分支。业务数据分析依赖仍须保留。依赖安全修复不得顺带改变业务功能，额外优化应单列建议。
 - 面向 `https://rainforgrain.top:8420` 的真实 ECS Web 栈是 `demo/chat/backend.py` 加 `demo/chat/frontend`。`API/` 目录下的独立服务不是当前公网登录页对应的部署目标。
 - ECS 部署与运维入口集中在 `scripts/`，详细流程和人工接管命令见 `docs/ECS_DEPLOYMENT_GUIDE.md`。
 
@@ -26,3 +27,20 @@
 
 - HaiSee 一次性交接使用本机 `http://127.0.0.1:8200/api/integrations/haisee/handoffs`；前端通过 `/v1/integrations/haisee/handoffs` 同源代理读取并消费令牌。
 - 带 `haisee_handoff` 查询参数启动时，先以本机内建 `rfg` 空密码自动登录并验证成功，之后才清空旧会话、填入提示词和消费令牌；后续分析必须由用户手动发送。
+
+## Offline Business Knowledge
+
+- 项目离线业务知识库位于 `demo/chat/business_knowledge/`。表格导入默认采用 `auto` 混合解释：规则先解析；仅对有歧义的 Sheet 调用系统“解析模型”判定表头、列角色和布局。模型输出必须经过边界、角色和置信度校验，业务值只能从原单元格提取。
+- 解析器必须遍历 XLSX、XLS、ET 的全部 Sheet，并保留文件、Sheet、原始行号和置信度。已支持表名单元格向下继承、单独表声明行、无表头分段、重复表头、目录/详情、版本比对、主键与索引区。
+- CLI 大批导入使用 `python -m business_knowledge ... import <目录> --understanding auto`；默认模型配置来自 `DEEPANALYZE_DEFAULT_MODEL_*`，也可用 `--llm-config`。模型首次失败后本批熔断并回退规则解析，不能反复阻塞后续文件。
+- macOS 上 ET 自动转换不得直接执行 `soffice`：官方 app bundle 只带 osx VCL 插件，强制 `SAL_USE_VCLPLUGIN=svp` 无效且会在 AppKit 注册阶段以 `SIGABRT` 退出。必须通过 `/usr/bin/open -n -W -g -a LibreOffice --args` 启动，传递独立的 `UserInstallation`/`HOME`、`SAL_DISABLE_OPENCL=1` 和 `--headless --nologo --nodefault --nolockcheck --norestore`；同一服务进程内串行转换。非 macOS 继续强制 `SAL_USE_VCLPLUGIN=svp`。
+- Web 分析在规划和 SQL 生成之前，必须以用户目标和当前数据库结构词检索离线业务知识；检索不可用时保留原分析与报告路径并记录状态。
+- “数据库设置”的连接数据库样例预览可按中英文表名搜索当前账户已保存的数据源，并只读显示固定最多 10 行样例。服务端必须先用离线知识映射中文名、再以实际元数据校验表，再用 SQLAlchemy 限行查询；前端只提交数据源 ID 与已校验的表 ID，绝不能接收任意 SQL 或将样例数据发送给模型。“离线业务知识库”的已导入记录预览只对 SQLite 条目的 `table_name` 字段做参数化模糊过滤，返回命中总数与前 10 条，不访问业务数据库。
+- “数据库设置”的“数据库探查与离线知识订正”只可使用当前账户已保存的数据源：快速核对最多探查 50 张表、每表 256 个字段和 1–10 行受限样本，报告只保留元数据与聚合统计，不返回样本值、不接受 SQL；全量结构同步遍历全部可读取表和字段，并默认每表只读取 1 行确认是否有数据。全量结果以 `database-exploration/<source-hash>/current.json` 的“数据库探查订正”来源刷新写入 SQLite，原上传资料始终不变；快速报告中的结构补全和类型差异仍须用户勾选确认。两种模式都不得自动改写业务含义、代码解释。聊天检索可优先使用当前技术事实，但人工确认业务字典仍优先于推断。
+- 私网 MaxCompute 必须区分服务 Endpoint 与 Tunnel Endpoint：PyODPS 查询结果读取不得无条件强制 Tunnel；按配置优先 Tunnel 时失败要回退旧 Result 接口。表名接口遍历全部可读表并分页展示，LLM 仅加载与问题或离线业务表名相关的少量结构；全量探查把实际物理表名和字段写入独立数据库观察来源。物理表与离线表只允许在完整名称相等，或仅去掉最后一个句点前的 Project/Schema 限定前缀后完整名称相等时关联；禁止把长度不同的后缀相似名称视为同一表。SQL 始终引用实际物理表。
+
+- 内置业务知识库位于 `demo/chat/business_knowledge/`，数据为 `demo/chat/configs/<username>/business_knowledge/knowledge.sqlite3`；SQLite FTS5 本地检索不依赖 embedding 或外部知识服务。设计及操作见 `docs/项目专用业务知识库设计.md`。
+- Web 入口为系统设置的数据字典页内“离线业务知识库”，接口 `/api/business-knowledge/*`（同源 `/v1/business-knowledge/*`）必须从令牌解析账户；聊天只有令牌与请求账户匹配才注入知识，不能因旧接口接受 username 就读取私有知识。
+- 保留原人工确认字典和分析/报告链路；新上下文有固定预算，无命中/禁用/故障不改变旧分析。失败更新保留旧知识时必须标记旧版本；推测表名不能当已验证事实，代码前导零不可丢失。
+- 2 万文件优先用 `PYTHONPATH=demo/chat .venv/bin/python -m business_knowledge --root <知识目录> import <资料目录> --namespace <知识域>`；增量标识为知识域+相对路径。HTTP 不提供任意服务器目录导入。
+- JSON 配置快照不包含业务知识 SQLite；用专用 backup/export。Docker 打包支持 `--knowledge-root`，运行脚本持久化 `deepanalyze-configs` 卷；restore 对完全一致来源覆盖，对不同版本追加为可追溯备份来源。离线分析仍需内网/本机模型；ET 先直接读取，不兼容的专有格式由内置 LibreOffice 自动转 XLSX 后解析。

@@ -82,6 +82,7 @@ import { isSuperUserUsername } from "@/lib/userRoles";
 import { getStoredAuthToken } from "@/lib/auth";
 import { AgentIntroDialog } from "@/components/dialogs/AgentIntroDialog";
 import { SideGuidanceDialog } from "@/components/dialogs/SideGuidanceDialog";
+import { isAnalysisCancelled } from "@/lib/analysis-stream";
 import { TaskTreeDialog, type TaskTreeNode, parseTaskTreeContent } from "@/components/dialogs/TaskTreeDialog";
 import { parseDataDictionaryContent } from "@/components/dialogs/DataDictionaryDialog";
 import { ProjectSaveDialog } from "@/components/dialogs/ProjectSaveDialog";
@@ -115,6 +116,7 @@ import {
   type AnalysisHistorySettings,
 } from "@/components/dialogs/AnalysisHistorySettingsPanel";
 import { AnalysisRuntimeSidebar } from "@/components/dialogs/AnalysisRuntimeSidebar";
+import { DockerFixHost } from "@/components/dialogs/DockerFixDialog";
 import { FileIcon, defaultStyles } from "react-file-icon";
 import {
   Select,
@@ -486,6 +488,7 @@ interface SavedDatabaseConnection {
     logview_host?: string;
     quota_name?: string;
     endpoint_mode?: string;
+    schema?: string;
   };
 }
 
@@ -835,6 +838,12 @@ const normalizeSavedDbConnections = (connections: unknown): SavedDatabaseConnect
       database: String(sourceConfig.database || "").trim(),
       properties: String(sourceConfig.properties || sourceConfig.jdbc_properties || "").trim(),
       region: String(sourceConfig.region || sourceConfig.region_id || "").trim(),
+      use_env_credentials: Boolean(sourceConfig.use_env_credentials),
+      tunnel_endpoint: String(sourceConfig.tunnel_endpoint || "").trim(),
+      logview_host: String(sourceConfig.logview_host || "").trim(),
+      quota_name: String(sourceConfig.quota_name || "").trim(),
+      endpoint_mode: String(sourceConfig.endpoint_mode || "").trim(),
+      schema: String(sourceConfig.schema || "").trim(),
     };
 
     if (!normalizedConfig.database) {
@@ -1742,6 +1751,12 @@ export function ThreePanelInterface() {
     availableDatabaseNames,
     isLoadingDatabaseNames,
     databaseListError,
+    maxComputeTables,
+    maxComputeTableTotal,
+    maxComputeTableMatched,
+    maxComputeTableOffset,
+    isLoadingMaxComputeTables,
+    maxComputeTableError,
     dbContextSummary,
     dbKnowledgeSummary,
     dbKnowledgeUpdatedAt,
@@ -1755,6 +1770,7 @@ export function ThreePanelInterface() {
     isLoadingSchemaGraph,
     loadSchemaGraph: handleLoadSchemaGraph,
     fetchDatabaseNames: handleFetchDatabaseNames,
+    fetchMaxComputeTables: handleFetchMaxComputeTables,
     buildPayload: buildDbRequestPayload,
     workspaceFilesRef,
   } = useDatabase({
@@ -1771,12 +1787,12 @@ export function ThreePanelInterface() {
   const [pendingDataSourceSelection, setPendingDataSourceSelection] = useState<DataSourceSelectionState>({
     selectedDbSourceIds: [],
     allowFilesOnly: false,
-    generateContext: true,
+    generateContext: false,
   });
   const [dataSourceSelection, setDataSourceSelection] = useState<DataSourceSelectionState>({
     selectedDbSourceIds: [],
     allowFilesOnly: false,
-    generateContext: true,
+    generateContext: false,
   });
   const [pendingSendOverrideMessage, setPendingSendOverrideMessage] = useState<string | null>(null);
   const [deletingDbConnectionId, setDeletingDbConnectionId] = useState<string | null>(null);
@@ -1803,6 +1819,9 @@ export function ThreePanelInterface() {
   const [runtimeAnalysisRun, setRuntimeAnalysisRun] = useState<AnalysisHistoryRunSummary | null>(null);
   const [runtimeAnalysisEvents, setRuntimeAnalysisEvents] = useState<AnalysisHistoryEvent[]>([]);
   const [isLoadingRuntimeAnalysisTrace, setIsLoadingRuntimeAnalysisTrace] = useState(false);
+  // 发起新分析时记录上一轮 run_id；拉取运行轨迹时排除它，避免上一轮（如模型推理超时）的
+  // 运行记录在新 run 创建前被轮询重新回填到右侧轨迹面板。
+  const runtimeTraceExcludeRunIdRef = useRef<string | null>(null);
   const [configSnapshots, setConfigSnapshots] = useState<Array<{
     id: string;
     name: string;
@@ -2723,8 +2742,8 @@ export function ThreePanelInterface() {
     const normalizedConfig = {
       host: (dbConfig.host || "").trim() || "localhost",
       port: (dbConfig.port || "").trim() || getDefaultPortForDbType(normalizedType),
-      user: (dbConfig.user || "").trim(),
-      password: dbConfig.password || "",
+      user: dbConfig.use_env_credentials ? "" : (dbConfig.user || "").trim(),
+      password: dbConfig.use_env_credentials ? "" : dbConfig.password || "",
       database: (dbConfig.database || "").trim(),
       properties: (dbConfig.properties || "").trim(),
       region: (dbConfig.region || "").trim(),
@@ -2733,6 +2752,7 @@ export function ThreePanelInterface() {
       logview_host: (dbConfig.logview_host || "").trim(),
       quota_name: (dbConfig.quota_name || "").trim(),
       endpoint_mode: (dbConfig.endpoint_mode || "").trim(),
+      schema: (dbConfig.schema || "").trim(),
     };
     const connectionId = buildDatabaseConnectionId(
       normalizedType,
@@ -2842,6 +2862,7 @@ export function ThreePanelInterface() {
       logview_host: target.config.logview_host || "",
       quota_name: target.config.quota_name || "",
       endpoint_mode: target.config.endpoint_mode || "",
+      schema: target.config.schema || "",
     }));
 
     setSelectedDbSourceIds((prev) => {
@@ -3556,7 +3577,12 @@ export function ThreePanelInterface() {
       }
 
       const runs = Array.isArray(payload.runs) ? payload.runs : [];
-      const latestRunForSession = runs.find((item: AnalysisHistoryRunSummary) => item.session_id === sessionId) || null;
+      const excludeRunId = runtimeTraceExcludeRunIdRef.current;
+      const latestRunForSession = runs.find((item: AnalysisHistoryRunSummary) => {
+        if (item.session_id !== sessionId) return false;
+        if (excludeRunId && item.run_id === excludeRunId) return false;
+        return true;
+      }) || null;
       if (!latestRunForSession) {
         setRuntimeAnalysisRun(null);
         setRuntimeAnalysisEvents([]);
@@ -4089,7 +4115,7 @@ ${analysisContent}
 
       const response = await fetch(API_URLS.CHAT_COMPLETIONS, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getAnalysisHistoryAuthHeaders() },
         body: JSON.stringify({
           messages: [
             { role: "user", content: prompt }
@@ -4695,6 +4721,7 @@ ${analysisContent}
     setSideGuidanceHistory([]);
     setSelectedAnalysisHistoryRun(null);
     setAnalysisHistoryEvents([]);
+    runtimeTraceExcludeRunIdRef.current = null;
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
     setHasAnalysisCompleted(false);
@@ -5235,6 +5262,7 @@ ${analysisContent}
       abortControllerRef.current = null;
     }
     setIsTyping(false);
+    setIsAnalyzing(false);
     setStreamingMessageId(null);
     if (streamRafRef.current) {
       cancelAnimationFrame(streamRafRef.current);
@@ -5654,7 +5682,7 @@ ${analysisContent}
         const restoreDataSourceSelection = (connections: SavedDatabaseConnection[]) => {
           if (typeof window === "undefined") {
             setSelectedDbSourceIds([]);
-            setDataSourceSelection({ selectedDbSourceIds: [], allowFilesOnly: false, generateContext: true });
+            setDataSourceSelection({ selectedDbSourceIds: [], allowFilesOnly: false, generateContext: false });
             setSourceSelectionExplicit(false);
             return;
           }
@@ -5673,7 +5701,7 @@ ${analysisContent}
                 storedSelection = {
                   selectedDbSourceIds: parsedIds,
                   allowFilesOnly: Boolean(parsed.allowFilesOnly),
-                  generateContext: parsed.generateContext !== false,
+                  generateContext: false,
                 };
               }
             } catch {
@@ -5688,7 +5716,7 @@ ${analysisContent}
           setDataSourceSelection({
             selectedDbSourceIds: restoredIds,
             allowFilesOnly: Boolean(storedSelection?.allowFilesOnly),
-            generateContext: storedSelection?.generateContext !== false,
+            generateContext: false,
           });
           setSourceSelectionExplicit(restoredIds.length > 0 || Boolean(storedSelection?.allowFilesOnly));
         };
@@ -7965,7 +7993,7 @@ ${analysisContent}
     setPendingDataSourceSelection({
       selectedDbSourceIds: effectiveSelectedDbSourceIds,
       allowFilesOnly: dataSourceSelection.allowFilesOnly || hasWorkspaceDataSource,
-      generateContext: dataSourceSelection.generateContext !== false,
+      generateContext: false,
     });
     setPendingSendOverrideMessage(overrideMessage ?? null);
     setShowDataSourceDialog(true);
@@ -7994,30 +8022,13 @@ ${analysisContent}
     setDataSourceSelection({
       selectedDbSourceIds: nextIds,
       allowFilesOnly: pendingDataSourceSelection.allowFilesOnly,
-      generateContext: pendingDataSourceSelection.generateContext,
+      generateContext: false,
     });
     setSourceSelectionExplicit(true);
     setShowDataSourceDialog(false);
 
     const queuedOverride = pendingSendOverrideMessage ?? undefined;
     setPendingSendOverrideMessage(null);
-
-    if (pendingDataSourceSelection.generateContext && nextIds.length > 0) {
-      const contextLoadResult = await loadSelectedDatabaseContextsIntoSession(nextIds, { silent: true });
-      if (contextLoadResult.errors.length) {
-        toast({
-          description: `部分数据源上下文生成失败：${contextLoadResult.errors[0]}`,
-          variant: "destructive",
-        });
-      } else if (contextLoadResult.loaded > 0 || contextLoadResult.reused > 0) {
-        toast({
-          description:
-            contextLoadResult.loaded > 0
-              ? `已生成 ${contextLoadResult.loaded} 个数据源上下文`
-              : "所选数据源上下文已就绪",
-        });
-      }
-    }
 
     const shouldSendNow =
       typeof queuedOverride === "string"
@@ -8185,21 +8196,8 @@ ${analysisContent}
 
     const databaseSourcesForRequest = selectedSourcesForRequest;
 
-    if (
-      dataSourceSelection.generateContext !== false
-      && selectedSourceIdsForRequest.length > 0
-      && !options?.sourceSelectionConfirmed
-    ) {
-      const contextLoadResult = await loadSelectedDatabaseContextsIntoSession(selectedSourceIdsForRequest, { silent: true });
-      if (contextLoadResult.errors.length) {
-        toast({
-          description: `部分数据源上下文生成失败：${contextLoadResult.errors[0]}`,
-          variant: "destructive",
-        });
-      }
-    }
-
     setIsAnalyzing(true);
+    runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || null;
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
     const baseMessageIndex = messages.length;
@@ -8238,12 +8236,14 @@ ${analysisContent}
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
     try {
       const response = await fetch(API_URLS.CHAT_COMPLETIONS, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...getAnalysisHistoryAuthHeaders(),
         },
         signal: controller.signal,
         body: JSON.stringify({
@@ -8311,6 +8311,7 @@ ${analysisContent}
 
       // 情况2: 流式响应 (NDJSON / SSE)
       const reader = response.body?.getReader();
+      streamReader = reader;
       const decoder = new TextDecoder();
       if (!reader) {
         setIsTyping(false);
@@ -8403,6 +8404,7 @@ ${analysisContent}
         }
       }
 
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       const tail = `${buffer}${decoder.decode()}`;
       if (tail.trim()) {
         const deltaContent = extractStreamingDelta(tail);
@@ -8462,17 +8464,31 @@ ${analysisContent}
       await loadWorkspaceTree();
       void loadAnalysisHistory({ silent: true });
       void loadRuntimeAnalysisTrace({ silent: true });
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       setIsTyping(false); // 结束加载状态
       setIsAnalyzing(false);
       setStreamingMessageId(null);
 
     } catch (error) {
+      if (isAnalysisCancelled(controller.signal)) return;
+      if (abortControllerRef.current !== controller) return;
       console.error("Error sending message:", error);
+      toast({ description: "分析连接中断，请查看分析历史中的最后执行步骤后重试。", variant: "destructive" });
       void loadAnalysisHistory({ silent: true });
       void loadRuntimeAnalysisTrace({ silent: true });
-      setIsTyping(false);
-      setIsAnalyzing(false);
-      setStreamingMessageId(null);
+    } finally {
+      streamReader?.releaseLock();
+      // A cancelled older request must never clear a newer request's state.
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        if (streamRafRef.current) {
+          cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
+        setIsTyping(false);
+        setIsAnalyzing(false);
+        setStreamingMessageId(null);
+      }
     }
   };
 
@@ -10385,23 +10401,9 @@ ${analysisContent}
           <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-3 text-xs text-gray-600 dark:text-gray-300">
             文件数据源状态: {hasWorkspaceDataSource ? "已检测到已上传文件，可与数据库联合分析或单独分析。" : "当前未检测到已上传文件。"}
           </div>
-          <label className="flex items-start gap-3 rounded-md border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-900/60 dark:bg-sky-950/30">
-            <Checkbox
-              checked={pendingDataSourceSelection.generateContext}
-              onCheckedChange={(nextChecked) => {
-                setPendingDataSourceSelection((prev) => ({
-                  ...prev,
-                  generateContext: Boolean(nextChecked),
-                }));
-              }}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-sky-900 dark:text-sky-100">生成此数据源的上下文</div>
-              <div className="mt-1 text-xs leading-5 text-sky-700 dark:text-sky-300">
-                确认后会先把所选数据库结构写入当前分析 session，上屏时可直接带上表、字段和关系事实。默认开启。
-              </div>
-            </div>
-          </label>
+          <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-gray-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-gray-400">
+            数据库表结构上下文已迁移至「系统设置 → 数据字典 → 当前可用数据知识」，按需生成与检索，无需在每次分析前全量生成。
+          </div>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="outline" onClick={cancelDataSourcePicker}>取消</Button>
             <Button onClick={confirmDataSourcePicker}>开始分析</Button>
@@ -10752,6 +10754,13 @@ ${analysisContent}
         availableDatabaseNames={availableDatabaseNames}
         isLoadingDatabaseNames={isLoadingDatabaseNames}
         databaseListError={databaseListError}
+        maxComputeTables={maxComputeTables}
+        maxComputeTableTotal={maxComputeTableTotal}
+        maxComputeTableMatched={maxComputeTableMatched}
+        maxComputeTableOffset={maxComputeTableOffset}
+        isLoadingMaxComputeTables={isLoadingMaxComputeTables}
+        maxComputeTableError={maxComputeTableError}
+        handleFetchMaxComputeTables={handleFetchMaxComputeTables}
         dbContextSummary={dbContextSummary}
         dbKnowledgeSummary={dbKnowledgeSummary}
         dbKnowledgeUpdatedAt={dbKnowledgeUpdatedAt}
@@ -10904,6 +10913,9 @@ ${analysisContent}
         onExecuteSql={handleExecuteDbSql}
         isExecutingDbSql={isExecutingDbSql}
       />
+
+      {/* 容器/宿主机网络问题：生成 docker 修复命令并弹窗供一键复制 */}
+      <DockerFixHost />
     </>
   );
 }

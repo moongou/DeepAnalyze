@@ -3,19 +3,17 @@
 # DeepAnalyze Docker 镜像打包脚本
 #
 # 功能：
-#   1. 构建 DeepAnalyze 全栈镜像（默认 CPU 版，可切 GPU 版）
-#   2. 自动打 tag：deepanalyze:<version>[-cpu|-gpu] 以及 deepanalyze:latest[-cpu|-gpu]
+#   1. 构建 DeepAnalyze CPU 全栈镜像（本地 MLX 模式仅 macOS 本机使用，不进入镜像）
+#   2. 自动打 tag：deepanalyze:<version>-cpu 以及 deepanalyze:latest-cpu
 #   3. 可选导出离线分发包：image.tar.gz + sha256 + deploy.sh + README + .env.example
 #
 # 用法：
 #   bash docker/build_image.sh                 # 构建 CPU 镜像（默认）
-#   bash docker/build_image.sh --gpu           # 构建 GPU 镜像（含 vLLM，约 17GB）
 #   bash docker/build_image.sh --export        # 构建并导出离线分发包到 dist/
-#   bash docker/build_image.sh --gpu --export # GPU 版并导出
 #   bash docker/build_image.sh --no-cache      # 不使用 Docker 缓存
 #   bash docker/build_image.sh --push <repo>   # 构建并推送到远程仓库（如 facdbe/deepanalyze）
 #
-# 依赖：docker（建议 20.10+）。GPU 构建额外需要可联网拉取 nvidia/cuda 基础镜像。
+# 依赖：docker（建议 20.10+）。
 # ==============================================================================
 set -euo pipefail
 
@@ -24,7 +22,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="${DIST_DIR:-$PROJECT_ROOT/dist}"
 
 # ---- 默认参数 ----
-FLAVOR="cpu"            # cpu | gpu
+FLAVOR="cpu"
 DO_EXPORT=0
 NO_CACHE=0
 PUSH_REPO=""
@@ -32,7 +30,6 @@ PUSH_REPO=""
 # ---- 解析参数 ----
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --gpu)      FLAVOR="gpu"; shift ;;
     --cpu)      FLAVOR="cpu"; shift ;;
     --export)   DO_EXPORT=1; shift ;;
     --no-cache) NO_CACHE=1; shift ;;
@@ -52,17 +49,10 @@ fi
 GIT_SHA="$(cd "$PROJECT_ROOT" && git rev-parse --short HEAD 2>/dev/null || echo "nogit")"
 BUILD_DATE="$(date -u +%Y%m%d-%H%M%S)"
 
-if [[ "$FLAVOR" == "gpu" ]]; then
-  DOCKERFILE="$SCRIPT_DIR/Dockerfile"
-  TAG_VERSION="deepanalyze:${VERSION}-gpu"
-  TAG_LATEST="deepanalyze:latest-gpu"
-  BASE_IMAGE_DEFAULT="nvidia/cuda:12.1.0-devel-ubuntu22.04"
-else
-  DOCKERFILE="$SCRIPT_DIR/Dockerfile.local"
-  TAG_VERSION="deepanalyze:${VERSION}-cpu"
-  TAG_LATEST="deepanalyze:latest-cpu"
-  BASE_IMAGE_DEFAULT="python:3.11-bookworm"
-fi
+DOCKERFILE="$SCRIPT_DIR/Dockerfile.local"
+TAG_VERSION="deepanalyze:${VERSION}-cpu"
+TAG_LATEST="deepanalyze:latest-cpu"
+BASE_IMAGE_DEFAULT="python:3.11-bookworm"
 # 通用 latest 标签（跨 flavor）
 TAG_GENERIC_LATEST="deepanalyze:latest"
 
@@ -93,10 +83,8 @@ cd "$PROJECT_ROOT"
 
 BUILD_ARGS=(--file "$DOCKERFILE")
 [[ $NO_CACHE -eq 1 ]] && BUILD_ARGS+=(--no-cache)
-# GPU 版的 Dockerfile 用固定基础镜像；CPU 版可注入 BASE_IMAGE arg（保持默认即可）
-if [[ "$FLAVOR" == "cpu" ]]; then
-  BUILD_ARGS+=(--build-arg "BASE_IMAGE=$BASE_IMAGE_DEFAULT")
-fi
+# CPU 版可注入 BASE_IMAGE arg（保持默认即可）
+BUILD_ARGS+=(--build-arg "BASE_IMAGE=$BASE_IMAGE_DEFAULT")
 
 echo "[1/3] 构建镜像..."
 docker build \

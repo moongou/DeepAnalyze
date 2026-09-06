@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Activity, AlertTriangle, ChevronDown, ChevronRight, History, Loader2, ShieldCheck, Workflow } from "lucide-react";
+import { Activity, AlertTriangle, ChevronDown, ChevronRight, History, Loader2, Radio, ShieldCheck, Workflow } from "lucide-react";
 import type { AnalysisHistoryEvent, AnalysisHistoryRunSummary } from "./AnalysisHistorySettingsPanel";
 
 interface AnalysisRuntimeSidebarProps {
@@ -31,6 +31,22 @@ interface StallSignal {
   stage: string;
   stageLabel: string;
   rule: StageStallRule;
+}
+
+interface StreamMonitorSummary {
+  hasData: boolean;
+  model: string;
+  provider: string;
+  round: number | null;
+  chunkCount: number | null;
+  charCount: number | null;
+  firstTokenLatencyMs: number | null;
+  finishReason: string | null;
+  usage: { prompt_tokens?: number | null; completion_tokens?: number | null; total_tokens?: number | null } | null;
+  textPreview: string;
+  completedRounds: number;
+  phase: "idle" | "waiting" | "streaming" | "completed";
+  lastEventAt: string | null;
 }
 
 interface AnalysisEventGroup {
@@ -79,6 +95,20 @@ const stallToneMap: Record<string, string> = {
   watch: "border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-300",
   warning: "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300",
   critical: "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300",
+};
+
+const streamMonitorPhaseLabel: Record<string, string> = {
+  idle: "未开始",
+  waiting: "等待首 token",
+  streaming: "流式回传中",
+  completed: "本轮已完成",
+};
+
+const streamMonitorPhaseClass: Record<string, string> = {
+  idle: "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300",
+  waiting: "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300",
+  streaming: "border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-300",
+  completed: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300",
 };
 
 const DEFAULT_STALL_RULE: StageStallRule = {
@@ -328,11 +358,77 @@ function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: Analysi
   };
 }
 
+function buildStreamMonitor(events: AnalysisHistoryEvent[]): StreamMonitorSummary {
+  const summary: StreamMonitorSummary = {
+    hasData: false,
+    model: "",
+    provider: "",
+    round: null,
+    chunkCount: null,
+    charCount: null,
+    firstTokenLatencyMs: null,
+    finishReason: null,
+    usage: null,
+    textPreview: "",
+    completedRounds: 0,
+    phase: "idle",
+    lastEventAt: null,
+  };
+
+  const llmEvents = events
+    .filter((event) => event.stage === "llm")
+    .sort((left, right) => left.sequence - right.sequence);
+
+  if (llmEvents.length === 0) return summary;
+  summary.hasData = true;
+
+  const completedRounds = new Set<number>();
+  let lastWithCounters: AnalysisHistoryEvent | null = null;
+
+  for (const event of llmEvents) {
+    const d = (event.details || {}) as Record<string, unknown>;
+    if (event.event === "llm_request_started") {
+      if (typeof d.model === "string") summary.model = d.model;
+      if (typeof d.provider === "string") summary.provider = d.provider;
+      if (typeof d.round === "number") summary.round = d.round;
+    }
+    if (event.event === "llm_stream_progress" || event.event === "llm_response_completed") {
+      lastWithCounters = event;
+    }
+    if (event.event === "llm_response_completed") {
+      const round = typeof d.round === "number" ? d.round : NaN;
+      if (!Number.isNaN(round)) completedRounds.add(round);
+    }
+  }
+
+  summary.completedRounds = completedRounds.size;
+
+  if (lastWithCounters) {
+    const d = (lastWithCounters.details || {}) as Record<string, unknown>;
+    if (typeof d.chunk_count === "number") summary.chunkCount = d.chunk_count;
+    if (typeof d.char_count === "number") summary.charCount = d.char_count;
+    if (typeof d.first_token_latency_ms === "number") summary.firstTokenLatencyMs = d.first_token_latency_ms;
+    if (typeof d.finish_reason === "string") summary.finishReason = d.finish_reason;
+    if (typeof d.text_preview === "string") summary.textPreview = d.text_preview;
+    if (d.usage && typeof d.usage === "object") summary.usage = d.usage as StreamMonitorSummary["usage"];
+    summary.lastEventAt = lastWithCounters.timestamp;
+  }
+
+  const latest = llmEvents[llmEvents.length - 1];
+  if (latest.event === "llm_response_completed") summary.phase = "completed";
+  else if (latest.event === "llm_stream_progress" || latest.event === "llm_stream_waiting_for_next_chunk") summary.phase = "streaming";
+  else if (latest.event === "llm_waiting_for_first_token" || latest.event === "llm_request_started") summary.phase = "waiting";
+  else summary.phase = "streaming";
+
+  return summary;
+}
+
 export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, onOpenFullHistory }: AnalysisRuntimeSidebarProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [selectedGroup, setSelectedGroup] = useState<AnalysisEventGroup | null>(null);
   const [showRunOverview, setShowRunOverview] = useState(true);
   const [showEventFlow, setShowEventFlow] = useState(true);
+  const [showStreamMonitor, setShowStreamMonitor] = useState(false);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -345,6 +441,7 @@ export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, onOp
   const orderedEvents = useMemo(() => [...events].sort((left, right) => left.sequence - right.sequence), [events]);
   const groupedEvents = useMemo(() => buildEventGroups(orderedEvents).slice(-18).reverse(), [orderedEvents]);
   const stallSignal = useMemo(() => buildStallSignal(run, orderedEvents, isAnalyzing, nowMs), [run, orderedEvents, isAnalyzing, nowMs]);
+  const streamMonitor = useMemo(() => buildStreamMonitor(orderedEvents), [orderedEvents]);
   const syncing = Boolean(isAnalyzing || (run?.status === "running" && stallSignal?.level !== "critical"));
   const needsAttention = Boolean(!isAnalyzing && run?.status === "running" && stallSignal?.level === "critical");
 
@@ -364,11 +461,95 @@ export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, onOp
           ) : null}
           {needsAttention ? <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">待核查</span> : null}
         </div>
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200" onClick={onOpenFullHistory}>
-          <History className="mr-1 h-3.5 w-3.5" />
-          全量历史
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className={`h-7 px-2 text-xs ${showStreamMonitor ? "text-cyan-600 hover:text-cyan-700 dark:text-cyan-400 dark:hover:text-cyan-300" : "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"}`}
+            onClick={() => setShowStreamMonitor((prev) => !prev)}
+          >
+            <Radio className="mr-1 h-3.5 w-3.5" />
+            回传监控
+          </Button>
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200" onClick={onOpenFullHistory}>
+            <History className="mr-1 h-3.5 w-3.5" />
+            全量历史
+          </Button>
+        </div>
       </div>
+
+      {showStreamMonitor ? (
+        <div className="shrink-0 border-b border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950">
+          <div className="flex items-center justify-between px-4 py-2">
+            <div className="flex items-center gap-2 text-[11px] font-medium text-gray-700 dark:text-gray-200">
+              <Radio className="h-3.5 w-3.5 text-cyan-600" />
+              模型回传监控
+              <span className="text-[10px] font-normal text-gray-400 dark:text-gray-500">实时反映远端模型流式回传的内容与数量</span>
+            </div>
+            <button type="button" onClick={() => setShowStreamMonitor(false)} className="text-[10px] text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
+              收起
+            </button>
+          </div>
+
+          {streamMonitor.hasData ? (
+            <div className="space-y-3 px-4 pb-3">
+              <div className="flex flex-wrap gap-2 text-[10px]">
+                <span className={`rounded-full border px-2 py-1 ${streamMonitorPhaseClass[streamMonitor.phase]}`}>{streamMonitorPhaseLabel[streamMonitor.phase]}</span>
+                {streamMonitor.round !== null ? <span className="rounded-full border border-gray-200 px-2 py-1 text-gray-600 dark:border-gray-800 dark:text-gray-300">round {streamMonitor.round}</span> : null}
+                {streamMonitor.model ? <span className="rounded-full border border-gray-200 px-2 py-1 text-gray-600 dark:border-gray-800 dark:text-gray-300">{streamMonitor.model}</span> : null}
+                {streamMonitor.provider ? <span className="rounded-full border border-gray-200 px-2 py-1 text-gray-600 dark:border-gray-800 dark:text-gray-300">{streamMonitor.provider}</span> : null}
+                {streamMonitor.completedRounds > 0 ? <span className="rounded-full border border-gray-200 px-2 py-1 text-gray-600 dark:border-gray-800 dark:text-gray-300">已完成 {streamMonitor.completedRounds} 轮</span> : null}
+              </div>
+
+              {streamMonitor.usage ? (
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/40">
+                    <div className="text-[10px] text-gray-400 dark:text-gray-500">输入 token</div>
+                    <div className="mt-0.5 text-sm font-semibold tabular-nums text-gray-800 dark:text-gray-100">{streamMonitor.usage.prompt_tokens ?? "-"}</div>
+                  </div>
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/40">
+                    <div className="text-[10px] text-gray-400 dark:text-gray-500">输出 token</div>
+                    <div className="mt-0.5 text-sm font-semibold tabular-nums text-cyan-700 dark:text-cyan-300">{streamMonitor.usage.completion_tokens ?? "-"}</div>
+                  </div>
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/40">
+                    <div className="text-[10px] text-gray-400 dark:text-gray-500">合计 token</div>
+                    <div className="mt-0.5 text-sm font-semibold tabular-nums text-gray-800 dark:text-gray-100">{streamMonitor.usage.total_tokens ?? "-"}</div>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/40">
+                  <div className="text-[10px] text-gray-400 dark:text-gray-500">流式分片数</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-gray-800 dark:text-gray-100">{streamMonitor.chunkCount ?? "-"}</div>
+                </div>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/40">
+                  <div className="text-[10px] text-gray-400 dark:text-gray-500">回传字符数</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-gray-800 dark:text-gray-100">{streamMonitor.charCount ?? "-"}</div>
+                </div>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/40">
+                  <div className="text-[10px] text-gray-400 dark:text-gray-500">首 token 延迟</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-gray-800 dark:text-gray-100">{streamMonitor.firstTokenLatencyMs !== null ? `${streamMonitor.firstTokenLatencyMs} ms` : "-"}</div>
+                </div>
+              </div>
+
+              {streamMonitor.finishReason ? (
+                <div className="flex items-center gap-2 text-[10px] text-gray-500 dark:text-gray-400">
+                  <span>结束原因</span>
+                  <span className="rounded-full border border-gray-200 px-2 py-0.5 dark:border-gray-800">{streamMonitor.finishReason}</span>
+                </div>
+              ) : null}
+
+              <div>
+                <div className="mb-1 text-[10px] text-gray-400 dark:text-gray-500">最新回传内容预览</div>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-gray-200 bg-slate-950 p-3 text-[11px] leading-5 text-cyan-100 dark:border-gray-800">{streamMonitor.textPreview || "（暂无内容回传）"}</pre>
+              </div>
+            </div>
+          ) : (
+            <div className="px-4 pb-3 text-xs leading-5 text-gray-500 dark:text-gray-400">当前 run 尚无模型推理（llm）事件。发起分析后，模型流式回传的内容与数量会在这里实时更新。</div>
+          )}
+        </div>
+      ) : null}
 
       {!run ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-gray-400 dark:text-gray-500">

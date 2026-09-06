@@ -3,6 +3,10 @@ FROM ${BASE_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
+    DEEPANALYZE_OFFLINE=1 \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    DEEPANALYZE_DB_PATH=/app/demo/chat/state/deepanalyze.db \
     PIP_NO_CACHE_DIR=1 \
     MPLBACKEND=Agg \
     LANG=C.UTF-8 \
@@ -30,7 +34,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/*.list /etc/apt/sources.list 2>/dev/null || true \
+    && apt-get update -o Acquire::Retries=6 -o Acquire::http::Timeout=120 \
+    && apt-get install -y --no-install-recommends -o Acquire::Retries=6 -o Acquire::http::Timeout=120 \
     bash \
     build-essential \
     pkg-config \
@@ -56,6 +62,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     graphviz \
     libgraphviz-dev \
     pandoc \
+    antiword \
+    libreoffice-calc \
     poppler-utils \
     ghostscript \
     libcairo2 \
@@ -68,10 +76,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY requirements.txt requirements_python.txt /app/
 
-RUN python -m pip install --upgrade pip wheel setuptools \
+RUN python -m pip install --upgrade pip wheel setuptools -i https://mirrors.aliyun.com/pypi/simple/ \
     && grep -Ev '^(mlx|mlx-lm|mlx-metal)([<>=].*)?$' /app/requirements.txt > /tmp/requirements-core-linux.txt \
     && grep -Ev '^(mlx|mlx-lm|mlx-metal)([<>=].*)?$' /app/requirements_python.txt > /tmp/requirements-linux.txt \
-    && python -m pip install -r /tmp/requirements-core-linux.txt -r /tmp/requirements-linux.txt
+    && python -m pip install -r /tmp/requirements-core-linux.txt -r /tmp/requirements-linux.txt -i https://mirrors.aliyun.com/pypi/simple/ \
+    && python -m pip install --no-deps xgboost==3.2.0 -i https://mirrors.aliyun.com/pypi/simple/
 
 COPY . /app/
 
@@ -85,10 +94,13 @@ RUN if [ -d /app/assets/fonts ]; then \
     fi
 
 RUN cd /app/demo/chat/frontend \
+    && npm config set registry https://registry.npmmirror.com \
     && npm ci \
-    && npm run build
+    && npm run build \
+    && rm -rf /app/demo/chat/frontend/.next/cache \
+    && rm -rf /app/demo/chat_v2_backup
 
-RUN mkdir -p /app/demo/chat/logs /app/demo/chat/workspace /app/demo/chat/projects /app/demo/chat/configs /app/demo/chat/yutu_backups
+RUN mkdir -p /app/demo/chat/logs /app/demo/chat/workspace /app/demo/chat/projects /app/demo/chat/configs /app/demo/chat/yutu_backups /app/demo/chat/state
 
 COPY docker/local-entrypoint.sh /usr/local/bin/deepanalyze-local-entrypoint
 RUN chmod +x /usr/local/bin/deepanalyze-local-entrypoint

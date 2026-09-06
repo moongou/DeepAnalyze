@@ -7,7 +7,7 @@ openai
 fastapi
 uvicorn
 httpx
-python-multipart
+python-multipart>=0.0.31
 
 # --- File & Encoding ---
 chardet
@@ -19,8 +19,7 @@ python-docx
 reportlab
 python-pptx
 pypandoc
-weasyprint
-lxml
+lxml>=6.1.0
 
 # --- Data Processing ---
 pandas
@@ -48,7 +47,7 @@ pymysql
 psycopg2-binary
 pymssql
 pymongo
-pyodps
+pyodps>=0.12.0,<0.14
 clickhouse-connect
 JayDeBeApi
 JPype1
@@ -73,6 +72,6 @@ catboost
 rpy2
 
 # --- Office & Font Support ---
-pillow
+pillow>=12.3.0
 fonttools
 graphviz

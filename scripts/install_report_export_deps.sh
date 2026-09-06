@@ -22,7 +22,7 @@ log() {
 install_python_packages() {
   log "Installing Python PDF export packages with $PYTHON_BIN"
   "$PYTHON_BIN" -m pip install --upgrade pip
-  "$PYTHON_BIN" -m pip install fpdf2==2.8.7 weasyprint==66.0
+  "$PYTHON_BIN" -m pip install fpdf2==2.8.7
 }
 
 install_macos_packages() {
@@ -91,4 +91,4 @@ esac
 install_python_packages
 
 log "Dependency probe"
-"$PYTHON_BIN" -c "import importlib.util, shutil; mods=['reportlab','pypandoc','weasyprint','fpdf']; print({m: bool(importlib.util.find_spec(m)) for m in mods}); print({'pandoc': shutil.which('pandoc'), 'xelatex': shutil.which('xelatex')})"
+"$PYTHON_BIN" -c "import importlib.util, shutil; mods=['reportlab','pypandoc','fpdf']; print({m: bool(importlib.util.find_spec(m)) for m in mods}); print({'pandoc': shutil.which('pandoc'), 'xelatex': shutil.which('xelatex')})"

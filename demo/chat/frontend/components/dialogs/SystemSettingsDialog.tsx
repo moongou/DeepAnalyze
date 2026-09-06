@@ -23,7 +23,7 @@ import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/componen
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { API_URLS, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, parseModelHeadersInput, type ModelConfigRole, type ModelProviderConfig, type StartupMode } from "@/lib/config";
 import { isSuperUserUsername } from "@/lib/userRoles";
-import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight } from "lucide-react";
+import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight, HelpCircle, Search } from "lucide-react";
 import {
   AnalysisHistorySettingsPanel,
   type AnalysisHistoryEvent,
@@ -42,6 +42,10 @@ import {
   type MarketplaceSkillDraft,
 } from "./MarketplaceSettingsPanel";
 import { UserLoginActivityPanel } from "./UserLoginActivityPanel";
+import { BusinessKnowledgePanel } from "./BusinessKnowledgePanel";
+import { CurrentDatabaseKnowledgePanel } from "./CurrentDatabaseKnowledgePanel";
+import { DatabaseTablePreview } from "./DatabaseTablePreview";
+import { DatabaseKnowledgeReconciliation } from "./DatabaseKnowledgeReconciliation";
 
 export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "loginActivity";
 
@@ -58,6 +62,7 @@ interface DbConfig {
   logview_host?: string;
   quota_name?: string;
   endpoint_mode?: "public" | "vpc" | "custom" | string;
+  schema?: string;
 }
 
 interface SavedDatabaseConnection {
@@ -77,6 +82,7 @@ interface SavedDatabaseConnection {
     logview_host?: string;
     quota_name?: string;
     endpoint_mode?: string;
+    schema?: string;
   };
 }
 
@@ -196,6 +202,13 @@ interface SystemSettingsDialogProps {
   availableDatabaseNames: string[];
   isLoadingDatabaseNames: boolean;
   databaseListError: string;
+  maxComputeTables: Array<{ name: string; display_name: string }>;
+  maxComputeTableTotal: number;
+  maxComputeTableMatched: number;
+  maxComputeTableOffset: number;
+  isLoadingMaxComputeTables: boolean;
+  maxComputeTableError: string;
+  handleFetchMaxComputeTables: (query?: string, offset?: number) => void;
   dbContextSummary: string;
   dbKnowledgeSummary: string;
   dbKnowledgeUpdatedAt: string | null;
@@ -471,6 +484,8 @@ export function SystemSettingsDialog({
   handleFetchModelListForRole, handleTestModelConnectionForRole, handleSaveModelConfigForRole,
   dbType, handleDbTypeChange, dbConfig, setDbConfig, getDefaultPort,
   availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
+  maxComputeTables, maxComputeTableTotal, maxComputeTableMatched, maxComputeTableOffset,
+  isLoadingMaxComputeTables, maxComputeTableError, handleFetchMaxComputeTables,
   dbContextSummary, dbKnowledgeSummary, dbKnowledgeUpdatedAt,
   isLoadingDbContext, handleLoadDbContext, handleFetchDatabaseNames,
   handleTestConnection, isTestingDb, isDbTested,
@@ -510,6 +525,8 @@ export function SystemSettingsDialog({
   handleRefreshMarketplace, handleInstallMarketplaceItem, handleUpdateMarketplaceItemStatus,
   handleUninstallMarketplaceItem, handleRegisterMarketplaceSkill,
 }: SystemSettingsDialogProps) {
+  const [showOdpsHelp, setShowOdpsHelp] = useState(false);
+  const [maxComputeTableQuery, setMaxComputeTableQuery] = useState("");
   const isSuperUser = isSuperUserUsername(currentUser);
   const [activeModelRole, setActiveModelRole] = useState<ModelConfigRole>("analysis");
   const availablePresets = useMemo(
@@ -1115,13 +1132,13 @@ export function SystemSettingsDialog({
                               <Label htmlFor="system-db-user">
                                 {getDbUserLabel(dbType)}
                               </Label>
-                              <Input id="system-db-user" value={dbConfig.user} onChange={(e) => setDbConfig({ ...dbConfig, user: e.target.value })} />
+                              <Input id="system-db-user" value={dbConfig.user} disabled={dbType === "maxcompute" && Boolean(dbConfig.use_env_credentials)} onChange={(e) => setDbConfig({ ...dbConfig, user: e.target.value })} />
                             </div>
                             <div className="space-y-1.5">
                               <Label htmlFor="system-db-pass">
                                 {getDbPasswordLabel(dbType)}
                               </Label>
-                              <Input id="system-db-pass" type="password" value={dbConfig.password} onChange={(e) => setDbConfig({ ...dbConfig, password: e.target.value })} />
+                              <Input id="system-db-pass" type="password" value={dbConfig.password} disabled={dbType === "maxcompute" && Boolean(dbConfig.use_env_credentials)} onChange={(e) => setDbConfig({ ...dbConfig, password: e.target.value })} />
                             </div>
                             <div className="col-span-2 space-y-1.5">
                               <Label htmlFor="system-db-name">{getDbNameLabel(dbType)}</Label>
@@ -1165,13 +1182,23 @@ export function SystemSettingsDialog({
                               <div className="col-span-2 rounded-lg border border-cyan-100 bg-cyan-50/50 p-4 dark:border-cyan-900 dark:bg-cyan-950/20">
                                 <div className="flex flex-wrap items-center justify-between gap-3">
                                   <div>
-                                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">ODPS / MaxCompute 高级连接</div>
+                                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                      ODPS / MaxCompute 高级连接
+                                      <button type="button" aria-label="查看 ODPS 高级连接说明" title="查看详细说明" onClick={() => setShowOdpsHelp(true)} className="rounded-full text-cyan-700 outline-none transition-colors hover:text-cyan-900 focus-visible:ring-2 focus-visible:ring-cyan-600 dark:text-cyan-300">
+                                        <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                                      </button>
+                                    </div>
                                     <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">支持公网、VPC、自定义 Endpoint 与服务端环境变量凭据。</div>
                                   </div>
                                   <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                                     <Switch
                                       checked={Boolean(dbConfig.use_env_credentials)}
-                                      onCheckedChange={(checked) => setDbConfig({ ...dbConfig, use_env_credentials: Boolean(checked), password: checked ? "" : dbConfig.password })}
+                                      onCheckedChange={(checked) => setDbConfig({
+                                        ...dbConfig,
+                                        use_env_credentials: Boolean(checked),
+                                        user: checked ? "" : dbConfig.user,
+                                        password: checked ? "" : dbConfig.password,
+                                      })}
                                     />
                                     使用服务端环境变量凭据
                                   </label>
@@ -1193,6 +1220,10 @@ export function SystemSettingsDialog({
                                     <Input id="system-db-quota" value={dbConfig.quota_name || ""} onChange={(event) => setDbConfig({ ...dbConfig, quota_name: event.target.value })} placeholder="默认计算配额" />
                                   </div>
                                   <div className="space-y-1.5">
+                                    <Label htmlFor="system-db-schema">Schema（可选）</Label>
+                                    <Input id="system-db-schema" value={dbConfig.schema || ""} onChange={(event) => setDbConfig({ ...dbConfig, schema: event.target.value })} placeholder="未启用 Schema 时留空" />
+                                  </div>
+                                  <div className="space-y-1.5">
                                     <Label htmlFor="system-db-tunnel">Tunnel Endpoint（可选）</Label>
                                     <Input id="system-db-tunnel" value={dbConfig.tunnel_endpoint || ""} onChange={(event) => setDbConfig({ ...dbConfig, tunnel_endpoint: event.target.value })} placeholder="https://dt.cn-hangzhou.maxcompute.aliyun.com" />
                                   </div>
@@ -1202,6 +1233,34 @@ export function SystemSettingsDialog({
                                   </div>
                                 </div>
                               </div>
+                            ) : null}
+                            {dbType === "maxcompute" && isDbTested ? (
+                              <section className="col-span-2 space-y-3 border-t border-cyan-100 pt-4 dark:border-cyan-900" aria-labelledby="maxcompute-table-heading">
+                                <div className="flex flex-wrap items-end justify-between gap-3">
+                                  <div>
+                                    <h4 id="maxcompute-table-heading" className="text-sm font-semibold">已连接的实际物理表</h4>
+                                    <p className="mt-1 text-xs text-muted-foreground">Project 共 {maxComputeTableTotal} 张；当前筛选命中 {maxComputeTableMatched} 张。这里显示的名称可直接用于 ODPS SQL。</p>
+                                  </div>
+                                  <div className="flex min-w-[18rem] gap-2">
+                                    <Input aria-label="筛选 MaxCompute 实际物理表" value={maxComputeTableQuery} onChange={(event) => setMaxComputeTableQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") handleFetchMaxComputeTables(maxComputeTableQuery, 0); }} placeholder="输入完整或部分表名" />
+                                    <Button type="button" variant="outline" onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, 0)} disabled={isLoadingMaxComputeTables}>
+                                      {isLoadingMaxComputeTables ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}<span className="sr-only">筛选表名</span>
+                                    </Button>
+                                  </div>
+                                </div>
+                                {maxComputeTableError ? <p role="alert" className="text-xs text-red-700 dark:text-red-400">{maxComputeTableError}</p> : null}
+                                <div className="max-h-52 overflow-auto rounded-md border">
+                                  <table className="w-full text-left text-xs">
+                                    <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900"><tr><th className="px-3 py-2 font-medium">序号</th><th className="px-3 py-2 font-medium">实际物理表名</th></tr></thead>
+                                    <tbody>{maxComputeTables.map((table, index) => <tr key={table.name} className="border-t"><td className="px-3 py-2 text-muted-foreground">{maxComputeTableOffset + index + 1}</td><td className="px-3 py-2 font-mono">{table.display_name || table.name}</td></tr>)}</tbody>
+                                  </table>
+                                  {!isLoadingMaxComputeTables && maxComputeTables.length === 0 ? <p className="p-3 text-xs text-muted-foreground">没有符合条件的表名。</p> : null}
+                                </div>
+                                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                  <span>每页 50 张。全量同步仅在完整表名相同，或去掉句点前限定前缀后完整相同时关联离线表；长度不同不会自动关联。</span>
+                                  <div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={maxComputeTableOffset <= 0 || isLoadingMaxComputeTables} onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, Math.max(0, maxComputeTableOffset - 50))}>上一页</Button><Button type="button" size="sm" variant="outline" disabled={maxComputeTableOffset + maxComputeTables.length >= maxComputeTableMatched || isLoadingMaxComputeTables} onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, maxComputeTableOffset + 50)}>下一页</Button></div>
+                                </div>
+                              </section>
                             ) : null}
                           </div>
                           <div className="flex gap-2 justify-end">
@@ -1333,6 +1392,8 @@ export function SystemSettingsDialog({
                               </div>
                             )}
                           </div>
+                          <DatabaseTablePreview sources={savedDbConnections.map((connection) => ({ id: connection.id, label: connection.label }))} />
+                          <DatabaseKnowledgeReconciliation sources={savedDbConnections.map((connection) => ({ id: connection.id, label: connection.label }))} />
                           {dbContextSummary ? (
                             <div className="space-y-1 text-right">
                               <div className="text-xs text-emerald-600 dark:text-emerald-400">{dbContextSummary}</div>
@@ -1536,7 +1597,17 @@ export function SystemSettingsDialog({
               />
             </TabsContent>
 
-            <TabsContent value="dictionary" className="mt-0 flex-1 overflow-hidden">
+            <TabsContent value="dictionary" className="mt-0 flex-1 min-h-0 overflow-hidden">
+              <Tabs defaultValue="offline" className="h-full min-h-0">
+                <TabsList className="mt-3 grid w-full grid-cols-3">
+                  <TabsTrigger value="offline">离线业务知识库</TabsTrigger>
+                  <TabsTrigger value="confirmed">已确认数据字典</TabsTrigger>
+                  <TabsTrigger value="current">当前可用数据知识</TabsTrigger>
+                </TabsList>
+                <TabsContent value="offline" className="min-h-0 overflow-y-auto">
+                  <BusinessKnowledgePanel currentUser={currentUser} modelProvider={modelRoleStates.parsing.config} />
+                </TabsContent>
+                <TabsContent value="confirmed" className="min-h-0 overflow-hidden">
               <DataDictionarySettingsPanel
                 entries={dataDictionaryEntries}
                 total={dataDictionaryTotal}
@@ -1548,6 +1619,14 @@ export function SystemSettingsDialog({
                 onSaveUnderstanding={handleSaveDataDictionaryEntry}
                 onImportFile={handleImportDataDictionaryFile}
               />
+                </TabsContent>
+                <TabsContent value="current" className="min-h-0 overflow-y-auto">
+                  <CurrentDatabaseKnowledgePanel
+                    currentUser={currentUser}
+                    savedDbConnections={savedDbConnections}
+                  />
+                </TabsContent>
+              </Tabs>
             </TabsContent>
 
             <TabsContent value="knowledge" className="mt-4 flex-1 overflow-y-auto space-y-6">
@@ -2070,6 +2149,27 @@ export function SystemSettingsDialog({
             <Button variant="outline" onClick={() => onOpenChange(false)}>关闭</Button>
           </div>
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={showOdpsHelp} onOpenChange={setShowOdpsHelp}>
+      <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>ODPS / MaxCompute 高级连接说明</DialogTitle>
+          <DialogDescription>服务 Endpoint 与结果 Tunnel 是两条不同通路。私网环境中测试连接成功，不代表 Tunnel 一定可达。</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 text-sm leading-6">
+          <div><strong>ODPS Endpoint 地址</strong><p className="text-muted-foreground">PyODPS 提交 SQL、读取 Project 和元数据所用的服务地址。私网容器应填写本环境实际可达的 VPC/企业专属 Endpoint，不能照抄公网示例。</p></div>
+          <div><strong>Project 名称</strong><p className="text-muted-foreground">MaxCompute 项目空间，相当于当前数据源的逻辑数据库。SQL 中的表必须属于该 Project，或具有跨 Project 权限。</p></div>
+          <div><strong>Schema</strong><p className="text-muted-foreground">Project 内的可选对象分组。只有项目已启用 Schema 并需要访问非默认 Schema 时才填写；留空使用 Project 默认范围。</p></div>
+          <div><strong>Endpoint 类型</strong><p className="text-muted-foreground">用于标记公网、VPC 或自定义部署，方便排错和配置管理；真正生效的是上方填写的 Endpoint 地址。</p></div>
+          <div><strong>Tunnel Endpoint</strong><p className="text-muted-foreground">用于高速下载查询结果，可与服务 Endpoint 不同。留空时由 PyODPS 路由；若私网中不可达，系统会回退旧 Result 接口，预览仍可读取少量结果。需要复杂类型或大结果下载时再配置可达的私网 Tunnel。</p></div>
+          <div><strong>Quota Name</strong><p className="text-muted-foreground">指定 SQL/Tunnel 使用的计算或传输配额。留空使用 Project 默认配额；只有管理员给出专用配额名称时才填写。</p></div>
+          <div><strong>Logview Host</strong><p className="text-muted-foreground">生成任务诊断链接的主机地址，不负责执行 SQL。隔离网络中无法访问 Logview 不影响 SQL 本身，但链接可能打不开。</p></div>
+          <div><strong>使用服务端环境变量凭据</strong><p className="text-muted-foreground">开启后，Access Key Secret 不由浏览器填写或保存，而由后端容器读取 ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET（也兼容 ODPS_ACCESS_ID / ODPS_ACCESS_KEY）。适合离线部署和统一密钥管理；容器未注入这些变量时连接会失败。</p></div>
+          <div><strong>连接属性</strong><p className="text-muted-foreground">每行 key=value。use_instance_tunnel=true 表示优先 Tunnel，失败仍回退 Result；use_instance_tunnel=false 强制使用 Result。以 odps. 开头的项会作为 SQL hint 传给 MaxCompute，例如 odps.sql.type.system.odps2=true。</p></div>
+          <p className="rounded-md bg-cyan-50 p-3 text-xs text-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-100">建议私网预览先不填写 Tunnel Endpoint，也不要强制开启 InstanceTunnel；确认小结果可读后，再按内网管理员提供的 Tunnel 地址启用高速结果下载。</p>
+        </div>
+        <DialogFooter><Button type="button" onClick={() => setShowOdpsHelp(false)}>知道了</Button></DialogFooter>
       </DialogContent>
     </Dialog>
     </>

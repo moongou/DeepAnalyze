@@ -26,7 +26,11 @@
 - 知识库外部连接配置默认是空的
 - 登录记录、SQLite 历史记录、`雨途斩棘录` HTML 不会从源机器预灌入目标环境
 
-首次启动后，你只需要在系统设置里重新连接模型、数据库和知识库即可使用。
+首次启动后，在系统设置里重新连接模型与业务数据库。离线业务知识库内置于项目，不需要外部知识库或向量服务；隔离网络中的分析模型必须使用可达的内网/本机服务。
+
+新生成的运行脚本会把配置和业务知识库保存到 `deepanalyze-configs` 命名卷。镜像不预装敏感配置，卷则负责保留目标环境后续创建的配置；两者用途不同。
+
+镜像包含 LibreOffice Calc。导入 ET 时，系统优先直接读取；遇到不兼容的 WPS 专有格式，会在容器内自动转换为 XLSX 并继续进行安全解析。转换不调用 LLM 或外网；若 LibreOffice 也无法打开某个专有 ET，文件会保留“需要转换”的失败状态和原因。
 
 ## 3. 在源机器导出镜像包
 
@@ -70,6 +74,22 @@ exports/docker-bundles/deepanalyze-local-<VERSION>/
 - `load-and-run.sh`：目标机器加载并启动的辅助脚本
 - `load-and-run.ps1`：Windows PowerShell 加载并启动脚本
 - `DOCKER_IMAGE_MIGRATION_GUIDE.md`：当前说明文件副本
+- `BUSINESS_KNOWLEDGE_GUIDE.md`：离线业务知识库设计、导入与恢复说明
+
+### 3.4 同时携带项目业务知识
+
+在已有知识库的源机器使用：
+
+```bash
+bash scripts/package_local_docker_bundle.sh \
+  --platform linux/amd64 \
+  --knowledge-root demo/chat/configs/rfg/business_knowledge \
+  --output-dir exports/docker-bundles/offline-with-knowledge
+```
+
+额外生成 `knowledge.sqlite3.gz` 和 `knowledge.sqlite3.gz.sha256`，元数据中记录知识备份文件名。备份采用 SQLite 一致性导出后 gzip 压缩，只包含提取知识和出处，不包含原始附件或账户密钥。`--skip-build` 只能用于已包含此功能的新镜像；目标环境没有网络时，必须提前构建好全部运行依赖。
+
+脚本不会覆盖已有知识备份，请为新的迁移包选择新目录。操作说明见 [项目专用业务知识库设计](项目专用业务知识库设计.md)，迁移包内对应 `BUSINESS_KNOWLEDGE_GUIDE.md`。
 
 ## 4. 把镜像包迁移到目标机器
 
@@ -115,6 +135,7 @@ docker run -d \
   -p 18400:4000 \
   -p 18200:8200 \
   -p 18100:8100 \
+  --mount type=volume,source=deepanalyze-configs,target=/app/demo/chat/configs \
   deepanalyze-local:2.0.11
 ```
 
@@ -133,7 +154,7 @@ Set-Location C:\deepanalyze-bundle\deepanalyze-local-2.0.11
 Get-FileHash .\deepanalyze-local-2.0.11-linux-amd64.tar.gz -Algorithm SHA256
 docker load -i .\deepanalyze-local-2.0.11-linux-amd64.tar.gz
 docker rm -f deepanalyze-local
-docker run -d --name deepanalyze-local -p 18400:4000 -p 18200:8200 -p 18100:8100 deepanalyze-local:2.0.11
+docker run -d --name deepanalyze-local -p 18400:4000 -p 18200:8200 -p 18100:8100 --mount type=volume,source=deepanalyze-configs,target=/app/demo/chat/configs deepanalyze-local:2.0.11
 ```
 
 或者直接运行包里自带的 PowerShell 脚本：
@@ -152,12 +173,25 @@ docker run -d --name deepanalyze-local -p 18400:4000 -p 18200:8200 -p 18100:8100
 
 首次进入系统后，请手动完成以下配置：
 
-1. 在系统设置里配置分析模型、向量模型、解析模型
-2. 填写模型 API Key
-3. 配置数据库连接
-4. 配置知识库外部连接
+1. 配置分析模型地址和所需的 API Key；隔离网络使用内网/本机模型
+2. 配置业务数据库连接
+3. 在“系统设置 → 数据字典 → 离线业务知识库”导入文件，或按下面命令恢复随包知识
+4. 只有使用外部知识服务时，才需要额外配置向量模型、解析模型或外部连接
 
 镜像默认不会把源机器上的这些敏感配置带入目标环境。
+
+若包中有 `knowledge.sqlite3.gz`，在包目录运行（将 `rfg` 换成目标账户）：
+
+```bash
+shasum -a 256 -c knowledge.sqlite3.gz.sha256
+docker cp knowledge.sqlite3.gz deepanalyze-local:/tmp/knowledge.sqlite3.gz
+docker exec -w /app/demo/chat deepanalyze-local python -m business_knowledge \
+  --root configs/rfg/business_knowledge restore /tmp/knowledge.sqlite3.gz
+docker exec -w /app/demo/chat deepanalyze-local python -m business_knowledge \
+  --root configs/rfg/business_knowledge stats
+```
+
+还原会合并目标知识：完全一致的来源使用备份版本覆盖，同一来源但内容不同则追加为可追溯备份版本。原有 JSON 配置快照不包含这个 SQLite 库；后续备份使用专用“备份离线业务数据知识”功能。
 
 ## 8. 常用运维命令
 
@@ -201,6 +235,6 @@ curl http://127.0.0.1:18200/health
 
 ### 9.3 重建容器后为什么配置没了
 
-这是当前迁移镜像的设计目标：默认不预置敏感配置，也不强制携带旧环境状态。
+请检查是否使用了新版运行脚本或上述 `deepanalyze-configs` 挂载参数。命名卷可在重建容器后保留配置与业务知识，但不能删除该卷，也不能让新容器改用另一个空卷。
 
-如果你需要后续长期保留目标环境自己的配置，可以在目标机器上自行加卷挂载或定期导出配置快照。
+旧版无卷容器迁移时，先导出配置和知识，再替换容器。工作区文件、历史记录、报告不全在配置目录，仍需按现有运维流程分别备份/持久化。不要只复制正在运行的知识库主文件而遗漏 WAL，使用专用一致性导出。

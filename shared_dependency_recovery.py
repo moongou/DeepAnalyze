@@ -299,6 +299,10 @@ def install_missing_python_packages(packages: List[str], cwd: str, env: dict, ti
     if not packages:
         return {"attempted": False, "success": False, "output": "", "packages": []}
 
+    if str(env.get("DEEPANALYZE_OFFLINE", os.environ.get("DEEPANALYZE_OFFLINE", ""))).lower() in {"1", "true", "yes", "on"}:
+        return {"attempted": False, "success": False, "packages": list(packages),
+                "reason": "offline_policy", "output": "离线运行禁止自动安装依赖，请使用经审核的离线镜像或依赖包。"}
+
     source_profiles = resolve_dependency_source_profiles(cwd=cwd, env=env)
     attempt_logs: List[Dict[str, Any]] = []
 

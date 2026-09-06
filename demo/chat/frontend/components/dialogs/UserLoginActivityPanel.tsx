@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Download, RefreshCw, Save, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, RefreshCw, Save, Search, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -142,6 +142,84 @@ export function UserLoginActivityPanel({
   const [selectedUsername, setSelectedUsername] = useState("");
   const [activityMonths, setActivityMonths] = useState<1 | 2 | 3>(1);
   const [hoveredTimelineIndex, setHoveredTimelineIndex] = useState<number | null>(null);
+  const [isExportingConfig, setIsExportingConfig] = useState(false);
+  const [isImportingConfig, setIsImportingConfig] = useState(false);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportConfig = async () => {
+    const authToken = getStoredAuthToken();
+    if (!authToken) {
+      window.alert("登录凭证不存在，请重新登录后再导出配置");
+      return;
+    }
+    setIsExportingConfig(true);
+    try {
+      const response = await fetch(API_URLS.CONFIG_EXPORT, {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!response.ok) {
+        throw new Error(`导出失败（HTTP ${response.status}）`);
+      }
+      const payload = await response.json();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `deepanalyze-config-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (exportError) {
+      window.alert(exportError instanceof Error ? exportError.message : "导出失败");
+    } finally {
+      setIsExportingConfig(false);
+    }
+  };
+
+  const handleImportConfigFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+    const authToken = getStoredAuthToken();
+    if (!authToken) {
+      window.alert("登录凭证不存在，请重新登录后再导入配置");
+      return;
+    }
+    setIsImportingConfig(true);
+    try {
+      const text = await file.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error("所选文件不是有效的 JSON");
+      }
+      const response = await fetch(API_URLS.CONFIG_IMPORT, {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(parsed),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.detail || `导入失败（HTTP ${response.status}）`);
+      }
+      const restored = Array.isArray(data.restored) ? data.restored : [];
+      window.alert(`已从本地文件恢复 ${restored.length} 项配置。`);
+      onRefreshConfigSnapshots();
+    } catch (importError) {
+      window.alert(importError instanceof Error ? importError.message : "导入失败");
+    } finally {
+      setIsImportingConfig(false);
+    }
+  };
 
   useEffect(() => {
     if (!isSuperUser || !currentUser) {
@@ -525,13 +603,30 @@ export function UserLoginActivityPanel({
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-sm font-medium">配置快照</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400">保存当前系统设置配置，并在后续一键恢复。</div>
+              <div className="text-xs text-gray-500 dark:text-gray-400">保存当前系统设置配置，并在后续一键恢复；也可导出到本地文件或从本地文件加载。</div>
             </div>
-            <Button variant="outline" size="sm" onClick={onRefreshConfigSnapshots} disabled={isLoadingConfigSnapshots}>
-              {isLoadingConfigSnapshots ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
-              刷新
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={handleExportConfig} disabled={isExportingConfig}>
+                {isExportingConfig ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+                导出到本地
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => importFileRef.current?.click()} disabled={isImportingConfig}>
+                {isImportingConfig ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
+                从本地导入
+              </Button>
+              <Button variant="outline" size="sm" onClick={onRefreshConfigSnapshots} disabled={isLoadingConfigSnapshots}>
+                {isLoadingConfigSnapshots ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+                刷新
+              </Button>
+            </div>
           </div>
+          <input
+            ref={importFileRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={handleImportConfigFile}
+          />
 
           <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/40">
             <Input

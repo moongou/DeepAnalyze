@@ -1,0 +1,17 @@
+2026-09-05 23:58:25,994 - pdf_utils - INFO - 开始注册中文字体，字体目录: /Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts
+2026-09-05 23:58:26,006 - pdf_utils - INFO - 成功注册字体: SimHei -> /Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/simhei.ttf
+2026-09-05 23:58:26,027 - pdf_utils - INFO - 注册粗体字体: SimHei-Bold
+2026-09-05 23:58:26,033 - pdf_utils - INFO - 成功注册字体: SimKai -> /Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/simkai.ttf
+2026-09-05 23:58:26,039 - pdf_utils - INFO - 注册粗体字体: SimKai-Bold
+2026-09-05 23:58:26,070 - pdf_utils - INFO - 成功注册字体: STFangSong -> /Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/STFangSong.ttf
+2026-09-05 23:58:26,103 - pdf_utils - INFO - 注册粗体字体: STFangSong-Bold
+2026-09-05 23:58:26,122 - pdf_utils - INFO - 成功注册字体: STHeiti -> /Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/STHeiti.ttf
+2026-09-05 23:58:26,155 - pdf_utils - INFO - 注册粗体字体: STHeiti-Bold
+2026-09-05 23:58:26,171 - pdf_utils - INFO - 成功注册字体: LiSongPro -> /Users/m4max/IdeaProjects/DeepAnalyze/assets/fonts/LiSongPro.ttf
+2026-09-05 23:58:26,199 - pdf_utils - INFO - 注册粗体字体: LiSongPro-Bold
+2026-09-05 23:58:26,200 - pdf_utils - INFO - 字体注册完成: 成功 10 个，失败 0 个
+2026-09-05 23:58:26,200 - pdf_utils - INFO - [启动优化] 字体已在模块加载时预注册: ['SimHei', 'SimHei-Bold', 'SimKai', 'SimKai-Bold', 'STFangSong', 'STFangSong-Bold', 'STHeiti', 'STHeiti-Bold', 'LiSongPro', 'LiSongPro-Bold']
+2026-09-05 23:58:26,219 - pdf_utils - INFO - Fonts already registered: ['SimHei', 'SimHei-Bold', 'SimKai', 'SimKai-Bold', 'STFangSong', 'STFangSong-Bold', 'STHeiti', 'STHeiti-Bold', 'LiSongPro', 'LiSongPro-Bold']
+2026-09-05 23:58:26,222 - pdf_utils - INFO - 已构建 PDF 目录，共 2 个条目
+2026-09-05 23:58:26,443 - pdf_utils - INFO - PDF 生成成功: /tmp/deepanalyze-security-report-smoke.pdf
+PDF generated and reopened without WeasyPrint: 222965 bytes

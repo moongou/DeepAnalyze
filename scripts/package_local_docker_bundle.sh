@@ -13,6 +13,8 @@ IMAGE_TAG="$VERSION"
 PLATFORM=""
 SKIP_BUILD=0
 OUTPUT_DIR=""
+KNOWLEDGE_ROOT=""
+KNOWLEDGE_METADATA="null"
 
 usage() {
   cat <<'EOF'
@@ -24,12 +26,14 @@ Options:
   --image-tag <tag>        Docker image tag. Default: VERSION file content
   --platform <platform>    Optional single target platform, e.g. linux/amd64 or linux/arm64
   --output-dir <path>      Output directory. Default: exports/docker-bundles/<image>-<tag>
+  --knowledge-root <path> Include a consistent compressed knowledge backup, without account credentials
   --skip-build             Export the existing local image instead of rebuilding it first
   -h, --help               Show this help message
 
 Examples:
   bash scripts/package_local_docker_bundle.sh --skip-build
   bash scripts/package_local_docker_bundle.sh --platform linux/amd64
+  bash scripts/package_local_docker_bundle.sh --knowledge-root demo/chat/configs/rfg/business_knowledge
 EOF
 }
 
@@ -49,6 +53,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --output-dir)
       OUTPUT_DIR="$2"
+      shift 2
+      ;;
+    --knowledge-root)
+      KNOWLEDGE_ROOT="${2:?--knowledge-root requires a directory}"
       shift 2
       ;;
     --skip-build)
@@ -74,6 +82,27 @@ if [[ -z "$OUTPUT_DIR" ]]; then
 fi
 
 mkdir -p "$OUTPUT_DIR"
+
+if [[ -e "$OUTPUT_DIR/knowledge.sqlite3" || -e "$OUTPUT_DIR/knowledge.sqlite3.gz" ]]; then
+  echo "Output directory already contains a knowledge backup. Choose a new --output-dir to preserve it." >&2
+  exit 1
+fi
+
+if [[ -n "$KNOWLEDGE_ROOT" ]]; then
+  if [[ ! -f "$KNOWLEDGE_ROOT/knowledge.sqlite3" ]]; then
+    echo "--knowledge-root must contain an existing knowledge.sqlite3 database." >&2
+    exit 1
+  fi
+  KNOWLEDGE_PYTHON="${DEEPANALYZE_PYTHON_BIN:-$REPO_ROOT/.venv/bin/python}"
+  if [[ ! -x "$KNOWLEDGE_PYTHON" ]]; then
+    KNOWLEDGE_PYTHON="python3"
+  fi
+  echo "Backing up extracted business knowledge (original files and credentials are not included)"
+  PYTHONPATH="$REPO_ROOT/demo/chat${PYTHONPATH:+:$PYTHONPATH}" "$KNOWLEDGE_PYTHON" \
+    -m business_knowledge --root "$KNOWLEDGE_ROOT" backup "$OUTPUT_DIR/knowledge.sqlite3.gz"
+  (cd "$OUTPUT_DIR" && shasum -a 256 knowledge.sqlite3.gz > knowledge.sqlite3.gz.sha256)
+  KNOWLEDGE_METADATA='"knowledge.sqlite3.gz"'
+fi
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   BUILD_ARGS=(
@@ -115,13 +144,14 @@ echo "[2/4] Exporting image archive to $ARCHIVE_PATH"
 docker save "$IMAGE_REF" | gzip -c > "$ARCHIVE_PATH"
 
 echo "[3/4] Writing checksum and metadata"
-shasum -a 256 "$ARCHIVE_PATH" > "$CHECKSUM_PATH"
+(cd "$OUTPUT_DIR" && shasum -a 256 "$ARCHIVE_BASENAME" > "${ARCHIVE_BASENAME}.sha256")
 cat > "$METADATA_PATH" <<EOF
 {
   "image_ref": "$IMAGE_REF",
   "version": "$IMAGE_TAG",
   "platform": "$IMAGE_OS/$IMAGE_ARCH",
   "archive": "$ARCHIVE_BASENAME",
+  "knowledge_backup": $KNOWLEDGE_METADATA,
   "frontend_port": 18400,
   "backend_port": 18200,
   "file_port": 18100,
@@ -129,70 +159,34 @@ cat > "$METADATA_PATH" <<EOF
 }
 EOF
 
-cat > "$RUN_SCRIPT_PATH" <<EOF
-#!/bin/bash
-
-set -euo pipefail
-
-ARCHIVE_NAME="${ARCHIVE_BASENAME}"
-IMAGE_REF="${IMAGE_REF}"
-CONTAINER_NAME="deepanalyze-local"
-
-if [[ ! -f "\$ARCHIVE_NAME" ]]; then
-  echo "Missing archive: \$ARCHIVE_NAME" >&2
-  exit 1
-fi
-
-docker load -i "\$ARCHIVE_NAME"
-docker rm -f "\$CONTAINER_NAME" >/dev/null 2>&1 || true
-docker run -d \
-  --name "\$CONTAINER_NAME" \
-  -p 18400:4000 \
-  -p 18200:8200 \
-  -p 18100:8100 \
-  "\$IMAGE_REF"
-
-echo "DeepAnalyze is starting."
-echo "Frontend: http://127.0.0.1:18400"
-echo "Backend health: http://127.0.0.1:18200/health"
-echo "File service: http://127.0.0.1:18100/"
-EOF
+cp "$REPO_ROOT/docker/offline-load-and-run.sh" "$RUN_SCRIPT_PATH"
+cp "$REPO_ROOT/docker/offline-load-and-run.ps1" "$POWERSHELL_RUN_SCRIPT_PATH"
+cp "$REPO_ROOT/scripts/offline_bundle.py" "$OUTPUT_DIR/offline_bundle.py"
+cp "$REPO_ROOT/scripts/offline_job_launcher.py" "$OUTPUT_DIR/offline_job_launcher.py"
+mkdir -p "$OUTPUT_DIR/demo/chat/analysis_assurance"
+cp "$REPO_ROOT/demo/chat/analysis_assurance/executor.py" "$OUTPUT_DIR/demo/chat/analysis_assurance/executor.py"
+cp "$REPO_ROOT/requirements_python.txt" "$OUTPUT_DIR/requirements_python.txt"
+cp "$REPO_ROOT/demo/chat/frontend/package-lock.json" "$OUTPUT_DIR/frontend-package-lock.json"
+cp "$REPO_ROOT/docker/OFFLINE_OPERATIONS.md" "$OUTPUT_DIR/OFFLINE_OPERATIONS.md"
 chmod +x "$RUN_SCRIPT_PATH"
-
-cat > "$POWERSHELL_RUN_SCRIPT_PATH" <<'EOF'
-$ErrorActionPreference = "Stop"
-$ArchiveName = "__ARCHIVE_BASENAME__"
-$ImageRef = "__IMAGE_REF__"
-$ContainerName = "deepanalyze-local"
-$ArchivePath = Join-Path $PSScriptRoot $ArchiveName
-
-if (-not (Test-Path $ArchivePath)) {
-  throw "Missing archive: $ArchivePath"
-}
-
-docker load -i $ArchivePath
-docker rm -f $ContainerName 2>$null | Out-Null
-docker run -d `
-  --name $ContainerName `
-  -p 18400:4000 `
-  -p 18200:8200 `
-  -p 18100:8100 `
-  $ImageRef | Out-Null
-
-Write-Host "DeepAnalyze is starting."
-Write-Host "Frontend: http://127.0.0.1:18400"
-Write-Host "Backend health: http://127.0.0.1:18200/health"
-Write-Host "File service: http://127.0.0.1:18100/"
-EOF
-sed -i.bak \
-  -e "s|__ARCHIVE_BASENAME__|$ARCHIVE_BASENAME|g" \
-  -e "s|__IMAGE_REF__|$IMAGE_REF|g" \
-  "$POWERSHELL_RUN_SCRIPT_PATH"
-rm -f "$POWERSHELL_RUN_SCRIPT_PATH.bak"
+# Fixed executor image shares the verified analytics dependency environment.
+EXECUTOR_REF="${IMAGE_NAME}-executor:${IMAGE_TAG}"
+if [[ "$SKIP_BUILD" -eq 0 ]]; then
+  docker build --pull=false --build-arg "APP_IMAGE=$IMAGE_REF" -f "$REPO_ROOT/docker/Dockerfile.executor" -t "$EXECUTOR_REF" "$REPO_ROOT"
+else
+  docker image inspect "$EXECUTOR_REF" >/dev/null 2>&1 || {
+    echo "Missing executor image $EXECUTOR_REF; build docker/Dockerfile.executor before --skip-build." >&2
+    exit 1
+  }
+fi
+docker save "$EXECUTOR_REF" | gzip -c > "$OUTPUT_DIR/executor-image.tar.gz"
 
 if [[ -f "$GUIDE_SRC" ]]; then
   cp "$GUIDE_SRC" "$GUIDE_DEST"
 fi
+cp "$REPO_ROOT/docs/项目专用业务知识库设计.md" "$OUTPUT_DIR/BUSINESS_KNOWLEDGE_GUIDE.md"
+
+python3 "$OUTPUT_DIR/offline_bundle.py" manifest "$OUTPUT_DIR" --platform "$IMAGE_OS/$IMAGE_ARCH" --image "$IMAGE_REF"
 
 echo "[4/4] Bundle ready"
 echo "Output directory: $OUTPUT_DIR"
@@ -200,3 +194,6 @@ echo "Archive: $ARCHIVE_PATH"
 echo "Checksum: $CHECKSUM_PATH"
 echo "Run helper: $RUN_SCRIPT_PATH"
 echo "Windows run helper: $POWERSHELL_RUN_SCRIPT_PATH"
+if [[ -n "$KNOWLEDGE_ROOT" ]]; then
+  echo "Knowledge backup: $OUTPUT_DIR/knowledge.sqlite3.gz (restore instructions: BUSINESS_KNOWLEDGE_GUIDE.md)"
+fi

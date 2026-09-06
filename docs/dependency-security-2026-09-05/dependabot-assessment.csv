@@ -1,0 +1,923 @@
+number,severity,manifest,package,ghsa,vulnerable_range,first_patched,current_versions,assessment,url
+947,high,requirements_python.txt,cryptography,GHSA-jwv3-5hgf-82ww,">= 42.0.0, <= 48.0.0",49.0.0,50.0.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/947
+946,high,demo/jupyter/uv.lock,cryptography,GHSA-jwv3-5hgf-82ww,">= 42.0.0, <= 48.0.0",49.0.0,50.0.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/946
+945,high,deepanalyze/SkyRL/skyagent/uv.lock,cryptography,GHSA-jwv3-5hgf-82ww,">= 42.0.0, <= 48.0.0",49.0.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/945
+944,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-48jh-3gj7-fg8v,< 0.26.0,0.26.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/944
+943,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-hwrm-c4cx-rf4j,< 0.26.0,0.26.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/943
+942,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-48jh-3gj7-fg8v,< 0.26.0,0.26.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/942
+941,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-hwrm-c4cx-rf4j,< 0.26.0,0.26.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/941
+940,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-8737-qx52-hjff,< 0.26.0,0.26.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/940
+939,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-8737-qx52-hjff,< 0.26.0,0.26.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/939
+938,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,fflate,GHSA-px8p-9vwx-vf98,">= 0.8.0, < 0.8.3",0.8.3,0.8.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/938
+937,medium,demo/chat_v2_backup/frontend/package-lock.json,fflate,GHSA-px8p-9vwx-vf98,">= 0.8.0, < 0.8.3",0.8.3,0.8.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/937
+936,medium,demo/chat/frontend/package-lock.json,fflate,GHSA-px8p-9vwx-vf98,">= 0.8.0, < 0.8.3",0.8.3,0.8.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/936
+935,medium,demo/chat/frontend/pnpm-lock.yaml,fflate,GHSA-px8p-9vwx-vf98,">= 0.8.0, < 0.8.3",0.8.3,0.8.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/935
+934,high,demo/jupyter/uv.lock,tornado,GHSA-mpf4-983q-p7j4,<= 6.5.7,6.5.8,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/934
+933,high,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-mpf4-983q-p7j4,<= 6.5.7,6.5.8,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/933
+932,medium,requirements_python.txt,cryptography,GHSA-m2h6-j472-rp4c,">= 45.0.0, <= 48.0.0",49.0.0,50.0.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/932
+931,medium,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-3gqm-fcw5-w839,<= 3.9.4,3.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/931
+930,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-p3m8-78j2-g5p3,<= 3.9.4,3.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/930
+929,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-qx2g-xrx7-vfh8,< 3.10.1,3.10.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/929
+928,medium,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-f794-5jv7-7672,<= 3.10.2,3.10.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/928
+927,medium,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-ww6m-cw3f-q94g,<= 3.10.2,3.10.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/927
+926,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-8mgp-746c-j5xp,<= 3.10.3,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/926
+925,medium,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-vp2x-qp44-57v7,<= 3.10.2,3.10.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/925
+924,medium,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-cw6x-m8jw-qmrh,<= 3.10.2,3.10.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/924
+923,medium,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-ff5c-cp5c-9wjf,<= 3.10.2,3.10.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/923
+922,medium,demo/jupyter/uv.lock,cryptography,GHSA-m2h6-j472-rp4c,">= 45.0.0, <= 48.0.0",49.0.0,50.0.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/922
+921,medium,deepanalyze/SkyRL/skyagent/uv.lock,cryptography,GHSA-m2h6-j472-rp4c,">= 45.0.0, <= 48.0.0",49.0.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/921
+920,medium,demo/jupyter/uv.lock,tornado,GHSA-8423-8fgw-73vq,<= 6.5.7,6.5.8,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/920
+919,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,nanoid,GHSA-xwg4-73v4-xw9w,< 3.3.12,3.3.12,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/919
+918,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,browserslist,GHSA-c83g-rgw3-j3cx,<= 4.28.6,4.28.7,4.28.9,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/918
+917,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,browserslist,GHSA-73wf-gq98-2v4g,<= 4.28.6,4.28.7,4.28.9,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/917
+916,high,demo/chat_v2_backup/frontend/package-lock.json,nanoid,GHSA-xwg4-73v4-xw9w,< 3.3.12,3.3.12,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/916
+915,high,demo/chat_v2_backup/frontend/package-lock.json,browserslist,GHSA-c83g-rgw3-j3cx,<= 4.28.6,4.28.7,4.28.9,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/915
+914,high,demo/chat_v2_backup/frontend/package-lock.json,browserslist,GHSA-73wf-gq98-2v4g,<= 4.28.6,4.28.7,4.28.9,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/914
+913,high,demo/chat/frontend/pnpm-lock.yaml,nanoid,GHSA-xwg4-73v4-xw9w,< 3.3.12,3.3.12,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/913
+912,high,demo/chat/frontend/pnpm-lock.yaml,browserslist,GHSA-c83g-rgw3-j3cx,<= 4.28.6,4.28.7,4.28.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/912
+911,high,demo/chat/frontend/pnpm-lock.yaml,browserslist,GHSA-73wf-gq98-2v4g,<= 4.28.6,4.28.7,4.28.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/911
+910,high,demo/chat/frontend/package-lock.json,nanoid,GHSA-xwg4-73v4-xw9w,< 3.3.12,3.3.12,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/910
+909,high,demo/chat/frontend/package-lock.json,browserslist,GHSA-c83g-rgw3-j3cx,<= 4.28.6,4.28.7,4.28.9,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/909
+908,high,demo/chat/frontend/package-lock.json,browserslist,GHSA-73wf-gq98-2v4g,<= 4.28.6,4.28.7,4.28.9,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/908
+907,medium,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-8423-8fgw-73vq,<= 6.5.7,6.5.8,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/907
+905,high,requirements_python.txt,transformers,GHSA-xrqw-3rrv-vx5w,< 5.10.0,5.10.0,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/905
+904,high,deepanalyze/SkyRL/skyagent/uv.lock,transformers,GHSA-xrqw-3rrv-vx5w,< 5.10.0,5.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/904
+903,high,deepanalyze/SkyRL/skyrl-train/uv.lock,transformers,GHSA-xrqw-3rrv-vx5w,< 5.10.0,5.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/903
+902,critical,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-m4rf-3fr8-xwx3,<= 3.10.2,3.10.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/902
+901,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-6hwm-xvph-95vm,<= 3.10.2,3.10.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/901
+900,high,deepanalyze/SkyRL/skyrl-train/uv.lock,hydra-core,GHSA-2cp2-2r3c-7p7r,<= 1.3.3,1.3.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/900
+899,high,deepanalyze/SkyRL/skyrl-train/pyproject.toml,hydra-core,GHSA-2cp2-2r3c-7p7r,<= 1.3.3,1.3.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/899
+898,high,deepanalyze/SkyRL/skyagent/uv.lock,hydra-core,GHSA-2cp2-2r3c-7p7r,<= 1.3.3,1.3.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/898
+897,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-wcwg-c5fc-9vrc,">= 0.8.0, < 0.19.0",0.19.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/897
+896,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-wcwg-c5fc-9vrc,">= 0.8.0, < 0.19.0",0.19.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/896
+895,low,deepanalyze/SkyRL/skyrl-train/uv.lock,sglang,GHSA-jrcc-j37m-v8fg,<= 0.5.11,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/895
+894,high,demo/chat_v2_backup/frontend/package-lock.json,nanoid,GHSA-2v37-7h3g-55p8,< 3.3.18,3.3.18,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/894
+893,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,nanoid,GHSA-2v37-7h3g-55p8,< 3.3.18,3.3.18,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/893
+892,high,demo/chat/frontend/pnpm-lock.yaml,nanoid,GHSA-2v37-7h3g-55p8,< 3.3.18,3.3.18,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/892
+891,high,demo/chat/frontend/package-lock.json,nanoid,GHSA-2v37-7h3g-55p8,< 3.3.18,3.3.18,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/891
+890,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-m42h-3232-vpv3,< 3.10.0,3.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/890
+889,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-848c-c2cx-j7qx,< 3.9.3,3.9.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/889
+888,high,demo/chat_v2_backup/frontend/package-lock.json,nanoid,GHSA-28wg-ghj8-5hjv,< 3.3.16,3.3.16,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/888
+887,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,nanoid,GHSA-28wg-ghj8-5hjv,< 3.3.16,3.3.16,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/887
+886,high,demo/chat/frontend/pnpm-lock.yaml,nanoid,GHSA-28wg-ghj8-5hjv,< 3.3.16,3.3.16,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/886
+885,high,demo/chat/frontend/package-lock.json,nanoid,GHSA-28wg-ghj8-5hjv,< 3.3.16,3.3.16,3.3.18,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/885
+880,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-55q2-fjhq-7xh7,<= 3.4.12,3.4.13,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/880
+879,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-55q2-fjhq-7xh7,<= 3.4.12,3.4.13,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/879
+878,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-55q2-fjhq-7xh7,<= 3.4.12,3.4.13,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/878
+877,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-55q2-fjhq-7xh7,<= 3.4.12,3.4.13,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/877
+876,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-hmq2-w58f-27jc,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/876
+875,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-jm78-9fvv-mhgr,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/875
+874,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-wvpp-8hx9-p66j,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/874
+873,medium,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-hh9p-6wh2-4mfc,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/873
+872,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-9rj7-rf2p-w77r,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/872
+871,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-hmq2-w58f-27jc,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/871
+870,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-wvpp-8hx9-p66j,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/870
+869,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-jm78-9fvv-mhgr,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/869
+868,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-4gmw-gg2m-w46p,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/868
+867,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-hh9p-6wh2-4mfc,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/867
+866,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-9rj7-rf2p-w77r,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/866
+865,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-4gmw-gg2m-w46p,<= 3.1.57,3.1.58,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/865
+864,medium,deepanalyze/SkyRL/skyagent/uv.lock,h2,GHSA-6hr6-w5qg-qmwg,<= 4.4.0,4.4.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/864
+861,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,postcss,GHSA-fxqj-rqcc-2cmp,<= 8.5.22,8.5.23,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/861
+860,medium,demo/chat_v2_backup/frontend/package-lock.json,postcss,GHSA-fxqj-rqcc-2cmp,<= 8.5.22,8.5.23,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/860
+859,medium,demo/chat/frontend/pnpm-lock.yaml,postcss,GHSA-fxqj-rqcc-2cmp,<= 8.5.22,8.5.23,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/859
+858,medium,demo/chat/frontend/package-lock.json,postcss,GHSA-fxqj-rqcc-2cmp,<= 8.5.22,8.5.23,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/858
+853,high,requirements_python.txt,cryptography,GHSA-g6cj-pr64-35w5,">= 44.0.0, < 50.0.0",50.0.0,50.0.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/853
+852,high,demo/jupyter/uv.lock,cryptography,GHSA-g6cj-pr64-35w5,">= 44.0.0, < 50.0.0",50.0.0,50.0.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/852
+851,high,demo/jupyter/uv.lock,aiohttp,GHSA-cq5v-8q36-5273,<= 3.14.2,3.14.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/851
+850,medium,demo/jupyter/uv.lock,aiohttp,GHSA-mfx4-hv73-q22v,<= 3.14.1,3.14.2,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/850
+849,medium,demo/jupyter/uv.lock,aiohttp,GHSA-mq44-7p77-q5h7,<= 3.14.1,3.14.2,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/849
+848,high,deepanalyze/SkyRL/skyagent/uv.lock,cryptography,GHSA-g6cj-pr64-35w5,">= 44.0.0, < 50.0.0",50.0.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/848
+847,high,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-cq5v-8q36-5273,<= 3.14.2,3.14.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/847
+846,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-mfx4-hv73-q22v,<= 3.14.1,3.14.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/846
+845,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-mq44-7p77-q5h7,<= 3.14.1,3.14.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/845
+844,medium,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-p538-c434-8v24,<= 3.1.55,3.1.56,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/844
+843,medium,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-539m-9xh6-q6rr,<= 3.1.56,3.1.57,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/843
+842,high,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-cq5v-8q36-5273,<= 3.14.2,3.14.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/842
+841,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-p538-c434-8v24,<= 3.1.55,3.1.56,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/841
+840,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-3f7w-8rr8-f37f,<= 3.1.56,3.1.57,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/840
+839,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-mfx4-hv73-q22v,<= 3.14.1,3.14.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/839
+838,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-539m-9xh6-q6rr,<= 3.1.56,3.1.57,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/838
+837,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-mq44-7p77-q5h7,<= 3.14.1,3.14.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/837
+836,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-3f7w-8rr8-f37f,<= 3.1.56,3.1.57,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/836
+835,high,deepanalyze/SkyRL/skyrl-train/uv.lock,black,GHSA-3936-cmfr-pm3m,">= 24.3.0, < 26.3.1",26.3.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/835
+834,high,deepanalyze/SkyRL/skyagent/uv.lock,pyasn1,GHSA-m4p7-r5rc-7g4j,< 0.6.4,0.6.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/834
+833,medium,demo/jupyter/uv.lock,PyJWT,GHSA-993g-76c3-p5m4,">= 2.0.0, <= 2.12.1",2.13.0,2.13.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/833
+832,medium,deepanalyze/SkyRL/skyagent/uv.lock,PyJWT,GHSA-993g-76c3-p5m4,">= 2.0.0, <= 2.12.1",2.13.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/832
+831,low,demo/jupyter/uv.lock,pyjwt,GHSA-fhv5-28vv-h8m8,">= 2.0.0, <= 2.12.1",2.13.0,2.13.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/831
+830,low,deepanalyze/SkyRL/skyagent/uv.lock,pyjwt,GHSA-fhv5-28vv-h8m8,">= 2.0.0, <= 2.12.1",2.13.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/830
+829,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-qvv7-cg9c-w4x3,<= 3.9.4,3.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/829
+828,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-xh95-f55m-82fw,<= 3.9.4,3.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/828
+827,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-fg7f-2386-8897,<= 3.9.4,3.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/827
+826,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-6hm5-jgcp-p838,<= 3.9.4,3.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/826
+818,medium,requirements_python.txt,setuptools,GHSA-h35f-9h28-mq5c,< 83.0.0,83.0.0,83.0.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/818
+817,high,requirements_python.txt,pillow,GHSA-9hw9-ch79-4vh6,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/817
+816,high,requirements_python.txt,pillow,GHSA-vjc4-5qp5-m44j,">= 8.2.0, < 12.3.0",12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/816
+815,medium,requirements_python.txt,pillow,GHSA-pg7v-jwj7-p798,">= 12.0.0, < 12.3.0",12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/815
+814,high,requirements_python.txt,Pillow,GHSA-jjj6-mw9f-p565,">= 5.1.0, < 12.3.0",12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/814
+813,high,requirements_python.txt,Pillow,GHSA-6r8x-57c9-28j4,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/813
+812,medium,requirements_python.txt,Pillow,GHSA-fj7v-r99m-22gq,">= 5.2.0, < 12.3.0",12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/812
+811,high,requirements_python.txt,Pillow,GHSA-xj96-63gp-2gmr,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/811
+810,medium,requirements_python.txt,Pillow,GHSA-4x4j-2g7c-83w6,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/810
+809,high,requirements_python.txt,pillow,GHSA-phj9-mv4w-65pm,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/809
+808,high,requirements_python.txt,pillow,GHSA-45hq-cxwh-f6vc,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/808
+807,high,requirements_python.txt,pillow,GHSA-5x94-69rx-g8h2,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/807
+806,high,requirements_python.txt,pillow,GHSA-8v84-f9pq-wr9x,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/806
+805,high,requirements_python.txt,pillow,GHSA-62p4-gmf7-7g93,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/805
+804,high,requirements_python.txt,soupsieve,GHSA-836r-79rf-4m37,<= 2.8.3,2.8.4,2.8.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/804
+803,high,requirements_python.txt,soupsieve,GHSA-2wc2-fm75-p42x,<= 2.8.3,2.8.4,2.8.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/803
+802,medium,requirements_python.txt,weasyprint,GHSA-jhhc-3hcp-qhm5,<= 68.1,,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/802
+801,high,requirements_python.txt,starlette,GHSA-82w8-qh3p-5jfq,">= 0.4.1, < 1.3.1",1.3.1,1.3.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/801
+800,low,requirements_python.txt,Starlette,GHSA-jp82-jpqv-5vv3,< 1.3.0,1.3.0,1.3.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/800
+799,high,requirements_python.txt,python-multipart,GHSA-5rvq-cxj2-64vf,< 0.0.30,0.0.30,0.0.31,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/799
+798,low,requirements_python.txt,python-multipart,GHSA-v9pg-7xvm-68hf,< 0.0.31,0.0.31,0.0.31,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/798
+797,low,requirements_python.txt,python-multipart,GHSA-6jv3-5f52-599m,< 0.0.30,0.0.30,0.0.31,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/797
+796,low,requirements_python.txt,python-multipart,GHSA-vffw-93wf-4j4q,< 0.0.30,0.0.30,0.0.31,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/796
+795,high,requirements_python.txt,starlette,GHSA-wqp7-x3pw-xc5r,< 1.1.0,1.1.0,1.3.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/795
+794,medium,requirements_python.txt,starlette,GHSA-x746-7m8f-x49c,< 1.1.0,1.1.0,1.3.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/794
+793,high,requirements_python.txt,cryptography,GHSA-537c-gmf6-5ccf,">= 0.5.0, < 48.0.1",48.0.1,50.0.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/793
+792,medium,requirements_python.txt,starlette,GHSA-86qp-5c8j-p5mr,<= 1.0.0,1.0.1,1.3.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/792
+791,medium,requirements_python.txt,idna,GHSA-65pc-fj4g-8rjx,< 3.15,3.15,3.15,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/791
+790,high,requirements_python.txt,urllib3,GHSA-mf9v-mfxr-j63j,">= 2.6.0, < 2.7.0",2.7.0,2.7.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/790
+789,high,requirements_python.txt,urllib3,GHSA-qccp-gfcp-xxvc,">= 1.23, < 2.7.0",2.7.0,2.7.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/789
+788,high,requirements_python.txt,python-multipart,GHSA-pp6c-gr5w-3c5g,< 0.0.27,0.0.27,0.0.31,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/788
+787,high,requirements_python.txt,lxml,GHSA-vfmq-68hx-4jfw,< 6.1.0,6.1.0,6.1.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/787
+786,high,requirements_python.txt,weasyprint,GHSA-983w-rhvv-gwmv,< 68.0,68.0,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/786
+785,high,demo/jupyter/uv.lock,jupyterlab,GHSA-pppj-hq3g-57pj,">= 3.3.0, <= 4.5.9",4.5.10,4.6.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/785
+784,high,demo/jupyter/uv.lock,jupyterlab,GHSA-gx64-gj6p-pc4c,<= 4.5.9,4.5.10,4.6.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/784
+783,medium,demo/jupyter/uv.lock,jupyterlab,GHSA-h5v5-8746-g7mm,">= 4.1.0, <= 4.5.9",4.5.10,4.6.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/783
+782,low,demo/jupyter/uv.lock,jupyterlab,GHSA-whvh-wf3x-g77j,<= 4.5.9,4.5.10,4.6.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/782
+781,medium,demo/jupyter/uv.lock,setuptools,GHSA-h35f-9h28-mq5c,< 83.0.0,83.0.0,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/781
+780,high,demo/jupyter/uv.lock,pillow,GHSA-9hw9-ch79-4vh6,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/780
+779,high,demo/jupyter/uv.lock,pillow,GHSA-vjc4-5qp5-m44j,">= 8.2.0, < 12.3.0",12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/779
+778,medium,demo/jupyter/uv.lock,pillow,GHSA-pg7v-jwj7-p798,">= 12.0.0, < 12.3.0",12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/778
+777,high,demo/jupyter/uv.lock,Pillow,GHSA-jjj6-mw9f-p565,">= 5.1.0, < 12.3.0",12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/777
+776,high,demo/jupyter/uv.lock,Pillow,GHSA-6r8x-57c9-28j4,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/776
+775,medium,demo/jupyter/uv.lock,Pillow,GHSA-fj7v-r99m-22gq,">= 5.2.0, < 12.3.0",12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/775
+774,high,demo/jupyter/uv.lock,Pillow,GHSA-xj96-63gp-2gmr,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/774
+773,medium,demo/jupyter/uv.lock,mistune,GHSA-qfrw-5rxm-mhh2,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/773
+772,medium,demo/jupyter/uv.lock,mistune,GHSA-2hm2-hc3v-44h9,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/772
+771,medium,demo/jupyter/uv.lock,mistune,GHSA-r4rv-85jg-w4mf,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/771
+770,high,demo/jupyter/uv.lock,mistune,GHSA-c8j7-8cv4-2xmq,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/770
+769,medium,demo/jupyter/uv.lock,mistune,GHSA-g97x-gvcm-x72h,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/769
+768,medium,demo/jupyter/uv.lock,mistune,GHSA-8c25-4j27-2rv3,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/768
+767,high,demo/jupyter/uv.lock,mistune,GHSA-4j32-57v6-6g45,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/767
+766,medium,demo/jupyter/uv.lock,mistune,GHSA-8mpj-m6qm-5qr8,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/766
+765,high,demo/jupyter/uv.lock,mistune,GHSA-ffq3-xpv3-j92q,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/765
+764,medium,demo/jupyter/uv.lock,Pillow,GHSA-4x4j-2g7c-83w6,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/764
+763,high,demo/jupyter/uv.lock,pillow,GHSA-phj9-mv4w-65pm,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/763
+762,high,demo/jupyter/uv.lock,pillow,GHSA-45hq-cxwh-f6vc,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/762
+761,high,demo/jupyter/uv.lock,pillow,GHSA-5x94-69rx-g8h2,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/761
+760,high,demo/jupyter/uv.lock,pillow,GHSA-8v84-f9pq-wr9x,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/760
+759,high,demo/jupyter/uv.lock,pillow,GHSA-62p4-gmf7-7g93,< 12.3.0,12.3.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/759
+758,high,demo/jupyter/uv.lock,tornado,GHSA-jhmp-mqwm-3gq8,< 6.5.3,6.5.3,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/758
+757,high,demo/jupyter/uv.lock,tornado,GHSA-c98p-7wgm-6p64,< 6.5.3,6.5.3,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/757
+756,medium,demo/jupyter/uv.lock,tornado,GHSA-pr2v-jx2c-wg9f,< 6.5.3,6.5.3,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/756
+755,high,demo/jupyter/uv.lock,mcp,GHSA-vj7q-gjh5-988w,< 1.28.1,1.28.1,1.29.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/755
+754,high,demo/jupyter/uv.lock,mcp,GHSA-jpw9-pfvf-9f58,<= 1.27.1,1.27.2,1.29.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/754
+752,high,demo/jupyter/uv.lock,mistune,GHSA-qcq2-496w-v96p,< 3.3.0,3.3.0,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/752
+750,high,demo/jupyter/uv.lock,soupsieve,GHSA-836r-79rf-4m37,<= 2.8.3,2.8.4,2.9.2,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/750
+749,high,demo/jupyter/uv.lock,soupsieve,GHSA-2wc2-fm75-p42x,<= 2.8.3,2.8.4,2.9.2,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/749
+748,medium,demo/jupyter/uv.lock,jupyterlab,GHSA-vmhf-c436-hxj4,<= 4.5.8,4.5.9,4.6.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/748
+747,critical,demo/jupyter/uv.lock,jupyter-server,GHSA-fcw5-x6j4-ccmp,<= 2.19.0,2.20.0,2.21.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/747
+746,medium,demo/jupyter/uv.lock,bleach,GHSA-gj48-438w-jh9v,< 6.4.0,6.4.0,6.4.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/746
+745,medium,demo/jupyter/uv.lock,bleach,GHSA-g75f-g53v-794x,= 6.3.0,,6.4.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/745
+744,low,demo/jupyter/uv.lock,bleach,GHSA-8rfp-98v4-mmr6,<= 6.3.0,6.4.0,6.4.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/744
+743,high,demo/jupyter/uv.lock,starlette,GHSA-82w8-qh3p-5jfq,">= 0.4.1, < 1.3.1",1.3.1,1.6.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/743
+742,low,demo/jupyter/uv.lock,Starlette,GHSA-jp82-jpqv-5vv3,< 1.3.0,1.3.0,1.6.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/742
+741,medium,demo/jupyter/uv.lock,tornado,GHSA-pw6j-qg29-8w7f,<= 6.5.6,6.5.7,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/741
+740,high,demo/jupyter/uv.lock,python-multipart,GHSA-5rvq-cxj2-64vf,< 0.0.30,0.0.30,0.0.32,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/740
+739,low,demo/jupyter/uv.lock,python-multipart,GHSA-v9pg-7xvm-68hf,< 0.0.31,0.0.31,0.0.32,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/739
+738,low,demo/jupyter/uv.lock,python-multipart,GHSA-6jv3-5f52-599m,< 0.0.30,0.0.30,0.0.32,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/738
+737,low,demo/jupyter/uv.lock,python-multipart,GHSA-vffw-93wf-4j4q,< 0.0.30,0.0.30,0.0.32,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/737
+736,high,demo/jupyter/uv.lock,tornado,GHSA-mgf9-4vpg-hj56,< 6.5.6,6.5.6,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/736
+735,high,demo/jupyter/uv.lock,tornado,GHSA-3x9g-8vmp-wqvf,< 6.5.6,6.5.6,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/735
+734,high,demo/jupyter/uv.lock,starlette,GHSA-wqp7-x3pw-xc5r,< 1.1.0,1.1.0,1.6.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/734
+733,medium,demo/jupyter/uv.lock,starlette,GHSA-x746-7m8f-x49c,< 1.1.0,1.1.0,1.6.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/733
+732,high,demo/jupyter/uv.lock,cryptography,GHSA-537c-gmf6-5ccf,">= 0.5.0, < 48.0.1",48.0.1,50.0.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/732
+731,medium,demo/jupyter/uv.lock,aiohttp,GHSA-xcgm-r5h9-7989,<= 3.14.0,3.14.1,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/731
+730,low,demo/jupyter/uv.lock,aiohttp,GHSA-4m7w-qmgq-4wj5,<= 3.14.0,3.14.1,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/730
+729,low,demo/jupyter/uv.lock,aiohttp,GHSA-9x8q-7h8h-wcw9,<= 3.14.0,3.14.1,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/729
+728,medium,demo/jupyter/uv.lock,aiohttp,GHSA-4fvr-rgm6-gqmc,<= 3.14.0,3.14.1,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/728
+727,medium,demo/jupyter/uv.lock,aiohttp,GHSA-g3cq-j2xw-wf74,<= 3.14.0,3.14.1,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/727
+726,medium,demo/jupyter/uv.lock,aiohttp,GHSA-63hw-fmq6-xxg2,<= 3.14.0,3.14.1,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/726
+725,medium,demo/jupyter/uv.lock,aiohttp,GHSA-hpj7-wq8m-9hgp,<= 3.14.0,3.14.1,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/725
+724,low,demo/jupyter/uv.lock,aiohttp,GHSA-2fqr-mr3j-6wp8,<= 3.14.0,3.14.1,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/724
+723,low,demo/jupyter/uv.lock,aiohttp,GHSA-m6qw-4cw2-hm4m,<= 3.13.5,3.14.0,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/723
+722,medium,demo/jupyter/uv.lock,pyjwt,GHSA-w7vc-732c-9m39,">= 2.8.0, <= 2.12.1",2.13.0,2.13.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/722
+720,high,demo/jupyter/uv.lock,pyjwt,GHSA-xgmm-8j9v-c9wx,< 2.13.0,2.13.0,2.13.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/720
+719,medium,demo/jupyter/uv.lock,pyjwt,GHSA-jq35-7prp-9v3f,">= 2.9.0, < 2.13.0",2.13.0,2.13.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/719
+717,low,demo/jupyter/uv.lock,tornado,GHSA-cx3h-4qpv-8hc9,< 6.5.6,6.5.6,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/717
+716,medium,demo/jupyter/uv.lock,authlib,GHSA-w8p2-r796-3vmq,< 1.6.10,1.6.10,1.8.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/716
+715,high,demo/jupyter/uv.lock,pyarrow,GHSA-rgxp-2hwp-jwgg,">= 15.0.0, < 23.0.1",23.0.1,25.0.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/715
+714,medium,demo/jupyter/uv.lock,starlette,GHSA-86qp-5c8j-p5mr,<= 1.0.0,1.0.1,1.6.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/714
+713,medium,demo/jupyter/uv.lock,aiohttp,GHSA-hg6j-4rv6-33pg,< 3.14.0,3.14.0,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/713
+712,medium,demo/jupyter/uv.lock,aiohttp,GHSA-jg22-mg44-37j8,< 3.14.0,3.14.0,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/712
+711,medium,demo/jupyter/uv.lock,idna,GHSA-65pc-fj4g-8rjx,< 3.15,3.15,3.19,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/711
+710,medium,demo/jupyter/uv.lock,authlib,GHSA-r95x-qfjj-fjj2,<= 1.6.11,1.6.12,1.8.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/710
+709,high,demo/jupyter/uv.lock,urllib3,GHSA-qccp-gfcp-xxvc,">= 1.23, < 2.7.0",2.7.0,2.7.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/709
+708,medium,demo/jupyter/uv.lock,mistune,GHSA-v87v-83h2-53w7,<= 3.2.0,3.2.1,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/708
+707,medium,demo/jupyter/uv.lock,mistune,GHSA-58cw-g322-p94v,<= 3.2.0,3.2.1,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/707
+706,medium,demo/jupyter/uv.lock,mistune,GHSA-8g87-j6q8-g93x,<= 3.2.0,,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/706
+705,high,demo/jupyter/uv.lock,python-multipart,GHSA-pp6c-gr5w-3c5g,< 0.0.27,0.0.27,0.0.32,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/705
+704,high,demo/jupyter/uv.lock,notebook,GHSA-mqcg-5x36-vfcg,">= 7.0.0, <= 7.5.5",7.5.6,7.6.2,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/704
+703,high,demo/jupyter/uv.lock,jupyterlab,GHSA-mqcg-5x36-vfcg,<= 4.5.6,4.5.7,4.6.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/703
+702,high,demo/jupyter/uv.lock,mistune,GHSA-8mp2-v27r-99xp,">= 3.0.0a1, <= 3.2.0",3.2.1,3.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/702
+701,high,demo/jupyter/uv.lock,jupyterlab,GHSA-37w4-hwhx-4rc4,">= 4.0.0, <= 4.5.6",4.5.7,4.6.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/701
+700,high,demo/jupyter/uv.lock,jupyter-server,GHSA-5mrq-x3x5-8v8f,<= 2.17.0,2.18.0,2.21.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/700
+699,high,demo/jupyter/uv.lock,jupyter-server,GHSA-24qx-w28j-9m6p,<= 2.17.0,2.18.0,2.21.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/699
+698,high,demo/jupyter/uv.lock,jupyter-server,GHSA-5789-5fc7-67v3,<= 2.17.0,2.18.0,2.21.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/698
+697,medium,demo/jupyter/uv.lock,jupyter-server,GHSA-qh7q-6qm3-653w,<= 2.17.0,2.18.0,2.21.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/697
+696,high,demo/jupyter/uv.lock,pillow,GHSA-pwv6-vv43-88gr,">= 10.3.0, < 12.2.0",12.2.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/696
+695,medium,demo/jupyter/uv.lock,pillow,GHSA-r73j-pqj5-w3x7,">= 4.2.0, < 12.2.0",12.2.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/695
+694,medium,demo/jupyter/uv.lock,pillow,GHSA-wjx4-4jcj-g98j,< 12.2.0,12.2.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/694
+693,medium,demo/jupyter/uv.lock,pillow,GHSA-5xmw-vc9v-4wf2,">= 11.2.1, < 12.2.0",12.2.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/693
+692,high,demo/jupyter/uv.lock,jupyterlab,GHSA-rch3-82jr-f9w9,<= 4.5.6,4.5.7,4.6.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/692
+691,high,demo/jupyter/uv.lock,notebook,GHSA-rch3-82jr-f9w9,">= 7.0.0, <= 7.5.5",7.5.6,7.6.2,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/691
+690,medium,demo/jupyter/uv.lock,nbconvert,GHSA-7jqv-fw35-gmx9,">= 6.5.0, < 7.17.1",7.17.1,7.17.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/690
+689,medium,demo/jupyter/uv.lock,nbconvert,GHSA-4c99-qj7h-p3vg,">= 6.5.0, < 7.17.1",7.17.1,7.17.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/689
+688,medium,demo/jupyter/uv.lock,python-dotenv,GHSA-mf9w-mj56-hr94,< 1.2.2,1.2.2,1.2.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/688
+687,medium,demo/jupyter/uv.lock,authlib,GHSA-jj8c-mmj3-mmgv,< 1.6.11,1.6.11,1.8.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/687
+686,medium,demo/jupyter/uv.lock,python-multipart,GHSA-mj87-hwqh-73pj,< 0.0.26,0.0.26,0.0.32,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/686
+685,high,demo/jupyter/uv.lock,pillow,GHSA-whj4-6x5x-4v2j,">= 10.3.0, < 12.2.0",12.2.0,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/685
+684,medium,demo/jupyter/uv.lock,cryptography,GHSA-p423-j2cm-9vmq,">= 45.0.0, < 46.0.7",46.0.7,50.0.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/684
+683,high,demo/jupyter/uv.lock,tornado,GHSA-fqwm-6jpj-5wxc,< 6.5.5,6.5.5,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/683
+682,medium,demo/jupyter/uv.lock,aiohttp,GHSA-c427-h43c-vf67,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/682
+681,low,demo/jupyter/uv.lock,aiohttp,GHSA-63hf-3vf5-4wqf,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/681
+680,low,demo/jupyter/uv.lock,aiohttp,GHSA-mwh4-6h8g-pg8w,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/680
+679,low,demo/jupyter/uv.lock,aiohttp,GHSA-966j-vmvw-g2g9,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/679
+678,low,demo/jupyter/uv.lock,aiohttp,GHSA-3wq7-rqq7-wx6j,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/678
+677,medium,demo/jupyter/uv.lock,aiohttp,GHSA-m5qp-6w8w-w647,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/677
+676,medium,demo/jupyter/uv.lock,aiohttp,GHSA-p998-jp59-783m,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/676
+675,low,demo/jupyter/uv.lock,aiohttp,GHSA-2vrm-gr82-f7m5,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/675
+674,low,demo/jupyter/uv.lock,aiohttp,GHSA-hcc4-c3v8-rx92,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/674
+673,medium,demo/jupyter/uv.lock,aiohttp,GHSA-w2fm-2cpv-w7v5,<= 3.13.3,3.13.4,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/673
+672,critical,demo/jupyter/uv.lock,fastmcp,GHSA-vv7q-7jx5-f767,< 3.2.0,3.2.0,3.4.7,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/672
+671,high,demo/jupyter/uv.lock,fastmcp,GHSA-rww4-4w9c-7733,< 3.2.0,3.2.0,3.4.7,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/671
+670,medium,demo/jupyter/uv.lock,fastmcp,GHSA-m8x7-r2rg-vh5g,< 3.2.0,3.2.0,3.4.7,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/670
+669,low,demo/jupyter/uv.lock,Pygments,GHSA-5239-wwwm-4pmq,< 2.20.0,2.20.0,2.21.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/669
+668,medium,demo/jupyter/uv.lock,authlib,GHSA-fg6f-75jq-6523,">= 1.0.0, <= 1.6.5",1.6.6,1.8.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/668
+667,low,demo/jupyter/uv.lock,cryptography,GHSA-m959-cc7f-wv43,< 46.0.6,46.0.6,50.0.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/667
+666,medium,demo/jupyter/uv.lock,requests,GHSA-gc5v-m9x4-r6x2,< 2.33.0,2.33.0,2.34.2,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/666
+665,high,demo/jupyter/uv.lock,authlib,GHSA-m344-f55w-2m6j,<= 1.6.8,1.6.9,1.8.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/665
+664,high,demo/jupyter/uv.lock,authlib,GHSA-7432-952r-cw78,<= 1.6.8,1.6.9,1.8.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/664
+663,critical,demo/jupyter/uv.lock,authlib,GHSA-wvwj-cvrp-7pv5,<= 1.6.8,1.6.9,1.8.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/663
+662,high,demo/jupyter/uv.lock,fastmcp,GHSA-5h2m-4q8j-pqpj,< 2.14.2,2.14.2,3.4.7,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/662
+661,high,demo/jupyter/uv.lock,PyJWT,GHSA-752w-5fwx-jx9f,<= 2.11.0,2.12.0,2.13.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/661
+660,high,demo/jupyter/uv.lock,tornado,GHSA-qjxf-f2mg-c6mc,<= 6.5.4,6.5.5,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/660
+659,medium,demo/jupyter/uv.lock,tornado,GHSA-78cv-mqj4-43f7,<= 6.5.4,6.5.5,6.5.8,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/659
+658,high,demo/jupyter/uv.lock,authlib,GHSA-7wc2-qxgw-g8gg,">= 1.6.5, <= 1.6.6",1.6.7,1.8.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/658
+657,medium,demo/jupyter/uv.lock,diskcache,GHSA-w8v5-vhqr-4h9v,<= 5.6.3,,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/657
+656,high,demo/jupyter/uv.lock,pillow,GHSA-cfh3-3jmp-rvhc,">= 10.3.0, < 12.1.1",12.1.1,12.3.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/656
+655,high,demo/jupyter/uv.lock,cryptography,GHSA-r6ph-v2qm-q3c2,<= 46.0.4,46.0.5,50.0.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/655
+654,high,demo/jupyter/uv.lock,nbconvert,GHSA-xm59-rqc7-hhvf,< 7.17.0,7.17.0,7.17.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/654
+653,high,demo/jupyter/uv.lock,python-multipart,GHSA-wp53-j4wj-2cfg,< 0.0.22,0.0.22,0.0.32,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/653
+652,high,demo/jupyter/uv.lock,urllib3,GHSA-38jv-5279-wg99,">= 1.22, < 2.6.3",2.6.3,2.7.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/652
+651,low,demo/jupyter/uv.lock,aiohttp,GHSA-fh55-r93g-j68g,<= 3.13.2,3.13.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/651
+650,medium,demo/jupyter/uv.lock,aiohttp,GHSA-g84x-mcqj-x9qq,<= 3.13.2,3.13.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/650
+649,medium,demo/jupyter/uv.lock,aiohttp,GHSA-6jhg-hg63-jvvf,<= 3.13.2,3.13.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/649
+648,medium,demo/jupyter/uv.lock,aiohttp,GHSA-jj3x-wxrx-4x23,<= 3.13.2,3.13.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/648
+647,low,demo/jupyter/uv.lock,aiohttp,GHSA-54jq-c3m8-4m76,<= 3.13.2,3.13.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/647
+646,low,demo/jupyter/uv.lock,aiohttp,GHSA-mqqc-3gqh-h2x8,<= 3.13.2,3.13.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/646
+645,low,demo/jupyter/uv.lock,aiohttp,GHSA-69f9-5gxw-wvc2,<= 3.13.2,3.13.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/645
+644,high,demo/jupyter/uv.lock,aiohttp,GHSA-6mq8-rvhq-8wgg,<= 3.13.2,3.13.3,3.14.3,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/644
+643,high,demo/jupyter/uv.lock,fastmcp,GHSA-rcfx-77hg-w2wv,< 2.14.0,2.14.0,3.4.7,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/643
+642,high,demo/jupyter/uv.lock,urllib3,GHSA-2xpw-w6gg-jr37,">= 1.0, < 2.6.0",2.6.0,2.7.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/642
+641,high,demo/jupyter/uv.lock,urllib3,GHSA-gm62-xv2j-4w53,">= 1.24, < 2.6.0",2.6.0,2.7.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/641
+640,high,demo/jupyter/uv.lock,mcp,GHSA-9h52-p55h-vw2f,< 1.23.0,1.23.0,1.29.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/640
+639,medium,demo/jupyter/uv.lock,fonttools,GHSA-768j-98cg-p3fv,">= 4.33.0, < 4.60.2",4.60.2,4.64.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/639
+638,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-r292-9mhp-454m,<= 7.5.20,7.5.21,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/638
+637,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,postcss,GHSA-r28c-9q8g-f849,<= 8.5.17,8.5.18,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/637
+636,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,postcss,GHSA-6g55-p6wh-862q,<= 8.5.11,8.5.12,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/636
+635,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-89xv-2m56-2m9x,">= 14.1.1, < 15.5.21",15.5.21,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/635
+634,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-68g3-v927-f742,">= 13.0.0, < 15.5.21",15.5.21,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/634
+633,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-4633-3j49-mh5q,">= 13.0.0, < 15.5.21",15.5.21,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/633
+632,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-4c39-4ccg-62r3,">= 13.0.0, < 15.5.21",15.5.21,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/632
+631,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-p9j2-gv94-2wf4,">= 12.0.0, < 15.5.21",15.5.21,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/631
+630,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-955p-x3mx-jcvp,">= 13.0.0, < 15.5.21",15.5.21,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/630
+629,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-m99w-x7hq-7vfj,">= 13.0.0, < 15.5.21",15.5.21,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/629
+628,low,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-c2j3-45gr-mqc4,<= 3.4.11,3.4.12,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/628
+627,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-w8wr-v893-vjvp,<= 7.5.17,7.5.18,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/627
+626,critical,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-23hp-3jrh-7fpw,<= 7.5.18,7.5.19,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/626
+625,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-8x88-c5mf-7j5w,<= 7.5.17,7.5.18,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/625
+624,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-gvwx-54wh-qm9j,<= 7.5.16,7.5.17,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/624
+623,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-cmwh-pvxp-8882,<= 3.4.10,3.4.11,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/623
+622,low,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-vxr8-fq34-vvx9,< 3.4.9,3.4.9,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/622
+621,low,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-gvmj-g25r-r7wr,">= 3.0.0, <= 3.4.7",3.4.8,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/621
+620,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-rp9w-3fw7-7cwq,<= 3.4.6,3.4.7,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/620
+619,low,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-x4vx-rjvf-j5p4,<= 3.4.6,,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/619
+618,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-76mc-f452-cxcm,< 3.4.7,3.4.7,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/618
+617,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-hpcv-96wg-7vj8,<= 3.4.5,3.4.6,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/617
+616,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-r47g-fvhr-h676,<= 3.4.5,3.4.6,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/616
+615,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-vmf3-w455-68vh,<= 7.5.15,7.5.16,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/615
+614,low,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-3g8h-86w9-wvmq,">= 12.2.0, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/614
+613,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-ffhc-5mcf-pf4q,">= 13.4.0, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/613
+612,low,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-vfv6-92ff-j949,">= 13.4.6, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/612
+611,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-gx5p-jg67-6x7h,">= 13.0.0, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/611
+610,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-h64f-5h5j-jqjh,">= 10.0.0, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/610
+609,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-c4j6-fc7j-m34r,">= 13.4.13, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/609
+608,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-wfc6-r584-vfw7,">= 14.2.0, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/608
+607,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-36qx-fr4f-26g5,">= 12.2.0, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/607
+606,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-8h8q-6873-q5fj,">= 13.0.0, < 15.5.16",15.5.16,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/606
+605,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,postcss,GHSA-qx2v-qp2m-jg93,< 8.5.10,8.5.10,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/605
+604,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-h7mw-gpvr-xq4m,< 3.4.0,3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/604
+603,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-crv5-9vww-q3g8,">= 1.0.10, < 3.4.0",3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/603
+602,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-v9jr-rg53-9pgp,">= 3.0.1, < 3.4.0",3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/602
+601,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-39q2-94rc-95cp,<= 3.3.3,3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/601
+600,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-q4gf-8mx6-v5v3,">= 13.0.0, < 15.5.15",15.5.15,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/600
+599,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-cjmm-f4jc-qw8r,<= 3.3.1,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/599
+598,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-cj63-jhhr-wcxv,<= 3.3.1,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/598
+597,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,lodash,GHSA-r5fr-rjxr-66jc,">= 4.0.0, <= 4.17.23",4.18.0,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/597
+596,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,lodash,GHSA-f23m-r3pf-42rh,<= 4.17.23,4.18.0,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/596
+595,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-h8r8-wccr-v5f2,< 3.3.2,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/595
+594,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-3x4c-7xq6-9pq8,">= 10.0.0, < 15.5.14",15.5.14,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/594
+593,critical,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-wfv2-pwc8-crg5,<= 4.2.0,4.2.1,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/593
+592,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-7x6v-j9x4-qf24,<= 4.2.0,4.2.1,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/592
+591,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-ggv3-7p47-pfv8,">= 9.5.0, < 15.5.13",15.5.13,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/591
+590,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-9ppj-qmqm-q256,<= 7.5.10,7.5.11,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/590
+589,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-qffp-2rhf-9h96,<= 7.5.9,7.5.10,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/589
+588,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,dompurify,GHSA-v2wj-7wpq-c8vv,">= 3.1.3, <= 3.3.1",3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/588
+587,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-p5xg-68wr-hm3m,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/587
+586,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-9vjf-qc39-jprp,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/586
+585,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-67pg-wm7f-q7fj,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/585
+584,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-83g3-92jg-28cx,< 7.5.8,7.5.8,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/584
+583,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-pqxr-3g65-p328,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/583
+582,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-95fx-jjr5-f39c,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/582
+581,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-vm32-vv63-w422,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/581
+580,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-cjw8-79x6-5cj4,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/580
+579,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-34x7-hfp2-rc4v,< 7.5.7,7.5.7,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/579
+578,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-h25m-26qc-wcjf,">= 13.0.0, < 15.0.8",15.0.8,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/578
+577,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-9g9p-9gw9-jx7f,">= 10.0.0, < 15.5.10",15.5.10,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/577
+576,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,lodash,GHSA-xxjr-mmjv-4gpg,">= 4.0.0, <= 4.17.22",4.17.23,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/576
+575,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-r6q2-hw4h-h46w,<= 7.5.3,7.5.4,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/575
+574,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,tar,GHSA-8qq5-rm4j-mr97,<= 7.5.2,7.5.3,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/574
+573,critical,demo/chat_v2_backup/frontend/pnpm-lock.yaml,jspdf,GHSA-f8cm-6447-x5h2,<= 3.0.4,4.0.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/573
+572,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-5j59-xgg2-r9c4,">= 13.3.1-canary.0, < 14.2.35",14.2.35,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/572
+571,high,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-mwv6-3258-q52c,">= 13.3.0, < 14.2.34",14.2.34,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/571
+570,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,mdast-util-to-hast,GHSA-4fh9-h7wg-q85m,">= 13.0.0, < 13.2.1",13.2.1,13.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/570
+569,low,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-qpjv-v59x-3qc4,">= 0.9.9, < 14.2.24",14.2.24,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/569
+568,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-4342-x723-ch2f,">= 0.9.9, < 14.2.32",14.2.32,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/568
+567,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-xv57-4mr9-wg8v,">= 0.9.9, < 14.2.31",14.2.31,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/567
+566,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-g5qg-72qw-gw5v,">= 0.9.9, < 14.2.31",14.2.31,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/566
+565,low,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-3h52-269p-cp9r,">= 13.0, < 14.2.30",14.2.30,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/565
+564,critical,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-f82v-jwr5-mffw,">= 14.0.0, < 14.2.25",14.2.25,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/564
+563,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,prismjs,GHSA-x7hr-w5r2-h6wg,< 1.30.0,1.30.0,1.30.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/563
+562,medium,demo/chat_v2_backup/frontend/pnpm-lock.yaml,next,GHSA-7m27-7ghc-44w9,">= 14.0.0, < 14.2.21",14.2.21,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/562
+561,high,demo/chat_v2_backup/frontend/package-lock.json,postcss,GHSA-r28c-9q8g-f849,<= 8.5.17,8.5.18,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/561
+560,high,demo/chat_v2_backup/frontend/package-lock.json,postcss,GHSA-6g55-p6wh-862q,<= 8.5.11,8.5.12,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/560
+559,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-89xv-2m56-2m9x,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/559
+558,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-68g3-v927-f742,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/558
+557,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-4633-3j49-mh5q,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/557
+556,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-4c39-4ccg-62r3,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/556
+555,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-p9j2-gv94-2wf4,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/555
+554,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-q8wf-6r8g-63ch,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/554
+553,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-955p-x3mx-jcvp,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/553
+552,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-6gpp-xcg3-4w24,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/552
+551,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-m99w-x7hq-7vfj,">= 16.0.0, < 16.2.11",16.2.11,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/551
+550,high,demo/chat_v2_backup/frontend/package-lock.json,sharp,GHSA-f88m-g3jw-g9cj,< 0.35.0,0.35.0,0.35.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/550
+549,low,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-c2j3-45gr-mqc4,<= 3.4.11,3.4.12,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/549
+548,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-cmwh-pvxp-8882,<= 3.4.10,3.4.11,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/548
+547,low,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-vxr8-fq34-vvx9,< 3.4.9,3.4.9,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/547
+546,low,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-gvmj-g25r-r7wr,">= 3.0.0, <= 3.4.7",3.4.8,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/546
+545,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-rp9w-3fw7-7cwq,<= 3.4.6,3.4.7,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/545
+544,low,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-x4vx-rjvf-j5p4,<= 3.4.6,,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/544
+543,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-76mc-f452-cxcm,< 3.4.7,3.4.7,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/543
+542,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-hpcv-96wg-7vj8,<= 3.4.5,3.4.6,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/542
+541,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-r47g-fvhr-h676,<= 3.4.5,3.4.6,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/541
+540,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-26hh-7cqf-hhc6,">= 16.0.0, < 16.2.6",16.2.6,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/540
+539,low,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-3g8h-86w9-wvmq,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/539
+538,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-ffhc-5mcf-pf4q,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/538
+537,low,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-vfv6-92ff-j949,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/537
+536,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-gx5p-jg67-6x7h,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/536
+535,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-mg66-mrh9-m8jx,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/535
+534,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-h64f-5h5j-jqjh,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/534
+533,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-c4j6-fc7j-m34r,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/533
+532,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-492v-c6pp-mqqv,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/532
+531,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-wfc6-r584-vfw7,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/531
+530,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-267c-6grr-h53f,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/530
+529,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-36qx-fr4f-26g5,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/529
+528,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-8h8q-6873-q5fj,">= 16.0.0, < 16.2.5",16.2.5,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/528
+527,medium,demo/chat_v2_backup/frontend/package-lock.json,postcss,GHSA-qx2v-qp2m-jg93,< 8.5.10,8.5.10,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/527
+526,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-h7mw-gpvr-xq4m,< 3.4.0,3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/526
+525,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-crv5-9vww-q3g8,">= 1.0.10, < 3.4.0",3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/525
+524,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-v9jr-rg53-9pgp,">= 3.0.1, < 3.4.0",3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/524
+523,medium,demo/chat_v2_backup/frontend/package-lock.json,dompurify,GHSA-39q2-94rc-95cp,<= 3.3.3,3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/523
+522,high,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-q4gf-8mx6-v5v3,">= 16.0.0-beta.0, < 16.2.3",16.2.3,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/522
+521,high,demo/chat_v2_backup/frontend/package-lock.json,lodash,GHSA-r5fr-rjxr-66jc,">= 4.0.0, <= 4.17.23",4.18.0,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/521
+520,medium,demo/chat_v2_backup/frontend/package-lock.json,lodash,GHSA-f23m-r3pf-42rh,<= 4.17.23,4.18.0,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/520
+519,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-3x4c-7xq6-9pq8,">= 16.0.0-beta.0, < 16.1.7",16.1.7,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/519
+518,critical,demo/chat_v2_backup/frontend/package-lock.json,jspdf,GHSA-wfv2-pwc8-crg5,<= 4.2.0,4.2.1,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/518
+517,high,demo/chat_v2_backup/frontend/package-lock.json,jspdf,GHSA-7x6v-j9x4-qf24,<= 4.2.0,4.2.1,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/517
+516,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-ggv3-7p47-pfv8,">= 16.0.0-beta.0, < 16.1.7",16.1.7,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/516
+515,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-h27x-g6w4-24gq,">= 16.0.1, < 16.1.7",16.1.7,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/515
+514,medium,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-mq59-m269-xvcx,">= 16.0.1, < 16.1.7",16.1.7,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/514
+513,low,demo/chat_v2_backup/frontend/package-lock.json,next,GHSA-jcc7-9wpm-mj36,">= 16.0.1, < 16.1.7",16.1.7,16.3.4,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/513
+512,high,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-r292-9mhp-454m,<= 7.5.20,7.5.21,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/512
+511,high,demo/chat/frontend/pnpm-lock.yaml,postcss,GHSA-r28c-9q8g-f849,<= 8.5.17,8.5.18,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/511
+510,high,demo/chat/frontend/pnpm-lock.yaml,postcss,GHSA-6g55-p6wh-862q,<= 8.5.11,8.5.12,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/510
+509,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-89xv-2m56-2m9x,">= 14.1.1, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/509
+508,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-68g3-v927-f742,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/508
+507,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-4633-3j49-mh5q,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/507
+506,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-4c39-4ccg-62r3,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/506
+505,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-p9j2-gv94-2wf4,">= 12.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/505
+504,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-955p-x3mx-jcvp,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/504
+503,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-m99w-x7hq-7vfj,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/503
+502,low,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-c2j3-45gr-mqc4,<= 3.4.11,3.4.12,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/502
+501,medium,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-w8wr-v893-vjvp,<= 7.5.17,7.5.18,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/501
+500,critical,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-23hp-3jrh-7fpw,<= 7.5.18,7.5.19,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/500
+499,high,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-8x88-c5mf-7j5w,<= 7.5.17,7.5.18,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/499
+498,medium,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-gvwx-54wh-qm9j,<= 7.5.16,7.5.17,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/498
+497,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-cmwh-pvxp-8882,<= 3.4.10,3.4.11,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/497
+496,low,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-vxr8-fq34-vvx9,< 3.4.9,3.4.9,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/496
+495,low,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-gvmj-g25r-r7wr,">= 3.0.0, <= 3.4.7",3.4.8,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/495
+494,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-rp9w-3fw7-7cwq,<= 3.4.6,3.4.7,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/494
+493,low,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-x4vx-rjvf-j5p4,<= 3.4.6,,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/493
+492,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-76mc-f452-cxcm,< 3.4.7,3.4.7,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/492
+491,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-hpcv-96wg-7vj8,<= 3.4.5,3.4.6,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/491
+490,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-r47g-fvhr-h676,<= 3.4.5,3.4.6,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/490
+489,medium,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-vmf3-w455-68vh,<= 7.5.15,7.5.16,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/489
+488,low,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-3g8h-86w9-wvmq,">= 12.2.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/488
+487,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-ffhc-5mcf-pf4q,">= 13.4.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/487
+486,low,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-vfv6-92ff-j949,">= 13.4.6, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/486
+485,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-gx5p-jg67-6x7h,">= 13.0.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/485
+484,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-h64f-5h5j-jqjh,">= 10.0.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/484
+483,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-c4j6-fc7j-m34r,">= 13.4.13, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/483
+482,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-wfc6-r584-vfw7,">= 14.2.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/482
+481,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-36qx-fr4f-26g5,">= 12.2.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/481
+480,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-8h8q-6873-q5fj,">= 13.0.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/480
+479,medium,demo/chat/frontend/pnpm-lock.yaml,postcss,GHSA-qx2v-qp2m-jg93,< 8.5.10,8.5.10,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/479
+478,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-h7mw-gpvr-xq4m,< 3.4.0,3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/478
+477,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-crv5-9vww-q3g8,">= 1.0.10, < 3.4.0",3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/477
+476,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-v9jr-rg53-9pgp,">= 3.0.1, < 3.4.0",3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/476
+475,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-39q2-94rc-95cp,<= 3.3.3,3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/475
+474,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-q4gf-8mx6-v5v3,">= 13.0.0, < 15.5.15",15.5.15,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/474
+473,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-cjmm-f4jc-qw8r,<= 3.3.1,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/473
+472,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-cj63-jhhr-wcxv,<= 3.3.1,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/472
+471,high,demo/chat/frontend/pnpm-lock.yaml,lodash,GHSA-r5fr-rjxr-66jc,">= 4.0.0, <= 4.17.23",4.18.0,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/471
+470,medium,demo/chat/frontend/pnpm-lock.yaml,lodash,GHSA-f23m-r3pf-42rh,<= 4.17.23,4.18.0,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/470
+469,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-h8r8-wccr-v5f2,< 3.3.2,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/469
+468,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-3x4c-7xq6-9pq8,">= 10.0.0, < 15.5.14",15.5.14,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/468
+467,critical,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-wfv2-pwc8-crg5,<= 4.2.0,4.2.1,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/467
+466,high,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-7x6v-j9x4-qf24,<= 4.2.0,4.2.1,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/466
+465,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-ggv3-7p47-pfv8,">= 9.5.0, < 15.5.13",15.5.13,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/465
+464,high,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-9ppj-qmqm-q256,<= 7.5.10,7.5.11,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/464
+463,high,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-qffp-2rhf-9h96,<= 7.5.9,7.5.10,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/463
+462,medium,demo/chat/frontend/pnpm-lock.yaml,dompurify,GHSA-v2wj-7wpq-c8vv,">= 3.1.3, <= 3.3.1",3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/462
+461,high,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-p5xg-68wr-hm3m,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/461
+460,high,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-9vjf-qc39-jprp,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/460
+459,high,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-67pg-wm7f-q7fj,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/459
+458,high,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-83g3-92jg-28cx,< 7.5.8,7.5.8,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/458
+457,high,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-pqxr-3g65-p328,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/457
+456,high,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-95fx-jjr5-f39c,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/456
+455,medium,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-vm32-vv63-w422,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/455
+454,medium,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-cjw8-79x6-5cj4,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/454
+453,high,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-34x7-hfp2-rc4v,< 7.5.7,7.5.7,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/453
+452,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-h25m-26qc-wcjf,">= 13.0.0, < 15.0.8",15.0.8,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/452
+451,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-9g9p-9gw9-jx7f,">= 10.0.0, < 15.5.10",15.5.10,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/451
+450,medium,demo/chat/frontend/pnpm-lock.yaml,lodash,GHSA-xxjr-mmjv-4gpg,">= 4.0.0, <= 4.17.22",4.17.23,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/450
+449,high,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-r6q2-hw4h-h46w,<= 7.5.3,7.5.4,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/449
+448,high,demo/chat/frontend/pnpm-lock.yaml,tar,GHSA-8qq5-rm4j-mr97,<= 7.5.2,7.5.3,,dependency_removed,https://github.com/moongou/DeepAnalyze/security/dependabot/448
+447,critical,demo/chat/frontend/pnpm-lock.yaml,jspdf,GHSA-f8cm-6447-x5h2,<= 3.0.4,4.0.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/447
+446,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-5j59-xgg2-r9c4,">= 13.3.1-canary.0, < 14.2.35",14.2.35,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/446
+445,high,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-mwv6-3258-q52c,">= 13.3.0, < 14.2.34",14.2.34,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/445
+444,medium,demo/chat/frontend/pnpm-lock.yaml,mdast-util-to-hast,GHSA-4fh9-h7wg-q85m,">= 13.0.0, < 13.2.1",13.2.1,13.2.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/444
+443,low,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-qpjv-v59x-3qc4,">= 0.9.9, < 14.2.24",14.2.24,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/443
+442,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-4342-x723-ch2f,">= 0.9.9, < 14.2.32",14.2.32,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/442
+441,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-xv57-4mr9-wg8v,">= 0.9.9, < 14.2.31",14.2.31,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/441
+440,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-g5qg-72qw-gw5v,">= 0.9.9, < 14.2.31",14.2.31,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/440
+439,low,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-3h52-269p-cp9r,">= 13.0, < 14.2.30",14.2.30,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/439
+438,critical,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-f82v-jwr5-mffw,">= 14.0.0, < 14.2.25",14.2.25,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/438
+437,medium,demo/chat/frontend/pnpm-lock.yaml,prismjs,GHSA-x7hr-w5r2-h6wg,< 1.30.0,1.30.0,1.30.0,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/437
+436,medium,demo/chat/frontend/pnpm-lock.yaml,next,GHSA-7m27-7ghc-44w9,">= 14.0.0, < 14.2.21",14.2.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/436
+435,high,demo/chat/frontend/package-lock.json,postcss,GHSA-r28c-9q8g-f849,<= 8.5.17,8.5.18,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/435
+434,high,demo/chat/frontend/package-lock.json,postcss,GHSA-6g55-p6wh-862q,<= 8.5.11,8.5.12,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/434
+433,high,demo/chat/frontend/package-lock.json,next,GHSA-89xv-2m56-2m9x,">= 14.1.1, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/433
+432,medium,demo/chat/frontend/package-lock.json,next,GHSA-68g3-v927-f742,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/432
+431,medium,demo/chat/frontend/package-lock.json,next,GHSA-4633-3j49-mh5q,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/431
+430,medium,demo/chat/frontend/package-lock.json,next,GHSA-4c39-4ccg-62r3,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/430
+429,high,demo/chat/frontend/package-lock.json,next,GHSA-p9j2-gv94-2wf4,">= 12.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/429
+428,medium,demo/chat/frontend/package-lock.json,next,GHSA-955p-x3mx-jcvp,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/428
+427,high,demo/chat/frontend/package-lock.json,next,GHSA-m99w-x7hq-7vfj,">= 13.0.0, < 15.5.21",15.5.21,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/427
+426,low,demo/chat/frontend/package-lock.json,dompurify,GHSA-c2j3-45gr-mqc4,<= 3.4.11,3.4.12,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/426
+425,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-cmwh-pvxp-8882,<= 3.4.10,3.4.11,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/425
+424,low,demo/chat/frontend/package-lock.json,dompurify,GHSA-vxr8-fq34-vvx9,< 3.4.9,3.4.9,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/424
+423,low,demo/chat/frontend/package-lock.json,dompurify,GHSA-gvmj-g25r-r7wr,">= 3.0.0, <= 3.4.7",3.4.8,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/423
+422,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-rp9w-3fw7-7cwq,<= 3.4.6,3.4.7,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/422
+421,low,demo/chat/frontend/package-lock.json,dompurify,GHSA-x4vx-rjvf-j5p4,<= 3.4.6,,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/421
+420,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-76mc-f452-cxcm,< 3.4.7,3.4.7,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/420
+419,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-hpcv-96wg-7vj8,<= 3.4.5,3.4.6,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/419
+418,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-r47g-fvhr-h676,<= 3.4.5,3.4.6,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/418
+417,low,demo/chat/frontend/package-lock.json,next,GHSA-3g8h-86w9-wvmq,">= 12.2.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/417
+416,medium,demo/chat/frontend/package-lock.json,next,GHSA-ffhc-5mcf-pf4q,">= 13.4.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/416
+415,low,demo/chat/frontend/package-lock.json,next,GHSA-vfv6-92ff-j949,">= 13.4.6, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/415
+414,medium,demo/chat/frontend/package-lock.json,next,GHSA-gx5p-jg67-6x7h,">= 13.0.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/414
+413,medium,demo/chat/frontend/package-lock.json,next,GHSA-h64f-5h5j-jqjh,">= 10.0.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/413
+412,high,demo/chat/frontend/package-lock.json,next,GHSA-c4j6-fc7j-m34r,">= 13.4.13, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/412
+411,medium,demo/chat/frontend/package-lock.json,next,GHSA-wfc6-r584-vfw7,">= 14.2.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/411
+410,high,demo/chat/frontend/package-lock.json,next,GHSA-36qx-fr4f-26g5,">= 12.2.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/410
+409,high,demo/chat/frontend/package-lock.json,next,GHSA-8h8q-6873-q5fj,">= 13.0.0, < 15.5.16",15.5.16,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/409
+408,medium,demo/chat/frontend/package-lock.json,postcss,GHSA-qx2v-qp2m-jg93,< 8.5.10,8.5.10,8.5.28,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/408
+407,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-h7mw-gpvr-xq4m,< 3.4.0,3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/407
+406,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-crv5-9vww-q3g8,">= 1.0.10, < 3.4.0",3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/406
+405,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-v9jr-rg53-9pgp,">= 3.0.1, < 3.4.0",3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/405
+404,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-39q2-94rc-95cp,<= 3.3.3,3.4.0,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/404
+403,high,demo/chat/frontend/package-lock.json,next,GHSA-q4gf-8mx6-v5v3,">= 13.0.0, < 15.5.15",15.5.15,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/403
+402,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-cjmm-f4jc-qw8r,<= 3.3.1,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/402
+401,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-cj63-jhhr-wcxv,<= 3.3.1,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/401
+400,high,demo/chat/frontend/package-lock.json,lodash,GHSA-r5fr-rjxr-66jc,">= 4.0.0, <= 4.17.23",4.18.0,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/400
+399,medium,demo/chat/frontend/package-lock.json,lodash,GHSA-f23m-r3pf-42rh,<= 4.17.23,4.18.0,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/399
+398,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-h8r8-wccr-v5f2,< 3.3.2,3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/398
+397,medium,demo/chat/frontend/package-lock.json,next,GHSA-3x4c-7xq6-9pq8,">= 10.0.0, < 15.5.14",15.5.14,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/397
+396,critical,demo/chat/frontend/package-lock.json,jspdf,GHSA-wfv2-pwc8-crg5,<= 4.2.0,4.2.1,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/396
+395,high,demo/chat/frontend/package-lock.json,jspdf,GHSA-7x6v-j9x4-qf24,<= 4.2.0,4.2.1,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/395
+394,medium,demo/chat/frontend/package-lock.json,next,GHSA-ggv3-7p47-pfv8,">= 9.5.0, < 15.5.13",15.5.13,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/394
+393,medium,demo/chat/frontend/package-lock.json,dompurify,GHSA-v2wj-7wpq-c8vv,">= 3.1.3, <= 3.3.1",3.3.2,3.4.14,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/393
+392,high,demo/chat/frontend/package-lock.json,jspdf,GHSA-p5xg-68wr-hm3m,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/392
+391,high,demo/chat/frontend/package-lock.json,jspdf,GHSA-9vjf-qc39-jprp,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/391
+390,high,demo/chat/frontend/package-lock.json,jspdf,GHSA-67pg-wm7f-q7fj,< 4.2.0,4.2.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/390
+389,high,demo/chat/frontend/package-lock.json,jspdf,GHSA-pqxr-3g65-p328,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/389
+388,high,demo/chat/frontend/package-lock.json,jspdf,GHSA-95fx-jjr5-f39c,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/388
+387,medium,demo/chat/frontend/package-lock.json,jspdf,GHSA-vm32-vv63-w422,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/387
+386,medium,demo/chat/frontend/package-lock.json,jspdf,GHSA-cjw8-79x6-5cj4,<= 4.0.0,4.1.0,4.2.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/386
+385,high,demo/chat/frontend/package-lock.json,next,GHSA-h25m-26qc-wcjf,">= 13.0.0, < 15.0.8",15.0.8,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/385
+384,medium,demo/chat/frontend/package-lock.json,next,GHSA-9g9p-9gw9-jx7f,">= 10.0.0, < 15.5.10",15.5.10,15.5.25,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/384
+383,medium,demo/chat/frontend/package-lock.json,lodash,GHSA-xxjr-mmjv-4gpg,">= 4.0.0, <= 4.17.22",4.17.23,4.18.1,upgraded_outside_range,https://github.com/moongou/DeepAnalyze/security/dependabot/383
+382,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-94p4-4cq8-9g67,<= 3.1.53,3.1.55,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/382
+381,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-r9mr-m37c-5fr3,<= 3.1.53,3.1.54,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/381
+380,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-6p8h-3wgx-97gf,<= 3.1.53,3.1.54,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/380
+379,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-fjr4-x663-mwxc,<= 3.1.53,3.1.54,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/379
+378,high,deepanalyze/SkyRL/skyrl-train/uv.lock,gitpython,GHSA-3rp5-jjmw-4wv2,<= 3.1.52,3.1.53,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/378
+377,high,deepanalyze/SkyRL/skyrl-train/uv.lock,ray,GHSA-hhrp-gw25-jr43,< 2.56.0,2.56.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/377
+376,high,deepanalyze/SkyRL/skyrl-train/uv.lock,gitpython,GHSA-rwj8-pgh3-r573,<= 3.1.51,3.1.52,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/376
+375,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-956x-8gvw-wg5v,<= 3.1.50,3.1.51,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/375
+374,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-2f96-g7mh-g2hx,<= 3.1.50,3.1.51,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/374
+373,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,setuptools,GHSA-h35f-9h28-mq5c,< 83.0.0,83.0.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/373
+372,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-9hw9-ch79-4vh6,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/372
+371,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-vjc4-5qp5-m44j,">= 8.2.0, < 12.3.0",12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/371
+370,high,deepanalyze/SkyRL/skyrl-train/uv.lock,Pillow,GHSA-jjj6-mw9f-p565,">= 5.1.0, < 12.3.0",12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/370
+369,high,deepanalyze/SkyRL/skyrl-train/uv.lock,Pillow,GHSA-6r8x-57c9-28j4,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/369
+368,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,Pillow,GHSA-fj7v-r99m-22gq,">= 5.2.0, < 12.3.0",12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/368
+367,high,deepanalyze/SkyRL/skyrl-train/uv.lock,Pillow,GHSA-xj96-63gp-2gmr,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/367
+366,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,Pillow,GHSA-4x4j-2g7c-83w6,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/366
+365,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-phj9-mv4w-65pm,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/365
+364,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-45hq-cxwh-f6vc,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/364
+363,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-5x94-69rx-g8h2,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/363
+362,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-8v84-f9pq-wr9x,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/362
+361,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-62p4-gmf7-7g93,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/361
+360,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-rwxx-mrjm-wc2m,< 0.24.0,0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/360
+359,low,deepanalyze/SkyRL/skyrl-train/uv.lock,torch,GHSA-rrmf-rvhw-rf47,<= 2.12.1,2.13.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/359
+358,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-6c4r-fmh3-7rh8,">= 0.5.5, < 0.18.0",0.18.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/358
+357,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-7h4p-rffg-7823,">= 0.8.5, <= 0.23.0",0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/357
+356,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-5jv2-g5wq-cmr4,">= 0.5.5, < 0.24.0",0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/356
+355,high,deepanalyze/SkyRL/skyrl-train/uv.lock,transformers,GHSA-fgcw-684q-jj6r,< 5.5.0,5.5.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/355
+354,low,deepanalyze/SkyRL/skyrl-train/uv.lock,sglang,GHSA-m2jr-x4gq-5rmj,<= 0.5.10.post1,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/354
+353,high,deepanalyze/SkyRL/skyrl-train/uv.lock,transformers,GHSA-29pf-2h5f-8g72,< 5.3.0,5.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/353
+352,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-98f3-hwg4-4rf7,<= 0.19.0,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/352
+351,high,deepanalyze/SkyRL/skyrl-train/uv.lock,msgpack,GHSA-6v7p-g79w-8964,<= 1.2.0,1.2.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/351
+350,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-6pr9-rp53-2pmc,<= 0.23.0,0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/350
+349,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-hgg8-fqqc-vfmw,<= 0.23.0,0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/349
+348,critical,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-94f4-hr76-p5j6,">= 0.3.0, < 0.22.0",0.22.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/348
+347,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-q8gq-377p-jq3r,< 0.22.0,0.22.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/347
+346,high,deepanalyze/SkyRL/skyrl-train/uv.lock,starlette,GHSA-82w8-qh3p-5jfq,">= 0.4.1, < 1.3.1",1.3.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/346
+345,low,deepanalyze/SkyRL/skyrl-train/uv.lock,Starlette,GHSA-jp82-jpqv-5vv3,< 1.3.0,1.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/345
+344,high,deepanalyze/SkyRL/skyrl-train/uv.lock,python-multipart,GHSA-5rvq-cxj2-64vf,< 0.0.30,0.0.30,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/344
+343,low,deepanalyze/SkyRL/skyrl-train/uv.lock,python-multipart,GHSA-v9pg-7xvm-68hf,< 0.0.31,0.0.31,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/343
+342,low,deepanalyze/SkyRL/skyrl-train/uv.lock,python-multipart,GHSA-6jv3-5f52-599m,< 0.0.30,0.0.30,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/342
+341,low,deepanalyze/SkyRL/skyrl-train/uv.lock,python-multipart,GHSA-vffw-93wf-4j4q,< 0.0.30,0.0.30,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/341
+340,high,deepanalyze/SkyRL/skyrl-train/uv.lock,starlette,GHSA-wqp7-x3pw-xc5r,< 1.1.0,1.1.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/340
+339,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,starlette,GHSA-x746-7m8f-x49c,< 1.1.0,1.1.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/339
+338,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-xcgm-r5h9-7989,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/338
+337,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-4m7w-qmgq-4wj5,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/337
+336,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-9x8q-7h8h-wcw9,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/336
+335,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-4fvr-rgm6-gqmc,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/335
+334,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-g3cq-j2xw-wf74,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/334
+333,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-63hw-fmq6-xxg2,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/333
+332,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-hpj7-wq8m-9hgp,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/332
+331,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-2fqr-mr3j-6wp8,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/331
+330,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-m6qw-4cw2-hm4m,<= 3.13.5,3.14.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/330
+329,low,deepanalyze/SkyRL/skyrl-train/uv.lock,torch,GHSA-qfhq-4f3w-5fph,< 2.10.0,2.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/329
+328,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,torch,GHSA-vgrw-7cvw-pwgx,< 2.9.1,2.9.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/328
+327,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-3ww4-5jv9-j5gm,< 0.22.0,0.22.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/327
+326,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pyarrow,GHSA-rgxp-2hwp-jwgg,">= 15.0.0, < 23.0.1",23.0.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/326
+325,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,starlette,GHSA-86qp-5c8j-p5mr,<= 1.0.0,1.0.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/325
+324,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-hg6j-4rv6-33pg,< 3.14.0,3.14.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/324
+323,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-jg22-mg44-37j8,< 3.14.0,3.14.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/323
+322,critical,deepanalyze/SkyRL/skyrl-train/uv.lock,sglang,GHSA-36m8-w8qf-g76p,">= 0.4.1.post7, <= 0.5.12",,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/322
+321,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,idna,GHSA-65pc-fj4g-8rjx,< 3.15,3.15,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/321
+320,high,deepanalyze/SkyRL/skyrl-train/uv.lock,urllib3,GHSA-qccp-gfcp-xxvc,">= 1.23, < 2.7.0",2.7.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/320
+319,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-mv93-w799-cj2w,<= 3.1.49,3.1.50,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/319
+318,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,sglang,GHSA-6m5f-673f-5vh7,<= 0.5.9,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/318
+317,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-v87r-6q3f-2j67,<= 3.1.48,3.1.49,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/317
+316,high,deepanalyze/SkyRL/skyrl-train/uv.lock,python-multipart,GHSA-pp6c-gr5w-3c5g,< 0.0.27,0.0.27,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/316
+315,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-7545-fcxq-7j24,<= 3.1.47,3.1.48,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/315
+314,low,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-x368-4g9h-fvv4,< 0.19.1,0.19.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/314
+313,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-hpv8-x276-m59f,">= 0.6.1, < 0.20.0",0.20.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/313
+312,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-pwv6-vv43-88gr,">= 10.3.0, < 12.2.0",12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/312
+311,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-r73j-pqj5-w3x7,">= 4.2.0, < 12.2.0",12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/311
+310,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-wjx4-4jcj-g98j,< 12.2.0,12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/310
+309,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-5xmw-vc9v-4wf2,">= 11.2.1, < 12.2.0",12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/309
+308,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-rpm5-65cw-6hj4,">= 3.1.30, < 3.1.47",3.1.47,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/308
+307,high,deepanalyze/SkyRL/skyrl-train/uv.lock,GitPython,GHSA-x2qx-6953-8485,< 3.1.47,3.1.47,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/307
+306,high,deepanalyze/SkyRL/skyrl-train/uv.lock,lxml,GHSA-vfmq-68hx-4jfw,< 6.1.0,6.1.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/306
+305,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,python-dotenv,GHSA-mf9w-mj56-hr94,< 1.2.2,1.2.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/305
+304,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,python-multipart,GHSA-mj87-hwqh-73pj,< 0.0.26,0.0.26,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/304
+303,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-whj4-6x5x-4v2j,">= 10.3.0, < 12.2.0",12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/303
+302,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,pytest,GHSA-6w46-j5rx-g56g,< 9.0.3,9.0.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/302
+301,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,transformers,GHSA-69w3-r845-3855,< 5.0.0rc3,5.0.0rc3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/301
+300,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-pq5c-rjhq-qp7p,">= 0.7.0, < 0.19.0",0.19.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/300
+299,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-3mwp-wvh9-7528,">= 0.1.0, < 0.19.0",0.19.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/299
+298,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-c427-h43c-vf67,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/298
+297,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-63hf-3vf5-4wqf,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/297
+296,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-mwh4-6h8g-pg8w,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/296
+295,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-966j-vmvw-g2g9,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/295
+294,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-3wq7-rqq7-wx6j,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/294
+293,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-m5qp-6w8w-w647,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/293
+292,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-p998-jp59-783m,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/292
+291,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-2vrm-gr82-f7m5,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/291
+290,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-hcc4-c3v8-rx92,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/290
+289,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-w2fm-2cpv-w7v5,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/289
+288,low,deepanalyze/SkyRL/skyrl-train/uv.lock,Pygments,GHSA-5239-wwwm-4pmq,< 2.20.0,2.20.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/288
+287,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,requests,GHSA-gc5v-m9x4-r6x2,< 2.33.0,2.33.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/287
+286,high,deepanalyze/SkyRL/skyrl-train/uv.lock,orjson,GHSA-hx9q-6w63-j58v,< 3.11.6,3.11.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/286
+284,high,deepanalyze/SkyRL/skyrl-train/uv.lock,sglang,GHSA-hvwj-8w5g-28rg,<= 0.5.9,0.5.10,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/284
+283,critical,deepanalyze/SkyRL/skyrl-train/uv.lock,sglang,GHSA-rgq9-fqf5-fv58,<= 0.5.9,0.5.10,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/283
+282,critical,deepanalyze/SkyRL/skyrl-train/uv.lock,sglang,GHSA-jx93-g359-86wm,<= 0.5.9,0.5.10,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/282
+281,high,deepanalyze/SkyRL/skyrl-train/uv.lock,xgrammar,GHSA-7rgv-gqhr-fxg3,<= 0.1.31,0.1.32,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/281
+280,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,ray,GHSA-q5fh-2hc8-f6rq,< 2.54.0,2.54.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/280
+279,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,werkzeug,GHSA-29vq-49wr-vm6x,< 3.1.6,3.1.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/279
+278,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,diskcache,GHSA-w8v5-vhqr-4h9v,<= 5.6.3,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/278
+277,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-cfh3-3jmp-rvhc,">= 10.3.0, < 12.1.1",12.1.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/277
+276,high,deepanalyze/SkyRL/skyrl-train/uv.lock,protobuf,GHSA-7gcm-g887-7qv7,< 5.29.6,5.29.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/276
+275,critical,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-4r2x-xpjr-7cvv,">= 0.8.3, < 0.14.1",0.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/275
+274,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-qh4c-xf7m-gxfc,< 0.14.1,0.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/274
+273,high,deepanalyze/SkyRL/skyrl-train/uv.lock,python-multipart,GHSA-wp53-j4wj-2cfg,< 0.0.22,0.0.22,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/273
+272,high,deepanalyze/SkyRL/skyrl-train/uv.lock,sentencepiece,GHSA-38vq-g6vr-w8wf,< 0.2.1,0.2.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/272
+271,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,virtualenv,GHSA-597g-3phw-6986,< 20.36.1,20.36.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/271
+270,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,filelock,GHSA-qmgc-5h2g-mvrw,< 3.20.3,3.20.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/270
+269,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-grg2-63fw-f2qr,">= 0.6.4, < 0.12.0",0.12.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/269
+268,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,Werkzeug,GHSA-87hc-h4r5-73f7,< 3.1.5,3.1.5,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/268
+267,high,deepanalyze/SkyRL/skyrl-train/uv.lock,urllib3,GHSA-38jv-5279-wg99,">= 1.22, < 2.6.3",2.6.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/267
+266,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-fh55-r93g-j68g,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/266
+265,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-g84x-mcqj-x9qq,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/265
+264,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-6jhg-hg63-jvvf,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/264
+263,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-jj3x-wxrx-4x23,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/263
+262,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-54jq-c3m8-4m76,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/262
+261,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-mqqc-3gqh-h2x8,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/261
+260,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-69f9-5gxw-wvc2,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/260
+259,high,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-6mq8-rvhq-8wgg,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/259
+258,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,filelock,GHSA-w853-jp5j-5j7f,< 3.20.1,3.20.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/258
+257,high,deepanalyze/SkyRL/skyrl-train/uv.lock,urllib3,GHSA-2xpw-w6gg-jr37,">= 1.0, < 2.6.0",2.6.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/257
+256,high,deepanalyze/SkyRL/skyrl-train/uv.lock,urllib3,GHSA-gm62-xv2j-4w53,">= 1.24, < 2.6.0",2.6.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/256
+255,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-9pcc-gvx5-r5wm,">= 0.5.2, < 0.10.0",0.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/255
+254,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-8fr4-5q9j-m8gm,< 0.11.1,0.11.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/254
+253,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,werkzeug,GHSA-hgf8-39gv-g3f2,< 3.1.4,3.1.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/253
+252,critical,deepanalyze/SkyRL/skyrl-train/uv.lock,ray,GHSA-gx77-xgc2-4888,<= 2.52.0,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/252
+251,critical,deepanalyze/SkyRL/skyrl-train/uv.lock,ray,GHSA-q279-jhrf-cc6v,< 2.52.0,2.52.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/251
+250,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,mlx,GHSA-j842-xgm4-wf88,<= 0.29.3,0.29.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/250
+249,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,mlx,GHSA-w6vg-jg77-2qg6,<= 0.29.3,0.29.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/249
+248,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-69j4-grxj-j64p,">= 0.5.5, < 0.11.1",0.11.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/248
+247,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-pmqf-x6x8-p7qw,">= 0.5.5, < 0.11.1",0.11.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/247
+246,high,deepanalyze/SkyRL/skyrl-train/uv.lock,starlette,GHSA-7f5h-v6xp-fcq8,">= 0.39.0, <= 0.49.0",0.49.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/246
+245,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,sglang,GHSA-9w53-xr52-mwgj,<= 0.5.3,0.5.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/245
+244,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-3f6c-7fw2-ppm4,">= 0.5.0, < 0.11.0",0.11.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/244
+243,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-6fvq-23cw-5628,">= 0.5.1, < 0.11.0",0.11.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/243
+242,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-wr9h-g72x-mwhm,< 0.11.0,0.11.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/242
+241,critical,deepanalyze/SkyRL/skyrl-train/uv.lock,ray,GHSA-6wgj-66m2-xxp2,<= 2.49.2,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/241
+240,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,transformers,GHSA-4w7r-h757-3r74,< 4.53.0,4.53.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/240
+239,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,transformers,GHSA-rcv9-qm8p-9p6j,< 4.53.0,4.53.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/239
+238,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,transformers,GHSA-59p9-h35m-wg4g,< 4.53.0,4.53.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/238
+237,high,deepanalyze/SkyRL/skyrl-train/uv.lock,xgrammar,GHSA-5cmr-4px5-23pc,< 0.1.21,0.1.21,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/237
+236,high,deepanalyze/SkyRL/skyrl-train/uv.lock,vllm,GHSA-rxc4-3w6r-4v47,">= 0.1.0, < 0.10.1.1",0.10.1.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/236
+235,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,transformers,GHSA-9356-575x-2w9m,< 4.53.0,4.53.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/235
+234,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,starlette,GHSA-2c2j-9gv5-cj73,< 0.47.2,0.47.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/234
+233,low,deepanalyze/SkyRL/skyrl-train/uv.lock,aiohttp,GHSA-9548-qrrj-x5pj,< 3.12.14,3.12.14,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/233
+232,high,deepanalyze/SkyRL/skyrl-train/uv.lock,pillow,GHSA-xg8h-j46f-w952,">= 11.2.0, < 11.3.0",11.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/232
+231,medium,deepanalyze/SkyRL/skyrl-train/uv.lock,torch,GHSA-887c-mr87-cxwp,<= 2.7.1,2.8.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/231
+230,low,deepanalyze/SkyRL/skyrl-train/uv.lock,torch,GHSA-3749-ghw9-m3mg,< 2.7.1-rc1,2.7.1-rc1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/230
+229,high,deepanalyze/SkyRL/skyrl-train/pyproject.toml,ray,GHSA-hhrp-gw25-jr43,< 2.56.0,2.56.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/229
+228,medium,deepanalyze/SkyRL/skyrl-train/pyproject.toml,ray,GHSA-q5fh-2hc8-f6rq,< 2.54.0,2.54.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/228
+227,critical,deepanalyze/SkyRL/skyrl-train/pyproject.toml,ray,GHSA-gx77-xgc2-4888,<= 2.52.0,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/227
+226,critical,deepanalyze/SkyRL/skyrl-train/pyproject.toml,ray,GHSA-q279-jhrf-cc6v,< 2.52.0,2.52.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/226
+225,critical,deepanalyze/SkyRL/skyrl-train/pyproject.toml,ray,GHSA-6wgj-66m2-xxp2,<= 2.49.2,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/225
+224,medium,deepanalyze/SkyRL/skyrl-gym/uv.lock,idna,GHSA-65pc-fj4g-8rjx,< 3.15,3.15,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/224
+223,high,deepanalyze/SkyRL/skyrl-gym/uv.lock,urllib3,GHSA-qccp-gfcp-xxvc,">= 1.23, < 2.7.0",2.7.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/223
+222,medium,deepanalyze/SkyRL/skyrl-gym/uv.lock,pytest,GHSA-6w46-j5rx-g56g,< 9.0.3,9.0.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/222
+221,low,deepanalyze/SkyRL/skyrl-gym/uv.lock,Pygments,GHSA-5239-wwwm-4pmq,< 2.20.0,2.20.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/221
+220,medium,deepanalyze/SkyRL/skyrl-gym/uv.lock,requests,GHSA-gc5v-m9x4-r6x2,< 2.33.0,2.33.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/220
+219,high,deepanalyze/SkyRL/skyrl-gym/uv.lock,urllib3,GHSA-38jv-5279-wg99,">= 1.22, < 2.6.3",2.6.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/219
+218,high,deepanalyze/SkyRL/skyrl-gym/uv.lock,urllib3,GHSA-2xpw-w6gg-jr37,">= 1.0, < 2.6.0",2.6.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/218
+217,high,deepanalyze/SkyRL/skyrl-gym/uv.lock,urllib3,GHSA-gm62-xv2j-4w53,">= 1.24, < 2.6.0",2.6.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/217
+216,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-94p4-4cq8-9g67,<= 3.1.53,3.1.55,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/216
+215,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-r9mr-m37c-5fr3,<= 3.1.53,3.1.54,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/215
+214,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-6p8h-3wgx-97gf,<= 3.1.53,3.1.54,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/214
+213,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-fjr4-x663-mwxc,<= 3.1.53,3.1.54,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/213
+212,high,deepanalyze/SkyRL/skyagent/uv.lock,gitpython,GHSA-3rp5-jjmw-4wv2,<= 3.1.52,3.1.53,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/212
+211,high,deepanalyze/SkyRL/skyagent/uv.lock,ray,GHSA-hhrp-gw25-jr43,< 2.56.0,2.56.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/211
+210,high,deepanalyze/SkyRL/skyagent/uv.lock,httplib2,GHSA-j5g9-f88f-gfj3,< 0.32.0,0.32.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/210
+209,low,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-72m8-9m7m-h278,< 1.82.0,1.82.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/209
+208,high,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-7488-6r32-c95q,< 1.84.0,1.84.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/208
+207,low,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-4g5m-c9r5-49xf,< 1.83.10,1.83.10,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/207
+206,medium,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-5jmr-gcrj-2c9q,< 1.83.7,1.83.7,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/206
+205,high,deepanalyze/SkyRL/skyagent/uv.lock,gitpython,GHSA-rwj8-pgh3-r573,<= 3.1.51,3.1.52,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/205
+204,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-956x-8gvw-wg5v,<= 3.1.50,3.1.51,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/204
+203,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-2f96-g7mh-g2hx,<= 3.1.50,3.1.51,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/203
+202,high,deepanalyze/SkyRL/skyagent/uv.lock,pyasn1,GHSA-hm4w-wwcw-mr6r,<= 0.6.3,0.6.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/202
+201,high,deepanalyze/SkyRL/skyagent/uv.lock,pyasn1,GHSA-8ppf-4f7h-5ppj,<= 0.6.3,0.6.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/201
+200,medium,deepanalyze/SkyRL/skyagent/uv.lock,setuptools,GHSA-h35f-9h28-mq5c,< 83.0.0,83.0.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/200
+199,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-9hw9-ch79-4vh6,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/199
+198,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-vjc4-5qp5-m44j,">= 8.2.0, < 12.3.0",12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/198
+197,high,deepanalyze/SkyRL/skyagent/uv.lock,Pillow,GHSA-jjj6-mw9f-p565,">= 5.1.0, < 12.3.0",12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/197
+196,high,deepanalyze/SkyRL/skyagent/uv.lock,Pillow,GHSA-6r8x-57c9-28j4,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/196
+195,medium,deepanalyze/SkyRL/skyagent/uv.lock,Pillow,GHSA-fj7v-r99m-22gq,">= 5.2.0, < 12.3.0",12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/195
+194,high,deepanalyze/SkyRL/skyagent/uv.lock,Pillow,GHSA-xj96-63gp-2gmr,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/194
+193,medium,deepanalyze/SkyRL/skyagent/uv.lock,Pillow,GHSA-4x4j-2g7c-83w6,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/193
+192,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-phj9-mv4w-65pm,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/192
+191,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-45hq-cxwh-f6vc,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/191
+190,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-5x94-69rx-g8h2,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/190
+189,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-8v84-f9pq-wr9x,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/189
+188,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-62p4-gmf7-7g93,< 12.3.0,12.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/188
+187,high,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-jhmp-mqwm-3gq8,< 6.5.3,6.5.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/187
+186,high,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-c98p-7wgm-6p64,< 6.5.3,6.5.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/186
+185,medium,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-pr2v-jx2c-wg9f,< 6.5.3,6.5.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/185
+184,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-rwxx-mrjm-wc2m,< 0.24.0,0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/184
+183,low,deepanalyze/SkyRL/skyagent/uv.lock,torch,GHSA-rrmf-rvhw-rf47,<= 2.12.1,2.13.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/183
+182,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-6c4r-fmh3-7rh8,">= 0.5.5, < 0.18.0",0.18.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/182
+181,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-7h4p-rffg-7823,">= 0.8.5, <= 0.23.0",0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/181
+180,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-5jv2-g5wq-cmr4,">= 0.5.5, < 0.24.0",0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/180
+179,high,deepanalyze/SkyRL/skyagent/uv.lock,mcp,GHSA-vj7q-gjh5-988w,< 1.28.1,1.28.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/179
+178,high,deepanalyze/SkyRL/skyagent/uv.lock,mcp,GHSA-jpw9-pfvf-9f58,<= 1.27.1,1.27.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/178
+177,low,deepanalyze/SkyRL/skyagent/uv.lock,streamlit,GHSA-vqwp-45wm-r9r5,< 1.53.1,1.53.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/177
+176,high,deepanalyze/SkyRL/skyagent/uv.lock,json-repair,GHSA-xf7x-x43h-rpqh,< 0.60.1,0.60.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/176
+175,high,deepanalyze/SkyRL/skyagent/uv.lock,transformers,GHSA-fgcw-684q-jj6r,< 5.5.0,5.5.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/175
+174,high,deepanalyze/SkyRL/skyagent/uv.lock,soupsieve,GHSA-836r-79rf-4m37,<= 2.8.3,2.8.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/174
+173,high,deepanalyze/SkyRL/skyagent/uv.lock,soupsieve,GHSA-2wc2-fm75-p42x,<= 2.8.3,2.8.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/173
+172,high,deepanalyze/SkyRL/skyagent/uv.lock,transformers,GHSA-29pf-2h5f-8g72,< 5.3.0,5.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/172
+171,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-98f3-hwg4-4rf7,<= 0.19.0,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/171
+170,high,deepanalyze/SkyRL/skyagent/uv.lock,python-socketio,GHSA-5w7q-77mv-v69f,<= 5.16.1,5.16.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/170
+169,high,deepanalyze/SkyRL/skyagent/uv.lock,python-engineio,GHSA-cgwc-pv48-fhj5,<= 4.13.1,4.13.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/169
+168,high,deepanalyze/SkyRL/skyagent/uv.lock,python-engineio,GHSA-m9gh-vj53-gvh9,<= 4.13.1,4.13.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/168
+167,high,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-wpfp-gwwc-vwq6,< 1.83.10,1.83.10,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/167
+166,high,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-qrc4-49gv-mv9m,< 1.83.14,1.83.14,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/166
+165,high,deepanalyze/SkyRL/skyagent/uv.lock,msgpack,GHSA-6v7p-g79w-8964,<= 1.2.0,1.2.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/165
+164,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-6pr9-rp53-2pmc,<= 0.23.0,0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/164
+163,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-hgg8-fqqc-vfmw,<= 0.23.0,0.24.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/163
+162,critical,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-4xpc-pv4p-pm3w,< 1.84.0,1.84.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/162
+161,critical,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-94f4-hr76-p5j6,">= 0.3.0, < 0.22.0",0.22.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/161
+160,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-q8gq-377p-jq3r,< 0.22.0,0.22.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/160
+159,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-p4gq-832x-fm9v,<= 3.9.4,3.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/159
+158,high,deepanalyze/SkyRL/skyagent/uv.lock,starlette,GHSA-82w8-qh3p-5jfq,">= 0.4.1, < 1.3.1",1.3.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/158
+157,low,deepanalyze/SkyRL/skyagent/uv.lock,Starlette,GHSA-jp82-jpqv-5vv3,< 1.3.0,1.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/157
+156,medium,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-pw6j-qg29-8w7f,<= 6.5.6,6.5.7,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/156
+155,high,deepanalyze/SkyRL/skyagent/uv.lock,python-multipart,GHSA-5rvq-cxj2-64vf,< 0.0.30,0.0.30,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/155
+154,low,deepanalyze/SkyRL/skyagent/uv.lock,python-multipart,GHSA-v9pg-7xvm-68hf,< 0.0.31,0.0.31,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/154
+153,low,deepanalyze/SkyRL/skyagent/uv.lock,python-multipart,GHSA-6jv3-5f52-599m,< 0.0.30,0.0.30,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/153
+152,low,deepanalyze/SkyRL/skyagent/uv.lock,python-multipart,GHSA-vffw-93wf-4j4q,< 0.0.30,0.0.30,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/152
+151,high,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-mgf9-4vpg-hj56,< 6.5.6,6.5.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/151
+150,high,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-3x9g-8vmp-wqvf,< 6.5.6,6.5.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/150
+149,high,deepanalyze/SkyRL/skyagent/uv.lock,starlette,GHSA-wqp7-x3pw-xc5r,< 1.1.0,1.1.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/149
+148,medium,deepanalyze/SkyRL/skyagent/uv.lock,starlette,GHSA-x746-7m8f-x49c,< 1.1.0,1.1.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/148
+147,high,deepanalyze/SkyRL/skyagent/uv.lock,cryptography,GHSA-537c-gmf6-5ccf,">= 0.5.0, < 48.0.1",48.0.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/147
+146,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-xcgm-r5h9-7989,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/146
+145,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-4m7w-qmgq-4wj5,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/145
+144,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-9x8q-7h8h-wcw9,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/144
+143,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-4fvr-rgm6-gqmc,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/143
+142,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-g3cq-j2xw-wf74,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/142
+141,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-63hw-fmq6-xxg2,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/141
+140,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-hpj7-wq8m-9hgp,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/140
+139,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-2fqr-mr3j-6wp8,<= 3.14.0,3.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/139
+138,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-m6qw-4cw2-hm4m,<= 3.13.5,3.14.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/138
+137,medium,deepanalyze/SkyRL/skyagent/uv.lock,pyjwt,GHSA-w7vc-732c-9m39,">= 2.8.0, <= 2.12.1",2.13.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/137
+135,high,deepanalyze/SkyRL/skyagent/uv.lock,pyjwt,GHSA-xgmm-8j9v-c9wx,< 2.13.0,2.13.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/135
+134,medium,deepanalyze/SkyRL/skyagent/uv.lock,pyjwt,GHSA-jq35-7prp-9v3f,">= 2.9.0, < 2.13.0",2.13.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/134
+132,low,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-cx3h-4qpv-8hc9,< 6.5.6,6.5.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/132
+131,low,deepanalyze/SkyRL/skyagent/uv.lock,torch,GHSA-qfhq-4f3w-5fph,< 2.10.0,2.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/131
+130,medium,deepanalyze/SkyRL/skyagent/uv.lock,torch,GHSA-vgrw-7cvw-pwgx,< 2.9.1,2.9.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/130
+129,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-3ww4-5jv9-j5gm,< 0.22.0,0.22.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/129
+128,medium,deepanalyze/SkyRL/skyagent/uv.lock,dulwich,GHSA-xrvj-v92f-53gj,">= 0.1.0, < 1.2.5",1.2.5,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/128
+127,high,deepanalyze/SkyRL/skyagent/uv.lock,pyarrow,GHSA-rgxp-2hwp-jwgg,">= 15.0.0, < 23.0.1",23.0.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/127
+126,medium,deepanalyze/SkyRL/skyagent/uv.lock,starlette,GHSA-86qp-5c8j-p5mr,<= 1.0.0,1.0.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/126
+125,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-hg6j-4rv6-33pg,< 3.14.0,3.14.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/125
+124,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-jg22-mg44-37j8,< 3.14.0,3.14.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/124
+123,high,deepanalyze/SkyRL/skyagent/uv.lock,dulwich,GHSA-897w-fcg9-f6xj,">= 0.10.0, < 1.2.5",1.2.5,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/123
+122,medium,deepanalyze/SkyRL/skyagent/uv.lock,idna,GHSA-65pc-fj4g-8rjx,< 3.15,3.15,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/122
+121,high,deepanalyze/SkyRL/skyagent/uv.lock,urllib3,GHSA-qccp-gfcp-xxvc,">= 1.23, < 2.7.0",2.7.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/121
+120,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-mv93-w799-cj2w,<= 3.1.49,3.1.50,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/120
+119,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-v87r-6q3f-2j67,<= 3.1.48,3.1.49,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/119
+118,high,deepanalyze/SkyRL/skyagent/uv.lock,python-multipart,GHSA-pp6c-gr5w-3c5g,< 0.0.27,0.0.27,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/118
+117,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-7545-fcxq-7j24,<= 3.1.47,3.1.48,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/117
+116,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-68j8-pq59-fqgm,<= 3.9.2,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/116
+115,low,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-x368-4g9h-fvv4,< 0.19.1,0.19.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/115
+114,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-hpv8-x276-m59f,">= 0.6.1, < 0.20.0",0.20.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/114
+113,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-pwv6-vv43-88gr,">= 10.3.0, < 12.2.0",12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/113
+112,medium,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-r73j-pqj5-w3x7,">= 4.2.0, < 12.2.0",12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/112
+111,medium,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-wjx4-4jcj-g98j,< 12.2.0,12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/111
+110,medium,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-5xmw-vc9v-4wf2,">= 11.2.1, < 12.2.0",12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/110
+109,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-rpm5-65cw-6hj4,">= 3.1.30, < 3.1.47",3.1.47,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/109
+108,high,deepanalyze/SkyRL/skyagent/uv.lock,GitPython,GHSA-x2qx-6953-8485,< 3.1.47,3.1.47,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/108
+107,high,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-v4p8-mg3p-g94g,">= 1.74.2, < 1.83.7",1.83.7,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/107
+106,low,deepanalyze/SkyRL/skyagent/uv.lock,poetry,GHSA-73h3-mf4w-8647,< 2.3.4,2.3.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/106
+105,high,deepanalyze/SkyRL/skyagent/uv.lock,lxml,GHSA-vfmq-68hx-4jfw,< 6.1.0,6.1.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/105
+104,medium,deepanalyze/SkyRL/skyagent/uv.lock,python-dotenv,GHSA-mf9w-mj56-hr94,< 1.2.2,1.2.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/104
+103,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-h8wq-7xc4-p3qx,< 3.9.3,3.9.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/103
+102,medium,deepanalyze/SkyRL/skyagent/uv.lock,python-multipart,GHSA-mj87-hwqh-73pj,< 0.0.26,0.0.26,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/102
+101,medium,deepanalyze/SkyRL/skyagent/uv.lock,gdown,GHSA-76hw-p97h-883f,<= 5.2.1,5.2.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/101
+100,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-whj4-6x5x-4v2j,">= 10.3.0, < 12.2.0",12.2.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/100
+99,medium,deepanalyze/SkyRL/skyagent/uv.lock,cryptography,GHSA-p423-j2cm-9vmq,">= 45.0.0, < 46.0.7",46.0.7,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/99
+98,medium,deepanalyze/SkyRL/skyagent/uv.lock,transformers,GHSA-69w3-r845-3855,< 5.0.0rc3,5.0.0rc3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/98
+97,high,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-69x8-hrgq-fjj8,< 1.83.0,1.83.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/97
+96,high,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-fqwm-6jpj-5wxc,< 6.5.5,6.5.5,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/96
+95,critical,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-jjhc-v7c2-5hh6,< 1.83.0,1.83.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/95
+94,high,deepanalyze/SkyRL/skyagent/uv.lock,litellm,GHSA-53mr-6c8q-9789,< 1.83.0,1.83.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/94
+93,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-pq5c-rjhq-qp7p,">= 0.7.0, < 0.19.0",0.19.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/93
+92,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-3mwp-wvh9-7528,">= 0.1.0, < 0.19.0",0.19.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/92
+91,high,deepanalyze/SkyRL/skyagent/uv.lock,poetry,GHSA-2599-h6xx-hpxp,">= 1.4.0, <= 2.3.2",2.3.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/91
+90,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-c427-h43c-vf67,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/90
+89,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-63hf-3vf5-4wqf,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/89
+88,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-mwh4-6h8g-pg8w,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/88
+87,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-966j-vmvw-g2g9,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/87
+86,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-3wq7-rqq7-wx6j,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/86
+85,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-m5qp-6w8w-w647,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/85
+84,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-p998-jp59-783m,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/84
+83,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-2vrm-gr82-f7m5,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/83
+82,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-hcc4-c3v8-rx92,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/82
+81,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-w2fm-2cpv-w7v5,<= 3.13.3,3.13.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/81
+80,low,deepanalyze/SkyRL/skyagent/uv.lock,Pygments,GHSA-5239-wwwm-4pmq,< 2.20.0,2.20.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/80
+79,low,deepanalyze/SkyRL/skyagent/uv.lock,cryptography,GHSA-m959-cc7f-wv43,< 46.0.6,46.0.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/79
+78,medium,deepanalyze/SkyRL/skyagent/uv.lock,Streamlit,GHSA-7p48-42j8-8846,< 1.54.0,1.54.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/78
+77,medium,deepanalyze/SkyRL/skyagent/uv.lock,requests,GHSA-gc5v-m9x4-r6x2,< 2.33.0,2.33.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/77
+76,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-469j-vmhf-r6v7,<= 3.9.2,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/76
+75,high,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-jm6w-m3j8-898g,<= 3.9.3,3.9.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/75
+74,medium,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-gfwx-w7gr-fvh7,<= 3.9.3,3.9.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/74
+73,medium,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-rf74-v2fm-23pw,<= 3.9.3,3.9.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/73
+72,high,deepanalyze/SkyRL/skyagent/uv.lock,pyasn1,GHSA-jr27-m4p2-rc6r,<= 0.6.2,0.6.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/72
+71,high,deepanalyze/SkyRL/skyagent/uv.lock,PyJWT,GHSA-752w-5fwx-jx9f,<= 2.11.0,2.12.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/71
+70,high,deepanalyze/SkyRL/skyagent/uv.lock,orjson,GHSA-hx9q-6w63-j58v,< 3.11.6,3.11.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/70
+69,high,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-qjxf-f2mg-c6mc,<= 6.5.4,6.5.5,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/69
+68,medium,deepanalyze/SkyRL/skyagent/uv.lock,tornado,GHSA-78cv-mqj4-43f7,<= 6.5.4,6.5.5,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/68
+67,high,deepanalyze/SkyRL/skyagent/uv.lock,xgrammar,GHSA-7rgv-gqhr-fxg3,<= 0.1.31,0.1.32,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/67
+66,high,deepanalyze/SkyRL/skyagent/uv.lock,google-cloud-aiplatform,GHSA-qv8j-hgpc-vrq8,">= 1.98.0, < 1.131.0",1.131.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/66
+65,high,deepanalyze/SkyRL/skyagent/uv.lock,google-cloud-aiplatform,GHSA-wh2j-26j7-9728,">= 1.21.0, < 1.133.0",1.133.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/65
+64,medium,deepanalyze/SkyRL/skyagent/uv.lock,ray,GHSA-q5fh-2hc8-f6rq,< 2.54.0,2.54.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/64
+63,low,deepanalyze/SkyRL/skyagent/uv.lock,flask,GHSA-68rp-wp8r-4726,< 3.1.3,3.1.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/63
+62,medium,deepanalyze/SkyRL/skyagent/uv.lock,werkzeug,GHSA-29vq-49wr-vm6x,< 3.1.6,3.1.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/62
+61,critical,deepanalyze/SkyRL/skyagent/uv.lock,nltk,GHSA-7p94-766c-hgjp,<= 3.9.2,3.9.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/61
+60,medium,deepanalyze/SkyRL/skyagent/uv.lock,diskcache,GHSA-w8v5-vhqr-4h9v,<= 5.6.3,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/60
+59,high,deepanalyze/SkyRL/skyagent/uv.lock,pillow,GHSA-cfh3-3jmp-rvhc,">= 10.3.0, < 12.1.1",12.1.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/59
+58,high,deepanalyze/SkyRL/skyagent/uv.lock,cryptography,GHSA-r6ph-v2qm-q3c2,<= 46.0.4,46.0.5,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/58
+57,high,deepanalyze/SkyRL/skyagent/uv.lock,protobuf,GHSA-7gcm-g887-7qv7,< 5.29.6,5.29.6,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/57
+56,high,deepanalyze/SkyRL/skyagent/uv.lock,text-generation,GHSA-j7x9-7j54-2v3h,< 3.3.7,3.3.7,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/56
+55,critical,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-4r2x-xpjr-7cvv,">= 0.8.3, < 0.14.1",0.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/55
+54,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-qh4c-xf7m-gxfc,< 0.14.1,0.14.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/54
+53,high,deepanalyze/SkyRL/skyagent/uv.lock,python-multipart,GHSA-wp53-j4wj-2cfg,< 0.0.22,0.0.22,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/53
+52,high,deepanalyze/SkyRL/skyagent/uv.lock,sentencepiece,GHSA-38vq-g6vr-w8wf,< 0.2.1,0.2.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/52
+51,high,deepanalyze/SkyRL/skyagent/uv.lock,pyasn1,GHSA-63vm-454h-vhhq,= 0.6.1,0.6.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/51
+50,medium,deepanalyze/SkyRL/skyagent/uv.lock,virtualenv,GHSA-597g-3phw-6986,< 20.36.1,20.36.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/50
+49,medium,deepanalyze/SkyRL/skyagent/uv.lock,filelock,GHSA-qmgc-5h2g-mvrw,< 3.20.3,3.20.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/49
+48,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-grg2-63fw-f2qr,">= 0.6.4, < 0.12.0",0.12.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/48
+47,medium,deepanalyze/SkyRL/skyagent/uv.lock,Werkzeug,GHSA-87hc-h4r5-73f7,< 3.1.5,3.1.5,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/47
+46,high,deepanalyze/SkyRL/skyagent/uv.lock,urllib3,GHSA-38jv-5279-wg99,">= 1.22, < 2.6.3",2.6.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/46
+45,medium,deepanalyze/SkyRL/skyagent/uv.lock,PyNaCl,GHSA-mrfv-m5wm-5w6w,< 1.6.2,1.6.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/45
+44,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-fh55-r93g-j68g,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/44
+43,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-g84x-mcqj-x9qq,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/43
+42,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-6jhg-hg63-jvvf,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/42
+41,medium,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-jj3x-wxrx-4x23,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/41
+40,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-54jq-c3m8-4m76,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/40
+39,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-mqqc-3gqh-h2x8,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/39
+38,low,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-69f9-5gxw-wvc2,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/38
+37,high,deepanalyze/SkyRL/skyagent/uv.lock,aiohttp,GHSA-6mq8-rvhq-8wgg,<= 3.13.2,3.13.3,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/37
+36,medium,deepanalyze/SkyRL/skyagent/uv.lock,marshmallow,GHSA-428g-f7cq-pgp5,">= 3.0.0rc1, < 3.26.2",3.26.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/36
+35,medium,deepanalyze/SkyRL/skyagent/uv.lock,filelock,GHSA-w853-jp5j-5j7f,< 3.20.1,3.20.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/35
+34,high,deepanalyze/SkyRL/skyagent/uv.lock,urllib3,GHSA-2xpw-w6gg-jr37,">= 1.0, < 2.6.0",2.6.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/34
+33,high,deepanalyze/SkyRL/skyagent/uv.lock,urllib3,GHSA-gm62-xv2j-4w53,">= 1.24, < 2.6.0",2.6.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/33
+32,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-9pcc-gvx5-r5wm,">= 0.5.2, < 0.10.0",0.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/32
+31,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-8fr4-5q9j-m8gm,< 0.11.1,0.11.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/31
+30,high,deepanalyze/SkyRL/skyagent/uv.lock,mcp,GHSA-9h52-p55h-vw2f,< 1.23.0,1.23.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/30
+29,medium,deepanalyze/SkyRL/skyagent/uv.lock,werkzeug,GHSA-hgf8-39gv-g3f2,< 3.1.4,3.1.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/29
+28,critical,deepanalyze/SkyRL/skyagent/uv.lock,ray,GHSA-gx77-xgc2-4888,<= 2.52.0,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/28
+27,medium,deepanalyze/SkyRL/skyagent/uv.lock,fonttools,GHSA-768j-98cg-p3fv,">= 4.33.0, < 4.60.2",4.60.2,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/27
+26,critical,deepanalyze/SkyRL/skyagent/uv.lock,ray,GHSA-q279-jhrf-cc6v,< 2.52.0,2.52.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/26
+25,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-69j4-grxj-j64p,">= 0.5.5, < 0.11.1",0.11.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/25
+24,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-pmqf-x6x8-p7qw,">= 0.5.5, < 0.11.1",0.11.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/24
+23,high,deepanalyze/SkyRL/skyagent/uv.lock,starlette,GHSA-7f5h-v6xp-fcq8,">= 0.39.0, <= 0.49.0",0.49.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/23
+22,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-3f6c-7fw2-ppm4,">= 0.5.0, < 0.11.0",0.11.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/22
+21,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-6fvq-23cw-5628,">= 0.5.1, < 0.11.0",0.11.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/21
+20,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-wr9h-g72x-mwhm,< 0.11.0,0.11.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/20
+19,medium,deepanalyze/SkyRL/skyagent/uv.lock,python-socketio,GHSA-g8c6-8fjj-2r4m,">= 0.8.0, < 5.14.0",5.14.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/19
+18,critical,deepanalyze/SkyRL/skyagent/uv.lock,ray,GHSA-6wgj-66m2-xxp2,<= 2.49.2,,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/18
+17,medium,deepanalyze/SkyRL/skyagent/uv.lock,h2,GHSA-847f-9342-265h,< 4.3.0,4.3.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/17
+16,high,deepanalyze/SkyRL/skyagent/uv.lock,xgrammar,GHSA-5cmr-4px5-23pc,< 0.1.21,0.1.21,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/16
+15,high,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-rxc4-3w6r-4v47,">= 0.1.0, < 0.10.1.1",0.10.1.1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/15
+14,high,deepanalyze/SkyRL/skyagent/uv.lock,mcp,GHSA-3qhf-m339-9g5v,< 1.9.4,1.9.4,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/14
+13,high,deepanalyze/SkyRL/skyagent/uv.lock,mcp,GHSA-j975-95f5-7wqh,< 1.10.0,1.10.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/13
+12,medium,deepanalyze/SkyRL/skyagent/uv.lock,torch,GHSA-887c-mr87-cxwp,<= 2.7.1,2.8.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/12
+11,low,deepanalyze/SkyRL/skyagent/uv.lock,torch,GHSA-3749-ghw9-m3mg,< 2.7.1-rc1,2.7.1-rc1,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/11
+10,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-vrq3-r879-7m65,">= 0.8.0, < 0.9.0",0.9.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/10
+9,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-9hcf-v7m4-6m2j,">= 0.8.0, < 0.9.0",0.9.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/9
+8,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-6qc9-v4r8-22xg,">= 0.8.0, < 0.9.0",0.9.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/8
+7,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-c65p-x677-fgj6,">= 0.7.0, < 0.9.0",0.9.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/7
+6,low,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-4qjh-9fv9-r85r,< 0.9.0,0.9.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/6
+5,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-j828-28rj-hfhp,">= 0.6.3, < 0.9.0",0.9.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/5
+4,medium,deepanalyze/SkyRL/skyagent/uv.lock,vllm,GHSA-w6q7-j642-7c25,">= 0.6.4, < 0.9.0",0.9.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/4
+3,medium,deepanalyze/SkyRL/skyagent/uv.lock,xgrammar,GHSA-389x-67px-mjg3,< 0.1.18,0.1.18,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/3
+2,medium,deepanalyze/SkyRL/skyagent/uv.lock,text-generation,GHSA-qq99-p57r-g3v7,< 2.0.0,2.0.0,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/2
+1,medium,deepanalyze/SkyRL/skyagent/uv.lock,PyPDF2,GHSA-4vvm-4w3v-6mr8,">= 2.2.0, <= 3.0.1",,,retired_training_component,https://github.com/moongou/DeepAnalyze/security/dependabot/1

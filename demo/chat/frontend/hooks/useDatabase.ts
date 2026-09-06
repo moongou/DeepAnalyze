@@ -4,6 +4,8 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { API_URLS, type ModelProviderConfig } from "@/lib/config";
 import { useToast } from "@/hooks/use-toast";
+import { getStoredAuthToken } from "@/lib/auth";
+import { parseDockerFix, notifyDockerFix } from "@/lib/dockerFix";
 
 interface DbConfig {
   host: string;
@@ -18,6 +20,7 @@ interface DbConfig {
   logview_host?: string;
   quota_name?: string;
   endpoint_mode?: string;
+  schema?: string;
 }
 
 interface UseDatabaseOptions {
@@ -25,6 +28,11 @@ interface UseDatabaseOptions {
   currentUser: string | null;
   modelProviderConfig: ModelProviderConfig;
   onRefreshWorkspace: () => Promise<void>;
+}
+
+export interface MaxComputeTableItem {
+  name: string;
+  display_name: string;
 }
 
 export const normalizeDbType = (type: string): string => {
@@ -81,6 +89,16 @@ export const isEndpointStyleDbType = (type: string): boolean => isOdpsType(type)
 export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRefreshWorkspace }: UseDatabaseOptions) {
   const { toast } = useToast();
 
+  // 统一处理数据库错误：剥离 docker 修复命令标记后 toast，并把修复命令弹窗推给界面
+  const reportDbError = useCallback((error: unknown, prefix: string) => {
+    const raw = error instanceof Error ? error.message : "未知错误";
+    const { cleanMessage, commands } = parseDockerFix(raw);
+    toast({ description: `${prefix}: ${cleanMessage}`, variant: "destructive" });
+    if (commands.length > 0) {
+      notifyDockerFix({ title: prefix, message: cleanMessage, commands });
+    }
+  }, [toast]);
+
   const [showDialog, setShowDialog] = useState(false);
   const [dbType, setDbType] = useState("mysql");
   const [dbConfig, setDbConfig] = useState<DbConfig>({
@@ -99,6 +117,12 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   const [availableDatabaseNames, setAvailableDatabaseNames] = useState<string[]>([]);
   const [isLoadingDatabaseNames, setIsLoadingDatabaseNames] = useState(false);
   const [databaseListError, setDatabaseListError] = useState("");
+  const [maxComputeTables, setMaxComputeTables] = useState<MaxComputeTableItem[]>([]);
+  const [maxComputeTableTotal, setMaxComputeTableTotal] = useState(0);
+  const [maxComputeTableMatched, setMaxComputeTableMatched] = useState(0);
+  const [maxComputeTableOffset, setMaxComputeTableOffset] = useState(0);
+  const [isLoadingMaxComputeTables, setIsLoadingMaxComputeTables] = useState(false);
+  const [maxComputeTableError, setMaxComputeTableError] = useState("");
   const [dbContextSummary, setDbContextSummary] = useState("");
   const [dbKnowledgeSummary, setDbKnowledgeSummary] = useState("");
   const [dbKnowledgeUpdatedAt, setDbKnowledgeUpdatedAt] = useState<string | null>(null);
@@ -155,6 +179,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
                   tunnel_endpoint: (dbConfig.tunnel_endpoint || "").trim(),
                   logview_host: (dbConfig.logview_host || "").trim(),
                   quota_name: (dbConfig.quota_name || "").trim(),
+                  schema: (dbConfig.schema || "").trim(),
                   endpoint_mode: (dbConfig.endpoint_mode || "public").trim() },
       };
     }
@@ -258,16 +283,50 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         setDbConfig((prev) => ({ ...prev, database: firstDatabaseName }));
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "无法获取数据库列表";
+      const rawMessage = error instanceof Error ? error.message : "无法获取数据库列表";
+      const { cleanMessage, commands } = parseDockerFix(rawMessage);
       setAvailableDatabaseNames([]);
-      setDatabaseListError(message);
+      setDatabaseListError(cleanMessage);
       if (!options?.silent) {
-        toast({ description: `获取数据库列表失败: ${message}`, variant: "destructive" });
+        toast({ description: `获取数据库列表失败: ${cleanMessage}`, variant: "destructive" });
+        if (commands.length > 0) {
+          notifyDockerFix({ title: "获取数据库列表失败", message: cleanMessage, commands });
+        }
       }
     } finally {
       setIsLoadingDatabaseNames(false);
     }
   }, [dbType, dbConfig, toast]);
+
+  const fetchMaxComputeTables = useCallback(async (query = "", offset = 0) => {
+    const payload = buildPayload();
+    if (!payload || normalizeDbType(dbType) !== "maxcompute") return;
+    setIsLoadingMaxComputeTables(true);
+    setMaxComputeTableError("");
+    try {
+      const response = await fetch(API_URLS.DB_TABLES, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, query: query.trim(), offset, limit: 50 }),
+      });
+      const data = await response.json();
+      if (!data.success) throw new Error(data.message || "无法读取 MaxCompute 表名");
+      setMaxComputeTables(Array.isArray(data.tables) ? data.tables : []);
+      setMaxComputeTableTotal(Number(data.total_available || 0));
+      setMaxComputeTableMatched(Number(data.total_matched || 0));
+      setMaxComputeTableOffset(Number(data.offset || 0));
+    } catch (error) {
+      const rawMessage = error instanceof Error ? error.message : "无法读取 MaxCompute 表名";
+      const { cleanMessage, commands } = parseDockerFix(rawMessage);
+      setMaxComputeTables([]);
+      setMaxComputeTableError(cleanMessage);
+      if (commands.length > 0) {
+        notifyDockerFix({ title: "读取 MaxCompute 表失败", message: cleanMessage, commands });
+      }
+    } finally {
+      setIsLoadingMaxComputeTables(false);
+    }
+  }, [buildPayload, dbType]);
 
   const testConnectionMutation = useMutation({
     mutationFn: async () => {
@@ -284,14 +343,38 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       }
       return data;
     },
-    onSuccess: () => {
-      toast({ description: "数据库连接测试成功！" });
+    onSuccess: (data) => {
+      const isMc = normalizeDbType(dbType) === "maxcompute";
+      let description = "数据库连接测试成功！";
+      let variant: "default" | "destructive" | undefined = undefined;
+
+      if (isMc && data.query_ok === true) {
+        description = "数据库连接成功，查询取数验证通过！";
+      } else if (isMc && data.metadata_readable === false) {
+        description = "认证成功，但表元数据读取受限，可能无法读取表与查询数据。";
+        variant = "destructive";
+      } else if (isMc && data.metadata_readable === true) {
+        const rawQueryMessage = data.query_message ? String(data.query_message) : "";
+        const { cleanMessage, commands } = parseDockerFix(rawQueryMessage);
+        const detail = cleanMessage ? ` ${cleanMessage.slice(0, 160)}` : "";
+        description = `连接成功，可读取表元数据，但查询取数验证未通过。${detail}`;
+        variant = "destructive";
+        if (commands.length > 0) {
+          notifyDockerFix({ title: "查询取数验证失败", message: cleanMessage, commands });
+        }
+      }
+
+      toast({ description, variant });
       setIsDbTested(true);
       void fetchDatabaseNames({ silent: true });
+      if (isMc) {
+        setMaxComputeTableTotal(Number(data.table_count || 0));
+        void fetchMaxComputeTables("", 0);
+      }
     },
     onError: (error) => {
       if (error.message !== "invalid_payload") {
-        toast({ description: `连接失败: ${error.message}`, variant: "destructive" });
+        reportDbError(error, "连接失败");
       }
     },
   });
@@ -302,7 +385,10 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       if (!payload) throw new Error("invalid_payload");
       const res = await fetch(API_URLS.DB_GENERATE_SQL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(getStoredAuthToken() ? { Authorization: `Bearer ${getStoredAuthToken()}` } : {}),
+        },
         body: JSON.stringify({
           ...payload,
           prompt: dbPrompt,
@@ -317,7 +403,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       setDbGeneratedSql(data.sql);
     },
     onError: (error) => {
-      toast({ description: `生成失败: ${error.message}`, variant: "destructive" });
+      reportDbError(error, "生成失败");
     },
   });
 
@@ -353,7 +439,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       });
     },
     onError: (error) => {
-      toast({ description: `预览失败: ${error.message}`, variant: "destructive" });
+      reportDbError(error, "预览失败");
     },
   });
 
@@ -394,7 +480,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     },
     onError: (error) => {
       if (error.message !== "invalid_payload" && error.message !== "cancelled") {
-        toast({ description: `执行失败: ${error.message}`, variant: "destructive" });
+        reportDbError(error, "执行失败");
       }
     },
   });
@@ -445,7 +531,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     },
     onError: (error) => {
       if (error.message !== "invalid_payload") {
-        toast({ description: `导入数据库上下文失败: ${error.message}`, variant: "destructive" });
+        reportDbError(error, "导入数据库上下文失败");
       }
     },
   });
@@ -470,7 +556,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     },
     onError: (error) => {
       if (error.message !== "invalid_payload") {
-        toast({ description: `数据库关系图生成失败: ${error.message}`, variant: "destructive" });
+        reportDbError(error, "数据库关系图生成失败");
       }
     },
   });
@@ -478,6 +564,11 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   useEffect(() => {
     setIsDbTested(false);
     setDbSchemaGraph(null);
+    setMaxComputeTables([]);
+    setMaxComputeTableTotal(0);
+    setMaxComputeTableMatched(0);
+    setMaxComputeTableOffset(0);
+    setMaxComputeTableError("");
   }, [dbConfig, dbType]);
 
   useEffect(() => {
@@ -569,6 +660,12 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     availableDatabaseNames,
     isLoadingDatabaseNames,
     databaseListError,
+    maxComputeTables,
+    maxComputeTableTotal,
+    maxComputeTableMatched,
+    maxComputeTableOffset,
+    isLoadingMaxComputeTables,
+    maxComputeTableError,
     dbContextSummary,
     dbKnowledgeSummary,
     dbKnowledgeUpdatedAt,
@@ -579,6 +676,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     isLoadingSchemaGraph: loadSchemaGraphMutation.isPending,
     loadSchemaGraph,
     fetchDatabaseNames,
+    fetchMaxComputeTables,
     buildPayload,
     workspaceFilesRef,
   };
