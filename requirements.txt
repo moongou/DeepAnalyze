@@ -115,3 +115,9 @@ fonttools
 
 # Typed offline analytics artifacts; binary wheels are required in Docker.
 pyarrow==22.0.0
+
+# Offline PPTX semantic report compiler
+markdown-it-py==4.0.0
+
+# Office preview archive validation
+defusedxml==0.7.1

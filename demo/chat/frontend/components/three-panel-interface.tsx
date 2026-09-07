@@ -3,6 +3,8 @@ import { normalizeWorkspaceFileUrl as normalizeArtifactUrl, workspaceFetchUrl } 
 import { isCurrentAnalysisCallback } from "@/lib/analysis-activity-clock";
 import { buildAnalysisRetry, createAnalysisRetryContext, type AnalysisRetryContext } from "@/lib/analysis-retry";
 import { buildTaskSelectionSubmission } from "@/lib/task-selection-submit";
+import { OfficeFilePreview } from "@/components/office-file-preview";
+import { isOfficePreview } from "@/lib/office-preview";
 import { datasetRelativePath } from "@/lib/dataset-preview";
 import { extractStreamingDelta } from "@/lib/streaming-delta";
 
@@ -4188,11 +4190,12 @@ export function ThreePanelInterface() {
   const [previewTitle, setPreviewTitle] = useState<string>("");
   const [previewContent, setPreviewContent] = useState<string>("");
   const [previewType, setPreviewType] = useState<
-    "text" | "image" | "pdf" | "binary" | "dataset"
+    "text" | "image" | "pdf" | "binary" | "dataset" | "office"
   >("text");
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewDownloadUrl, setPreviewDownloadUrl] = useState<string>("");
   const previewScrollRef = useRef<HTMLDivElement>(null);
+  const previewRequestRef = useRef(0);
   const [activeWorkspaceOutputCategory, setActiveWorkspaceOutputCategory] =
     useState<OutputCategoryId>("reports");
   const [isDownloadingOutputsZip, setIsDownloadingOutputsZip] =
@@ -6831,6 +6834,8 @@ ${analysisContent}
     target, window.location.origin, API_CONFIG.BACKEND_BASE_URL);
 
   const openPreview = async (file: WorkspaceFile) => {
+    const request = ++previewRequestRef.current;
+    const isCurrentPreview = () => request === previewRequestRef.current;
     const resolvedDownloadUrl = normalizeWorkspaceFileUrl(
       file.download_url || ""
     );
@@ -6842,7 +6847,13 @@ ${analysisContent}
     setIsPreviewOpen(true);
     setPreviewLoading(true);
 
-    const ext = (file.extension || "").toLowerCase();
+    const ext = normalizeWorkspaceExtension(file.name, file.extension);
+    if (isOfficePreview(ext)) {
+      setPreviewType("office");
+      setPreviewContent(resolvedDownloadUrl);
+      setPreviewLoading(false);
+      return;
+    }
     if (["png", "jpg", "jpeg", "gif", "svg", "webp"].includes(ext)) {
       setPreviewType("image");
       setPreviewContent(resolvedPreviewUrl);
@@ -6867,6 +6878,7 @@ ${analysisContent}
         });
         if (!response.ok) throw new Error("数据集预览失败，请检查会话权限及本地 Parquet 组件");
         const preview = await response.json();
+        if (!isCurrentPreview()) return;
         setPreviewType("dataset");
         setPreviewContent(JSON.stringify(preview, null, 2));
         return;
@@ -6876,6 +6888,7 @@ ${analysisContent}
       const res = await fetch(
         fileFetchTarget(target)
       );
+      if (!isCurrentPreview()) return;
       const contentType = res.headers.get("content-type") || "";
       if (!res.ok) throw new Error("failed to fetch preview");
       if (
@@ -6884,6 +6897,7 @@ ${analysisContent}
         contentType.includes("xml")
       ) {
         const text = await res.text();
+        if (!isCurrentPreview()) return;
         setPreviewType("text");
         setPreviewContent(text);
       } else {
@@ -6892,12 +6906,13 @@ ${analysisContent}
         setPreviewContent(resolvedDownloadUrl);
       }
     } catch (e) {
+      if (!isCurrentPreview()) return;
       setPreviewType(ext === "parquet" ? "dataset" : "binary");
       setPreviewContent(ext === "parquet"
         ? "数据集预览暂不可用。请检查当前会话权限、文件路径及服务端本地 Parquet 组件；仍可下载原文件。"
         : resolvedDownloadUrl);
     } finally {
-      setPreviewLoading(false);
+      if (isCurrentPreview()) setPreviewLoading(false);
     }
   };
 
@@ -10774,7 +10789,10 @@ ${analysisContent}
 
 
       {/* 文件预览弹窗 */}
-      <Dialog open={isPreviewOpen} onOpenChange={setIsPreviewOpen}>
+      <Dialog open={isPreviewOpen} onOpenChange={(open) => {
+        if (!open) previewRequestRef.current += 1;
+        setIsPreviewOpen(open);
+      }}>
         <DialogContent
           style={{
             width: "90vw",
@@ -10789,7 +10807,7 @@ ${analysisContent}
               {previewTitle}
             </DialogTitle>
             <DialogDescription className="sr-only">
-              预览当前工作区文件内容，支持图片、PDF 与文本文件查看。
+              预览当前工作区文件内容，支持图片、PDF、Word、PPT、Excel 与文本文件查看。
             </DialogDescription>
           </DialogHeader>
           <div
@@ -10800,6 +10818,8 @@ ${analysisContent}
               <div className="h-full flex items-center justify-center text-sm text-gray-500">
                 Loading...
               </div>
+            ) : previewType === "office" && isPreviewOpen ? (
+              <OfficeFilePreview key={`${sessionId}:${previewContent}`} title={previewTitle} downloadUrl={previewDownloadUrl} sessionId={sessionId} authorization={getAnalysisHistoryAuthHeaders().Authorization || ""} />
             ) : previewType === "image" ? (
               <div className="p-4 h-full flex items-center justify-center">
                 <img

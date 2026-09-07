@@ -47,6 +47,10 @@
 
 ## Parquet and Intranet Runtime
 
+- Office预览由 `office_preview.py` 认证路由与 `office_conversion.py` 本地转换提供，左侧文件入口使用私有Blob PDF。202轮询避免代理超时；不要接入公网Office查看器。Docker须包含Writer/Impress/Calc并通过 `docker/office_preview_smoke.py`。Excel当前仅打印预览，不宣称在线编辑/公式交互。
+
+- PPTX统一经 `agent_utils.generate_report_pptx` → `pptx_planner` → `pptx_renderer`；后端自动导出也复用该入口。不得再引入独立固定版式或截断长内容/仅保留前两图。图表缺失明确失败，旧报告原子保护；布局改动须实际渲染审查。离线构建执行 `docker/pptx_smoke.py`。
+
 - SQL 自动物化优先 Parquet，并保留兼容 CSV 与 metadata；数据库原生 Decimal/代码字符串须直接写入 Arrow，不能先经 DataFrame 推断转浮点。字段不支持时明确记录 CSV 降级；手动 Parquet 当前不支持 append。
 - 工作区文件 URL 统一使用 `frontend/lib/workspace-file-url.ts`，同源路径直接 fetch；不得重复添加 `/workspace-files` 或猜测插入 `generated`。Docker 内部 API 固定 8200，宿主映射可配置；Next 文件代理使用后端 `/workspace-files`。
 - 运行侧栏停滞时间按本地单调时钟观测事件变化，不得以浏览器时间直接减无时区服务器时间；新任务/停止/切换会话必须隔离旧异步结果。模型连接心跳不计作实际 token，连接失败及取消必须终止重试并清理迟到响应。

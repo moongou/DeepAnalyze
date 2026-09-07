@@ -6356,6 +6356,7 @@ async def get_workspace_public_file(file_path: str):
 
 # --- v1 path rewrite map (frontend expects /v1/*, backend has legacy paths) ---
 _V1_REWRITE = {
+    "/v1/office/preview": "/api/office/preview",
     "/v1/datasets/preview": "/api/datasets/preview",
     "/v1/datasets/export-csv": "/api/datasets/export-csv",
     "/v1/chat/completions":       "/chat/completions",
@@ -8769,6 +8770,7 @@ def get_system_prompt_with_fonts() -> str:
     generate_report_docx(markdown_text, "output.docx", title="分析报告")
     generate_report_pptx(markdown_text, "output.pptx", title="分析报告")
    ```
+    - **PPTX 编排**：沿用已验证报告内容，按目标与口径、核心发现与证据、反证和限制、核查建议组织章节；每节标题准确表达该页主题，图题注明口径与来源。调用上述PPTX工具自动分页、保留全部图片与可编辑表格，检查返回值；不要手工截断内容、重算已确认数字或用装饰强化未经证实的判断。
     - **变量必须先定义**：先显式定义 `markdown_text`（或从已写入的 md 文件读取文本）再调用导出函数，禁止直接使用未定义的 `report_md`、`report_markdown` 之类占位变量。
 
 2. **FPDF 2.x 中文支持（解决 Undefined font 错误）**：
@@ -12658,285 +12660,17 @@ def _save_pdf(md_text: str, base_name: str, workspace_dir: str, cover_note: Opti
 
 
 def _save_pptx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
-    """使用 python-pptx 生成 PPTX 报告，支持中文字体、图表嵌入和丰富排版
-
-    Args:
-        md_text: Markdown 格式的分析报告文本
-        base_name: 输出文件的基础名称（不含扩展名）
-        workspace_dir: 目标工作目录路径
-
-    Returns:
-        生成的 PPTX 文件路径，失败时返回 None
-    """
+    """Automatic exports share the same offline report compiler as agent tools."""
     try:
-        from pptx import Presentation
-        from pptx.util import Inches, Pt, Emu
-        from pptx.dml.color import RGBColor
-        from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-        import re as _re
+        from agent_utils import generate_report_pptx
 
-        # Sanitize base_name to prevent path traversal
         safe_base_name = Path(base_name).name.replace("..", "")
-        ws_path = Path(workspace_dir).resolve()
-        ws_path.mkdir(parents=True, exist_ok=True)
-        pptx_path = uniquify_path(ws_path / f"{safe_base_name}.pptx")
-
-        prs = Presentation()
-        prs.slide_width = Inches(13.333)
-        prs.slide_height = Inches(7.5)
-
-        # Resolve Chinese font path for PPTX
-        _pptx_font_name = "SimHei"
-        _pptx_body_font = "STFangSong"
-
-        def _set_font(run, font_name, size_pt, bold=False, italic=False, color_rgb=None):
-            """Helper to set font properties on a run"""
-            run.font.size = Pt(size_pt)
-            run.font.bold = bold
-            run.font.italic = italic
-            if color_rgb:
-                run.font.color.rgb = color_rgb
-            run.font.name = font_name
-            try:
-                from lxml import etree
-                rPr = run._r.get_or_add_rPr()
-                ea_font = etree.SubElement(
-                    rPr,
-                    '{http://schemas.openxmlformats.org/drawingml/2006/main}ea',
-                )
-                ea_font.set('typeface', font_name)
-            except Exception:
-                pass
-
-        def _add_text_with_formatting(text_frame, text, font_name, size_pt, bold=False, color_rgb=None, line_spacing=1.2):
-            """Add multi-paragraph text with proper formatting to a text frame"""
-            lines = text.split('\n')
-            first = True
-            for line in lines:
-                line = line.strip()
-                if not line:
-                    continue
-                if first:
-                    p = text_frame.paragraphs[0]
-                    first = False
-                else:
-                    p = text_frame.add_paragraph()
-
-                p.space_after = Pt(4)
-                p.space_before = Pt(2)
-
-                # Check if it's a bullet point
-                is_bullet = line.startswith('- ') or line.startswith('* ') or line.startswith('• ')
-                if is_bullet:
-                    line = line.lstrip('-*• ').strip()
-                    run = p.add_run()
-                    run.text = "• "
-                    _set_font(run, font_name, size_pt, bold=True, color_rgb=RGBColor(0, 102, 204))
-                    run2 = p.add_run()
-                    run2.text = line
-                    _set_font(run2, font_name, size_pt, color_rgb=color_rgb or RGBColor(51, 51, 51))
-                elif line.startswith('**') and line.endswith('**'):
-                    # Bold text
-                    run = p.add_run()
-                    run.text = line.strip('*')
-                    _set_font(run, font_name, size_pt + 1, bold=True, color_rgb=color_rgb or RGBColor(0, 51, 102))
-                else:
-                    # Clean markdown formatting
-                    clean = _re.sub(r'\*\*(.*?)\*\*', r'\1', line)
-                    clean = _re.sub(r'\*(.*?)\*', r'\1', clean)
-                    clean = _re.sub(r'`(.*?)`', r'\1', clean)
-                    clean = _re.sub(r'!\[[^\]]*\]\([^)]*\)', '', clean)
-                    clean = _re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', clean)
-                    if clean.strip():
-                        run = p.add_run()
-                        run.text = clean
-                        _set_font(run, font_name, size_pt, color_rgb=color_rgb or RGBColor(51, 51, 51))
-
-        # Collect image references from workspace/generated
-        generated_dir = ws_path / "generated"
-        available_images_by_name = {}
-        available_images_by_stem = {}
-        for img_dir in [generated_dir, ws_path]:
-            if img_dir.exists():
-                for f in img_dir.iterdir():
-                    if f.suffix.lower() in ('.png', '.jpg', '.jpeg', '.svg', '.gif'):
-                        available_images_by_name[f.name] = str(f)
-                        if f.stem not in available_images_by_name:
-                            available_images_by_stem[f.stem] = str(f)
-
-        # === Title Slide ===
-        slide_layout = prs.slide_layouts[6]  # Blank layout
-        slide = prs.slides.add_slide(slide_layout)
-
-        # Background gradient effect via a colored shape
-        bg_shape = slide.shapes.add_shape(
-            1, Inches(0), Inches(0), prs.slide_width, Inches(3.5)
-        )
-        bg_shape.fill.solid()
-        bg_shape.fill.fore_color.rgb = RGBColor(0, 51, 102)
-        bg_shape.line.fill.background()
-
-        # Title text
-        txBox = slide.shapes.add_textbox(Inches(1), Inches(1.0), Inches(11.333), Inches(2))
-        tf = txBox.text_frame
-        tf.word_wrap = True
-        p = tf.paragraphs[0]
-        run = p.add_run()
-        run.text = base_name.replace("_", " ")
-        _set_font(run, _pptx_font_name, 36, bold=True, color_rgb=RGBColor(255, 255, 255))
-        p.alignment = PP_ALIGN.CENTER
-
-        # Subtitle with date
-        p2 = tf.add_paragraph()
-        p2.alignment = PP_ALIGN.CENTER
-        run2 = p2.add_run()
-        run2.text = f"DeepAnalyze 智能分析报告 | {datetime.now().strftime('%Y年%m月%d日')}"
-        _set_font(run2, _pptx_body_font, 16, color_rgb=RGBColor(200, 220, 255))
-
-        # === Content Slides ===
-        # Parse markdown into sections by headers
-        # Split by any level header
-        raw_sections = _re.split(r'\n(?=#{1,3}\s+)', md_text)
-
-        for section_text in raw_sections:
-            if not section_text.strip():
-                continue
-
-            lines = section_text.strip().split('\n')
-            # Extract title from first line
-            title_line = lines[0].strip()
-            title = title_line.lstrip('#').strip() if title_line.startswith('#') else title_line
-            if not title:
-                title = "分析内容"
-            body_text = '\n'.join(lines[1:]).strip() if len(lines) > 1 else ""
-
-            # Extract image references from markdown
-            img_refs = _re.findall(r'!\[[^\]]*\]\(([^)]*)\)', body_text)
-
-            # Find actual image files
-            embedded_images = []
-            for ref in img_refs:
-                img_name = os.path.basename(ref)
-                img_stem = Path(img_name).stem
-                img_path = None
-                if img_name in available_images_by_name:
-                    img_path = available_images_by_name[img_name]
-                elif img_stem in available_images_by_stem:
-                    img_path = available_images_by_stem[img_stem]
-                else:
-                    candidate = (ws_path / ref).resolve()
-                    # Ensure resolved path stays within workspace
-                    if str(candidate).startswith(str(ws_path)) and candidate.exists():
-                        img_path = str(candidate)
-                    elif generated_dir.exists():
-                        candidate = (generated_dir / img_name).resolve()
-                        if str(candidate).startswith(str(ws_path)) and candidate.exists():
-                            img_path = str(candidate)
-                # Verify image is not empty (> 1KB minimum)
-                MIN_IMAGE_SIZE_BYTES = 1024
-                if img_path and os.path.exists(img_path) and os.path.getsize(img_path) > MIN_IMAGE_SIZE_BYTES:
-                    embedded_images.append(img_path)
-
-            # Skip sections with no content
-            clean_body = _re.sub(r'!\[[^\]]*\]\([^)]*\)', '', body_text)
-            clean_body = _re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', clean_body)
-            clean_body = clean_body.strip()
-            if not clean_body and not embedded_images:
-                continue
-
-            # Create slide
-            slide = prs.slides.add_slide(prs.slide_layouts[6])
-
-            # Title bar background
-            title_bg = slide.shapes.add_shape(
-                1, Inches(0), Inches(0), prs.slide_width, Inches(1.1)
-            )
-            title_bg.fill.solid()
-            title_bg.fill.fore_color.rgb = RGBColor(0, 51, 102)
-            title_bg.line.fill.background()
-
-            # Title textbox
-            txBox = slide.shapes.add_textbox(Inches(0.5), Inches(0.15), Inches(12.333), Inches(0.8))
-            tf = txBox.text_frame
-            tf.word_wrap = True
-            p = tf.paragraphs[0]
-            run = p.add_run()
-            run.text = title[:80]
-            _set_font(run, _pptx_font_name, 24, bold=True, color_rgb=RGBColor(255, 255, 255))
-
-            # Content area
-            if embedded_images:
-                # Layout with image on right, text on left
-                text_width = Inches(6.0)
-                img_left = Inches(6.8)
-                img_width = Inches(5.8)
-                img_top = Inches(1.3)
-
-                # Text body on the left - with multi-paragraph support
-                if clean_body:
-                    MAX_CHARS = 2000
-                    if len(clean_body) > MAX_CHARS:
-                        clean_body = clean_body[:MAX_CHARS] + "\n...(内容已截断)"
-                    txBox2 = slide.shapes.add_textbox(Inches(0.5), Inches(1.3), text_width, Inches(5.8))
-                    tf2 = txBox2.text_frame
-                    tf2.word_wrap = True
-                    _add_text_with_formatting(tf2, clean_body, _pptx_body_font, 12)
-
-                # Embed images on the right (up to 2 per slide)
-                for idx, img_path in enumerate(embedded_images[:2]):
-                    try:
-                        y_offset = img_top + Inches(idx * 3.0)
-                        slide.shapes.add_picture(
-                            img_path, img_left, y_offset, img_width, Inches(2.8)
-                        )
-                    except Exception as img_err:
-                        print(f"PPTX 图片嵌入失败: {img_err}")
-            else:
-                # Full-width text layout with multi-paragraph support
-                if clean_body:
-                    MAX_PPTX_SLIDE_CHARS = 2500
-                    if len(clean_body) > MAX_PPTX_SLIDE_CHARS:
-                        # Split into multiple slides
-                        chunks = [clean_body[i:i+MAX_PPTX_SLIDE_CHARS] for i in range(0, len(clean_body), MAX_PPTX_SLIDE_CHARS)]
-                        for chunk_idx, chunk in enumerate(chunks):
-                            if chunk_idx > 0:
-                                # Additional slide for overflow content
-                                slide = prs.slides.add_slide(prs.slide_layouts[6])
-                                title_bg2 = slide.shapes.add_shape(
-                                    1, Inches(0), Inches(0), prs.slide_width, Inches(1.1)
-                                )
-                                title_bg2.fill.solid()
-                                title_bg2.fill.fore_color.rgb = RGBColor(0, 51, 102)
-                                title_bg2.line.fill.background()
-                                txB = slide.shapes.add_textbox(Inches(0.5), Inches(0.15), Inches(12.333), Inches(0.8))
-                                tfB = txB.text_frame
-                                pB = tfB.paragraphs[0]
-                                rB = pB.add_run()
-                                rB.text = f"{title[:60]}（续）"
-                                _set_font(rB, _pptx_font_name, 24, bold=True, color_rgb=RGBColor(255, 255, 255))
-
-                            txBox2 = slide.shapes.add_textbox(Inches(0.5), Inches(1.3), Inches(12.333), Inches(5.8))
-                            tf2 = txBox2.text_frame
-                            tf2.word_wrap = True
-                            _add_text_with_formatting(tf2, chunk, _pptx_body_font, 13)
-                    else:
-                        txBox2 = slide.shapes.add_textbox(Inches(0.5), Inches(1.3), Inches(12.333), Inches(5.8))
-                        tf2 = txBox2.text_frame
-                        tf2.word_wrap = True
-                        _add_text_with_formatting(tf2, clean_body, _pptx_body_font, 13)
-
-        prs.save(str(pptx_path))
-
-        if pptx_path.exists() and pptx_path.stat().st_size > 0:
-            print(f"PPTX 生成成功: {pptx_path.name}")
-            return pptx_path
-        return None
-    except ImportError:
-        print("python-pptx 未安装，跳过 PPTX 生成。请运行: pip install python-pptx")
-        return None
-    except Exception as e:
-        print(f"PPTX 生成失败: {e}")
-        traceback.print_exc()
+        workspace = Path(workspace_dir).resolve()
+        workspace.mkdir(parents=True, exist_ok=True)
+        output = uniquify_path(workspace / f"{safe_base_name}.pptx")
+        return output if generate_report_pptx(md_text, str(output)) else None
+    except Exception as exc:
+        print(f"PPTX 自动导出失败: {exc}")
         return None
 
 
@@ -19750,9 +19484,14 @@ async def import_user_config(body: Optional[dict] = Body(default=None)):
 
 
 from dataset_api import create_dataset_router
+from office_preview import create_office_router
 from runtime_diagnostics import create_runtime_diagnostics_router
 
 app.include_router(create_dataset_router(
+    get_current_user_from_token,
+    lambda owner, session: get_session_workspace(session, owner),
+))
+app.include_router(create_office_router(
     get_current_user_from_token,
     lambda owner, session: get_session_workspace(session, owner),
 ))

@@ -67,6 +67,8 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debia
     pandoc \
     antiword \
     libreoffice-calc \
+    libreoffice-writer \
+    libreoffice-impress \
     poppler-utils \
     ghostscript \
     libcairo2 \
@@ -91,6 +93,8 @@ RUN --mount=type=cache,id=deepanalyze-npm-${TARGETARCH},target=/root/.npm cd /ap
 
 COPY . /app/
 RUN python /app/docker/parquet_smoke.py
+RUN python /app/docker/pptx_smoke.py
+RUN python /app/docker/office_preview_smoke.py
 
 RUN rm -f /app/demo/chat/deepanalyze.db /app/demo/chat/deepanalyze.db-* /app/demo/chat/yutu_zhanyilu.html \
     && rm -rf /app/demo/chat/configs

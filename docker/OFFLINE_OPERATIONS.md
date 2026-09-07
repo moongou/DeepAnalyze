@@ -20,6 +20,8 @@ pyarrow 22.0.0 已固定；[官方 PyPI](https://pypi.org/project/pyarrow/22.0.0
 
 ## 升级、诊断与回滚
 
+Office预览要求镜像内同时具备LibreOffice Writer、Impress、Calc；新镜像构建会执行 `docker/office_preview_smoke.py` 实际验证Word/PPT/Excel转换。内网可用 `docker exec deepanalyze-local python /app/docker/office_preview_smoke.py` 诊断，缺组件时重新打包完整镜像，不在运行时联网补包。左侧Office预览通过同源认证接口在本地转换为PDF，Excel展示打印版式；原文件下载保持不变。首次转换会短请求轮询，50MB以上文件、加密/损坏文件或不支持的链接资源会明确提示下载查看。
+
 升级脚本停止旧容器后备份 configs/workspace/projects/logs/state/yutu_backups，并检查 SQLite。备份失败会重启旧容器、中止升级。新镜像启动失败会保留旧容器与备份；不要直接启动共享已迁移数据的旧镜像。
 
 诊断：`docker logs deepanalyze-local`，以及 `docker exec deepanalyze-local python /app/docker/parquet_smoke.py`。后端详细日志在 logs 卷 backend.log。分享日志前清理令牌和业务数据。应用健康只说明服务存活；还需用系统设置测试模型、保存的数据源、文档转换，再做一次取数→分析→图表→报告→浏览器下载预览验收。
