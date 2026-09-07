@@ -103,3 +103,45 @@ def test_pathlib_existence_and_read_preserve_path_type(tmp_path):
     code="path=Path(out_dir) / 'generated/raw.csv'\nfound=path.exists()\nvalue=path.read_text()"
     scope={'Path':Path,'out_dir':str(out)};exec(normalize_artifact_literals(code,tmp_path),scope)
     assert scope['found'] is True and scope['value']=='55'
+
+
+def test_missing_nested_file_resolves_existing_peer_even_with_nested_directory(tmp_path):
+    out = tmp_path / 'generated'
+    (out / 'generated').mkdir(parents=True)
+    (out / '报告.md').write_text('report')
+    assert resolve_artifact_path(out / 'generated/报告.md', str(tmp_path)) == out / '报告.md'
+    (out / 'generated/报告.md').write_text('nested report')
+    assert resolve_artifact_path(out / 'generated/报告.md', str(tmp_path)) == out / 'generated/报告.md'
+
+
+def test_pathlib_glob_keeps_relative_pattern(tmp_path):
+    out = tmp_path / 'generated'
+    (out / 'generated').mkdir(parents=True)
+    (out / 'generated/chart.png').touch()
+    scope = {'Path': Path, 'out': out}
+    exec(normalize_artifact_literals("files = list(Path(out).glob('generated/*.png'))", tmp_path), scope)
+    assert scope['files'] == [out / 'generated/chart.png']
+
+
+def test_python_rewrite_preserves_filename_dictionary_keys(tmp_path):
+    out = tmp_path / 'generated'
+    out.mkdir()
+    (out / 'chart.png').touch()
+    source = ast.parse(Path(__file__).with_name('backend.py').read_text())
+    node = next(n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == '_rewrite_file_paths')
+    namespace = {'Path': Path, 're': re, '_build_filename_mapping': lambda _: {}}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), '<backend-path-rewrite>', 'exec'), namespace)
+    code = "lookup = {'chart.png': 3}\nvalue = lookup[Path('/tmp/chart.png').name]"
+    rewritten = namespace['_rewrite_file_paths'](code, str(tmp_path), rewrite_generated_names=False)
+    scope = {'Path': Path}
+    exec(normalize_artifact_literals(rewritten, tmp_path), scope)
+    assert scope['value'] == 3
+
+
+def test_os_stat_uses_resolved_path_not_module_receiver(tmp_path):
+    out = tmp_path / 'generated'
+    (out / 'generated').mkdir(parents=True)
+    (out / 'report.pdf').write_bytes(b'report')
+    scope = {'os': os, 'path': str(out / 'generated/report.pdf')}
+    exec(normalize_artifact_literals('size = os.stat(path).st_size', tmp_path), scope)
+    assert scope['size'] == 6

@@ -51,3 +51,5 @@
 - 工作区文件 URL 统一使用 `frontend/lib/workspace-file-url.ts`，同源路径直接 fetch；不得重复添加 `/workspace-files` 或猜测插入 `generated`。Docker 内部 API 固定 8200，宿主映射可配置；Next 文件代理使用后端 `/workspace-files`。
 - 运行侧栏停滞时间按本地单调时钟观测事件变化，不得以浏览器时间直接减无时区服务器时间；新任务/停止/切换会话必须隔离旧异步结果。模型连接心跳不计作实际 token，连接失败及取消必须终止重试并清理迟到响应。
 - 离线 ARM64 打包及运维见 `docker/OFFLINE_OPERATIONS.md`；目标麒麟实机部署验收不能由 macOS 回归结果替代。
+- PDF/Word图片行可以紧邻图题，不要求空行；段落解析必须在图片行停止。报告回归应检查实际嵌入的业务图表，不能把封面图片或非空文件当成功依据。
+- Python生成产物路径在IO边界解析，不能全局替换文件名字符串（会误改字典键、Markdown与拼接表达式）；Path.glob使用相对模式。真实嵌套文件优先保留，仅对不存在目标且规范同名文件存在的重复generated路径纠错。

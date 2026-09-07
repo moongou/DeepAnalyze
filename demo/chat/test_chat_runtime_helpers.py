@@ -11,7 +11,9 @@ def _load_backend_symbols(*names):
     source = ast.parse(Path(__file__).with_name("backend.py").read_text(encoding="utf-8"))
     requested = set(names)
     if "_effective_user_query_for_context" in requested:
-        requested.update({"_runtime_user_message_fragment", "_is_interactive_task_selection_message"})
+        requested.update({"_runtime_user_message_fragment", "_is_interactive_task_selection_message", "_is_analysis_resume_instruction"})
+    if "_build_task_execution_protocol" in requested:
+        requested.add("_has_user_task_selection")
     if "_create_llm_stream_with_progress_events" in requested:
         requested.update({"_close_llm_response"})
     if "_create_chat_completion_with_retry" in requested:
@@ -70,6 +72,29 @@ def test_effective_user_query_keeps_original_goal_with_task_selection():
     assert "请分析山东企业进口特点" in query
     assert "总体进口概况" in query
     assert query.index("请分析山东企业进口特点") < query.index("用户选择了以下分析任务")
+
+
+def test_retry_control_message_does_not_replace_business_goal():
+    namespace = _load_backend_symbols("_effective_user_query_for_context")
+    messages = [
+        {"role": "user", "content": "比较山东企业进口价格，排除退运，导出PDF"},
+        {"role": "user", "content": "用户选择了以下分析任务：\n- 同类价格比较，按月份分析"},
+        {"role": "user", "content": "（系统自动续传）上一次分析在模型生成过程中长时间无响应已中断，请从上一次中断的位置继续完成剩余分析，无需重复已经完成的工作。"},
+    ]
+    query = namespace["_effective_user_query_for_context"](messages)
+    assert "排除退运" in query and "按月份分析" in query
+    assert "系统自动续传" not in query
+
+
+def test_confirmed_interactive_protocol_is_execution_only():
+    namespace = _load_backend_symbols("_build_task_execution_protocol")
+    prompt = namespace["_build_task_execution_protocol"]('interactive', [
+        {'role': 'user', 'content': '用户选择了以下分析任务：价格分析'},
+        {'role': 'user', 'content': '继续'},
+    ])
+    assert '已确认' in prompt
+    assert '尚未选择' not in prompt
+    assert '不要' in prompt and 'TaskTree' in prompt
 
 
 def test_analysis_history_terminal_status_survives_post_processing_log(tmp_path):

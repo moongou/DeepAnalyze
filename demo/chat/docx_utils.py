@@ -344,6 +344,9 @@ def extract_markdown_blocks(md_text: str) -> list[dict]:
             # Also break on table start
             if stripped.startswith('|') and '|' in stripped[1:]:
                 break
+            # A caption directly followed by an image must remain two blocks.
+            if re.match(r'^!\[(.*?)\]\((.*?)\)$', stripped):
+                break
             paragraph_lines.append(line)
             i += 1
 

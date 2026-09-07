@@ -1,6 +1,7 @@
 "use client";
 import { normalizeWorkspaceFileUrl as normalizeArtifactUrl, workspaceFetchUrl } from "@/lib/workspace-file-url";
 import { isCurrentAnalysisCallback } from "@/lib/analysis-activity-clock";
+import { buildAnalysisRetry, createAnalysisRetryContext, type AnalysisRetryContext } from "@/lib/analysis-retry";
 import { buildTaskSelectionSubmission } from "@/lib/task-selection-submit";
 import { datasetRelativePath } from "@/lib/dataset-preview";
 import { extractStreamingDelta } from "@/lib/streaming-delta";
@@ -1840,7 +1841,9 @@ export function ThreePanelInterface() {
   const analysisScopeRef = useRef("");
   analysisScopeRef.current = `${currentUser || ""}:${sessionId}`;
   const analysisEpochRef = useRef(0);
+  const analysisRetryContextRef = useRef<AnalysisRetryContext | null>(null);
   const runtimeTracePollRef = useRef(0);
+  const runtimeTraceInFlightRef = useRef<{ scope: string; epoch: number; poll: number } | null>(null);
   const runtimeTraceExcludeRunIdRef = useRef<string | null>(null);
   const [configSnapshots, setConfigSnapshots] = useState<Array<{
     id: string;
@@ -3987,6 +3990,8 @@ export function ThreePanelInterface() {
     const scope = `${currentUser || ""}:${sessionId}`;
     if (analysisScopeRef.current !== scope) return;
     const epoch = analysisEpochRef.current;
+    const pending = runtimeTraceInFlightRef.current;
+    if (pending?.scope === scope && pending.epoch === epoch) return;
     const poll = ++runtimeTracePollRef.current;
     const isCurrent = () => analysisScopeRef.current === scope && isCurrentAnalysisCallback(epoch, analysisEpochRef.current, poll, runtimeTracePollRef.current);
     if (!currentUser) {
@@ -4002,11 +4007,15 @@ export function ThreePanelInterface() {
       return;
     }
 
+    runtimeTraceInFlightRef.current = { scope, epoch, poll };
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
     setIsLoadingRuntimeAnalysisTrace(true);
     try {
       const username = encodeURIComponent((currentUser || "default").trim() || "default");
       const response = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}?username=${username}&limit=20`, {
         headers: authHeaders,
+        signal: controller.signal,
       });
       const payload = await response.json().catch(() => ({}));
       if (!isCurrent()) return;
@@ -4032,16 +4041,17 @@ export function ThreePanelInterface() {
       const unchanged =
         runtimeAnalysisRun?.run_id === latestRunForSession.run_id &&
         runtimeAnalysisRun?.event_count === latestRunForSession.event_count &&
+        runtimeAnalysisRun?.status === latestRunForSession.status &&
         runtimeAnalysisRun?.updated_at === latestRunForSession.updated_at &&
         runtimeAnalysisEvents.length > 0;
 
-      setRuntimeAnalysisRun(latestRunForSession);
       if (unchanged) {
         return;
       }
 
       const detailResponse = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}/${encodeURIComponent(latestRunForSession.run_id)}?username=${username}`, {
         headers: authHeaders,
+        signal: controller.signal,
       });
       const detailPayload = await detailResponse.json().catch(() => ({}));
       if (!isCurrent()) return;
@@ -4057,9 +4067,11 @@ export function ThreePanelInterface() {
         toast({ description: message, variant: "destructive" });
       }
     } finally {
+      window.clearTimeout(timeout);
+      if (runtimeTraceInFlightRef.current?.poll === poll) runtimeTraceInFlightRef.current = null;
       if (isCurrent()) setIsLoadingRuntimeAnalysisTrace(false);
     }
-  }, [currentUser, getAnalysisHistoryAuthHeaders, runtimeAnalysisEvents.length, runtimeAnalysisRun?.event_count, runtimeAnalysisRun?.run_id, runtimeAnalysisRun?.updated_at, sessionId, toast]);
+  }, [currentUser, getAnalysisHistoryAuthHeaders, runtimeAnalysisEvents.length, runtimeAnalysisRun?.event_count, runtimeAnalysisRun?.run_id, runtimeAnalysisRun?.status, runtimeAnalysisRun?.updated_at, sessionId, toast]);
 
   const submitPasswordChange = useCallback(async () => {
     if (!currentUser) {
@@ -5756,12 +5768,12 @@ ${analysisContent}
   // 卡住后「重试」：保持当前会话与连续性，追加一条续传指令后重新发起请求
   const retryStalledAnalysis = () => {
     setShowStallDialog(false);
-    const continuationText =
-      "（系统自动续传）上一次分析在模型生成过程中长时间无响应已中断，请从上一次中断的位置继续完成剩余分析，无需重复已经完成的工作。";
-    void handleSendMessage(continuationText, {
-      bypassSourceSelectionDialog: true,
-      isRetry: true,
-    });
+    const retry = buildAnalysisRetry(analysisRetryContextRef.current, `${currentUser}:${sessionId}`);
+    if (!retry) {
+      toast({ description: "当前会话没有可重试的请求，请重新发送分析要求。" });
+      return;
+    }
+    void handleSendMessage(retry.message, retry.options);
   };
 
   // 节流滚动到底部
@@ -7400,8 +7412,7 @@ ${analysisContent}
   const displayStepSections = useMemo<DisplayStepSection[]>(() => {
     const shouldPreferRuntimeSteps =
       runtimeProgressMilestones.length > 0 &&
-      ((isAnalyzing || runtimeAnalysisRun?.status === "running") ||
-        analysisStepSections.length === 0);
+      analysisStepSections.length === 0;
 
     if (shouldPreferRuntimeSteps) {
       return runtimeProgressMilestones.map((milestone) => ({
@@ -7448,7 +7459,6 @@ ${analysisContent}
         : null;
     const currentSection =
       completedAnswerSection ||
-      displayStepSections.find((section) => !section.isComplete) ||
       displayStepSections[displayStepSections.length - 1];
     if (!currentSection) return;
     setActiveSection((prev) => {
@@ -8559,6 +8569,7 @@ ${analysisContent}
       bypassSourceSelectionDialog?: boolean;
       sourceSelectionConfirmed?: boolean;
       confirmedSelectedDbSourceIds?: string[];
+      confirmedAnalysisMode?: string;
       // 续传重试：把 messageText 作为「系统续传指令」发送，但不计入用户历史输入
       isRetry?: boolean;
     }
@@ -8620,6 +8631,10 @@ ${analysisContent}
     manualStepNavigationRef.current = false;
     stickToBottomRef.current = true;
     const databaseSourcesForRequest = selectedSourcesForRequest;
+    const modeForRequest = options?.confirmedAnalysisMode ?? analysisMode;
+    analysisRetryContextRef.current = createAnalysisRetryContext(
+      `${currentUser}:${sessionId}`, modeForRequest, selectedSourceIdsForRequest,
+    );
 
     setIsAnalyzing(true);
     runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || runtimeTraceExcludeRunIdRef.current;
@@ -8689,7 +8704,7 @@ ${analysisContent}
           stream: true, // [修改] 明确开启流式模式
           session_id: sessionId,
           strategy: analysisStrategy,
-          analysis_mode: analysisMode,
+          analysis_mode: modeForRequest,
           analysis_language: analysisLanguage,
           report_types: effectiveReportTypes,
           selected_database_sources: databaseSourcesForRequest,
@@ -10531,6 +10546,7 @@ ${analysisContent}
                     events={runtimeAnalysisEvents}
                     loading={isLoadingRuntimeAnalysisTrace}
                     isAnalyzing={isAnalyzing}
+                    streamActivityKey={messages.filter(message => message.sender === "ai" && !message.localOnly).slice(-1).map(message => `${message.id}:${message.content.length}`).join("")}
                     onOpenFullHistory={() => {
                       setSystemSettingsTab("history");
                       setShowSystemSettings(true);

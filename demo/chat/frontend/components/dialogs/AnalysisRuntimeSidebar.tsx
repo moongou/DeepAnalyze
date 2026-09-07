@@ -1,6 +1,7 @@
 "use client";
 
 import { activityIdleMs, observeActivity, type ActivityObservation } from "@/lib/analysis-activity-clock";
+import { observeStreamActivity, runtimeActivityStatus, type StreamActivityObservation } from "@/lib/runtime-stream-activity";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,6 +13,7 @@ interface AnalysisRuntimeSidebarProps {
   events: AnalysisHistoryEvent[];
   loading: boolean;
   isAnalyzing: boolean;
+  streamActivityKey?: string;
   onOpenFullHistory: () => void;
 }
 
@@ -274,7 +276,7 @@ function buildEventGroups(events: AnalysisHistoryEvent[]): AnalysisEventGroup[] 
   return groups;
 }
 
-function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: AnalysisHistoryEvent[], isAnalyzing: boolean, idleMs: number): StallSignal | null {
+function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: AnalysisHistoryEvent[], isAnalyzing: boolean, idleMs: number, historyDelayed = false): StallSignal | null {
   const active = Boolean(isAnalyzing || run?.status === "running");
   if (!run && !active) return null;
 
@@ -315,6 +317,19 @@ function buildStallSignal(run: AnalysisHistoryRunSummary | null, events: Analysi
       idleMs: 0,
       label: "本轮已完成",
       message: "当前 run 已停止，侧栏保留最后一批事件供快速回看。",
+      latestEvent,
+      stage: activeStage,
+      stageLabel,
+      rule,
+    };
+  }
+
+  if (historyDelayed) {
+    return {
+      level: "watch",
+      idleMs,
+      label: "运行记录同步延迟",
+      message: "分析流仍有回传，但运行记录未同步。下方显示最近已同步的阶段，不能据此判定分析停滞或步骤完成。",
       latestEvent,
       stage: activeStage,
       stageLabel,
@@ -417,13 +432,14 @@ function buildStreamMonitor(events: AnalysisHistoryEvent[]): StreamMonitorSummar
   const latest = llmEvents[llmEvents.length - 1];
   if (latest.event === "llm_response_completed") summary.phase = "completed";
   else if (latest.event === "llm_stream_progress" || latest.event === "llm_stream_waiting_for_next_chunk") summary.phase = "streaming";
-  else if (latest.event === "llm_waiting_for_first_token" || latest.event === "llm_request_started") summary.phase = "waiting";
+  else if (["llm_waiting_for_first_token", "llm_request_started", "llm_reasoning_activity", "llm_stream_connection_waiting"].includes(latest.event)
+    || (latest.event === "llm_stream_heartbeat" && !Number(latest.details?.char_count))) summary.phase = "waiting";
   else summary.phase = "streaming";
 
   return summary;
 }
 
-export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, onOpenFullHistory }: AnalysisRuntimeSidebarProps) {
+export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, streamActivityKey, onOpenFullHistory }: AnalysisRuntimeSidebarProps) {
   const [nowMs, setNowMs] = useState(() => performance.now());
   const [selectedGroup, setSelectedGroup] = useState<AnalysisEventGroup | null>(null);
   const [showRunOverview, setShowRunOverview] = useState(true);
@@ -447,8 +463,15 @@ export function AnalysisRuntimeSidebar({ run, events, loading, isAnalyzing, onOp
     setObservation(previous => observeActivity(previous, activityKey, performance.now()));
   }, [activityKey]);
   useEffect(() => { setSelectedGroup(null); }, [run?.run_id]);
+  const [streamObservation, setStreamObservation] = useState<StreamActivityObservation | null>(null);
+  const streamRunId = run?.run_id || "pending";
+  useEffect(() => {
+    setStreamObservation(previous => observeStreamActivity(previous, streamRunId, isAnalyzing ? streamActivityKey : undefined, performance.now()));
+  }, [streamRunId, streamActivityKey, isAnalyzing]);
   const observedIdleMs = activityIdleMs(observation, activityKey, nowMs);
-  const stallSignal = useMemo(() => buildStallSignal(run, orderedEvents, isAnalyzing, observedIdleMs), [run, orderedEvents, isAnalyzing, observedIdleMs]);
+  const streamActivity = isAnalyzing && streamObservation?.runId === streamRunId ? streamObservation : null;
+  const runtimeActivity = runtimeActivityStatus(observedIdleMs, streamActivity, nowMs, getStageStallRule(lastEvent?.stage || run?.last_stage || "session").warningMs);
+  const stallSignal = useMemo(() => buildStallSignal(run, orderedEvents, isAnalyzing, runtimeActivity.idleMs, runtimeActivity.historyDelayed), [run, orderedEvents, isAnalyzing, runtimeActivity.idleMs, runtimeActivity.historyDelayed]);
   const streamMonitor = useMemo(() => buildStreamMonitor(orderedEvents), [orderedEvents]);
   const syncing = Boolean(isAnalyzing || (run?.status === "running" && stallSignal?.level !== "critical"));
   const needsAttention = Boolean(!isAnalyzing && run?.status === "running" && stallSignal?.level === "critical");

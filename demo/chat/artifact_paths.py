@@ -19,9 +19,15 @@ def _artifact_path(value: str, root: Path) -> str:
         pass
     else:
         return value
-    # Only collapse accidental prefixes when that nested directory does not exist.
-    while relative.parts and relative.parts[0] == 'generated' and not (generated / 'generated').exists():
-        relative = Path(*relative.parts[1:])
+    # Preserve real nested files. An unrelated nested directory must not hide
+    # an existing report at the canonical path.
+    while relative.parts and relative.parts[0] == 'generated':
+        candidate = Path(*relative.parts[1:])
+        if (generated / relative).exists():
+            break
+        if (generated / 'generated').exists() and not (generated / candidate).is_file():
+            break
+        relative = candidate
     result = generated / relative
     if not result.resolve().is_relative_to(root.resolve()):
         return value
@@ -44,7 +50,7 @@ _PATH_ARGUMENTS = {
     'savefig': 'fname', 'to_csv': 'path_or_buf', 'to_parquet': 'path',
     'to_excel': 'excel_writer', 'to_json': 'path_or_buf',
     'exists': 'path', 'isfile': 'path', 'isdir': 'path', 'getsize': 'filename',
-    'getmtime': 'filename', 'listdir': 'path', 'scandir': 'path', 'glob': 'pathname',
+    'getmtime': 'filename', 'listdir': 'path', 'scandir': 'path', 'glob': 'pathname', 'stat': 'path',
 }
 
 
@@ -62,6 +68,10 @@ def normalize_artifact_literals(code: str, workspace: Path) -> str:
         for name in (node.func.attr if isinstance(node.func, ast.Attribute)
                      else node.func.id if isinstance(node.func, ast.Name) else '',)
         if name in _PATH_ARGUMENTS
+        # Path.glob takes a relative pattern, unlike glob.glob's pathname.
+        if name != 'glob' or isinstance(node.func, ast.Name) or (
+            isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == 'glob')
         if name != 'open' or isinstance(node.func, ast.Name) or (
             isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
             and node.func.value.id == 'builtins')

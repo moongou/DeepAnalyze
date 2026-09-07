@@ -494,6 +494,10 @@ def extract_markdown_sections(md_text: str) -> List[Dict[str, Any]]:
             # Also break on table start
             if stripped.startswith('|') and '|' in stripped[1:]:
                 break
+            # Captions need not be separated from their image by a blank line.
+            # Return to the block parser so the image is embedded, not printed as text.
+            if re.match(r'^!\[(.*?)\]\((.*?)\)$', stripped):
+                break
             paragraph_lines.append(line)
             i += 1
 

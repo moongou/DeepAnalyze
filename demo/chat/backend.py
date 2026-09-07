@@ -3,6 +3,7 @@ from __future__ import annotations
 import openai
 from artifact_paths import normalize_artifact_literals, build_artifact_context
 from execution_progress import run_with_progress
+from llm_stream_progress import StreamProgress, content_wait_timeout
 from task_tree_protocol import TaskTreeStream, parse_task_tree, task_tree_action
 from typing import Optional, List, Dict, Any, Tuple
 import json
@@ -4882,6 +4883,29 @@ def _runtime_user_message_fragment(content: Any) -> str:
     return text
 
 
+def _is_analysis_resume_instruction(text: str) -> bool:
+    return text in {"继续", "请继续", "好的", "确认", "开始", "执行", "继续分析", "按此执行"} or text.startswith(
+        ("（系统自动续传）", "(系统自动续传)", "[Automatic resume]", "(Automatic resume)")
+    )
+
+
+def _build_task_execution_protocol(analysis_mode, messages) -> str:
+    if str(analysis_mode).lower() != "interactive":
+        return '当前为自动分析：不要输出TaskTree或等待任务选择；持续执行查询、分析、图表和报告，最终输出<Answer>。'
+    if _has_user_task_selection(messages):
+        return (
+            '当前交互任务已确认，已进入执行阶段。以用户原始目标和已确认任务的条件、顺序与层级为准。'
+            '不要再次输出TaskTree，不要重新规划整棵树或等待确认。每轮聚焦一个尚未完成的验证步骤，'
+            '先简要说明下一步，再执行SQL或代码；复用已验证产物，失败步骤才重试，持续推进至<Answer>及报告交付。'
+            '已连接数据库时，首次取数必须用只读<Code>```sql代码块，得到受限数据集后再用Python/R；不要用Python连接数据库绕过SQL优先执行。'
+            '必要延伸标注[衍生任务]，无法完成的要求须在报告中说明。'
+        )
+    return (
+        '当前交互模式尚未选择任务，只输出 <TaskTree>{"tasks":[{"id":"1","name":"任务名","description":"说明"}]}</TaskTree>。'
+        '标签内必须是合法JSON；禁止Markdown列表或代码。等待用户确认后再执行分析。'
+    )
+
+
 def _effective_user_query_for_context(messages: List[Dict[str, Any]]) -> str:
     latest_goal = ""
     latest_selection = ""
@@ -4897,7 +4921,7 @@ def _effective_user_query_for_context(messages: List[Dict[str, Any]]) -> str:
             if not latest_selection:
                 latest_selection = fragment
             continue
-        if fragment in {"继续", "请继续", "好的", "确认", "开始", "执行", "继续分析", "按此执行"}:
+        if _is_analysis_resume_instruction(fragment):
             continue
         latest_goal = fragment
         break
@@ -6689,7 +6713,7 @@ def _build_filename_mapping(workspace_dir: str) -> dict:
     return mapping
 
 
-def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
+def _rewrite_file_paths(code_str: str, workspace_dir: str, *, rewrite_generated_names: bool = True) -> str:
     """
     将代码中出现的原始文件名自动替换为 converted/ 目录下的实际文件名。
     支持：pd.read_csv("data.csv") → pd.read_csv("converted/data (1).csv")
@@ -6751,7 +6775,9 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
                 except re.error:
                     pass
 
-    for generated_name in sorted(generated_only_filenames):
+    # Python resolves these at actual IO boundaries; replacing every string
+    # also changes dictionary keys, glob comparisons and Markdown contents.
+    for generated_name in sorted(generated_only_filenames) if rewrite_generated_names else ():
         for quote in ['"', "'"]:
             escaped_name = re.escape(generated_name)
             replacement = f"{quote}generated/{generated_name}{quote}"
@@ -10131,13 +10157,7 @@ def bot_stream(
         messages.insert(1, {"role": "system", "content": language_enforcer_prompt})
 
     # Control protocol must survive the general prompt's character budget.
-    protocol_prompt = (
-        '当前交互模式：尚未选择任务时，只输出 <TaskTree>{"tasks":[{"id":"1","name":"任务名","description":"说明"}]}</TaskTree>。'
-        '标签内必须是合法JSON；禁止Markdown列表或代码。用户选择后不要再次输出任务树，按其顺序与层级执行至<Answer>及报告交付；'
-        '分析中因逻辑延展发现的必要分析点须作为衍生任务主动完成（标注[衍生任务]），无法完成的必须在报告中写明理由。'
-        if str(analysis_mode).lower() == "interactive" else
-        '当前为自动分析：不要输出TaskTree或等待任务选择；持续执行查询、分析、图表和报告，最终输出<Answer>。'
-    )
+    protocol_prompt = _build_task_execution_protocol(analysis_mode, messages)
     messages.insert(2, {"role": "system", "content": protocol_prompt})
 
     original_cwd = os.getcwd()
@@ -10387,68 +10407,80 @@ def bot_stream(
         next_chunk_progress = int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
         next_char_progress = int(analysis_history_settings.get("stream_progress_char_interval", 500))
         llm_first_token_received = False
-        llm_wait_started_at = time_module.time()
-        llm_last_visible_progress_at = llm_wait_started_at
+        llm_wait_started_at = time_module.monotonic()
+        stream_progress = StreamProgress.start(llm_wait_started_at, content_timeout_seconds=content_wait_timeout())
+        reasoning_chunk_count = 0
+        content_wait_expired = False
         llm_status_index = 0
         llm_first_token_latency_ms: Optional[float] = None
         llm_last_usage: Optional[Dict[str, Any]] = None
-        llm_stream_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+        llm_stream_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue(maxsize=64)
+        llm_reader_stop = threading.Event()
 
-        def _read_llm_stream() -> None:
+        def _read_llm_stream(stream, events, stopped) -> None:
+            def enqueue(kind, payload):
+                while not stopped.is_set():
+                    try:
+                        events.put((kind, payload), timeout=0.2)
+                        return
+                    except queue.Full:
+                        continue
             try:
-                for stream_chunk in response:
-                    llm_stream_queue.put(("chunk", stream_chunk))
+                for stream_chunk in stream:
+                    if stopped.is_set():
+                        break
+                    enqueue("chunk", stream_chunk)
             except Exception as stream_exc:
-                llm_stream_queue.put(("error", stream_exc))
+                enqueue("error", stream_exc)
             finally:
-                llm_stream_queue.put(("done", None))
+                enqueue("done", None)
 
         llm_stream_thread = threading.Thread(
             target=_read_llm_stream,
+            args=(response, llm_stream_queue, llm_reader_stop),
             name=f"analysis-llm-stream-reader-{session_id}-{round_count}",
             daemon=True,
         )
         llm_stream_thread.start()
         try:
             while True:
+                stream_progress, wait_event = stream_progress.poll(time_module.monotonic())
+                if wait_event:
+                    llm_status_index += 1
+                    waited_seconds = wait_event["seconds_without_content"]
+                    activity = wait_event["activity"]
+                    if wait_event["kind"] == "timeout":
+                        history_final_status = "failed"
+                        history_final_message = f"模型持续 {waited_seconds} 秒未返回可执行正文，已结束本次请求；可保留任务条件重试或调整模型推理预算。"
+                        history_recorder.log(stage="llm", event="llm_content_wait_timeout", status="failed",
+                                             message=history_final_message,
+                                             details={"round": round_count, "activity": activity,
+                                                      "reasoning_chunk_count": reasoning_chunk_count})
+                        error_block = _build_streaming_answer_error(history_final_message)
+                        assistant_reply += error_block
+                        yield error_block
+                        content_wait_expired = True
+                        break
+                    activity_text = {
+                        "reasoning": "模型正在推理，尚未返回下一段可执行正文",
+                        "metadata": "已收到模型连接信息，尚未返回下一段正文",
+                        "silent": "暂未收到模型新数据，系统正在监控连接",
+                        "content": "系统正在等待下一段分析正文",
+                    }[activity]
+                    status_text = f"第 {round_count} 轮：{activity_text}；距上一段正文 {waited_seconds} 秒。"
+                    history_recorder.log(
+                        stage="llm", event="llm_stream_heartbeat", status="running", message=status_text,
+                        details={"round": round_count, "activity": activity,
+                                 "waited_seconds": waited_seconds, "heartbeat_index": llm_status_index,
+                                 "chunk_count": stream_chunk_count, "char_count": stream_char_count,
+                                 "reasoning_chunk_count": reasoning_chunk_count},
+                    )
+                    visible_wait_block = f"\n<Analyze>\n{status_text}\n</Analyze>\n"
+                    assistant_reply += visible_wait_block
+                    yield visible_wait_block
                 try:
-                    item_kind, item_payload = llm_stream_queue.get(timeout=5)
+                    item_kind, item_payload = llm_stream_queue.get(timeout=1)
                 except queue.Empty:
-                    now_ts = time_module.time()
-                    if now_ts - llm_last_visible_progress_at >= 5:
-                        llm_status_index += 1
-                        waited_seconds = int(now_ts - llm_wait_started_at)
-                        if llm_first_token_received:
-                            status_text = (
-                                f"第 {round_count} 轮模型仍在持续生成，已接收 {stream_char_count} 个字符；"
-                                "系统正在保持流式连接，等待下一段分析内容。"
-                            )
-                            event_name = "llm_stream_waiting_for_next_chunk"
-                        else:
-                            status_text = (
-                                f"第 {round_count} 轮正在等待模型首段输出，已等待 {waited_seconds} 秒；"
-                                "系统正在保持连接并监控模型响应。"
-                            )
-                            event_name = "llm_waiting_for_first_token"
-                        visible_wait_block = f"\n<Analyze>\n{status_text}\n</Analyze>\n"
-                        assistant_reply += visible_wait_block
-                        yield visible_wait_block
-                        history_recorder.log(
-                            stage="llm",
-                            event=event_name,
-                            status="running",
-                            message=status_text,
-                            details={
-                                "round": round_count,
-                                "provider": _sanitize_model_provider_for_history(runtime_provider),
-                                "model": llm_model,
-                                "waited_seconds": waited_seconds,
-                                "heartbeat_index": llm_status_index,
-                                "chunk_count": stream_chunk_count,
-                                "char_count": stream_char_count,
-                            },
-                        )
-                        llm_last_visible_progress_at = now_ts
                     continue
 
                 if item_kind == "done":
@@ -10457,6 +10489,16 @@ def bot_stream(
                     raise item_payload
 
                 chunk = item_payload
+                chunk_delta = chunk.choices[0].delta if chunk.choices else None
+                has_content = bool(getattr(chunk_delta, "content", None))
+                has_reasoning = bool(getattr(chunk_delta, "reasoning_content", None) or getattr(chunk_delta, "reasoning", None))
+                stream_progress = stream_progress.observe(time_module.monotonic(), content=has_content, reasoning=has_reasoning)
+                if has_reasoning:
+                    reasoning_chunk_count += 1
+                    if reasoning_chunk_count == 1:
+                        history_recorder.log(stage="llm", event="llm_reasoning_activity", status="running",
+                                             message="model reasoning activity received; waiting for visible content",
+                                             details={"round": round_count, "reasoning_chunk_count": 1})
                 usage_obj = getattr(chunk, "usage", None)
                 if isinstance(usage_obj, dict):
                     llm_last_usage = {
@@ -10480,9 +10522,8 @@ def bot_stream(
                         if not llm_first_token_received:
                             llm_first_token_received = True
                             llm_first_token_latency_ms = round(
-                                (time_module.time() - llm_wait_started_at) * 1000, 1
+                                (time_module.monotonic() - llm_wait_started_at) * 1000, 1
                             )
-                        llm_last_visible_progress_at = time_module.time()
                         cur_res += delta
                         stream_chunk_count += 1
                         stream_char_count += len(delta)
@@ -10520,6 +10561,7 @@ def bot_stream(
                     finished = True
                     break
         finally:
+            llm_reader_stop.set()
             close_stream = getattr(response, "close", None)
             if callable(close_stream):
                 try:
@@ -10527,6 +10569,8 @@ def bot_stream(
                 except Exception:
                     history_recorder.log(stage="llm", event="llm_stream_close_failed",
                                          status="running", message="model stream cleanup failed", details={})
+        if content_wait_expired:
+            break
         stream_tail = tasktree_stream.finish()
         assistant_reply += stream_tail
         if stream_tail:
@@ -10758,7 +10802,7 @@ def bot_stream(
                         code_str = Chinese_matplot_str + "\n" + code_str
                         # 自动将用户提及的原始文件名映射为 converted/ 目录下的实际文件
                         code_str = normalize_artifact_literals(
-                            _rewrite_file_paths(code_str, WORKSPACE_DIR), Path(WORKSPACE_DIR)
+                            _rewrite_file_paths(code_str, WORKSPACE_DIR, rewrite_generated_names=False), Path(WORKSPACE_DIR)
                         )
                     elif code_language == "r":
                         code_str = _rewrite_file_paths(code_str, WORKSPACE_DIR)
