@@ -63,4 +63,4 @@
 
 ## About Dialog
 
-- 用户菜单“关于”复用 `AboutDialog.tsx`。正式版本来自根目录 `VERSION`，更新日期来自 `demo/chat/frontend/lib/release-info.json`，由Next配置在构建时注入；发布时同步维护日期，不使用浏览器当前时间或Docker启动时间。作者为moongou，保留原项目及第三方许可声明。
+- 用户菜单“关于”复用 `AboutDialog.tsx`。正式版本来自根目录 `VERSION`，更新日期来自 `demo/chat/frontend/lib/release-info.json`，由Next配置在构建时注入；发布时同步维护日期，不使用浏览器当前时间或Docker启动时间。关于对话框标注 moongou 为“全面改造”，保留原项目及第三方许可声明。

@@ -15,7 +15,7 @@ export function AboutDialog({ open, onOpenChange }: {
           <DialogDescription>智能数据分析与风险研判系统</DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
-          <dt className="text-muted-foreground">作者</dt>
+          <dt className="text-muted-foreground">全面改造</dt>
           <dd>moongou</dd>
           <dt className="text-muted-foreground">系统版本</dt>
           <dd>v{process.env.NEXT_PUBLIC_APP_VERSION}</dd>
