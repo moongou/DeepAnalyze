@@ -3,6 +3,13 @@
 set -euo pipefail
 BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$BUNDLE_DIR"
+
+# 清除 macOS 拷贝到 Windows/Linux 时产生的影子文件/影子目录（._* / .DS_Store / __MACOSX），
+# 否则 offline_bundle.py verify 会把它们当作多余文件报 manifest mismatch。
+find . -name '._*' -delete 2>/dev/null || true
+find . -name '.DS_Store' -delete 2>/dev/null || true
+rm -rf __MACOSX 2>/dev/null || true
+
 CONTAINER_NAME="${CONTAINER_NAME:-deepanalyze-local}"
 PLATFORM="$(docker info --format '{{.OSType}}/{{.Architecture}}')"
 PLATFORM="${PLATFORM/x86_64/amd64}"
@@ -29,7 +36,7 @@ if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
   docker rename "$CONTAINER_NAME" "$PREVIOUS"
 fi
 ARGS=(--pull never --name "$CONTAINER_NAME" --restart unless-stopped -d
-  -p 18400:4000 -p 18200:8200 -p 18100:8100
+  -p 18400:4000 -p 127.0.0.1:18200:8200 -p 127.0.0.1:18100:8100
   --add-host=host.docker.internal:host-gateway -e TZ=Asia/Shanghai
   -e DEEPANALYZE_OFFLINE=1 -e DEEPANALYZE_DB_PATH=/app/demo/chat/state/deepanalyze.db)
 if [[ -n "${DEEPANALYZE_RUNTIME_ENV:-}" ]]; then ARGS+=(--env-file "$DEEPANALYZE_RUNTIME_ENV"); fi

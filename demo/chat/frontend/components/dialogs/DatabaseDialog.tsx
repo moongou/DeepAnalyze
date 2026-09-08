@@ -1,5 +1,7 @@
 "use client";
 
+import { DatasetExportFormat } from "./DatasetExportFormat";
+import type { DatasetExportFormat as ExportFormat } from "@/lib/dataset-export";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -50,6 +52,8 @@ interface DatabaseDialogProps {
   setDbGeneratedSql: (v: string) => void;
   dbDatasetName: string;
   setDbDatasetName: (v: string) => void;
+  dbExportFormat: ExportFormat;
+  setDbExportFormat: (format: ExportFormat) => void;
   dbExecuteMode: "overwrite" | "append";
   setDbExecuteMode: (v: any) => void;
   dbPreviewColumns: string[];
@@ -99,7 +103,7 @@ export function DatabaseDialog({
   onTestConnection, isTestingDb, isDbTested,
   dbPrompt, setDbPrompt, onGenerateSql, isGeneratingSql,
   dbGeneratedSql, setDbGeneratedSql, dbDatasetName, setDbDatasetName,
-  dbExecuteMode, setDbExecuteMode,
+  dbExecuteMode, setDbExecuteMode, dbExportFormat, setDbExportFormat,
   dbPreviewColumns, dbPreviewRows, dbPreviewRowCount, dbPreviewTruncated, dbPreviewMaxRows,
   onPreviewSql, isPreviewingDbSql,
   onExecuteSql, isExecutingDbSql,
@@ -295,11 +299,12 @@ export function DatabaseDialog({
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="overwrite">覆盖现有文件</SelectItem>
-                              <SelectItem value="append">追加到现有文件</SelectItem>
+                              <SelectItem value="append" disabled={dbExportFormat === "parquet"}>追加到现有文件</SelectItem>
                             </SelectContent>
                           </Select>
                         </div>
                       </div>
+                      <DatasetExportFormat format={dbExportFormat} onChange={setDbExportFormat} />
                       <div className="flex justify-end">
                         <Button
                           variant="outline"

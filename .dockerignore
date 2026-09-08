@@ -36,6 +36,7 @@ demo/chat/deepanalyze.db-*
 **/workspace/*.db
 **/workspace/*.db-*
 
+demo/chat/state/
 demo/chat/configs/
 demo/chat/workspace/
 demo/chat/projects/

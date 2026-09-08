@@ -1,4 +1,13 @@
 "use client";
+import { normalizeWorkspaceFileUrl as normalizeArtifactUrl, workspaceFetchUrl } from "@/lib/workspace-file-url";
+import { isCurrentAnalysisCallback } from "@/lib/analysis-activity-clock";
+import { buildAnalysisRetry, createAnalysisRetryContext, type AnalysisRetryContext } from "@/lib/analysis-retry";
+import { buildTaskSelectionSubmission } from "@/lib/task-selection-submit";
+import { OfficeFilePreview } from "@/components/office-file-preview";
+import { AboutDialog } from "@/components/dialogs/AboutDialog";
+import { isOfficePreview } from "@/lib/office-preview";
+import { datasetRelativePath } from "@/lib/dataset-preview";
+import { extractStreamingDelta } from "@/lib/streaming-delta";
 
 import type React from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -16,7 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { API_URLS, API_CONFIG, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, type ModelConfigRole, type ModelProviderConfig, type ModelProviderRoleState, type ModelProviderRoles, type StartupMode } from "@/lib/config";
+import { API_URLS, API_CONFIG, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, STARTUP_MODE, cloneModelProviderConfig, stringifyModelHeaders, parseModelHeadersInput, isLikelyLocalModelBaseUrl, isModelProviderEnabled, getModelConnectionDot, getModelProviderFamilyLabel, type ModelConfigRole, type ModelConnectionStatus, type ModelProviderConfig, type ModelProviderRoleState, type ModelProviderRoles, type StartupMode } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -37,6 +46,7 @@ import {
   KeyRound,
   History,
   LogOut,
+  Info,
   Paperclip,
   X,
   Check,
@@ -84,6 +94,7 @@ import { AgentIntroDialog } from "@/components/dialogs/AgentIntroDialog";
 import { SideGuidanceDialog } from "@/components/dialogs/SideGuidanceDialog";
 import { isAnalysisCancelled } from "@/lib/analysis-stream";
 import { TaskTreeDialog, type TaskTreeNode, parseTaskTreeContent } from "@/components/dialogs/TaskTreeDialog";
+import { collectTaskIds, moveTaskInTree, promoteTaskInTree, demoteTaskInTree } from "@/lib/task-tree";
 import { parseDataDictionaryContent } from "@/components/dialogs/DataDictionaryDialog";
 import { ProjectSaveDialog } from "@/components/dialogs/ProjectSaveDialog";
 import { ProjectManagerDialog } from "@/components/dialogs/ProjectManagerDialog";
@@ -163,31 +174,33 @@ interface Message {
 const WELCOME_MESSAGE_CONTENT = "您好！很高兴和您一起运用大数据开展海关风险分析。我将按您的分析目标和要求，协助您深入分析进出口业务数据，运用规律分析、统计分析、对比分析、关联分析等方法，开展多角度逻辑推理，协助您挖掘走私违规、逃证逃税及违反安全准入等潜在风险，维护贸易秩序。指定数据源，提出分析目标、要求，让我们开始深度洞察。";
 const STREAM_STARTING_STATUS = "<Analyze>\n已接收分析任务，正在准备数据上下文、模型请求和执行环境。后续每个分析、代码执行、文件生成步骤会在这里持续显示。\n</Analyze>\n";
 const STREAM_EMPTY_FALLBACK = "<Answer>\n本次分析请求已结束，但没有收到可展示的模型输出。请检查模型服务、网络连接和后端分析历史；系统已避免让主显示区域继续保持空白。\n</Answer>\n";
+// 远端模型连续 120 秒没有任何新内容回传时，判定为卡住并弹出「重试/取消」对话框
+const LLM_STALL_TIMEOUT_MS = 120000;
+const LLM_STALL_MARKER = "__LLM_STALL_TIMEOUT__";
 
-function extractStreamingDelta(line: string): string | null {
-  let payload = String(line || "").trim();
-  if (!payload) return null;
-  if (payload.startsWith(":")) return null;
-  if (payload.startsWith("data:")) {
-    payload = payload.replace(/^data:\s*/i, "").trim();
-  }
-  if (!payload || payload === "[DONE]") return null;
+// 读取流式数据块，并在超过 timeoutMs 仍无新数据时以 LLM_STALL_MARKER 抛错，
+// 用于检测远端模型「长时间无反馈」卡住。
+function readStreamChunkWithTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  return new Promise((resolve, reject) => {
+    let timer: number | undefined = window.setTimeout(() => {
+      timer = undefined;
+      reject(new Error(LLM_STALL_MARKER));
+    }, timeoutMs);
 
-  try {
-    const json = JSON.parse(payload);
-    const choice = Array.isArray(json?.choices) ? json.choices[0] : undefined;
-    const deltaContent = choice?.delta?.content;
-    if (typeof deltaContent === "string") return deltaContent;
-    const messageContent = choice?.message?.content;
-    if (typeof messageContent === "string") return messageContent;
-    if (typeof json?.delta === "string") return json.delta;
-    if (typeof json?.content === "string") return json.content;
-    if (typeof json?.text === "string") return json.text;
-    if (typeof json?.token === "string") return json.token;
-    return null;
-  } catch {
-    return payload;
-  }
+    reader.read().then(
+      (result) => {
+        if (timer !== undefined) window.clearTimeout(timer);
+        resolve(result);
+      },
+      (err) => {
+        if (timer !== undefined) window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 function createWelcomeMessage(id = `welcome-${Date.now()}`): Message {
@@ -762,10 +775,14 @@ const normalizeModelProviderRoles = (
                 ? source.selected_id
                 : legacySelectedId || ""
             : "";
-    const ordered = orderModelProviders(library, selectedId);
+    const ordered = orderModelProviders(library);
     normalized[id] = {
       providers: ordered,
-      selectedId: ordered[0]?.id || selectedId || "",
+      selectedId: library[selectedId] ? selectedId : ordered[0]?.id || "",
+      config:
+        roleSource.config && typeof roleSource.config === "object"
+          ? sanitizeModelProviderForStartupMode(roleSource.config as ModelProviderConfig, startupMode)
+          : undefined,
     };
   });
 
@@ -778,8 +795,16 @@ const resolveModelRoleState = (
 ) => {
   const providers = Array.isArray(roleState?.providers) ? roleState?.providers : [];
   const library = buildModelProviderLibrary(providers, startupMode);
-  const ordered = orderModelProviders(library, roleState?.selectedId);
-  const config = ordered[0] || sanitizeModelProviderForStartupMode(undefined, startupMode);
+  const ordered = orderModelProviders(library);
+  const selectedId = roleState?.selectedId;
+  // 优先级：显式保存的当前配置 → selectedId 对应条目 → 列表首项 → 默认预设
+  const config =
+    (roleState?.config
+      ? sanitizeModelProviderForStartupMode(roleState.config, startupMode)
+      : null) ||
+    (selectedId ? library[selectedId] : undefined) ||
+    ordered[0] ||
+    sanitizeModelProviderForStartupMode(undefined, startupMode);
   return {
     config,
     library,
@@ -985,19 +1010,13 @@ const buildModelProviderLibrary = (
   return library;
 };
 
+/**
+ * 已保存模型列表的展示顺序：始终为插入顺序（稳定）。
+ * 刻意不再把选中项重排到头部，避免用户记忆错位。
+ */
 const orderModelProviders = (
-  library: Record<string, ModelProviderConfig>,
-  selectedId?: string
-): ModelProviderConfig[] => {
-  const providers = Object.values(library);
-  if (!providers.length) return [];
-  if (!selectedId) return providers;
-
-  const selected = providers.find((item) => item.id === selectedId);
-  if (!selected) return providers;
-
-  return [selected, ...providers.filter((item) => item.id !== selectedId)];
-};
+  library: Record<string, ModelProviderConfig>
+): ModelProviderConfig[] => Object.values(library);
 
 const normalizeComparableUrl = (value?: string | null) =>
   String(value || "")
@@ -1564,6 +1583,7 @@ export function ThreePanelInterface() {
   const [autoCollapseEnabled, setAutoCollapseEnabled] = useState(true);
   const [manualLocks, setManualLocks] = useState<Record<string, boolean>>({});
   const [showAccountDetailsDialog, setShowAccountDetailsDialog] = useState(false);
+  const [showAboutDialog, setShowAboutDialog] = useState(false);
   const [showChangePasswordDialog, setShowChangePasswordDialog] = useState(false);
   const [currentPasswordInput, setCurrentPasswordInput] = useState("");
   const [newPasswordInput, setNewPasswordInput] = useState("");
@@ -1598,6 +1618,7 @@ export function ThreePanelInterface() {
 
   // 步骤导航相关状态
   const [activeSection, setActiveSection] = useState<string>("");
+  const manualStepNavigationRef = useRef(false);
   const stepNavigatorRef = useRef<HTMLDivElement>(null);
   const activeStepRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
@@ -1741,6 +1762,7 @@ export function ThreePanelInterface() {
     dbGeneratedSql, setDbGeneratedSql,
     dbDatasetName, setDbDatasetName,
     dbExecuteMode, setDbExecuteMode,
+    dbExportFormat, setDbExportFormat,
     dbPreviewColumns,
     dbPreviewRows,
     dbPreviewRowCount,
@@ -1821,6 +1843,12 @@ export function ThreePanelInterface() {
   const [isLoadingRuntimeAnalysisTrace, setIsLoadingRuntimeAnalysisTrace] = useState(false);
   // 发起新分析时记录上一轮 run_id；拉取运行轨迹时排除它，避免上一轮（如模型推理超时）的
   // 运行记录在新 run 创建前被轮询重新回填到右侧轨迹面板。
+  const analysisScopeRef = useRef("");
+  analysisScopeRef.current = `${currentUser || ""}:${sessionId}`;
+  const analysisEpochRef = useRef(0);
+  const analysisRetryContextRef = useRef<AnalysisRetryContext | null>(null);
+  const runtimeTracePollRef = useRef(0);
+  const runtimeTraceInFlightRef = useRef<{ scope: string; epoch: number; poll: number } | null>(null);
   const runtimeTraceExcludeRunIdRef = useRef<string | null>(null);
   const [configSnapshots, setConfigSnapshots] = useState<Array<{
     id: string;
@@ -2528,12 +2556,8 @@ export function ThreePanelInterface() {
 
   const getModelRolePersistence = (role: ModelConfigRole) => {
     const normalizedCurrent = normalizeModelProviderEntry(getModelRoleConfig(role));
-    const nextLibrary = {
-      ...getModelRoleLibrary(role),
-      [normalizedCurrent.id]: normalizedCurrent,
-    };
-    const providers = orderModelProviders(nextLibrary, normalizedCurrent.id);
-    return { normalizedCurrent, nextLibrary, providers };
+    const providers = orderModelProviders(getModelRoleLibrary(role));
+    return { normalizedCurrent, providers };
   };
 
   const applyModelPresetForRole = (role: ModelConfigRole, presetId: string) => {
@@ -2548,8 +2572,13 @@ export function ThreePanelInterface() {
     setModelHeadersInputByRole(role, stringifyModelHeaders(nextConfig.headers));
   };
 
-  const handleFetchModelListForRole = async (role: ModelConfigRole) => {
-    const currentConfig = getModelRoleConfig(role);
+  const handleFetchModelListForRole = async (
+    role: ModelConfigRole,
+    configOverride?: ModelProviderConfig | null
+  ) => {
+    const currentConfig = normalizeModelProviderEntry(
+      configOverride || getModelRoleConfig(role)
+    );
     if (blockLocalModelInCpuMode(currentConfig)) {
       return;
     }
@@ -2575,7 +2604,7 @@ export function ThreePanelInterface() {
           latencyMs: typeof data.latency_ms === "number" ? data.latency_ms : null,
           responseExcerpt: "",
         });
-        if (data.selected_model) {
+        if (data.selected_model && !configOverride) {
           setModelProviderConfigByRole(role, (prev) => ({ ...prev, model: data.selected_model }));
         }
         toast({ description: `${getModelRoleLabel(role)}${data.message || "模型列表获取成功"}`, placement: "system" });
@@ -2604,8 +2633,13 @@ export function ThreePanelInterface() {
     }
   };
 
-  const handleTestModelConnectionForRole = async (role: ModelConfigRole) => {
-    const currentConfig = getModelRoleConfig(role);
+  const handleTestModelConnectionForRole = async (
+    role: ModelConfigRole,
+    configOverride?: ModelProviderConfig | null
+  ) => {
+    const currentConfig = normalizeModelProviderEntry(
+      configOverride || getModelRoleConfig(role)
+    );
     if (blockLocalModelInCpuMode(currentConfig)) {
       return;
     }
@@ -2626,7 +2660,7 @@ export function ThreePanelInterface() {
       });
       const data = await response.json();
       const latencyMs = typeof data.latency_ms === "number" ? data.latency_ms : null;
-      const nextStatus = data.success ? "success" : "failed";
+      const nextStatus: ModelConnectionStatus = data.success ? "success" : "failed";
       const message = data.message || (data.success ? "模型连通测试成功" : "模型连通测试失败");
       setModelTestStatusByRole(role, {
         status: nextStatus,
@@ -2635,6 +2669,13 @@ export function ThreePanelInterface() {
         latencyMs,
         responseExcerpt: String(data.response_excerpt || "").trim(),
       });
+      if (!configOverride) {
+        setModelProviderConfigByRole(role, (prev) => ({
+          ...prev,
+          connectionStatus: nextStatus,
+          testedAt: data.tested_at || new Date().toISOString(),
+        }));
+      }
       const toastMessage =
         latencyMs === null || /响应时间|latency/i.test(message)
           ? message
@@ -2653,52 +2694,451 @@ export function ThreePanelInterface() {
         latencyMs: null,
         responseExcerpt: "",
       });
+      if (!configOverride) {
+        setModelProviderConfigByRole(role, (prev) => ({
+          ...prev,
+          connectionStatus: "failed",
+          testedAt: new Date().toISOString(),
+        }));
+      }
       toast({ description: `${getModelRoleLabel(role)}模型连通测试请求失败`, variant: "destructive", placement: "system" });
     } finally {
       setIsTestingModelConnectionByRole(role, false);
     }
   };
 
+  const generateCustomModelId = () =>
+    `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const resolveUniqueModelLabel = (
+    library: Record<string, ModelProviderConfig>,
+    baseLabel: string,
+    excludeId?: string | null
+  ) => {
+    const existing = new Set(
+      Object.values(library)
+        .filter((item) => item.id !== excludeId)
+        .map((item) => String(item.label || "").trim().toLowerCase())
+        .filter(Boolean)
+    );
+    if (!existing.has(baseLabel.trim().toLowerCase())) return baseLabel;
+    let suffix = 2;
+    while (existing.has(`${baseLabel} (${suffix})`.toLowerCase())) suffix += 1;
+    return `${baseLabel} (${suffix})`;
+  };
+
   const handleSaveModelConfigForRole = async (role: ModelConfigRole) => {
-    const { normalizedCurrent, nextLibrary, providers } = getModelRolePersistence(role);
+    const normalizedCurrent = normalizeModelProviderEntry(getModelRoleConfig(role));
     if (blockLocalModelInCpuMode(normalizedCurrent)) {
       return;
     }
 
-    setModelProviderLibraryByRole(role, nextLibrary);
-    setModelProviderConfigByRole(role, normalizedCurrent);
+    const library = getModelRoleLibrary(role);
+    const currentId = String(normalizedCurrent.id || "");
+    // 仅当表单当前载入的就是某个已保存条目时原地更新；否则一律新建独立条目
+    const updateId = currentId.startsWith("custom-") && library[currentId] ? currentId : null;
 
-    if (role === "analysis" && typeof window !== "undefined") {
-      localStorage.setItem("modelProviderConfig", JSON.stringify(normalizedCurrent));
-      localStorage.setItem(
-        MODEL_PROVIDER_STORE_KEY,
-        JSON.stringify({
-          selectedId: normalizedCurrent.id,
-          providers,
-        })
+    const userLabel = String(normalizedCurrent.label || "").trim();
+    const model = String(normalizedCurrent.model || "").trim();
+    const familyLabel = getModelProviderFamilyLabel(normalizedCurrent);
+    const autoLabel = model ? `${familyLabel} · ${model}` : familyLabel;
+
+    if (userLabel) {
+      const duplicate = Object.values(library).some(
+        (item) =>
+          item.id !== updateId &&
+          String(item.label || "").trim().toLowerCase() === userLabel.toLowerCase()
       );
+      if (duplicate) {
+        toast({
+          description: `显示名称“${userLabel}”已存在，请改名后保存，或使用「另存为」命名。`,
+          variant: "destructive",
+          placement: "system",
+        });
+        return;
+      }
+    }
+    const finalLabel = userLabel || resolveUniqueModelLabel(library, autoLabel, updateId);
+
+    const testStatus = getModelTestStatusByRole(role);
+    const connectionStatus: ModelConnectionStatus =
+      testStatus.status === "success"
+        ? "success"
+        : testStatus.status === "failed"
+          ? "failed"
+          : normalizedCurrent.connectionStatus || "untested";
+
+    let savedId: string;
+    let savedConfig: ModelProviderConfig;
+    let nextLibrary: Record<string, ModelProviderConfig>;
+    let isUpdate = false;
+
+    if (updateId) {
+      const existing = library[updateId];
+      savedConfig = cloneModelProviderConfig({
+        ...normalizedCurrent,
+        id: existing.id,
+        label: finalLabel,
+        providerLabel: familyLabel,
+        enabled: existing.enabled !== false,
+        connectionStatus,
+        testedAt: testStatus.testedAt || normalizedCurrent.testedAt || null,
+      });
+      nextLibrary = { ...library, [updateId]: savedConfig };
+      savedId = updateId;
+      isUpdate = true;
+    } else {
+      const newId = generateCustomModelId();
+      savedConfig = cloneModelProviderConfig({
+        ...normalizedCurrent,
+        id: newId,
+        label: finalLabel,
+        providerLabel: familyLabel,
+        enabled: true,
+        connectionStatus,
+        testedAt: testStatus.testedAt || normalizedCurrent.testedAt || null,
+      });
+      nextLibrary = { ...library, [newId]: savedConfig };
+      savedId = newId;
     }
 
-    try {
-      await fetch(
-        `${API_URLS.CONFIG_MODELS_SAVE}?username=${currentUser || "default"}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            username: currentUser || "default",
-            roles: {
-              [role]: {
-                selected_id: normalizedCurrent.id,
-                providers,
-              },
-            },
-          }),
-        }
+    setModelProviderLibraryByRole(role, nextLibrary);
+    setModelProviderConfigByRole(role, cloneModelProviderConfig(savedConfig));
+    setModelHeadersInputByRole(role, stringifyModelHeaders(savedConfig.headers));
+
+    const persisted = await persistModelRoleToStore(role, nextLibrary, savedId);
+    toast({
+      description: isUpdate
+        ? `已更新模型“${savedConfig.label}”并设为当前${getModelRoleLabel(role)}`
+        : persisted
+          ? `已保存模型“${savedConfig.label}”并设为当前${getModelRoleLabel(role)}`
+          : `已保存模型“${savedConfig.label}”（仅浏览器保存）`,
+      placement: "system",
+    });
+  };
+
+  const handleSaveModelEditForRole = async (
+    role: ModelConfigRole,
+    modelId: string,
+    config: ModelProviderConfig
+  ): Promise<{ ok: boolean; message: string }> => {
+    const library = getModelRoleLibrary(role);
+    const existing = library[modelId];
+    if (!existing) {
+      return { ok: false, message: "该模型已被删除，无法保存。" };
+    }
+    const normalized = normalizeModelProviderEntry(config);
+    if (blockLocalModelInCpuMode(normalized)) {
+      return { ok: false, message: "CPU 模式下无法保存本地模型。" };
+    }
+    const label = String(normalized.label || "").trim() || String(existing.label || "").trim();
+    if (!label) {
+      return { ok: false, message: "名称不能为空。" };
+    }
+    const duplicate = Object.values(library).some(
+      (item) =>
+        item.id !== modelId &&
+        String(item.label || "").trim().toLowerCase() === label.toLowerCase()
+    );
+    if (duplicate) {
+      return { ok: false, message: `显示名称“${label}”已存在，请使用不重复的名称。` };
+    }
+    const testStatus = getModelTestStatusByRole(role);
+    const connectionStatus: ModelConnectionStatus =
+      testStatus.status === "success"
+        ? "success"
+        : testStatus.status === "failed"
+          ? "failed"
+          : normalized.connectionStatus || existing.connectionStatus || "untested";
+    const saved = cloneModelProviderConfig({
+      ...normalized,
+      id: existing.id,
+      label,
+      providerLabel: getModelProviderFamilyLabel(normalized),
+      enabled: existing.enabled !== false,
+      connectionStatus,
+      testedAt: testStatus.testedAt || normalized.testedAt || existing.testedAt || null,
+    });
+    const nextLibrary = { ...library, [modelId]: saved };
+    setModelProviderLibraryByRole(role, nextLibrary);
+    if (getModelRoleConfig(role).id === modelId) {
+      // 该条目当前正被启用：同步刷新运行时配置，使修改立即生效
+      setModelProviderConfigByRole(role, cloneModelProviderConfig(saved));
+      setModelHeadersInputByRole(role, stringifyModelHeaders(saved.headers));
+    }
+    const persisted = await persistModelRoleToStore(role, nextLibrary, getModelRoleConfig(role).id);
+    return {
+      ok: true,
+      message: persisted ? `已更新模型“${label}”` : `已更新模型“${label}”（仅浏览器保存）`,
+    };
+  };
+
+  const getModelTestStatusByRole = (role: ModelConfigRole) => {
+    switch (role) {
+      case "vector":
+        return vectorModelTestStatus;
+      case "parsing":
+        return parsingModelTestStatus;
+      case "analysis":
+      default:
+        return modelTestStatus;
+    }
+  };
+
+  const persistModelRoleToStore = async (
+    role: ModelConfigRole,
+    library: Record<string, ModelProviderConfig>,
+    selectedId: string
+  ) => {
+    // 列表顺序稳定为插入顺序；selectedId 必须指向已保存条目，否则回退首项
+    const providers = orderModelProviders(library);
+    const effectiveSelectedId = library[selectedId] ? selectedId : providers[0]?.id || selectedId || "";
+    if (role === "analysis" && typeof window !== "undefined") {
+      localStorage.setItem(
+        MODEL_PROVIDER_STORE_KEY,
+        JSON.stringify({ selectedId: effectiveSelectedId, providers })
       );
-      toast({ description: `当前${getModelRoleLabel(role)}已设置为 ${normalizedCurrent.model} 并保存到本地`, placement: "system" });
+      const activeConfig = providers.find((item) => item.id === effectiveSelectedId);
+      if (activeConfig) {
+        localStorage.setItem("modelProviderConfig", JSON.stringify(activeConfig));
+      }
+    }
+    try {
+      await fetch(`${API_URLS.CONFIG_MODELS_SAVE}?username=${currentUser || "default"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: currentUser || "default",
+          roles: {
+            [role]: {
+              selected_id: effectiveSelectedId,
+              providers,
+            },
+          },
+        }),
+      });
+      return true;
     } catch {
-      toast({ description: `当前${getModelRoleLabel(role)}已设置为 ${normalizedCurrent.model}（仅浏览器保存）`, placement: "system" });
+      return false;
+    }
+  };
+
+  const handleSaveModelAsForRole = async (
+    role: ModelConfigRole,
+    name: string,
+    configOverride?: ModelProviderConfig | null
+  ): Promise<{ ok: boolean; message: string }> => {
+    const trimmedName = String(name || "").trim();
+    if (!trimmedName) {
+      return { ok: false, message: "名称不能为空。" };
+    }
+    const library = getModelRoleLibrary(role);
+    const duplicate = Object.values(library).some(
+      (item) => String(item.label || "").trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicate) {
+      return { ok: false, message: `名称“${trimmedName}”已存在，请使用不重复的名称。` };
+    }
+    const currentConfig = normalizeModelProviderEntry(
+      configOverride || getModelRoleConfig(role)
+    );
+    if (blockLocalModelInCpuMode(currentConfig)) {
+      return { ok: false, message: "CPU 模式下无法保存本地模型。" };
+    }
+    const testStatus = getModelTestStatusByRole(role);
+    const connectionStatus: ModelConnectionStatus =
+      testStatus.status === "success"
+        ? "success"
+        : testStatus.status === "failed"
+          ? "failed"
+          : currentConfig.connectionStatus || "untested";
+    const newId = generateCustomModelId();
+    const saved = cloneModelProviderConfig({
+      ...currentConfig,
+      id: newId,
+      label: trimmedName,
+      providerLabel: getModelProviderFamilyLabel(currentConfig),
+      enabled: true,
+      connectionStatus,
+      testedAt: testStatus.testedAt || currentConfig.testedAt || null,
+    });
+    const nextLibrary = { ...library, [newId]: saved };
+    setModelProviderLibraryByRole(role, nextLibrary);
+    setModelProviderConfigByRole(role, cloneModelProviderConfig(saved));
+    setModelHeadersInputByRole(role, stringifyModelHeaders(saved.headers));
+    const persisted = await persistModelRoleToStore(role, nextLibrary, newId);
+    return {
+      ok: persisted,
+      message: persisted
+        ? `已保存为“${trimmedName}”并设为当前启用。`
+        : `已保存为“${trimmedName}”（仅浏览器保存）。`,
+    };
+  };
+
+  const handleToggleModelEnabledForRole = async (
+    role: ModelConfigRole,
+    modelId: string,
+    enabled: boolean
+  ) => {
+    const library = getModelRoleLibrary(role);
+    const target = library[modelId];
+    if (!target) return;
+    const nextLibrary = {
+      ...library,
+      [modelId]: { ...target, enabled },
+    };
+    setModelProviderLibraryByRole(role, nextLibrary);
+    await persistModelRoleToStore(role, nextLibrary, getModelRoleConfig(role).id);
+    toast({
+      description: `${enabled ? "已启用" : "已停用"}模型“${target.label || target.model || modelId}”`,
+      placement: "system",
+    });
+  };
+
+  const handleApplySavedModelForRole = async (role: ModelConfigRole, modelId: string) => {
+    const library = getModelRoleLibrary(role);
+    const target = library[modelId];
+    if (!target) return;
+    const applied = cloneModelProviderConfig(target);
+    setModelProviderConfigByRole(role, applied);
+    setModelHeadersInputByRole(role, stringifyModelHeaders(applied.headers));
+    setAvailableModelsByRole(role, []);
+    setModelTestStatusByRole(role, {
+      status: target.connectionStatus || "untested",
+      message:
+        target.connectionStatus === "success"
+          ? "该模型已连通测试成功"
+          : target.connectionStatus === "failed"
+            ? "该模型曾连通测试失败"
+            : "已应用模型，请重新连通测试",
+      testedAt: target.testedAt || null,
+      latencyMs: null,
+      responseExcerpt: "",
+    });
+    await persistModelRoleToStore(role, library, modelId);
+    toast({
+      description: `已启用模型“${target.label || target.model || modelId}”`,
+      placement: "system",
+    });
+  };
+
+  const handleDeleteSavedModelForRole = async (role: ModelConfigRole, modelId: string) => {
+    const library = getModelRoleLibrary(role);
+    if (!library[modelId]) return;
+    const nextLibrary = { ...library };
+    delete nextLibrary[modelId];
+    const remaining = Object.values(nextLibrary);
+    const currentId = getModelRoleConfig(role).id;
+    const nextSelectedId = currentId === modelId ? (remaining[0]?.id || "") : currentId;
+    setModelProviderLibraryByRole(role, nextLibrary);
+    if (currentId === modelId && remaining[0]) {
+      setModelProviderConfigByRole(role, cloneModelProviderConfig(remaining[0]));
+      setModelHeadersInputByRole(role, stringifyModelHeaders(remaining[0].headers));
+      setAvailableModelsByRole(role, []);
+      setModelTestStatusByRole(role, {
+        status: remaining[0].connectionStatus || "untested",
+        message: "已切换到剩余模型，请重新连通测试",
+        testedAt: remaining[0].testedAt || null,
+        latencyMs: null,
+        responseExcerpt: "",
+      });
+    }
+    await persistModelRoleToStore(role, nextLibrary, nextSelectedId);
+    toast({ description: "已删除模型配置", placement: "system" });
+  };
+
+  const handleTestSavedModelForRole = async (role: ModelConfigRole, modelId: string) => {
+    const library = getModelRoleLibrary(role);
+    const target = library[modelId];
+    if (!target) return;
+    if (blockLocalModelInCpuMode(target)) return;
+    const configToTest = normalizeModelProviderEntry(target);
+    const label = target.label || target.model || modelId;
+    try {
+      const response = await fetch(API_URLS.MODEL_TEST, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: configToTest, role }),
+      });
+      const data = await response.json();
+      const nextStatus: ModelConnectionStatus = data.success ? "success" : "failed";
+      const testedAt = data.tested_at || new Date().toISOString();
+      const nextLibrary = {
+        ...library,
+        [modelId]: {
+          ...target,
+          connectionStatus: nextStatus,
+          testedAt,
+        },
+      };
+      setModelProviderLibraryByRole(role, nextLibrary);
+      await persistModelRoleToStore(role, nextLibrary, getModelRoleConfig(role).id);
+      toast({
+        description: `${getModelRoleLabel(role)}“${label}”${data.success ? "连通测试成功" : "连通测试失败"}`,
+        variant: data.success ? "default" : "destructive",
+        placement: "system",
+      });
+    } catch {
+      const nextLibrary = {
+        ...library,
+        [modelId]: {
+          ...target,
+          connectionStatus: "failed" as ModelConnectionStatus,
+          testedAt: new Date().toISOString(),
+        },
+      };
+      setModelProviderLibraryByRole(role, nextLibrary);
+      await persistModelRoleToStore(role, nextLibrary, getModelRoleConfig(role).id);
+      toast({
+        description: `${getModelRoleLabel(role)}“${label}”连通测试请求失败`,
+        variant: "destructive",
+        placement: "system",
+      });
+    }
+  };
+
+  const handleSwitchActiveModel = async (modelId: string) => {
+    await handleApplySavedModelForRole("analysis", modelId);
+  };
+
+  // 分析模型实际收到流式回传时，把连通状态置为 success（绿），
+  // 使「未经测试（蓝）」的模型在真正被使用并获得响应后自动转绿。
+  const markAnalysisModelConnected = () => {
+    const current = normalizeModelProviderEntry(modelProviderConfig);
+    if (current.connectionStatus === "success") return;
+    const testedAt = new Date().toISOString();
+    const nextConfig = {
+      ...current,
+      connectionStatus: "success" as ModelConnectionStatus,
+      testedAt,
+    };
+    setModelProviderConfig(nextConfig);
+    const library = getModelRoleLibrary("analysis");
+    const entry = library[current.id];
+    if (entry) {
+      const nextLibrary = {
+        ...library,
+        [current.id]: {
+          ...entry,
+          connectionStatus: "success" as ModelConnectionStatus,
+          testedAt,
+        },
+      };
+      setModelProviderLibraryByRole("analysis", nextLibrary);
+      void persistModelRoleToStore("analysis", nextLibrary, nextConfig.id);
+    }
+  };
+
+  const getModelDotClass = (dot: ReturnType<typeof getModelConnectionDot>) => {
+    switch (dot) {
+      case "green":
+        return "bg-green-500";
+      case "red":
+        return "bg-red-500";
+      case "blue":
+        return "bg-blue-500";
+      default:
+        return "bg-gray-300 dark:bg-gray-600";
     }
   };
 
@@ -3552,6 +3992,13 @@ export function ThreePanelInterface() {
   }, [showSystemSettings, systemSettingsTab, loadMarketplaceCatalog]);
 
   const loadRuntimeAnalysisTrace = useCallback(async (options?: { silent?: boolean }) => {
+    const scope = `${currentUser || ""}:${sessionId}`;
+    if (analysisScopeRef.current !== scope) return;
+    const epoch = analysisEpochRef.current;
+    const pending = runtimeTraceInFlightRef.current;
+    if (pending?.scope === scope && pending.epoch === epoch) return;
+    const poll = ++runtimeTracePollRef.current;
+    const isCurrent = () => analysisScopeRef.current === scope && isCurrentAnalysisCallback(epoch, analysisEpochRef.current, poll, runtimeTracePollRef.current);
     if (!currentUser) {
       setRuntimeAnalysisRun(null);
       setRuntimeAnalysisEvents([]);
@@ -3565,20 +4012,27 @@ export function ThreePanelInterface() {
       return;
     }
 
+    runtimeTraceInFlightRef.current = { scope, epoch, poll };
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
     setIsLoadingRuntimeAnalysisTrace(true);
     try {
       const username = encodeURIComponent((currentUser || "default").trim() || "default");
       const response = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}?username=${username}&limit=20`, {
         headers: authHeaders,
+        signal: controller.signal,
       });
       const payload = await response.json().catch(() => ({}));
+      if (!isCurrent()) return;
       if (!response.ok || !payload?.success) {
         throw new Error(payload?.detail || payload?.message || "运行态分析历史加载失败");
       }
 
       const runs = Array.isArray(payload.runs) ? payload.runs : [];
       const excludeRunId = runtimeTraceExcludeRunIdRef.current;
-      const latestRunForSession = runs.find((item: AnalysisHistoryRunSummary) => {
+      const excludedIndex = runs.findIndex((item: AnalysisHistoryRunSummary) => item.run_id === excludeRunId);
+      const eligibleRuns = excludedIndex >= 0 ? runs.slice(0, excludedIndex) : runs;
+      const latestRunForSession = eligibleRuns.find((item: AnalysisHistoryRunSummary) => {
         if (item.session_id !== sessionId) return false;
         if (excludeRunId && item.run_id === excludeRunId) return false;
         return true;
@@ -3592,18 +4046,20 @@ export function ThreePanelInterface() {
       const unchanged =
         runtimeAnalysisRun?.run_id === latestRunForSession.run_id &&
         runtimeAnalysisRun?.event_count === latestRunForSession.event_count &&
+        runtimeAnalysisRun?.status === latestRunForSession.status &&
         runtimeAnalysisRun?.updated_at === latestRunForSession.updated_at &&
         runtimeAnalysisEvents.length > 0;
 
-      setRuntimeAnalysisRun(latestRunForSession);
       if (unchanged) {
         return;
       }
 
       const detailResponse = await fetch(`${API_URLS.ANALYSIS_HISTORY_LIST}/${encodeURIComponent(latestRunForSession.run_id)}?username=${username}`, {
         headers: authHeaders,
+        signal: controller.signal,
       });
       const detailPayload = await detailResponse.json().catch(() => ({}));
+      if (!isCurrent()) return;
       if (!detailResponse.ok || !detailPayload?.success) {
         throw new Error(detailPayload?.detail || detailPayload?.message || "运行态分析详情加载失败");
       }
@@ -3611,14 +4067,16 @@ export function ThreePanelInterface() {
       setRuntimeAnalysisRun(detailPayload.run || latestRunForSession);
       setRuntimeAnalysisEvents(Array.isArray(detailPayload.events) ? detailPayload.events : []);
     } catch (error) {
-      if (!options?.silent) {
+      if (isCurrent() && !options?.silent) {
         const message = error instanceof Error ? error.message : "运行态分析历史加载失败";
         toast({ description: message, variant: "destructive" });
       }
     } finally {
-      setIsLoadingRuntimeAnalysisTrace(false);
+      window.clearTimeout(timeout);
+      if (runtimeTraceInFlightRef.current?.poll === poll) runtimeTraceInFlightRef.current = null;
+      if (isCurrent()) setIsLoadingRuntimeAnalysisTrace(false);
     }
-  }, [currentUser, getAnalysisHistoryAuthHeaders, runtimeAnalysisEvents.length, runtimeAnalysisRun?.event_count, runtimeAnalysisRun?.run_id, runtimeAnalysisRun?.updated_at, sessionId, toast]);
+  }, [currentUser, getAnalysisHistoryAuthHeaders, runtimeAnalysisEvents.length, runtimeAnalysisRun?.event_count, runtimeAnalysisRun?.run_id, runtimeAnalysisRun?.status, runtimeAnalysisRun?.updated_at, sessionId, toast]);
 
   const submitPasswordChange = useCallback(async () => {
     if (!currentUser) {
@@ -3735,11 +4193,12 @@ export function ThreePanelInterface() {
   const [previewTitle, setPreviewTitle] = useState<string>("");
   const [previewContent, setPreviewContent] = useState<string>("");
   const [previewType, setPreviewType] = useState<
-    "text" | "image" | "pdf" | "binary"
+    "text" | "image" | "pdf" | "binary" | "dataset" | "office"
   >("text");
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewDownloadUrl, setPreviewDownloadUrl] = useState<string>("");
   const previewScrollRef = useRef<HTMLDivElement>(null);
+  const previewRequestRef = useRef(0);
   const [activeWorkspaceOutputCategory, setActiveWorkspaceOutputCategory] =
     useState<OutputCategoryId>("reports");
   const [isDownloadingOutputsZip, setIsDownloadingOutputsZip] =
@@ -3778,6 +4237,8 @@ export function ThreePanelInterface() {
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(
     null
   );
+  // 远端模型长时间无反馈卡住时的对话框（重试 / 取消）
+  const [showStallDialog, setShowStallDialog] = useState(false);
   const pendingCaseFindingAutoSendRef = useRef<{
     sessionId: string;
     prompt: string;
@@ -3786,6 +4247,7 @@ export function ThreePanelInterface() {
   const appliedHaiSeeHandoffRef = useRef<string | null>(null);
   const attemptedHaiSeeAutoLoginRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const activeStreamReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const exportReportBackendRef = useRef<any>(null); // Initialize as null
   const saveChatTimerRef = useRef<number | null>(null);
   // 雨途斩棘录相关ref
@@ -3845,6 +4307,26 @@ export function ThreePanelInterface() {
     }
   }, []);
 
+  useEffect(() => {
+    manualStepNavigationRef.current = false;
+    analysisEpochRef.current += 1;
+    void activeStreamReaderRef.current?.cancel().catch(() => undefined);
+    try {
+      abortControllerRef.current?.abort();
+    } catch {
+      // Browser fetch cancellation can surface as AbortError in dev overlays.
+    }
+    activeStreamReaderRef.current = null;
+    abortControllerRef.current = null;
+    setShowStallDialog(false);
+    setIsTyping(false);
+    setIsAnalyzing(false);
+    setStreamingMessageId(null);
+    setRuntimeAnalysisRun(null);
+    setRuntimeAnalysisEvents([]);
+    setIsLoadingRuntimeAnalysisTrace(false);
+  }, [sessionId, currentUser]);
+
   // 按 session 维度持久化/恢复 折叠状态 与 手动锁
   useEffect(() => {
     if (!sessionId) return;
@@ -3872,7 +4354,7 @@ export function ThreePanelInterface() {
 
   // 当 activeSection 变化时自动滚动到对应步骤
   useEffect(() => {
-    if (activeSection && stepNavigatorRef.current) {
+    if (!manualStepNavigationRef.current && activeSection && stepNavigatorRef.current) {
       const activeStepElement = activeStepRefs.current.get(activeSection);
       if (activeStepElement) {
         const container = stepNavigatorRef.current;
@@ -4732,6 +5214,7 @@ ${analysisContent}
     localStorage.removeItem(CHAT_STORAGE_KEY);
     setInputValue("");
     setCodeEditorContent("");
+    manualStepNavigationRef.current = false;
     setActiveSection("");
 
     const newSid = `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -5257,8 +5740,20 @@ ${analysisContent}
   };
 
   const stopGeneration = () => {
+    runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || runtimeTraceExcludeRunIdRef.current;
+    setRuntimeAnalysisRun(null);
+    setRuntimeAnalysisEvents([]);
+    analysisEpochRef.current += 1;
+    setShowStallDialog(false);
+    setIsLoadingRuntimeAnalysisTrace(false);
     if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
+      void activeStreamReaderRef.current?.cancel().catch(() => undefined);
+      try {
+        abortControllerRef.current.abort();
+      } catch {
+        // User-initiated cancellation is expected; no UI error should be shown.
+      }
+      activeStreamReaderRef.current = null;
       abortControllerRef.current = null;
     }
     setIsTyping(false);
@@ -5269,6 +5764,22 @@ ${analysisContent}
       streamRafRef.current = null;
     }
     toast({ description: "已停止生成" });
+  };
+
+  // 卡住后「取消」：当前请求已在检测到卡住时中止，这里仅关闭对话框
+  const cancelStalledAnalysis = () => {
+    setShowStallDialog(false);
+  };
+
+  // 卡住后「重试」：保持当前会话与连续性，追加一条续传指令后重新发起请求
+  const retryStalledAnalysis = () => {
+    setShowStallDialog(false);
+    const retry = buildAnalysisRetry(analysisRetryContextRef.current, `${currentUser}:${sessionId}`);
+    if (!retry) {
+      toast({ description: "当前会话没有可重试的请求，请重新发送分析要求。" });
+      return;
+    }
+    void handleSendMessage(retry.message, retry.options);
   };
 
   // 节流滚动到底部
@@ -5287,7 +5798,7 @@ ${analysisContent}
     }
 
     scrollRafRef.current = requestAnimationFrame(() => {
-      if (messagesContainerRef.current) {
+      if (!manualStepNavigationRef.current && messagesContainerRef.current) {
         const container = messagesContainerRef.current;
         // 使用 behavior: auto (默认) 以确保瞬间跳转，避免 smooth 带来的滞后叠加
         container.scrollTop = container.scrollHeight;
@@ -5302,14 +5813,15 @@ ${analysisContent}
   useEffect(() => {
     if (isTyping) return;
     if (!stickToBottomRef.current) return;
-    setTimeout(() => {
-      if (messagesContainerRef.current) {
+    const timer = setTimeout(() => {
+      if (!manualStepNavigationRef.current && stickToBottomRef.current && messagesContainerRef.current) {
         messagesContainerRef.current.scrollTo({
           top: messagesContainerRef.current.scrollHeight,
           behavior: "smooth",
         });
       }
     }, 100);
+    return () => clearTimeout(timer);
   }, [isTyping]);
 
   // 监听消息变化
@@ -5899,38 +6411,15 @@ ${analysisContent}
     );
   }, [knowledgePreferredView, showKnowledgeHints, autoOpenYutuAfterAnalysis]);
 
-  useEffect(() => {
-    const normalizedCurrent = normalizeModelProviderEntry(modelProviderConfig);
-    setModelProviderLibrary((prev) => {
-      const existing = prev[normalizedCurrent.id];
-      if (existing && JSON.stringify(existing) === JSON.stringify(normalizedCurrent)) {
-        return prev;
-      }
-      return {
-        ...prev,
-        [normalizedCurrent.id]: normalizedCurrent,
-      };
-    });
-  }, [modelProviderConfig]);
-
+  // 仅把当前运行时配置写入 localStorage 兜底恢复；
+  // 刻意不再把当前配置自动合并进已保存列表——列表条目只能由显式「保存当前模型 / 另存为」产生。
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const normalizedCurrent = normalizeModelProviderEntry(modelProviderConfig);
-    const nextLibrary = {
-      ...modelProviderLibrary,
-      [normalizedCurrent.id]: normalizedCurrent,
-    };
-    const ordered = orderModelProviders(nextLibrary, normalizedCurrent.id);
-
-    localStorage.setItem("modelProviderConfig", JSON.stringify(normalizedCurrent));
     localStorage.setItem(
-      MODEL_PROVIDER_STORE_KEY,
-      JSON.stringify({
-        selectedId: normalizedCurrent.id,
-        providers: ordered,
-      })
+      "modelProviderConfig",
+      JSON.stringify(normalizeModelProviderEntry(modelProviderConfig))
     );
-  }, [modelProviderConfig, modelProviderLibrary]);
+  }, [modelProviderConfig]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -5940,15 +6429,10 @@ ${analysisContent}
       library: Record<string, ModelProviderConfig>
     ) => {
       const normalizedCurrent = normalizeModelProviderEntry(config);
-      const providers = orderModelProviders(
-        {
-          ...library,
-          [normalizedCurrent.id]: normalizedCurrent,
-        },
-        normalizedCurrent.id
-      );
+      const providers = orderModelProviders(library);
       return {
-        selectedId: normalizedCurrent.id,
+        selectedId: library[normalizedCurrent.id] ? normalizedCurrent.id : providers[0]?.id || "",
+        config: normalizedCurrent,
         providers,
       };
     };
@@ -6344,126 +6828,17 @@ ${analysisContent}
     return map[e] || "text";
   };
 
-  const normalizeToLocalFileUrl = (rawUrl: string): string => {
-    const base =
-      (API_CONFIG as any).FILE_SERVER_BASE || "/workspace-files";
-    const safeBase = base.replace(/\/$/, "");
-    const parsedBase = (() => {
-      try {
-        return new URL(
-          safeBase + "/",
-          typeof window !== "undefined" ? window.location.origin : "http://localhost"
-        );
-      } catch {
-        return null;
-      }
-    })();
+  const normalizeToLocalFileUrl = (rawUrl: string): string =>
+    normalizeArtifactUrl(rawUrl, API_CONFIG.FILE_SERVER_BASE || "/workspace-files",
+      typeof window !== "undefined" ? window.location.origin : "http://localhost");
 
-    const looksLikeWorkspaceAssetPath = (pathname: string): boolean => {
-      const normalized = String(pathname || "").replace(/^\/+/, "");
-      return (
-        normalized.startsWith("workspace/") ||
-        normalized.startsWith("workspace-files/") ||
-        normalized.startsWith("generated/") ||
-        normalized.startsWith("session_") ||
-        normalized.includes("/session_")
-      );
-    };
-
-    if (!rawUrl) return safeBase;
-    const trimmed = String(rawUrl).trim();
-
-    // 绝对链接只要仍指向本机/回环地址，或明显是工作区产物但不在当前公开文件基址下，统一重写到 FILE_SERVER_BASE。
-    if (/^https?:\/\//i.test(trimmed)) {
-      try {
-        const u = new URL(trimmed);
-        const needRewrite =
-          u.hostname === "localhost" ||
-          u.hostname.startsWith("127.") ||
-          Boolean(
-            parsedBase &&
-              looksLikeWorkspaceAssetPath(u.pathname) &&
-              (u.origin !== parsedBase.origin ||
-                (parsedBase.pathname !== "/" &&
-                  !u.pathname.startsWith(
-                    parsedBase.pathname.replace(/\/$/, "")
-                  )))
-          );
-        if (needRewrite) {
-          if (!parsedBase) {
-            return trimmed;
-          }
-          return `${parsedBase.origin}${parsedBase.pathname.replace(/\/$/, "")}${u.pathname}${u.search
-            }${u.hash}`;
-        }
-        return trimmed;
-      } catch {
-        // fallthrough to relative handling
-      }
-    }
-
-    // 处理以 // 开头的协议相对链接
-    if (/^\/\//.test(trimmed)) {
-      const proto =
-        typeof window !== "undefined" ? window.location.protocol : "http:";
-      return proto + trimmed;
-    }
-
-    // 去掉开头的 ./
-    const rel = trimmed.replace(/^\.\//, "");
-
-    // 如果以 /workspace/ 开头，接到文件服务器
-    if (/^\/workspace\//.test(rel)) return `${safeBase}${rel}`;
-    if (/^workspace\//.test(rel)) return `${safeBase}/${rel}`;
-
-    // 其它相对路径或文件名，也认为位于文件服务器根目录
-    return `${safeBase}/${rel.replace(/^\//, "")}`;
-  };
-
-  const ensureGeneratedPathname = (pathname: string): string => {
-    const parts = String(pathname || "").split("/").filter(Boolean);
-    const sessionIndex = parts.findIndex((part) => part.startsWith("session_"));
-    if (sessionIndex < 0 || parts.length <= sessionIndex + 1) {
-      return pathname;
-    }
-    if (parts[sessionIndex + 1] === "generated") {
-      return pathname;
-    }
-    parts.splice(sessionIndex + 1, 0, "generated");
-    return `${pathname.startsWith("/") ? "/" : ""}${parts.join("/")}`;
-  };
-
-  // 若 URL 缺少 generated 目录，则在 session 段后注入 /generated
-  const ensureGeneratedInUrl = (url: string): string => {
-    try {
-      const u = new URL(url);
-      const base = new URL(
-        ((API_CONFIG as any).FILE_SERVER_BASE || "/workspace-files").replace(/\/$/, "") + "/",
-        typeof window !== "undefined" ? window.location.origin : "http://localhost"
-      );
-      const basePath = base.pathname.replace(/\/$/, "");
-      const isManagedFileUrl =
-        u.hostname === "localhost" ||
-        u.hostname.startsWith("127.") ||
-        (u.origin === base.origin && (!basePath || u.pathname.startsWith(basePath)));
-      if (!isManagedFileUrl) {
-        return url;
-      }
-      const nextPathname = ensureGeneratedPathname(u.pathname);
-      if (nextPathname !== u.pathname) {
-        u.pathname = nextPathname;
-        return u.toString();
-      }
-      return url;
-    } catch {
-      return url;
-    }
-  };
-
-  const normalizeWorkspaceFileUrl = (rawUrl: string): string =>
-    ensureGeneratedInUrl(normalizeToLocalFileUrl(rawUrl));
+  const normalizeWorkspaceFileUrl = normalizeToLocalFileUrl;
+  const fileFetchTarget = (target: string): string => workspaceFetchUrl(
+    target, window.location.origin, API_CONFIG.BACKEND_BASE_URL);
 
   const openPreview = async (file: WorkspaceFile) => {
+    const request = ++previewRequestRef.current;
+    const isCurrentPreview = () => request === previewRequestRef.current;
     const resolvedDownloadUrl = normalizeWorkspaceFileUrl(
       file.download_url || ""
     );
@@ -6475,7 +6850,13 @@ ${analysisContent}
     setIsPreviewOpen(true);
     setPreviewLoading(true);
 
-    const ext = (file.extension || "").toLowerCase();
+    const ext = normalizeWorkspaceExtension(file.name, file.extension);
+    if (isOfficePreview(ext)) {
+      setPreviewType("office");
+      setPreviewContent(resolvedDownloadUrl);
+      setPreviewLoading(false);
+      return;
+    }
     if (["png", "jpg", "jpeg", "gif", "svg", "webp"].includes(ext)) {
       setPreviewType("image");
       setPreviewContent(resolvedPreviewUrl);
@@ -6490,11 +6871,27 @@ ${analysisContent}
     }
 
     try {
+      if (ext === "parquet") {
+        const params = new URLSearchParams({
+          session_id: sessionId,
+          path: datasetRelativePath(resolvedDownloadUrl, sessionId),
+        });
+        const response = await fetch(`/v1/datasets/preview?${params}`, {
+          headers: getAnalysisHistoryAuthHeaders(),
+        });
+        if (!response.ok) throw new Error("数据集预览失败，请检查会话权限及本地 Parquet 组件");
+        const preview = await response.json();
+        if (!isCurrentPreview()) return;
+        setPreviewType("dataset");
+        setPreviewContent(JSON.stringify(preview, null, 2));
+        return;
+      }
       const target = resolvedPreviewUrl;
       // 通过后端代理以避免 CORS
       const res = await fetch(
-        `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
+        fileFetchTarget(target)
       );
+      if (!isCurrentPreview()) return;
       const contentType = res.headers.get("content-type") || "";
       if (!res.ok) throw new Error("failed to fetch preview");
       if (
@@ -6503,6 +6900,7 @@ ${analysisContent}
         contentType.includes("xml")
       ) {
         const text = await res.text();
+        if (!isCurrentPreview()) return;
         setPreviewType("text");
         setPreviewContent(text);
       } else {
@@ -6511,10 +6909,13 @@ ${analysisContent}
         setPreviewContent(resolvedDownloadUrl);
       }
     } catch (e) {
-      setPreviewType("binary");
-      setPreviewContent(resolvedDownloadUrl);
+      if (!isCurrentPreview()) return;
+      setPreviewType(ext === "parquet" ? "dataset" : "binary");
+      setPreviewContent(ext === "parquet"
+        ? "数据集预览暂不可用。请检查当前会话权限、文件路径及服务端本地 Parquet 组件；仍可下载原文件。"
+        : resolvedDownloadUrl);
     } finally {
-      setPreviewLoading(false);
+      if (isCurrentPreview()) setPreviewLoading(false);
     }
   };
 
@@ -6545,7 +6946,7 @@ ${analysisContent}
         String(previewDownloadUrl || previewContent || "")
       );
       const res = await fetch(
-        `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
+        fileFetchTarget(target)
       );
       if (!res.ok) throw new Error("download failed");
       const blob = await res.blob();
@@ -6569,7 +6970,7 @@ ${analysisContent}
     try {
       const target = normalizeWorkspaceFileUrl(rawUrl);
       const res = await fetch(
-        `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
+        fileFetchTarget(target)
       );
       if (!res.ok) throw new Error("download failed");
       const blob = await res.blob();
@@ -6643,9 +7044,9 @@ ${analysisContent}
       await Promise.all(
         workspaceOutputFiles.map(async (file) => {
           const normalized = normalizeToLocalFileUrl(file.download_url);
-          const target = ensureGeneratedInUrl(normalized);
+          const target = normalized;
           const res = await fetch(
-            `${API_CONFIG.BACKEND_BASE_URL}/proxy?url=${encodeURIComponent(target)}`
+            fileFetchTarget(target)
           );
           if (!res.ok) {
             throw new Error(`download failed: ${file.name}`);
@@ -7029,8 +7430,7 @@ ${analysisContent}
   const displayStepSections = useMemo<DisplayStepSection[]>(() => {
     const shouldPreferRuntimeSteps =
       runtimeProgressMilestones.length > 0 &&
-      ((isAnalyzing || runtimeAnalysisRun?.status === "running") ||
-        analysisStepSections.length === 0);
+      analysisStepSections.length === 0;
 
     if (shouldPreferRuntimeSteps) {
       return runtimeProgressMilestones.map((milestone) => ({
@@ -7053,7 +7453,7 @@ ${analysisContent}
   }, [analysisStepSections, isAnalyzing, runtimeAnalysisRun?.status, runtimeProgressMilestones]);
 
   useEffect(() => {
-    if (!displayStepSections.length) return;
+    if (!displayStepSections.length || manualStepNavigationRef.current) return;
     if (displayStepSections[0]?.source === "runtime") {
       const currentRuntimeSection =
         displayStepSections.find((section) => !section.isComplete) ||
@@ -7077,7 +7477,6 @@ ${analysisContent}
         : null;
     const currentSection =
       completedAnswerSection ||
-      displayStepSections.find((section) => !section.isComplete) ||
       displayStepSections[displayStepSections.length - 1];
     if (!currentSection) return;
     setActiveSection((prev) => {
@@ -7091,6 +7490,12 @@ ${analysisContent}
 
   // 滚动到指定步骤
   const scrollToSection = (sectionKey: string) => {
+    manualStepNavigationRef.current = true;
+    stickToBottomRef.current = false;
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = null;
+    }
     const container = messagesContainerRef.current;
     if (!container) {
       console.warn("Container not found");
@@ -7155,6 +7560,7 @@ ${analysisContent}
   };
 
   const updateActiveSectionFromScroll = useCallback(() => {
+    if (manualStepNavigationRef.current) return;
     const container = messagesContainerRef.current;
     if (!container) return;
 
@@ -7735,7 +8141,7 @@ ${analysisContent}
                     const parsed = parseTaskTreeContent(match.content);
                     if (parsed) {
                       setTaskTreeData(parsed.tasks);
-                      setSelectedTasks(new Set());
+                      setSelectedTasks(collectTaskIds(parsed.tasks));
                       setShowTaskTreeDialog(true);
                     } else {
                       toast({ description: "任务树数据解析失败", variant: "destructive" });
@@ -7803,7 +8209,7 @@ ${analysisContent}
                       {itemCount > 0 ? `AI 已生成并记录 ${itemCount} 条数据字典理解` : "AI 已生成并记录数据字典理解"}
                     </div>
                     <div className="text-xs text-gray-500">
-                      这些字段释义已写入设置 → 数据字典。分析不会等待人工确认，您可以稍后在知识库中修改并保存。
+                      已保存为历史辅助释义；已确认数据字典以当前物理结构与离线资料融合结果为准。
                     </div>
                   </div>
                 );
@@ -8128,13 +8534,52 @@ ${analysisContent}
 
   const selectAllTasks = useCallback(() => {
     if (!taskTreeData) return;
-    const all = new Set<string>();
-    const collect = (nodes: TaskTreeNode[]) => nodes.forEach(n => { all.add(n.id); if (n.children) collect(n.children); });
-    collect(taskTreeData);
-    setSelectedTasks(all);
+    setSelectedTasks(collectTaskIds(taskTreeData));
   }, [taskTreeData]);
 
   const deselectAllTasks = useCallback(() => setSelectedTasks(new Set()), []);
+
+  // 在指定父节点下（parentId 为 null 表示根级）插入多个自定义任务，并默认选中
+  const addTasks = useCallback((parentId: string | null, names: string[]) => {
+    if (!taskTreeData || names.length === 0) return;
+    const existing = collectTaskIds(taskTreeData);
+    let counter = 1;
+    const genId = () => {
+      let id = `custom-${counter}`;
+      while (existing.has(id)) {
+        counter++;
+        id = `custom-${counter}`;
+      }
+      existing.add(id);
+      return id;
+    };
+    const newNodes: TaskTreeNode[] = names.map((name) => ({
+      id: genId(),
+      name: name.trim(),
+      description: "",
+    }));
+    const newIds = newNodes.map((n) => n.id);
+
+    setTaskTreeData((prev) => {
+      if (!prev) return prev;
+      if (parentId === null) return [...prev, ...newNodes];
+      const insert = (nodes: TaskTreeNode[]): TaskTreeNode[] =>
+        nodes.map((n) => {
+          if (n.id === parentId) {
+            return { ...n, children: [...(n.children ?? []), ...newNodes] };
+          }
+          if (n.children) return { ...n, children: insert(n.children) };
+          return n;
+        });
+      return insert(prev);
+    });
+
+    setSelectedTasks((prev) => {
+      const next = new Set(prev);
+      newIds.forEach((id) => next.add(id));
+      return next;
+    });
+  }, [taskTreeData]);
 
   const handleSendMessage = async (
     overrideMessage?: string,
@@ -8142,6 +8587,9 @@ ${analysisContent}
       bypassSourceSelectionDialog?: boolean;
       sourceSelectionConfirmed?: boolean;
       confirmedSelectedDbSourceIds?: string[];
+      confirmedAnalysisMode?: string;
+      // 续传重试：把 messageText 作为「系统续传指令」发送，但不计入用户历史输入
+      isRetry?: boolean;
     }
   ) => {
     const messageText = overrideMessage ?? inputValue;
@@ -8194,10 +8642,20 @@ ${analysisContent}
       setSourceSelectionExplicit(true);
     }
 
+    analysisEpochRef.current += 1;
+    setShowStallDialog(false);
+    setIsLoadingRuntimeAnalysisTrace(false);
+    abortControllerRef.current?.abort();
+    manualStepNavigationRef.current = false;
+    stickToBottomRef.current = true;
     const databaseSourcesForRequest = selectedSourcesForRequest;
+    const modeForRequest = options?.confirmedAnalysisMode ?? analysisMode;
+    analysisRetryContextRef.current = createAnalysisRetryContext(
+      `${currentUser}:${sessionId}`, modeForRequest, selectedSourceIdsForRequest,
+    );
 
     setIsAnalyzing(true);
-    runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || null;
+    runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || runtimeTraceExcludeRunIdRef.current;
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
     const baseMessageIndex = messages.length;
@@ -8225,7 +8683,7 @@ ${analysisContent}
       attachments: outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
     };
 
-    if (messageText.trim()) {
+    if (messageText.trim() && !options?.isRetry) {
       setHistoryInputs((prev) => [...prev, messageText.trim()]);
     }
 
@@ -8264,7 +8722,7 @@ ${analysisContent}
           stream: true, // [修改] 明确开启流式模式
           session_id: sessionId,
           strategy: analysisStrategy,
-          analysis_mode: analysisMode,
+          analysis_mode: modeForRequest,
           analysis_language: analysisLanguage,
           report_types: effectiveReportTypes,
           selected_database_sources: databaseSourcesForRequest,
@@ -8276,8 +8734,8 @@ ${analysisContent}
         }),
       });
 
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       const contentType = response.headers.get("content-type") || "";
-      console.log("[Chat] status=", response.status, "ctype=", contentType);
 
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
@@ -8286,6 +8744,7 @@ ${analysisContent}
       // 情况1: 非流式 JSON (兜底)
       if (contentType.includes("application/json")) {
         const data = await response.json();
+        if (controller.signal.aborted || abortControllerRef.current !== controller) return;
         const content = data?.choices?.[0]?.message?.content || "";
         const fallbackAiId = createClientId();
         setMessages((prev) => [
@@ -8312,6 +8771,7 @@ ${analysisContent}
       // 情况2: 流式响应 (NDJSON / SSE)
       const reader = response.body?.getReader();
       streamReader = reader;
+      activeStreamReaderRef.current = reader || null;
       const decoder = new TextDecoder();
       if (!reader) {
         setIsTyping(false);
@@ -8345,6 +8805,7 @@ ${analysisContent}
 
       // 更新 UI 的辅助函数
       const flushAiMessage = (visibleText: string) => {
+        if (abortControllerRef.current !== controller) return;
         setMessages((prev) => {
           const next = [...prev];
           const idx = next.findIndex((m) => m.id === aiMsgId);
@@ -8358,7 +8819,9 @@ ${analysisContent}
           if (fileRefreshTimerRef.current) {
             window.clearTimeout(fileRefreshTimerRef.current);
           }
+          const fileEpoch = analysisEpochRef.current;
           fileRefreshTimerRef.current = window.setTimeout(async () => {
+            if (fileEpoch !== analysisEpochRef.current) return;
             await loadWorkspaceTree();
             await loadWorkspaceFiles();
             fileRefreshTimerRef.current = null;
@@ -8384,9 +8847,22 @@ ${analysisContent}
       flushAiMessage(STREAM_STARTING_STATUS);
 
       let buffer = "";
+      let stalled = false;
 
       while (true) {
-        const { done, value } = await reader.read();
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = await readStreamChunkWithTimeout(reader, LLM_STALL_TIMEOUT_MS);
+        } catch (error) {
+          if (error instanceof Error && error.message === LLM_STALL_MARKER) {
+            stalled = true;
+            break;
+          }
+          throw error;
+        }
+
+        if (controller.signal.aborted || abortControllerRef.current !== controller) return;
+        const { done, value } = chunk;
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -8397,11 +8873,30 @@ ${analysisContent}
         for (const line of lines) {
           const deltaContent = extractStreamingDelta(line);
           if (deltaContent !== null) {
+            if (!accumulatedMessage) {
+              // 首个真实回传内容到达：当前分析模型确认可用（蓝 → 绿）
+              markAnalysisModelConnected();
+            }
             accumulatedMessage += deltaContent;
             aiPendingContentRef.current = accumulatedMessage;
             scheduleFlushAiMessage();
           }
         }
+      }
+
+      if (controller.signal.aborted || abortControllerRef.current !== controller) return;
+      if (stalled) {
+        // 远端模型 120 秒无反馈：中止当前请求，保留已产出内容，弹出「重试/取消」对话框
+        controller.abort();
+        if (streamRafRef.current) {
+          cancelAnimationFrame(streamRafRef.current);
+          streamRafRef.current = null;
+        }
+        const partial = accumulatedMessage.trim() ? accumulatedMessage : STREAM_STARTING_STATUS;
+        aiDisplayedContentRef.current = partial;
+        flushAiMessage(partial);
+        setShowStallDialog(true);
+        return;
       }
 
       if (controller.signal.aborted || abortControllerRef.current !== controller) return;
@@ -8434,8 +8929,9 @@ ${analysisContent}
           const parsed = parseTaskTreeContent(taskTreeMatch[1]);
           if (parsed) {
             setTaskTreeData(parsed.tasks);
-            setSelectedTasks(new Set());
-            setTimeout(() => setShowTaskTreeDialog(true), 300);
+            setSelectedTasks(collectTaskIds(parsed.tasks));
+            const taskEpoch = analysisEpochRef.current;
+            setTimeout(() => { if (analysisEpochRef.current === taskEpoch) setShowTaskTreeDialog(true); }, 300);
           } else {
             console.warn("[TaskTree] JSON 解析失败, 原始内容:", taskTreeMatch[1].slice(0, 200));
           }
@@ -8477,10 +8973,15 @@ ${analysisContent}
       void loadAnalysisHistory({ silent: true });
       void loadRuntimeAnalysisTrace({ silent: true });
     } finally {
-      streamReader?.releaseLock();
+      try {
+        streamReader?.releaseLock();
+      } catch {
+        // 卡住中止时可能仍有 pending read，releaseLock 会抛错，忽略即可
+      }
       // A cancelled older request must never clear a newer request's state.
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
+        activeStreamReaderRef.current = null;
         if (streamRafRef.current) {
           cancelAnimationFrame(streamRafRef.current);
           streamRafRef.current = null;
@@ -8506,19 +9007,28 @@ ${analysisContent}
     });
   }, [handleSendMessage, sessionId]);
 
-  const handleConfirmTaskSelection = useCallback(() => {
+  // 调整任务树：同级上移/下移、升级一层、降级并入上一任务（均在前端树结构上完成）
+  const moveTaskInTreeData = useCallback((taskId: string, direction: "up" | "down") => {
+    setTaskTreeData((prev) => (prev ? moveTaskInTree(prev, taskId, direction) : prev));
+  }, []);
+
+  const promoteTaskInTreeData = useCallback((taskId: string) => {
+    setTaskTreeData((prev) => (prev ? promoteTaskInTree(prev, taskId) : prev));
+  }, []);
+
+  const demoteTaskInTreeData = useCallback((taskId: string) => {
+    setTaskTreeData((prev) => (prev ? demoteTaskInTree(prev, taskId) : prev));
+  }, []);
+
+  // Use the current render's handler so confirmation retains the latest conversation and source state.
+  const handleConfirmTaskSelection = () => {
     if (!taskTreeData || selectedTasks.size === 0) return;
-    const items: string[] = [];
-    const collect = (nodes: TaskTreeNode[]) => nodes.forEach(n => { if (selectedTasks.has(n.id)) items.push(`[${n.id}] ${n.name}`); if (n.children) collect(n.children); });
-    collect(taskTreeData);
-    const msg = analysisLanguage === "en"
-      ? `The user selected the following analysis tasks: ${items.join(", ")}`
-      : `用户选择了以下分析任务：${items.join("，")}`;
+    const submission = buildTaskSelectionSubmission(taskTreeData, selectedTasks, analysisLanguage);
     setShowTaskTreeDialog(false);
     setSelectedTasks(new Set());
     setTaskTreeData(null);
-    handleSendMessage(msg);
-  }, [taskTreeData, selectedTasks, analysisLanguage]);
+    void handleSendMessage(submission.message, submission.options);
+  };
 
   const handleFileUpload = async (
     event: React.ChangeEvent<HTMLInputElement>
@@ -9445,8 +9955,20 @@ ${analysisContent}
                     {/* 背景装饰 */}
                     <div className="absolute inset-0 bg-gradient-to-r from-blue-50/50 via-purple-50/30 to-pink-50/50 dark:from-blue-950/20 dark:via-purple-950/10 dark:to-pink-950/20 pointer-events-none" />
 
+                    <button
+                      type="button"
+                      className="relative text-xs text-gray-600 hover:text-gray-900 dark:text-gray-300 mb-1"
+                      onClick={() => {
+                        manualStepNavigationRef.current = false;
+                        setActiveSection(allSections[allSections.length - 1]?.sectionKey || "");
+                        scrollToBottom(true);
+                      }}
+                    >跟随最新环节</button>
                     <div
+                      aria-label="分析环节导航"
                       ref={stepNavigatorRef}
+                      onPointerDown={() => { manualStepNavigationRef.current = true; }}
+                      onWheel={() => { manualStepNavigationRef.current = true; }}
                       className="relative flex items-center gap-1 overflow-x-auto pb-1 scrollbar-thin"
                     >
                       {allSections.map((section, idx) => {
@@ -9750,6 +10272,62 @@ ${analysisContent}
                             </AlertDialogContent>
                           </AlertDialog>
 
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                title="切换当前启用模型"
+                                className="h-9 max-w-[180px] px-3"
+                              >
+                                <span
+                                  className={`mr-2 h-2 w-2 shrink-0 rounded-full ${getModelDotClass(getModelConnectionDot(modelProviderConfig))}`}
+                                />
+                                <span className="truncate">
+                                  {modelProviderConfig.label || modelProviderConfig.model || "选择模型"}
+                                </span>
+                                <ChevronDown className="ml-1.5 h-3.5 w-3.5 shrink-0 opacity-60" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-64">
+                              <DropdownMenuLabel className="flex flex-col gap-1">
+                                <span className="text-sm font-medium">当前启用模型</span>
+                                <span className="text-[11px] font-normal text-gray-500 dark:text-gray-400">
+                                  仅展示已启用的分析模型，点击即可切换
+                                </span>
+                              </DropdownMenuLabel>
+                              <DropdownMenuSeparator />
+                              {(() => {
+                                const saved = orderModelProviders(modelProviderLibrary);
+                                const enabled = saved.filter((item) => isModelProviderEnabled(item));
+                                if (enabled.length === 0) {
+                                  return (
+                                    <div className="px-2 py-3 text-center text-xs text-gray-400">
+                                      暂无已启用模型，请在系统设置中配置并启用。
+                                    </div>
+                                  );
+                                }
+                                return enabled.map((item) => {
+                                  const dot = getModelConnectionDot(item);
+                                  const active = item.id === modelProviderConfig.id;
+                                  return (
+                                    <DropdownMenuItem
+                                      key={item.id}
+                                      onClick={() => handleSwitchActiveModel(item.id)}
+                                      className="flex items-center gap-2"
+                                    >
+                                      <span className={`h-2 w-2 shrink-0 rounded-full ${getModelDotClass(dot)}`} />
+                                      <span className="min-w-0 flex-1 truncate">
+                                        {item.label || item.model || item.id}
+                                      </span>
+                                      {active ? <Check className="h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" /> : null}
+                                    </DropdownMenuItem>
+                                  );
+                                });
+                              })()}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+
                           {isTyping ? (
                             <Button
                               size="sm"
@@ -9945,6 +10523,10 @@ ${analysisContent}
                             <History className="mr-2 h-4 w-4" />
                             帐号使用记录
                           </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setShowAboutDialog(true)}>
+                            <Info className="mr-2 h-4 w-4" />
+                            关于
+                          </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem variant="destructive" onClick={handleLogout}>
                             <LogOut className="mr-2 h-4 w-4" />
@@ -9986,6 +10568,7 @@ ${analysisContent}
                     events={runtimeAnalysisEvents}
                     loading={isLoadingRuntimeAnalysisTrace}
                     isAnalyzing={isAnalyzing}
+                    streamActivityKey={messages.filter(message => message.sender === "ai" && !message.localOnly).slice(-1).map(message => `${message.id}:${message.content.length}`).join("")}
                     onOpenFullHistory={() => {
                       setSystemSettingsTab("history");
                       setShowSystemSettings(true);
@@ -10213,7 +10796,10 @@ ${analysisContent}
 
 
       {/* 文件预览弹窗 */}
-      <Dialog open={isPreviewOpen} onOpenChange={setIsPreviewOpen}>
+      <Dialog open={isPreviewOpen} onOpenChange={(open) => {
+        if (!open) previewRequestRef.current += 1;
+        setIsPreviewOpen(open);
+      }}>
         <DialogContent
           style={{
             width: "90vw",
@@ -10228,7 +10814,7 @@ ${analysisContent}
               {previewTitle}
             </DialogTitle>
             <DialogDescription className="sr-only">
-              预览当前工作区文件内容，支持图片、PDF 与文本文件查看。
+              预览当前工作区文件内容，支持图片、PDF、Word、PPT、Excel 与文本文件查看。
             </DialogDescription>
           </DialogHeader>
           <div
@@ -10239,6 +10825,8 @@ ${analysisContent}
               <div className="h-full flex items-center justify-center text-sm text-gray-500">
                 Loading...
               </div>
+            ) : previewType === "office" && isPreviewOpen ? (
+              <OfficeFilePreview key={`${sessionId}:${previewContent}`} title={previewTitle} downloadUrl={previewDownloadUrl} sessionId={sessionId} authorization={getAnalysisHistoryAuthHeaders().Authorization || ""} />
             ) : previewType === "image" ? (
               <div className="p-4 h-full flex items-center justify-center">
                 <img
@@ -10254,6 +10842,8 @@ ${analysisContent}
                 aria-label={previewTitle?.trim() || "文件预览"}
                 className="w-full h-full"
               />
+            ) : previewType === "dataset" ? (
+              <pre className="h-full overflow-auto p-4 text-sm whitespace-pre" aria-label="数据集受限样本预览">{previewContent}</pre>
             ) : previewType === "text" ? (
               <div className="h-full min-h-0 p-2">
                 <div className="h-full min-h-0 border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden">
@@ -10436,6 +11026,28 @@ ${analysisContent}
         </AlertDialogContent>
       </AlertDialog>
 
+      {/* 模型长时间无反馈卡住对话框 */}
+      <AlertDialog open={showStallDialog} onOpenChange={setShowStallDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>模型响应超时</AlertDialogTitle>
+            <AlertDialogDescription>
+              远端模型已超过 120 秒未返回任何内容，分析可能已经卡住。
+              您可以选择「取消」中止当前任务，或选择「重试」保持当前会话与已完成进度，从上一次中断的位置继续分析。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={cancelStalledAnalysis}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-blue-600 hover:bg-blue-700"
+              onClick={retryStalledAnalysis}
+            >
+              重试
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
 
       {/* 交互式任务选择对话框 */}
       <TaskTreeDialog
@@ -10447,6 +11059,10 @@ ${analysisContent}
         toggleTask={toggleTask}
         selectAllTasks={selectAllTasks}
         deselectAllTasks={deselectAllTasks}
+        onAddTasks={addTasks}
+        onMoveTask={moveTaskInTreeData}
+        onPromoteTask={promoteTaskInTreeData}
+        onDemoteTask={demoteTaskInTreeData}
         onConfirm={handleConfirmTaskSelection}
       />
 
@@ -10482,6 +11098,7 @@ ${analysisContent}
         onConfirm={performLogout}
       />
 
+      <AboutDialog open={showAboutDialog} onOpenChange={setShowAboutDialog} />
       <Dialog open={showAccountDetailsDialog} onOpenChange={setShowAccountDetailsDialog}>
         <DialogContent className="sm:max-w-[520px]">
           <DialogHeader>
@@ -10719,6 +11336,8 @@ ${analysisContent}
             isFetchingModelList,
             isTestingModelConnection,
             modelTestStatus,
+            savedModels: orderModelProviders(modelProviderLibrary),
+            selectedId: modelProviderConfig.id,
           },
           vector: {
             config: vectorModelProviderConfig,
@@ -10728,6 +11347,8 @@ ${analysisContent}
             isFetchingModelList: isFetchingVectorModelList,
             isTestingModelConnection: isTestingVectorModelConnection,
             modelTestStatus: vectorModelTestStatus,
+            savedModels: orderModelProviders(vectorModelProviderLibrary),
+            selectedId: vectorModelProviderConfig.id,
           },
           parsing: {
             config: parsingModelProviderConfig,
@@ -10737,6 +11358,8 @@ ${analysisContent}
             isFetchingModelList: isFetchingParsingModelList,
             isTestingModelConnection: isTestingParsingModelConnection,
             modelTestStatus: parsingModelTestStatus,
+            savedModels: orderModelProviders(parsingModelProviderLibrary),
+            selectedId: parsingModelProviderConfig.id,
           },
         }}
         setModelProviderConfigByRole={setModelProviderConfigByRole}
@@ -10746,6 +11369,12 @@ ${analysisContent}
         handleFetchModelListForRole={handleFetchModelListForRole}
         handleTestModelConnectionForRole={handleTestModelConnectionForRole}
         handleSaveModelConfigForRole={handleSaveModelConfigForRole}
+        handleSaveModelAsForRole={handleSaveModelAsForRole}
+        handleSaveModelEditForRole={handleSaveModelEditForRole}
+        handleToggleModelEnabledForRole={handleToggleModelEnabledForRole}
+        handleApplySavedModelForRole={handleApplySavedModelForRole}
+        handleDeleteSavedModelForRole={handleDeleteSavedModelForRole}
+        handleTestSavedModelForRole={handleTestSavedModelForRole}
         dbType={dbType}
         handleDbTypeChange={handleDbTypeChange}
         dbConfig={dbConfig}
@@ -10778,6 +11407,8 @@ ${analysisContent}
         setDbGeneratedSql={setDbGeneratedSql}
         dbDatasetName={dbDatasetName}
         setDbDatasetName={setDbDatasetName}
+        dbExportFormat={dbExportFormat}
+        setDbExportFormat={setDbExportFormat}
         dbExecuteMode={dbExecuteMode}
         setDbExecuteMode={setDbExecuteMode}
         dbPreviewColumns={dbPreviewColumns}
@@ -10901,6 +11532,8 @@ ${analysisContent}
         setDbGeneratedSql={setDbGeneratedSql}
         dbDatasetName={dbDatasetName}
         setDbDatasetName={setDbDatasetName}
+        dbExportFormat={dbExportFormat}
+        setDbExportFormat={setDbExportFormat}
         dbExecuteMode={dbExecuteMode}
         setDbExecuteMode={setDbExecuteMode}
         dbPreviewColumns={dbPreviewColumns}

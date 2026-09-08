@@ -75,3 +75,9 @@ rpy2
 pillow>=12.3.0
 fonttools
 graphviz
+
+# Offline PPTX semantic report compiler
+markdown-it-py==4.0.0
+
+# Office preview archive validation
+defusedxml==0.7.1

@@ -157,6 +157,34 @@ def build_sql_hints(config: Mapping[str, Any]) -> Dict[str, str]:
     return {**hints, **{str(key): str(value) for key, value in explicit.items()}}
 
 
+def build_sql_dialect_guidance(config: Optional[Mapping[str, Any]] = None) -> str:
+    """Guide generation without rewriting SQL or changing the connection settings.
+
+    References: Alibaba Cloud MaxCompute date-functions, select-syntax-1 and
+    partition-table-overview; DataWorks configure-and-use-scheduling-parameters.
+    Only boolean capability declarations enter the prompt, never credentials or
+    arbitrary property values. Undeclared flags do not imply a project default.
+    """
+    hints = build_sql_hints(config or {})
+    flags = ("odps.sql.type.system.odps2", "odps.sql.hive.compatible")
+    declared = tuple(
+        f"{key}={str(hints[key]).casefold()}" for key in flags
+        if key in hints and str(hints[key]).casefold() in ("true", "false")
+    )
+    modes = "、".join(declared) or "未在连接中声明；不能推断项目默认值"
+    return "\n".join((
+        "【MaxCompute / ODPS SQL 方言】此数据源不是 PostgreSQL。DataWorks 是开发调度入口；其 MaxCompute SQL 节点仍由 MaxCompute 执行。",
+        f"连接声明的模式：{modes}。不要自行开启类型系统、Hive 兼容模式或改变项目设置。",
+        "日期函数核对参数顺序：DATEADD(date, delta, 'dd')、DATEDIFF(end_date, start_date, 'dd')、DATETRUNC(date, 'mm')。月份增量按业务含义选择 ADD_MONTHS；不要机械照搬 PostgreSQL DATE_TRUNC('month', date)、::type 或 INTERVAL 写法。",
+        "使用 CAST(expr AS STRING/BIGINT/DECIMAL(p,s)/DATETIME) 等实际支持的类型并校验源字段；TIMESTAMP 等类型需确认类型模式。代码、HS、企业编号保留字符串和前导零；金额计算明确精度与单位，除法先检查分母为零。",
+        "仅使用元数据确认的物理表、字段和 Project/Schema 限定名称。不要套用 PostgreSQL public schema、ILIKE、DISTINCT ON、JSONB 操作符或 generate_series；按本引擎能力重写意图并检查语义，不能简单替换关键字。",
+        "按真实分区字段及其类型先限定时间/分区，再做字段投影和服务端聚合；字符串分区值用字符串比较。LIMIT 不代表扫描量受限，也不代表已获得全量数据；禁止为了路径错误改成整库读入内存。",
+        "DataWorks 的 ${bizdate}、${参数名} 和 $[...] 是调度参数；直接通过 PyODPS 执行不会自动替换。必须使用本任务已确认的业务日期/参数；不能擅自以今天替换业务日期，缺值应明确询问。",
+        "保持受控只读 SELECT/WITH 查询；连接已配置的 hints 由执行器传入，不在 SQL 中拼接 SET、USE、DDL 或多语句。",
+        "关联前确认主键与一对多基数；窗口排序使用稳定键，取数截断时标记覆盖限制。失败时依据服务端错误修正相关语法，保留原业务条件，不把语法修正变成口径变更。",
+    ))
+
+
 def _record_mapping(record: Any, columns: Tuple[str, ...]) -> Dict[str, Any]:
     if isinstance(record, Mapping):
         return {column: record.get(column) for column in columns}

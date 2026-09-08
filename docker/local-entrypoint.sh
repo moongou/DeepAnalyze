@@ -10,10 +10,20 @@ BACKEND_PORT="${DEEPANALYZE_API_PORT:-8200}"
 FILE_PORT="${DEEPANALYZE_HTTP_SERVER_PORT:-8100}"
 FRONTEND_PORT="${FRONTEND_PORT:-4000}"
 
+if [[ "$BACKEND_PORT" != "8200" ]]; then
+  echo "容器内部 API 端口必须为 8200：Next 文件/API 代理已在构建时固定。请移除 DEEPANALYZE_API_PORT 覆盖；需要换端口时修改 Docker 宿主映射（例如 -p 19200:8200）。" >&2
+  exit 1
+fi
+
 mkdir -p "$LOG_DIR" "$CHAT_DIR/workspace" "$CHAT_DIR/projects" "$CHAT_DIR/state"
 export DEEPANALYZE_OFFLINE="${DEEPANALYZE_OFFLINE:-1}"
 if [[ "$DEEPANALYZE_OFFLINE" == "1" ]]; then
   export PIP_NO_INDEX=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+fi
+
+if ! python "$APP_ROOT/docker/parquet_smoke.py"; then
+  echo "Parquet组件自检失败，请使用包含正确依赖的离线镜像重新部署。" >&2
+  exit 1
 fi
 
 cleanup() {

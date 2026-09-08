@@ -52,7 +52,7 @@ BUILD_DATE="$(date -u +%Y%m%d-%H%M%S)"
 DOCKERFILE="$SCRIPT_DIR/Dockerfile.local"
 TAG_VERSION="deepanalyze:${VERSION}-cpu"
 TAG_LATEST="deepanalyze:latest-cpu"
-BASE_IMAGE_DEFAULT="python:3.11-bookworm"
+BASE_IMAGE_DEFAULT="python:3.12-bookworm"
 # 通用 latest 标签（跨 flavor）
 TAG_GENERIC_LATEST="deepanalyze:latest"
 
@@ -87,6 +87,7 @@ BUILD_ARGS=(--file "$DOCKERFILE")
 BUILD_ARGS+=(--build-arg "BASE_IMAGE=$BASE_IMAGE_DEFAULT")
 
 echo "[1/3] 构建镜像..."
+export DOCKER_BUILDKIT=1
 docker build \
   --tag "$TAG_VERSION" \
   --tag "$TAG_LATEST" \

@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { API_URLS, type ModelProviderConfig } from "@/lib/config";
+import { datasetExportOptions, type DatasetExportFormat } from "@/lib/dataset-export";
 import { useToast } from "@/hooks/use-toast";
 import { getStoredAuthToken } from "@/lib/auth";
 import { parseDockerFix, notifyDockerFix } from "@/lib/dockerFix";
@@ -107,6 +108,11 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   const [dbPrompt, setDbPrompt] = useState("");
   const [dbGeneratedSql, setDbGeneratedSql] = useState("");
   const [dbDatasetName, setDbDatasetName] = useState("query_result");
+  const [dbExportFormat, setExportFormat] = useState<DatasetExportFormat>("parquet");
+  const setDbExportFormat = (format: DatasetExportFormat) => {
+    setExportFormat(format);
+    if (format === "parquet") setDbExecuteMode("overwrite");
+  };
   const [dbExecuteMode, setDbExecuteMode] = useState<"overwrite" | "append">("overwrite");
   const [isDbTested, setIsDbTested] = useState(false);
   const [dbPreviewColumns, setDbPreviewColumns] = useState<string[]>([]);
@@ -448,7 +454,8 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       const payload = buildPayload();
       if (!payload) throw new Error("invalid_payload");
 
-      const fileName = `${dbDatasetName}.csv`;
+      const exportOptions = datasetExportOptions(dbDatasetName, dbExportFormat, dbExecuteMode);
+      const fileName = exportOptions.filename;
       const fileExists = workspaceFilesRef.current.some(f => f.name === fileName);
       if (fileExists && dbExecuteMode === "overwrite") {
         if (!window.confirm(`文件 "${fileName}" 已存在，确定要覆盖它吗？`)) throw new Error("cancelled");
@@ -462,9 +469,9 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
           sql: dbGeneratedSql,
           preview: false,
           max_rows: 20,
-          dataset_name: dbDatasetName,
+          dataset_name: exportOptions.datasetName,
           mode: dbExecuteMode,
-          format: "csv",
+          format: exportOptions.format,
           session_id: sessionId,
           username: currentUser || "default",
         }),
@@ -647,6 +654,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     dbGeneratedSql, setDbGeneratedSql,
     dbDatasetName, setDbDatasetName,
     dbExecuteMode, setDbExecuteMode,
+    dbExportFormat, setDbExportFormat,
     dbPreviewColumns,
     dbPreviewRows,
     dbPreviewRowCount,

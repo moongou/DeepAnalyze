@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import openai
+from artifact_paths import normalize_artifact_literals, build_artifact_context
 from execution_progress import run_with_progress
+from llm_stream_progress import StreamProgress, content_wait_timeout
 from task_tree_protocol import TaskTreeStream, parse_task_tree, task_tree_action
 from typing import Optional, List, Dict, Any, Tuple
 import json
+import logging
 import os
 import shutil
 import re
@@ -161,6 +164,7 @@ from business_knowledge.store import KnowledgeStore
 from maxcompute_adapter import (
     all_table_names as maxcompute_all_table_names,
     build_sql_hints as build_maxcompute_sql_hints,
+    build_sql_dialect_guidance,
     discover_tables as discover_maxcompute_tables,
     match_physical_table_aliases,
     read_instance_rows as read_maxcompute_instance_rows,
@@ -1206,6 +1210,8 @@ def execute_sql_safe(
     timeout_sec: int = 120,
 ) -> str:
     """Execute a single read-only SQL statement and materialize returned rows."""
+    from sql_dataset_artifacts import materialize_sql_dataset, sql_artifact_notes
+
     if not db_source or not isinstance(db_source, dict):
         return "[SQL Error]: 当前分析未选择可执行 SQL 的数据库数据源"
 
@@ -1225,6 +1231,7 @@ def execute_sql_safe(
         truncated: bool,
         duration_ms: int,
         output_name: str,
+        artifact_notes: str = "",
         sql_notes: str = "none",
         statement_suffix: str = "",
     ) -> str:
@@ -1238,7 +1245,7 @@ def execute_sql_safe(
         preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
         preview_note = (
             f"下方预览只显示前 {preview_row_count} 行、前 {preview_column_count}/{len(columns)} 列；"
-            f"CSV 已包含本次物化结果的全部 {len(columns)} 个返回字段。"
+            f"数据文件已包含本次物化结果的全部 {len(columns)} 个返回字段。"
         )
         if truncated:
             preview_note += f" 行数达到上限，仅物化前 {len(rows)} 行；需要完整明细时请先用更窄条件、聚合或分页 SQL 继续取数。"
@@ -1247,6 +1254,7 @@ def execute_sql_safe(
             f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={duration_ms}, "
             f"sql_notes={sql_notes}\n"
             f"[SQL Output] generated/{output_name}\n"
+            f"{artifact_notes}"
             f"[SQL Columns] {_format_sql_columns(columns)}\n"
             f"[SQL Preview Note] {preview_note}\n"
             f"[SQL Preview]\n{preview_text}"
@@ -1314,9 +1322,12 @@ def execute_sql_safe(
                 generated_dir = Path(workspace_dir) / "generated"
                 generated_dir.mkdir(parents=True, exist_ok=True)
                 safe_source = re.sub(r"[^A-Za-z0-9_.-]+", "_", source_label).strip("_") or "database"
-                output_path = uniquify_path(generated_dir / f"sql_result_{safe_source}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
-                dataframe = pd.DataFrame(rows, columns=columns)
-                dataframe.to_csv(output_path, index=False, encoding="utf-8-sig")
+                output_path = uniquify_path(generated_dir / f"sql_result_{safe_source}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.parquet")
+                artifact = materialize_sql_dataset(
+                    rows, columns, output_path, source_id=db_source.get("id", source_label),
+                    dialect=db_type, sql=effective_sql, truncated=truncated,
+                )
+                output_path = Path(artifact["output_path"])
 
                 elapsed_ms = int((time_module.time() - started_at) * 1000)
                 statement_suffix = (
@@ -1332,6 +1343,7 @@ def execute_sql_safe(
                     truncated=truncated,
                     duration_ms=elapsed_ms,
                     output_name=output_path.name,
+                    artifact_notes=sql_artifact_notes(artifact),
                     sql_notes=','.join(sql_notes) if sql_notes else 'none',
                     statement_suffix=statement_suffix,
                 ))
@@ -1371,7 +1383,7 @@ def _build_sql_first_guard_message(analysis_language: str = "zh-CN") -> str:
         )
     return (
         "[SQL-first Guard]: 当前已连接数据库数据源。第一次可执行数据库访问必须先使用只读 "
-        "`<Code>```sql` 查询，生成 generated/ 下的较小 CSV 数据集；之后才能用 Python/R 做统计、建模和可视化。"
+        "`<Code>```sql` 查询，生成 generated/ 下的较小 Parquet 数据集（附兼容 CSV）；之后才能用 Python/R 做统计、建模和可视化。"
         "只有上传的 CSV/Excel 或明确的小型本地文件分析可以直接使用 Python/R。"
     )
 
@@ -1537,6 +1549,7 @@ ANALYSIS_HISTORY_STALE_RUNNING_MS = 120000
 LLM_RETRY_MAX_ATTEMPTS = 3
 LLM_RETRY_BACKOFF_SECONDS = [0.4, 0.8]
 LLM_RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+LLM_STREAM_CONNECT_HEARTBEAT_MAX_SECONDS = 130
 EXECUTE_CONTEXT_MAX_CHARS = 7000
 INTERACTIVE_TASK_SELECTION_MARKERS = (
     "用户选择了以下分析任务",
@@ -3804,7 +3817,13 @@ class AnalysisHistoryRecorder:
         self.event_count += 1
         self.last_stage = str(stage or "session")
         self.last_event = str(event or "event")
-        self.current_status = status if status in {"running", "info", "completed", "failed", "warning"} else self.current_status
+        terminal_statuses = {"completed", "failed", "warning", "waiting_input"}
+        allowed_statuses = {"running", "info", *terminal_statuses}
+        if status in allowed_statuses:
+            if self.current_status in terminal_statuses and status in {"running", "info"}:
+                pass
+            else:
+                self.current_status = status
         payload = {
             "run_id": self.run_id,
             "sequence": self.event_count,
@@ -4496,8 +4515,23 @@ def get_runtime_llm(model_provider: Optional[Dict[str, Any]] = None) -> Tuple[op
         base_url=normalized["baseUrl"],
         api_key=normalized.get("apiKey") or "dummy",
         default_headers=extra_headers or None,
+        timeout=_build_llm_client_timeout(),
     )
     return runtime_client, normalized["model"], normalized
+
+
+def _build_llm_client_timeout():
+    """构造 LLM 客户端超时配置。
+
+    连接建立 10 秒、单次读 120 秒、写 60 秒、连接池 10 秒。
+    read=120 秒与前端「120 秒无反馈判定卡住」保持一致，避免模型无响应时
+    create() 阻塞至 SDK 默认 600 秒，使卡住的请求能被及时中断并触发重试。
+    """
+    try:
+        return openai.Timeout(connect=10.0, read=120.0, write=60.0, pool=10.0)
+    except Exception:
+        # 旧版 openai SDK 不支持 Timeout 对象时，回退为统一的秒数
+        return 120.0
 
 
 def _provider_supports_vllm_controls(provider_cfg: Optional[Dict[str, Any]]) -> bool:
@@ -4597,30 +4631,72 @@ def _is_retryable_llm_exception(exc: Exception) -> bool:
     )
 
 
-def _create_chat_completion_with_retry(llm_client: openai.OpenAI, request_kwargs: Dict[str, Any]):
+def _should_drop_llm_request_option(exc: Exception, option_name: str) -> bool:
+    status_code = _extract_llm_error_status(exc)
+    if status_code not in {400, 422}:
+        return False
+    option = str(option_name or "").strip().lower()
+    msg = str(exc or "").lower()
+    if option and option in msg:
+        return True
+    if option == "stream_options" and "include_usage" in msg:
+        return True
+    unsupported_markers = (
+        "unsupported parameter",
+        "unknown parameter",
+        "unrecognized parameter",
+        "extra fields not permitted",
+        "unexpected keyword",
+        "not support",
+        "not supported",
+    )
+    return any(marker in msg for marker in unsupported_markers)
+
+
+def _create_chat_completion_with_retry(
+    llm_client: openai.OpenAI,
+    request_kwargs: Dict[str, Any],
+    cancel_event: Optional[threading.Event] = None,
+):
     active_kwargs = dict(request_kwargs)
     dropped_extra_body = False
     dropped_response_format = False
     dropped_stream_options = False
     for attempt in range(1, LLM_RETRY_MAX_ATTEMPTS + 1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise TimeoutError("LLM request was cancelled before stream creation completed")
         try:
             return llm_client.chat.completions.create(**active_kwargs)
         except Exception as exc:
-            if "extra_body" in active_kwargs and not dropped_extra_body:
+            if cancel_event is not None and cancel_event.is_set():
+                raise TimeoutError("LLM request was cancelled before stream creation completed") from exc
+            if (
+                "extra_body" in active_kwargs
+                and not dropped_extra_body
+                and _should_drop_llm_request_option(exc, "extra_body")
+            ):
                 active_kwargs = dict(active_kwargs)
                 active_kwargs.pop("extra_body", None)
                 dropped_extra_body = True
                 print("[LLM] Request failed with extra_body, retrying without provider-specific controls")
                 continue
 
-            if "response_format" in active_kwargs and not dropped_response_format:
+            if (
+                "response_format" in active_kwargs
+                and not dropped_response_format
+                and _should_drop_llm_request_option(exc, "response_format")
+            ):
                 active_kwargs = dict(active_kwargs)
                 active_kwargs.pop("response_format", None)
                 dropped_response_format = True
                 print("[LLM] Request failed with response_format, retrying without structured output controls")
                 continue
 
-            if "stream_options" in active_kwargs and not dropped_stream_options:
+            if (
+                "stream_options" in active_kwargs
+                and not dropped_stream_options
+                and _should_drop_llm_request_option(exc, "stream_options")
+            ):
                 active_kwargs = dict(active_kwargs)
                 active_kwargs.pop("stream_options", None)
                 dropped_stream_options = True
@@ -4633,9 +4709,83 @@ def _create_chat_completion_with_retry(llm_client: openai.OpenAI, request_kwargs
             delay = LLM_RETRY_BACKOFF_SECONDS[min(attempt - 1, len(LLM_RETRY_BACKOFF_SECONDS) - 1)]
             status_code = _extract_llm_error_status(exc)
             print(f"[LLM] Transient error (status={status_code}) on attempt {attempt}, retrying in {delay:.1f}s")
-            time_module.sleep(delay)
+            if cancel_event is not None and cancel_event.wait(delay):
+                raise TimeoutError("LLM request was cancelled before retry") from exc
+            if cancel_event is None:
+                time_module.sleep(delay)
 
     raise RuntimeError("LLM request failed after retries")
+
+
+def _close_llm_response(response: Any) -> None:
+    close_stream = getattr(response, "close", None)
+    if callable(close_stream):
+        try:
+            close_stream()
+        except Exception:
+            pass
+
+
+def _create_llm_stream_with_progress_events(
+    operation,
+    interval: float = 5.0,
+    max_wait_seconds: int = LLM_STREAM_CONNECT_HEARTBEAT_MAX_SECONDS,
+    on_abandon=None,
+):
+    events: "queue.Queue[Tuple[str, Any]]" = queue.Queue(maxsize=1)
+    abandoned = threading.Event()
+    ownership_lock = threading.Lock()
+    result_delivered = False
+
+    def _run() -> None:
+        try:
+            result = operation(abandoned)
+        except Exception as exc:
+            with ownership_lock:
+                if not abandoned.is_set():
+                    events.put(("error", exc))
+            return
+        with ownership_lock:
+            if abandoned.is_set():
+                _close_llm_response(result)
+                return
+            events.put(("result", result))
+
+    threading.Thread(target=_run, daemon=True, name="analysis-llm-stream-create").start()
+    started = time_module.monotonic()
+    try:
+        while True:
+            try:
+                kind, value = events.get(timeout=interval)
+            except queue.Empty:
+                elapsed = int(time_module.monotonic() - started)
+                if elapsed >= max_wait_seconds:
+                    raise TimeoutError(
+                        f"LLM stream connection was not established within {max_wait_seconds} seconds"
+                    )
+                yield ("progress", elapsed)
+                continue
+            if kind == "error":
+                raise value
+            result_delivered = True
+            yield (kind, value)
+            return
+    finally:
+        if not result_delivered:
+            with ownership_lock:
+                abandoned.set()
+                if callable(on_abandon):
+                    try:
+                        on_abandon()
+                    except Exception:
+                        pass
+                while True:
+                    try:
+                        queued_kind, queued_value = events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if queued_kind == "result":
+                        _close_llm_response(queued_value)
 
 
 def _summarize_execution_output_for_prompt(execution_output: str) -> str:
@@ -4714,6 +4864,88 @@ def _has_user_task_selection(messages: List[Dict[str, Any]]) -> bool:
             if marker.lower() in lowered:
                 return True
     return False
+
+
+def _is_interactive_task_selection_message(content: Any) -> bool:
+    lowered = str(content or "").lower()
+    return any(marker.lower() in lowered for marker in INTERACTIVE_TASK_SELECTION_MARKERS)
+
+
+def _runtime_user_message_fragment(content: Any) -> str:
+    text = str(content or "").strip()
+    instruction_match = re.search(r"#\s*Instruction\s*(.*?)(?:\n\s*#\s*Data\b|\Z)", text, re.IGNORECASE | re.DOTALL)
+    if instruction_match:
+        text = instruction_match.group(1).strip()
+    text = re.split(
+        r"\n\s*(?:本轮已选择数据库数据源|用户已选择以下数据源|【风调雨顺\s*-\s*过程指导/Side Task】)\b",
+        text,
+        maxsplit=1,
+    )[0].strip()
+    return text
+
+
+def _is_analysis_resume_instruction(text: str) -> bool:
+    return text in {"继续", "请继续", "好的", "确认", "开始", "执行", "继续分析", "按此执行"} or text.startswith(
+        ("（系统自动续传）", "(系统自动续传)", "[Automatic resume]", "(Automatic resume)")
+    )
+
+
+def _build_task_execution_protocol(analysis_mode, messages) -> str:
+    if str(analysis_mode).lower() != "interactive":
+        return '当前为自动分析：不要输出TaskTree或等待任务选择；持续执行查询、分析、图表和报告，最终输出<Answer>。'
+    if _has_user_task_selection(messages):
+        return (
+            '当前交互任务已确认，已进入执行阶段。以用户原始目标和已确认任务的条件、顺序与层级为准。'
+            '不要再次输出TaskTree，不要重新规划整棵树或等待确认。每轮聚焦一个尚未完成的验证步骤，'
+            '先简要说明下一步，再执行SQL或代码；复用已验证产物，失败步骤才重试，持续推进至<Answer>及报告交付。'
+            '已连接数据库时，首次取数必须用只读<Code>```sql代码块，得到受限数据集后再用Python/R；不要用Python连接数据库绕过SQL优先执行。'
+            '必要延伸标注[衍生任务]，无法完成的要求须在报告中说明。'
+        )
+    return (
+        '当前交互模式尚未选择任务，只输出 <TaskTree>{"tasks":[{"id":"1","name":"任务名","description":"说明"}]}</TaskTree>。'
+        '标签内必须是合法JSON；禁止Markdown列表或代码。等待用户确认后再执行分析。'
+    )
+
+
+def _effective_user_query_for_context(messages: List[Dict[str, Any]]) -> str:
+    latest_goal = ""
+    latest_selection = ""
+    for item in reversed(messages or []):
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("role") or "").strip().lower() != "user":
+            continue
+        fragment = _runtime_user_message_fragment(item.get("content"))
+        if not fragment:
+            continue
+        if _is_interactive_task_selection_message(fragment):
+            if not latest_selection:
+                latest_selection = fragment
+            continue
+        if _is_analysis_resume_instruction(fragment):
+            continue
+        latest_goal = fragment
+        break
+
+    if latest_goal and latest_selection:
+        return f"{latest_goal}\n\n{latest_selection}"
+    return latest_goal or latest_selection
+
+
+def _build_initial_analysis_startup_block(analysis_mode: str, analysis_language: str = "zh-CN") -> str:
+    if str(analysis_mode or "").strip().lower() != "interactive":
+        return ""
+    if normalize_analysis_language(analysis_language) == "en":
+        return (
+            "<Analyze>\n"
+            "Interactive analysis has started. I am preparing the confirmed task list, data context, and model request; progress will continue streaming here.\n"
+            "</Analyze>\n"
+        )
+    return (
+        "<Analyze>\n"
+        "交互式分析已启动，正在准备用户确认的任务清单、数据上下文和模型请求；后续进展会持续显示在这里。\n"
+        "</Analyze>\n"
+    )
 
 
 MODEL_DISCOVERY_RETRY_BACKOFF_SECONDS = (0.4, 1.0, 2.0)
@@ -6002,15 +6234,14 @@ PUBLIC_FILE_SERVER_BASE = (
 
 def _container_relative_file_base() -> str:
     # docker 镜像布局（/app/demo/chat/workspace 存在）下后端无法获知宿主可访问地址，
-    # localhost 链接浏览器不可达；返回空串则 build_download_url 得到同源相对 /<rel>，
-    # 前端会归一化为 /workspace-files/<rel> 经同源代理取文件，不依赖端口直连。
+    # localhost 链接浏览器不可达；直接返回正式同源路由，Markdown等消费者也可直接打开。
     # 本地开发环境（非容器）保持 http://localhost:<file_port> 旧行为。
     _CONTAINER_LAYOUT_HINT = os.path.isdir("/app/demo/chat/workspace")
     if (
         os.getenv("DEEPANALYZE_RELATIVE_FILE_URLS", "").strip().lower()
         in {"1", "true", "yes"}
     ) or _CONTAINER_LAYOUT_HINT:
-        return ""
+        return "/workspace-files"
     return f"http://localhost:{HTTP_SERVER_PORT}"
 
 
@@ -6126,6 +6357,13 @@ async def get_workspace_public_file(file_path: str):
 
 # --- v1 path rewrite map (frontend expects /v1/*, backend has legacy paths) ---
 _V1_REWRITE = {
+    "/v1/confirmed-dictionary/sources": "/api/confirmed-dictionary/sources",
+    "/v1/confirmed-dictionary/rebuild": "/api/confirmed-dictionary/rebuild",
+    "/v1/confirmed-dictionary/tables": "/api/confirmed-dictionary/tables",
+    "/v1/confirmed-dictionary/fields": "/api/confirmed-dictionary/fields",
+    "/v1/office/preview": "/api/office/preview",
+    "/v1/datasets/preview": "/api/datasets/preview",
+    "/v1/datasets/export-csv": "/api/datasets/export-csv",
     "/v1/chat/completions":       "/chat/completions",
     "/v1/models":                 "/api/model/models",
     "/v1/model/test":             "/api/model/test",
@@ -6195,6 +6433,7 @@ _V1_REWRITE = {
     "/v1/code/execute":           "/execute",
 }
 _V1_PREFIX_REWRITE = {
+    "/v1/tactics/": "/api/tactics/",
     "/v1/business-knowledge/": "/api/business-knowledge/",
     "/v1/config/snapshots/": "/api/config/snapshots/",
     "/v1/knowledge/yutu/":  "/api/yutu/",
@@ -6481,7 +6720,7 @@ def _build_filename_mapping(workspace_dir: str) -> dict:
     return mapping
 
 
-def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
+def _rewrite_file_paths(code_str: str, workspace_dir: str, *, rewrite_generated_names: bool = True) -> str:
     """
     将代码中出现的原始文件名自动替换为 converted/ 目录下的实际文件名。
     支持：pd.read_csv("data.csv") → pd.read_csv("converted/data (1).csv")
@@ -6543,7 +6782,9 @@ def _rewrite_file_paths(code_str: str, workspace_dir: str) -> str:
                 except re.error:
                     pass
 
-    for generated_name in sorted(generated_only_filenames):
+    # Python resolves these at actual IO boundaries; replacing every string
+    # also changes dictionary keys, glob comparisons and Markdown contents.
+    for generated_name in sorted(generated_only_filenames) if rewrite_generated_names else ():
         for quote in ['"', "'"]:
             escaped_name = re.escape(generated_name)
             replacement = f"{quote}generated/{generated_name}{quote}"
@@ -8535,6 +8776,7 @@ def get_system_prompt_with_fonts() -> str:
     generate_report_docx(markdown_text, "output.docx", title="分析报告")
     generate_report_pptx(markdown_text, "output.pptx", title="分析报告")
    ```
+    - **PPTX 编排**：沿用已验证报告内容，按目标与口径、核心发现与证据、反证和限制、核查建议组织章节；每节标题准确表达该页主题，图题注明口径与来源。调用上述PPTX工具自动分页、保留全部图片与可编辑表格，检查返回值；不要手工截断内容、重算已确认数字或用装饰强化未经证实的判断。
     - **变量必须先定义**：先显式定义 `markdown_text`（或从已写入的 md 文件读取文本）再调用导出函数，禁止直接使用未定义的 `report_md`、`report_markdown` 之类占位变量。
 
 2. **FPDF 2.x 中文支持（解决 Undefined font 错误）**：
@@ -8801,12 +9043,12 @@ def get_system_prompt_with_fonts() -> str:
 **文件名与路径管理原则（极重要，直接决定代码能否正确读到数据）**：
 - **代码工作目录已确定**：每段 Python / R 代码都在当前 session 的 `WORKSPACE_DIR` 下执行，`os.getcwd()` 返回的就是它，`generated/` 是它的子目录。
 - **确定性绝对路径（首选）**：执行环境已注入 `WORKSPACE_DIR` 与 `GENERATED_DIR` 两个环境变量，分别指向工作区根目录和 `WORKSPACE_DIR/generated`。读取任何产物时优先用 `os.environ["GENERATED_DIR"]`（R 用 `Sys.getenv("GENERATED_DIR")`）拼接绝对路径，从根本上避免相对路径前缀拼接错误。
-- **SQL 结果路径语义**：SQL 执行后返回的 `[SQL Output] generated/xxx.csv`，其中 `generated/xxx.csv` **已经是相对 `WORKSPACE_DIR` 的完整相对路径（已含 `generated/` 前缀）**，读取时原样使用即可，**禁止再拼一层 `generated/`**；`generated/generated/xxx.csv` 是错误路径。
+- **SQL 结果路径语义**：SQL 执行后返回的 `[SQL Output] generated/xxx.parquet`，其中 `generated/xxx.parquet` **已经是相对 `WORKSPACE_DIR` 的完整相对路径（已含 `generated/` 前缀）**，读取时原样使用即可，**禁止再拼一层 `generated/`**；`generated/generated/xxx.parquet` 是错误路径。
 - 所有由代码生成的文件，应在生成后立即打印其完整路径。
 - 所有 PDF、DOCX、PPTX、PNG、CSV 等分析产物必须写入当前 session 的 `GENERATED_DIR`，也就是 `WORKSPACE_DIR/generated`；禁止写入 `/opt/deepanalyze/workspace/generated` 或任何其他全局 generated 目录。
 - 后续代码引用这些文件时，**必须使用之前打印的完整路径**，禁止重新猜测文件名。
-- 报告 markdown、case-finding 扩展 markdown、SQL 导出 CSV 等文件路径都必须以当前 session 中已打印的完整路径为准；禁止自行拼接 `deliveries/case-finding/...`、`generated/sql_result_*.csv` 之类猜测路径。
-- 读取 SQL 物化 CSV 的标准范式：先用 `glob.glob(os.path.join(os.environ["GENERATED_DIR"], "sql_result_*.csv"))` 或 `os.listdir(os.environ["GENERATED_DIR"])` 定位**真实存在的文件名**再读取，不要凭记忆拼 `sql_result_*.csv`。
+- 报告 markdown、case-finding 扩展 markdown、SQL 导出 Parquet/CSV 等文件路径都必须以当前 session 中已打印的完整路径为准；禁止自行拼接 `deliveries/case-finding/...`、`generated/sql_result_*.csv` 之类猜测路径。
+- 读取 SQL 物化数据优先使用实际输出的 Parquet 路径与 `pd.read_parquet(path, engine="pyarrow", dtype_backend="pyarrow")`，保留金额精度、空值和前导零；R 或旧脚本可读取明确标示的兼容 CSV。文件缺失先列目录，不猜文件名。
 - 使用 `os.listdir()` 或 `glob` 验证文件存在性。
 - **已生成的图表和数据不得重复生成**，直接引用已有文件路径。
 
@@ -9294,6 +9536,11 @@ def bot_stream(
     }
     # Use provided temperature, or fall back to strategy default
     effective_temperature = temperature if temperature is not None else strategy_temperatures.get(strategy, 0.4)
+    assistant_reply = ""
+    initial_startup_block = _build_initial_analysis_startup_block(analysis_mode, analysis_language)
+    if initial_startup_block:
+        assistant_reply += initial_startup_block
+        yield initial_startup_block
 
     strategy_prompts = {
         "聚焦诉求": "\n**分析策略：聚焦诉求**。请严格遵守用户指令，仅针对用户直接提出的问题进行分析和回答，不要进行任何不必要的发散或多余的关联分析。保持回答简洁、高效、直击要点。",
@@ -9345,13 +9592,16 @@ def bot_stream(
 - **只执行用户选定的任务，未选中的任务不得擅自执行。**
 - **在收到用户选择之前，禁止生成任何分析代码或执行任何分析操作。**
 
-**第三步：逐项执行并报告进度**
-- 按用户选定的任务列表有序执行。
-- 每完成一项任务，简要报告成果。
-- 如果在执行过程中发现需要调整计划，应先向用户说明并等待确认。
+**第三步：按任务清单执行（顺序与层级必须遵守）**
+- 用户回传的任务清单有明确的顺序与层级结构：顺序即分析逻辑；父任务是章节分组，须先完成其子任务再汇总父任务结论。
+- **若用户添加的任务没有子任务（例如用户自行输入的顶级任务），你必须先在 <Analyze> 中把该任务分解为具体的子任务并列出分解结果，再逐项执行；分解不需要再次等待用户确认。**
+- **逻辑延展（极重要）**：在分析过程中，你会因逻辑推理与思路延展发现新的、必要的分析点。这些点必须作为衍生小任务主动补做，并在回复中用「[衍生任务] 任务名」明确标注。
+- 衍生任务与用户选定任务同为必须完成的分析义务：**每一项衍生任务都必须实际完成分析；若确实无法完成（数据不支持、字段缺失、条件不具备等），必须在回复中说明，并必须在最终报告中写明该任务名称与无法完成的具体理由。**
+- 允许在不打乱用户主干任务顺序的前提下，把衍生任务插入到最合适的分析环节执行。
 
 **第四步：交付最终报告**
-- 所有选定任务完成后，生成最终报告。""",
+- 所有用户选定任务与衍生任务都完成后，生成最终报告。
+- 报告必须包含「任务完成情况」一节：逐项列出用户选定任务与全部衍生任务，标注「已完成 / 未完成」；未完成的必须写明无法完成的具体理由，不得静默跳过。""",
         "full_agent": "\n\n**当前分析模式：全程代理分析**\n请自主执行全部分析任务，不需要等待用户中间确认。按照任务依赖关系有序执行，确保覆盖所有必要的分析维度。\n\n**高效完成原则（极重要）**：\n- 分析任务应在完成所有必要维度后及时终结，不要无限制地扩展分析。\n- 完成数据探测、核心分析、风险识别后，立即进入报告生成阶段。\n- 生成报告时，必须将前面所有分析步骤中产生的具体数据、结论、图表路径全部整合到报告中，不得遗漏或使用占位符。\n- 最终报告默认采用非模板化专业写法，章节标题必须根据本次发现动态生成，禁止套用目标任务/问题定义/数据探查/核心结论/证据链/处置建议等固定模板。\n- 每个分析点必须包含现状描述、推理推导、阶段性结论和可视化图表；重要结论必须写明可追溯的数据证据。\n- 涉及业务假设时，必须写明假设内容、验证方法、验证结果和剩余不确定性。\n- 可借鉴六阶段增强编排：数据探索 -> 关键指标 -> 行为/主体模式 -> 专题分析 -> 可视化 -> 完整报告，但不得把阶段名称当作最终报告标题。\n- 生成图表时，先说明图表要回答的问题和洞察目标，再准备数据集与统计口径；若 SQL、字段或日期格式报错，需解释原因并修正后再继续。\n- 正式报告之外，可附一小段“完成的工作/交付清单”作为交付摘要，但不得替代正式报告正文。"
     }
     selected_mode_prompt = mode_prompts.get(analysis_mode, mode_prompts["full_agent"])
@@ -9386,8 +9636,9 @@ def bot_stream(
                 "\n- Do not repeat the task tree JSON outside `<TaskTree>`."
                 "\n- After outputting `<TaskTree>`, stop immediately."
                 "\n- Before user selection arrives, do not execute analysis code."
-                "\n3) Execute only tasks selected by the user."
-                "\n4) Deliver final report files in the required formats."
+                "\n3) Execute tasks strictly in the order and hierarchy the user confirmed; parent tasks are section groups. If a user-added task has no subtasks, decompose it into subtasks in <Analyze> first, then execute (no extra confirmation needed)."
+                "\n- During analysis, proactively derive extra small tasks from logical reasoning and mark them with '[Derived task]'. Derived tasks are mandatory: complete each one, or state the exact reason it cannot be done in the final report."
+                "\n4) Deliver final report files in the required formats. The report must include a 'Task completion status' section listing every selected and derived task as done/undone, with concrete reasons for any undone item."
             ),
             "full_agent": (
                 "\n\n**Current mode: Full-agent analysis**"
@@ -9476,6 +9727,10 @@ def bot_stream(
         configured_sources = []
 
     active_sources = normalized_selected_sources
+    dialect_contexts = tuple(
+        {"role": "system", "content": build_sql_dialect_guidance(source.get("config", {}))}
+        for source in active_sources if source.get("db_type") == "maxcompute"
+    )
 
     database_source_prompt = ""
     database_data_context = ""
@@ -9590,7 +9845,6 @@ def bot_stream(
             "model_provider": _sanitize_model_provider_for_history(model_provider),
         },
     )
-    assistant_reply = ""
     if str(analysis_mode or "").strip().lower() != "interactive":
         startup_block = (
             "<Analyze>\n"
@@ -9614,11 +9868,7 @@ def bot_stream(
                 f" 快照文件：{loaded_db_snapshot_file or '无'}。"
             )
 
-    latest_user_query = ""
-    for msg in reversed(messages or []):
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            latest_user_query = str(msg.get("content", "") or "")
-            break
+    latest_user_query = _effective_user_query_for_context(messages)
 
     loaded_session_db_context = build_loaded_session_database_context(
         loaded_db_context=loaded_db_context,
@@ -9709,10 +9959,13 @@ def bot_stream(
         database_data_context = (
             f"{database_data_context}\n\n" if database_data_context else ""
         ) + loaded_session_db_context
-    if active_sources:
+    if active_sources and knowledge_username:
+        # Private dictionaries require the authenticated owner and exact selected source IDs.
+        selected_knowledge_source_ids = [str(item.get("id") or "") for item in active_sources if item.get("id")]
         # 当前可用数据知识（用户主动刷新的物理表结构）优先注入，字段级事实最重要
         current_db_knowledge_context = build_current_database_knowledge_context(
-            username=username,
+            preferred_source_ids=selected_knowledge_source_ids,
+            username=knowledge_username,
             user_query=latest_user_query,
             analysis_language=analysis_language,
         )
@@ -9721,7 +9974,7 @@ def bot_stream(
                 f"{database_data_context}\n\n" if database_data_context else ""
             ) + current_db_knowledge_context
         db_kb_context = build_database_knowledge_context(
-            username=username,
+            username=knowledge_username,
             user_query=latest_user_query,
             preferred_source_labels=preferred_source_labels,
             analysis_language=analysis_language,
@@ -9731,15 +9984,12 @@ def bot_stream(
                 f"{database_data_context}\n\n" if database_data_context else ""
             ) + db_kb_context
         data_dictionary_context = build_confirmed_data_dictionary_context(
-            username=username,
+            preferred_source_ids=selected_knowledge_source_ids,
+            username=knowledge_username,
             user_query=latest_user_query,
             preferred_source_labels=preferred_source_labels,
             analysis_language=analysis_language,
         )
-        if data_dictionary_context:
-            database_data_context = (
-                f"{database_data_context}\n\n" if database_data_context else ""
-            ) + data_dictionary_context
     if database_data_context:
         database_data_context = trim_text_for_budget(database_data_context, max_chars=6400)
     if database_context_started_ts is not None:
@@ -9767,13 +10017,13 @@ def bot_stream(
         "\n\n**Executable runtime capabilities**:"
         "\n- Python: use `<Code>```python ...```</Code>` for local data processing, modeling, visualization, and report generation."
         "\n- Marketplace: use `<Code>```marketplace {\"kind\": \"tool\"|\"skill\", \"id\": \"...\", \"action\": \"...\", ...}```</Code>` when an installed marketplace tool/skill should be executed directly."
-        "\n- SQL: use `<Code>```sql ...```</Code>` for read-only database extraction. Only SELECT/WITH/EXPLAIN statements are allowed; results are materialized automatically under the current session's `generated/` directory. The returned `[SQL Output] generated/xxx.csv` is already the full path relative to the code cwd — use it as-is, never prepend another `generated/` prefix."
+        "\n- SQL: use `<Code>```sql ...```</Code>` for read-only database extraction. Only SELECT/WITH/EXPLAIN statements are allowed; results are materialized automatically under the current session's `generated/` directory. The returned `[SQL Output] generated/xxx.parquet` is already the full path relative to the code cwd — use it as-is, never prepend another `generated/` prefix."
         "\n- R: use `<Code>```r ...```</Code>` for statistical tests, time series, and modeling when R packages are suitable."
         if analysis_language == "en"
         else "\n\n**可执行运行时能力**："
         "\n- Python：使用 `<Code>```python ...```</Code>` 做本地数据处理、建模、可视化和报告生成。"
         "\n- Marketplace：当需要直接调用已安装的工具市场/技能市场能力时，使用 `<Code>```marketplace {\"kind\": \"tool\"|\"skill\", \"id\": \"...\", \"action\": \"...\", ...}```</Code>`，用 JSON 指明能力类型、ID、动作和参数。"
-        "\n- SQL：使用 `<Code>```sql ...```</Code>` 做只读数据库取数；仅允许 SELECT/WITH/EXPLAIN，查询结果会自动物化到当前 session 的 `generated/` 目录。返回的 `[SQL Output] generated/xxx.csv` 已是相对代码 cwd 的完整路径，读取时原样使用、**禁止再加一层 `generated/` 前缀**，供后续 Python/R 分析读取。"
+        "\n- SQL：使用 `<Code>```sql ...```</Code>` 做只读数据库取数；仅允许 SELECT/WITH/EXPLAIN，查询结果会自动物化到当前 session 的 `generated/` 目录。返回的 `[SQL Output] generated/xxx.parquet` 已是相对代码 cwd 的完整路径，读取时原样使用、**禁止再加一层 `generated/` 前缀**，供后续 Python/R 分析读取。"
         "\n- R：使用 `<Code>```r ...```</Code>` 做统计检验、时间序列和适合 R 包的建模任务。"
     )
     runtime_library_prompt = _build_installed_library_prompt(analysis_language)
@@ -9915,12 +10165,7 @@ def bot_stream(
         messages.insert(1, {"role": "system", "content": language_enforcer_prompt})
 
     # Control protocol must survive the general prompt's character budget.
-    protocol_prompt = (
-        '当前交互模式：尚未选择任务时，只输出 <TaskTree>{"tasks":[{"id":"1","name":"任务名","description":"说明"}]}</TaskTree>。'
-        '标签内必须是合法JSON；禁止Markdown列表或代码。用户选择后不要再次输出任务树，继续执行至<Answer>及报告交付。'
-        if str(analysis_mode).lower() == "interactive" else
-        '当前为自动分析：不要输出TaskTree或等待任务选择；持续执行查询、分析、图表和报告，最终输出<Answer>。'
-    )
+    protocol_prompt = _build_task_execution_protocol(analysis_mode, messages)
     messages.insert(2, {"role": "system", "content": protocol_prompt})
 
     original_cwd = os.getcwd()
@@ -9982,6 +10227,29 @@ def bot_stream(
             messages[-1]["content"] = f"# Instruction\n{user_message}"
         # A separate bounded section preserves the existing data/report prompt budget.
         messages = attach_knowledge_context(messages, project_knowledge_context)
+        from confirmed_dictionary import attach_dictionary_context
+        messages = attach_dictionary_context(messages, data_dictionary_context)
+        if knowledge_username:
+            from tactics.learning import build_tactics_context
+            from tactics_runtime import attach_tactics_context
+            try:
+                tactics_context = build_tactics_context(
+                    Path(_get_user_config_dir(knowledge_username)) / "tactics",
+                    latest_user_query, budget=5000, run_id=history_recorder.run_id,
+                )
+                messages = attach_tactics_context(messages, tactics_context)
+                history_recorder.log(
+                    stage="knowledge", event="tactics_context_prepared", status="running",
+                    message="已检索审核战法供本轮参考；实际采用步骤须以执行证据核对",
+                    details={"context_chars": len(tactics_context),
+                             "context_preview": tactics_context[:1200]},
+                )
+            except Exception:
+                logging.getLogger(__name__).exception("Tactics context retrieval failed")
+                history_recorder.log(
+                    stage="knowledge", event="tactics_context_unavailable", status="warning",
+                    message="战法检索暂不可用，本轮保留原分析流程", details={},
+                )
         history_recorder.log(
             stage="prompt",
             event="user_message_prepared",
@@ -10049,7 +10317,11 @@ def bot_stream(
                 },
             )
 
-        request_messages = _normalize_messages_for_llm_request(messages)
+        request_messages = _normalize_messages_for_llm_request([
+            {"role": "system", "content": build_artifact_context(Path(WORKSPACE_DIR))},
+            *dialect_contexts,
+            *messages,
+        ])
         stop_sequences = [
             "</Code>",
             "</code>",
@@ -10095,8 +10367,46 @@ def bot_stream(
             },
         )
 
+        response = None
         try:
-            response = _create_chat_completion_with_retry(llm_client, request_kwargs)
+            for progress_kind, progress_value in _create_llm_stream_with_progress_events(
+                lambda cancel_event: _create_chat_completion_with_retry(
+                    llm_client,
+                    request_kwargs,
+                    cancel_event=cancel_event,
+                ),
+                interval=5,
+                on_abandon=lambda: _close_llm_response(llm_client),
+            ):
+                if progress_kind == "progress":
+                    waited_seconds = int(progress_value or 0)
+                    if normalize_analysis_language(analysis_language) == "en":
+                        connect_text = (
+                            f"Round {round_count} is establishing the model streaming connection; "
+                            f"waited {waited_seconds} seconds."
+                        )
+                    else:
+                        connect_text = (
+                            f"第 {round_count} 轮正在建立模型流式连接，已等待 {waited_seconds} 秒；"
+                            "系统正在保持请求并等待模型服务返回首个流。"
+                        )
+                    connect_block = f"\n<Analyze>\n{connect_text}\n</Analyze>\n"
+                    assistant_reply += connect_block
+                    yield connect_block
+                    history_recorder.log(
+                        stage="llm",
+                        event="llm_stream_connection_waiting",
+                        status="running",
+                        message=connect_text,
+                        details={
+                            "round": round_count,
+                            "provider": _sanitize_model_provider_for_history(runtime_provider),
+                            "model": llm_model,
+                            "waited_seconds": waited_seconds,
+                        },
+                    )
+                elif progress_kind == "result":
+                    response = progress_value
         except Exception as create_exc:
             history_final_status = "failed"
             history_final_message = f"llm request failed: {create_exc}"
@@ -10111,6 +10421,13 @@ def bot_stream(
             assistant_reply += error_block
             yield error_block
             break
+        if response is None:
+            history_final_status = "failed"
+            history_final_message = "llm request failed before stream object was created"
+            error_block = _build_streaming_answer_error(history_final_message)
+            assistant_reply += error_block
+            yield error_block
+            break
 
         cur_res = ""
         tasktree_stream = TaskTreeStream()
@@ -10121,68 +10438,80 @@ def bot_stream(
         next_chunk_progress = int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
         next_char_progress = int(analysis_history_settings.get("stream_progress_char_interval", 500))
         llm_first_token_received = False
-        llm_wait_started_at = time_module.time()
-        llm_last_visible_progress_at = llm_wait_started_at
+        llm_wait_started_at = time_module.monotonic()
+        stream_progress = StreamProgress.start(llm_wait_started_at, content_timeout_seconds=content_wait_timeout())
+        reasoning_chunk_count = 0
+        content_wait_expired = False
         llm_status_index = 0
         llm_first_token_latency_ms: Optional[float] = None
         llm_last_usage: Optional[Dict[str, Any]] = None
-        llm_stream_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
+        llm_stream_queue: "queue.Queue[Tuple[str, Any]]" = queue.Queue(maxsize=64)
+        llm_reader_stop = threading.Event()
 
-        def _read_llm_stream() -> None:
+        def _read_llm_stream(stream, events, stopped) -> None:
+            def enqueue(kind, payload):
+                while not stopped.is_set():
+                    try:
+                        events.put((kind, payload), timeout=0.2)
+                        return
+                    except queue.Full:
+                        continue
             try:
-                for stream_chunk in response:
-                    llm_stream_queue.put(("chunk", stream_chunk))
+                for stream_chunk in stream:
+                    if stopped.is_set():
+                        break
+                    enqueue("chunk", stream_chunk)
             except Exception as stream_exc:
-                llm_stream_queue.put(("error", stream_exc))
+                enqueue("error", stream_exc)
             finally:
-                llm_stream_queue.put(("done", None))
+                enqueue("done", None)
 
         llm_stream_thread = threading.Thread(
             target=_read_llm_stream,
+            args=(response, llm_stream_queue, llm_reader_stop),
             name=f"analysis-llm-stream-reader-{session_id}-{round_count}",
             daemon=True,
         )
         llm_stream_thread.start()
         try:
             while True:
+                stream_progress, wait_event = stream_progress.poll(time_module.monotonic())
+                if wait_event:
+                    llm_status_index += 1
+                    waited_seconds = wait_event["seconds_without_content"]
+                    activity = wait_event["activity"]
+                    if wait_event["kind"] == "timeout":
+                        history_final_status = "failed"
+                        history_final_message = f"模型持续 {waited_seconds} 秒未返回可执行正文，已结束本次请求；可保留任务条件重试或调整模型推理预算。"
+                        history_recorder.log(stage="llm", event="llm_content_wait_timeout", status="failed",
+                                             message=history_final_message,
+                                             details={"round": round_count, "activity": activity,
+                                                      "reasoning_chunk_count": reasoning_chunk_count})
+                        error_block = _build_streaming_answer_error(history_final_message)
+                        assistant_reply += error_block
+                        yield error_block
+                        content_wait_expired = True
+                        break
+                    activity_text = {
+                        "reasoning": "模型正在推理，尚未返回下一段可执行正文",
+                        "metadata": "已收到模型连接信息，尚未返回下一段正文",
+                        "silent": "暂未收到模型新数据，系统正在监控连接",
+                        "content": "系统正在等待下一段分析正文",
+                    }[activity]
+                    status_text = f"第 {round_count} 轮：{activity_text}；距上一段正文 {waited_seconds} 秒。"
+                    history_recorder.log(
+                        stage="llm", event="llm_stream_heartbeat", status="running", message=status_text,
+                        details={"round": round_count, "activity": activity,
+                                 "waited_seconds": waited_seconds, "heartbeat_index": llm_status_index,
+                                 "chunk_count": stream_chunk_count, "char_count": stream_char_count,
+                                 "reasoning_chunk_count": reasoning_chunk_count},
+                    )
+                    visible_wait_block = f"\n<Analyze>\n{status_text}\n</Analyze>\n"
+                    assistant_reply += visible_wait_block
+                    yield visible_wait_block
                 try:
-                    item_kind, item_payload = llm_stream_queue.get(timeout=5)
+                    item_kind, item_payload = llm_stream_queue.get(timeout=1)
                 except queue.Empty:
-                    now_ts = time_module.time()
-                    if now_ts - llm_last_visible_progress_at >= 5:
-                        llm_status_index += 1
-                        waited_seconds = int(now_ts - llm_wait_started_at)
-                        if llm_first_token_received:
-                            status_text = (
-                                f"第 {round_count} 轮模型仍在持续生成，已接收 {stream_char_count} 个字符；"
-                                "系统正在保持流式连接，等待下一段分析内容。"
-                            )
-                            event_name = "llm_stream_waiting_for_next_chunk"
-                        else:
-                            status_text = (
-                                f"第 {round_count} 轮正在等待模型首段输出，已等待 {waited_seconds} 秒；"
-                                "系统正在保持连接并监控模型响应。"
-                            )
-                            event_name = "llm_waiting_for_first_token"
-                        visible_wait_block = f"\n<Analyze>\n{status_text}\n</Analyze>\n"
-                        assistant_reply += visible_wait_block
-                        yield visible_wait_block
-                        history_recorder.log(
-                            stage="llm",
-                            event=event_name,
-                            status="running",
-                            message=status_text,
-                            details={
-                                "round": round_count,
-                                "provider": _sanitize_model_provider_for_history(runtime_provider),
-                                "model": llm_model,
-                                "waited_seconds": waited_seconds,
-                                "heartbeat_index": llm_status_index,
-                                "chunk_count": stream_chunk_count,
-                                "char_count": stream_char_count,
-                            },
-                        )
-                        llm_last_visible_progress_at = now_ts
                     continue
 
                 if item_kind == "done":
@@ -10191,6 +10520,16 @@ def bot_stream(
                     raise item_payload
 
                 chunk = item_payload
+                chunk_delta = chunk.choices[0].delta if chunk.choices else None
+                has_content = bool(getattr(chunk_delta, "content", None))
+                has_reasoning = bool(getattr(chunk_delta, "reasoning_content", None) or getattr(chunk_delta, "reasoning", None))
+                stream_progress = stream_progress.observe(time_module.monotonic(), content=has_content, reasoning=has_reasoning)
+                if has_reasoning:
+                    reasoning_chunk_count += 1
+                    if reasoning_chunk_count == 1:
+                        history_recorder.log(stage="llm", event="llm_reasoning_activity", status="running",
+                                             message="model reasoning activity received; waiting for visible content",
+                                             details={"round": round_count, "reasoning_chunk_count": 1})
                 usage_obj = getattr(chunk, "usage", None)
                 if isinstance(usage_obj, dict):
                     llm_last_usage = {
@@ -10214,9 +10553,8 @@ def bot_stream(
                         if not llm_first_token_received:
                             llm_first_token_received = True
                             llm_first_token_latency_ms = round(
-                                (time_module.time() - llm_wait_started_at) * 1000, 1
+                                (time_module.monotonic() - llm_wait_started_at) * 1000, 1
                             )
-                        llm_last_visible_progress_at = time_module.time()
                         cur_res += delta
                         stream_chunk_count += 1
                         stream_char_count += len(delta)
@@ -10254,6 +10592,7 @@ def bot_stream(
                     finished = True
                     break
         finally:
+            llm_reader_stop.set()
             close_stream = getattr(response, "close", None)
             if callable(close_stream):
                 try:
@@ -10261,6 +10600,8 @@ def bot_stream(
                 except Exception:
                     history_recorder.log(stage="llm", event="llm_stream_close_failed",
                                          status="running", message="model stream cleanup failed", details={})
+        if content_wait_expired:
+            break
         stream_tail = tasktree_stream.finish()
         assistant_reply += stream_tail
         if stream_tail:
@@ -10491,7 +10832,9 @@ def bot_stream(
                             sql_first_guard_output = _build_sql_first_guard_message(analysis_language)
                         code_str = Chinese_matplot_str + "\n" + code_str
                         # 自动将用户提及的原始文件名映射为 converted/ 目录下的实际文件
-                        code_str = _rewrite_file_paths(code_str, WORKSPACE_DIR)
+                        code_str = normalize_artifact_literals(
+                            _rewrite_file_paths(code_str, WORKSPACE_DIR, rewrite_generated_names=False), Path(WORKSPACE_DIR)
+                        )
                     elif code_language == "r":
                         code_str = _rewrite_file_paths(code_str, WORKSPACE_DIR)
                     selected_sql_source: Optional[Dict[str, Any]] = None
@@ -11009,7 +11352,7 @@ def bot_stream(
                 history_recorder.log(
                     stage="session",
                     event="datasource_memory_deposited",
-                    status="running",
+                    status="info",
                     message=f"已沉淀 {len(harvested_rules)} 条业务口径到数据源记忆",
                     details={
                         "rule_count": len(harvested_rules),
@@ -12346,285 +12689,17 @@ def _save_pdf(md_text: str, base_name: str, workspace_dir: str, cover_note: Opti
 
 
 def _save_pptx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
-    """使用 python-pptx 生成 PPTX 报告，支持中文字体、图表嵌入和丰富排版
-
-    Args:
-        md_text: Markdown 格式的分析报告文本
-        base_name: 输出文件的基础名称（不含扩展名）
-        workspace_dir: 目标工作目录路径
-
-    Returns:
-        生成的 PPTX 文件路径，失败时返回 None
-    """
+    """Automatic exports share the same offline report compiler as agent tools."""
     try:
-        from pptx import Presentation
-        from pptx.util import Inches, Pt, Emu
-        from pptx.dml.color import RGBColor
-        from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-        import re as _re
+        from agent_utils import generate_report_pptx
 
-        # Sanitize base_name to prevent path traversal
         safe_base_name = Path(base_name).name.replace("..", "")
-        ws_path = Path(workspace_dir).resolve()
-        ws_path.mkdir(parents=True, exist_ok=True)
-        pptx_path = uniquify_path(ws_path / f"{safe_base_name}.pptx")
-
-        prs = Presentation()
-        prs.slide_width = Inches(13.333)
-        prs.slide_height = Inches(7.5)
-
-        # Resolve Chinese font path for PPTX
-        _pptx_font_name = "SimHei"
-        _pptx_body_font = "STFangSong"
-
-        def _set_font(run, font_name, size_pt, bold=False, italic=False, color_rgb=None):
-            """Helper to set font properties on a run"""
-            run.font.size = Pt(size_pt)
-            run.font.bold = bold
-            run.font.italic = italic
-            if color_rgb:
-                run.font.color.rgb = color_rgb
-            run.font.name = font_name
-            try:
-                from lxml import etree
-                rPr = run._r.get_or_add_rPr()
-                ea_font = etree.SubElement(
-                    rPr,
-                    '{http://schemas.openxmlformats.org/drawingml/2006/main}ea',
-                )
-                ea_font.set('typeface', font_name)
-            except Exception:
-                pass
-
-        def _add_text_with_formatting(text_frame, text, font_name, size_pt, bold=False, color_rgb=None, line_spacing=1.2):
-            """Add multi-paragraph text with proper formatting to a text frame"""
-            lines = text.split('\n')
-            first = True
-            for line in lines:
-                line = line.strip()
-                if not line:
-                    continue
-                if first:
-                    p = text_frame.paragraphs[0]
-                    first = False
-                else:
-                    p = text_frame.add_paragraph()
-
-                p.space_after = Pt(4)
-                p.space_before = Pt(2)
-
-                # Check if it's a bullet point
-                is_bullet = line.startswith('- ') or line.startswith('* ') or line.startswith('• ')
-                if is_bullet:
-                    line = line.lstrip('-*• ').strip()
-                    run = p.add_run()
-                    run.text = "• "
-                    _set_font(run, font_name, size_pt, bold=True, color_rgb=RGBColor(0, 102, 204))
-                    run2 = p.add_run()
-                    run2.text = line
-                    _set_font(run2, font_name, size_pt, color_rgb=color_rgb or RGBColor(51, 51, 51))
-                elif line.startswith('**') and line.endswith('**'):
-                    # Bold text
-                    run = p.add_run()
-                    run.text = line.strip('*')
-                    _set_font(run, font_name, size_pt + 1, bold=True, color_rgb=color_rgb or RGBColor(0, 51, 102))
-                else:
-                    # Clean markdown formatting
-                    clean = _re.sub(r'\*\*(.*?)\*\*', r'\1', line)
-                    clean = _re.sub(r'\*(.*?)\*', r'\1', clean)
-                    clean = _re.sub(r'`(.*?)`', r'\1', clean)
-                    clean = _re.sub(r'!\[[^\]]*\]\([^)]*\)', '', clean)
-                    clean = _re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', clean)
-                    if clean.strip():
-                        run = p.add_run()
-                        run.text = clean
-                        _set_font(run, font_name, size_pt, color_rgb=color_rgb or RGBColor(51, 51, 51))
-
-        # Collect image references from workspace/generated
-        generated_dir = ws_path / "generated"
-        available_images_by_name = {}
-        available_images_by_stem = {}
-        for img_dir in [generated_dir, ws_path]:
-            if img_dir.exists():
-                for f in img_dir.iterdir():
-                    if f.suffix.lower() in ('.png', '.jpg', '.jpeg', '.svg', '.gif'):
-                        available_images_by_name[f.name] = str(f)
-                        if f.stem not in available_images_by_name:
-                            available_images_by_stem[f.stem] = str(f)
-
-        # === Title Slide ===
-        slide_layout = prs.slide_layouts[6]  # Blank layout
-        slide = prs.slides.add_slide(slide_layout)
-
-        # Background gradient effect via a colored shape
-        bg_shape = slide.shapes.add_shape(
-            1, Inches(0), Inches(0), prs.slide_width, Inches(3.5)
-        )
-        bg_shape.fill.solid()
-        bg_shape.fill.fore_color.rgb = RGBColor(0, 51, 102)
-        bg_shape.line.fill.background()
-
-        # Title text
-        txBox = slide.shapes.add_textbox(Inches(1), Inches(1.0), Inches(11.333), Inches(2))
-        tf = txBox.text_frame
-        tf.word_wrap = True
-        p = tf.paragraphs[0]
-        run = p.add_run()
-        run.text = base_name.replace("_", " ")
-        _set_font(run, _pptx_font_name, 36, bold=True, color_rgb=RGBColor(255, 255, 255))
-        p.alignment = PP_ALIGN.CENTER
-
-        # Subtitle with date
-        p2 = tf.add_paragraph()
-        p2.alignment = PP_ALIGN.CENTER
-        run2 = p2.add_run()
-        run2.text = f"DeepAnalyze 智能分析报告 | {datetime.now().strftime('%Y年%m月%d日')}"
-        _set_font(run2, _pptx_body_font, 16, color_rgb=RGBColor(200, 220, 255))
-
-        # === Content Slides ===
-        # Parse markdown into sections by headers
-        # Split by any level header
-        raw_sections = _re.split(r'\n(?=#{1,3}\s+)', md_text)
-
-        for section_text in raw_sections:
-            if not section_text.strip():
-                continue
-
-            lines = section_text.strip().split('\n')
-            # Extract title from first line
-            title_line = lines[0].strip()
-            title = title_line.lstrip('#').strip() if title_line.startswith('#') else title_line
-            if not title:
-                title = "分析内容"
-            body_text = '\n'.join(lines[1:]).strip() if len(lines) > 1 else ""
-
-            # Extract image references from markdown
-            img_refs = _re.findall(r'!\[[^\]]*\]\(([^)]*)\)', body_text)
-
-            # Find actual image files
-            embedded_images = []
-            for ref in img_refs:
-                img_name = os.path.basename(ref)
-                img_stem = Path(img_name).stem
-                img_path = None
-                if img_name in available_images_by_name:
-                    img_path = available_images_by_name[img_name]
-                elif img_stem in available_images_by_stem:
-                    img_path = available_images_by_stem[img_stem]
-                else:
-                    candidate = (ws_path / ref).resolve()
-                    # Ensure resolved path stays within workspace
-                    if str(candidate).startswith(str(ws_path)) and candidate.exists():
-                        img_path = str(candidate)
-                    elif generated_dir.exists():
-                        candidate = (generated_dir / img_name).resolve()
-                        if str(candidate).startswith(str(ws_path)) and candidate.exists():
-                            img_path = str(candidate)
-                # Verify image is not empty (> 1KB minimum)
-                MIN_IMAGE_SIZE_BYTES = 1024
-                if img_path and os.path.exists(img_path) and os.path.getsize(img_path) > MIN_IMAGE_SIZE_BYTES:
-                    embedded_images.append(img_path)
-
-            # Skip sections with no content
-            clean_body = _re.sub(r'!\[[^\]]*\]\([^)]*\)', '', body_text)
-            clean_body = _re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', clean_body)
-            clean_body = clean_body.strip()
-            if not clean_body and not embedded_images:
-                continue
-
-            # Create slide
-            slide = prs.slides.add_slide(prs.slide_layouts[6])
-
-            # Title bar background
-            title_bg = slide.shapes.add_shape(
-                1, Inches(0), Inches(0), prs.slide_width, Inches(1.1)
-            )
-            title_bg.fill.solid()
-            title_bg.fill.fore_color.rgb = RGBColor(0, 51, 102)
-            title_bg.line.fill.background()
-
-            # Title textbox
-            txBox = slide.shapes.add_textbox(Inches(0.5), Inches(0.15), Inches(12.333), Inches(0.8))
-            tf = txBox.text_frame
-            tf.word_wrap = True
-            p = tf.paragraphs[0]
-            run = p.add_run()
-            run.text = title[:80]
-            _set_font(run, _pptx_font_name, 24, bold=True, color_rgb=RGBColor(255, 255, 255))
-
-            # Content area
-            if embedded_images:
-                # Layout with image on right, text on left
-                text_width = Inches(6.0)
-                img_left = Inches(6.8)
-                img_width = Inches(5.8)
-                img_top = Inches(1.3)
-
-                # Text body on the left - with multi-paragraph support
-                if clean_body:
-                    MAX_CHARS = 2000
-                    if len(clean_body) > MAX_CHARS:
-                        clean_body = clean_body[:MAX_CHARS] + "\n...(内容已截断)"
-                    txBox2 = slide.shapes.add_textbox(Inches(0.5), Inches(1.3), text_width, Inches(5.8))
-                    tf2 = txBox2.text_frame
-                    tf2.word_wrap = True
-                    _add_text_with_formatting(tf2, clean_body, _pptx_body_font, 12)
-
-                # Embed images on the right (up to 2 per slide)
-                for idx, img_path in enumerate(embedded_images[:2]):
-                    try:
-                        y_offset = img_top + Inches(idx * 3.0)
-                        slide.shapes.add_picture(
-                            img_path, img_left, y_offset, img_width, Inches(2.8)
-                        )
-                    except Exception as img_err:
-                        print(f"PPTX 图片嵌入失败: {img_err}")
-            else:
-                # Full-width text layout with multi-paragraph support
-                if clean_body:
-                    MAX_PPTX_SLIDE_CHARS = 2500
-                    if len(clean_body) > MAX_PPTX_SLIDE_CHARS:
-                        # Split into multiple slides
-                        chunks = [clean_body[i:i+MAX_PPTX_SLIDE_CHARS] for i in range(0, len(clean_body), MAX_PPTX_SLIDE_CHARS)]
-                        for chunk_idx, chunk in enumerate(chunks):
-                            if chunk_idx > 0:
-                                # Additional slide for overflow content
-                                slide = prs.slides.add_slide(prs.slide_layouts[6])
-                                title_bg2 = slide.shapes.add_shape(
-                                    1, Inches(0), Inches(0), prs.slide_width, Inches(1.1)
-                                )
-                                title_bg2.fill.solid()
-                                title_bg2.fill.fore_color.rgb = RGBColor(0, 51, 102)
-                                title_bg2.line.fill.background()
-                                txB = slide.shapes.add_textbox(Inches(0.5), Inches(0.15), Inches(12.333), Inches(0.8))
-                                tfB = txB.text_frame
-                                pB = tfB.paragraphs[0]
-                                rB = pB.add_run()
-                                rB.text = f"{title[:60]}（续）"
-                                _set_font(rB, _pptx_font_name, 24, bold=True, color_rgb=RGBColor(255, 255, 255))
-
-                            txBox2 = slide.shapes.add_textbox(Inches(0.5), Inches(1.3), Inches(12.333), Inches(5.8))
-                            tf2 = txBox2.text_frame
-                            tf2.word_wrap = True
-                            _add_text_with_formatting(tf2, chunk, _pptx_body_font, 13)
-                    else:
-                        txBox2 = slide.shapes.add_textbox(Inches(0.5), Inches(1.3), Inches(12.333), Inches(5.8))
-                        tf2 = txBox2.text_frame
-                        tf2.word_wrap = True
-                        _add_text_with_formatting(tf2, clean_body, _pptx_body_font, 13)
-
-        prs.save(str(pptx_path))
-
-        if pptx_path.exists() and pptx_path.stat().st_size > 0:
-            print(f"PPTX 生成成功: {pptx_path.name}")
-            return pptx_path
-        return None
-    except ImportError:
-        print("python-pptx 未安装，跳过 PPTX 生成。请运行: pip install python-pptx")
-        return None
-    except Exception as e:
-        print(f"PPTX 生成失败: {e}")
-        traceback.print_exc()
+        workspace = Path(workspace_dir).resolve()
+        workspace.mkdir(parents=True, exist_ok=True)
+        output = uniquify_path(workspace / f"{safe_base_name}.pptx")
+        return output if generate_report_pptx(md_text, str(output)) else None
+    except Exception as exc:
+        print(f"PPTX 自动导出失败: {exc}")
         return None
 
 
@@ -14875,6 +14950,8 @@ def _execute_sql_maxcompute(
     timeout_sec: int = 300,
 ) -> str:
     """通过 PyODPS 在 MaxCompute 上执行只读 SQL 并落盘。"""
+    from sql_dataset_artifacts import materialize_sql_dataset, sql_artifact_notes
+
     config = db_source.get("config") if isinstance(db_source.get("config"), dict) else {}
     source_label = str(db_source.get("label") or db_source.get("id") or "maxcompute")
 
@@ -14892,9 +14969,13 @@ def _execute_sql_maxcompute(
         generated_dir.mkdir(parents=True, exist_ok=True)
         safe_source = re.sub(r"[^A-Za-z0-9_.-]+", "_", source_label).strip("_") or "maxcompute"
         output_path = uniquify_path(
-            generated_dir / f"sql_result_{safe_source}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+            generated_dir / f"sql_result_{safe_source}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.parquet"
         )
-        pd.DataFrame(rows, columns=columns if columns else None).to_csv(output_path, index=False, encoding="utf-8-sig")
+        artifact = materialize_sql_dataset(
+            rows, columns, output_path, source_id=db_source.get("id", source_label),
+            dialect="maxcompute", sql=sql, truncated=truncated,
+        )
+        output_path = Path(artifact["output_path"])
 
         preview_column_count = min(len(columns), 12)
         preview_row_count = min(len(rows), 8)
@@ -14906,7 +14987,7 @@ def _execute_sql_maxcompute(
         preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
         preview_note = (
             f"下方预览只显示前 {preview_row_count} 行、前 {preview_column_count}/{len(columns)} 列；"
-            f"CSV 已包含本次物化结果的全部 {len(columns)} 个返回字段。"
+            f"数据文件已包含本次物化结果的全部 {len(columns)} 个返回字段。"
         )
         if truncated:
             preview_note += f" 行数达到上限，仅物化前 {len(rows)} 行；需要完整明细时请先用更窄条件、聚合或分页 SQL 继续取数。"
@@ -14919,6 +15000,7 @@ def _execute_sql_maxcompute(
             f"columns={len(columns)}, truncated={str(truncated).lower()}, duration_ms={elapsed_ms}, "
             f"sql_notes=reader:{result.reader_mode},tunnel_fallback:{str(result.tunnel_fallback).lower()}\n"
             f"[SQL Output] generated/{output_path.name}\n"
+            f"{sql_artifact_notes(artifact)}"
             f"[SQL Columns] {column_text}\n"
             f"[SQL Preview Note] {preview_note}\n"
             f"[SQL Preview]\n{preview_text}"
@@ -15396,19 +15478,30 @@ def build_current_database_knowledge_context(
     max_tables: int = 10,
     max_columns_per_table: int = 20,
     max_chars: int = 2600,
+    preferred_source_ids: Optional[List[str]] = None,
 ) -> str:
-    """从「当前可用数据知识」检索与用户问题最相关的表结构，注入为字段级事实上下文。
+    """Read physical snapshots only for selected, authenticated source IDs.
 
-    该知识由用户在系统设置→数据字典→「当前可用数据知识」中主动刷新生成
-    （configs/<username>/current_database_knowledge.json），代表当前账号在
-    MaxCompute Project 下最确定可用的物理表与字段。这里按用户问题对表名、
-    注释、字段名打分排序，挑选最相关的表并展开字段，供规划与 SQL 生成阶段使用。
+    Current MaxCompute metadata and existing full-schema synchronization snapshots
+    share the source boundary; uploaded semantics cannot replace physical facts.
     """
     if not isinstance(username, str) or not username:
         return ""
-    knowledge = _load_user_config(username, "current_database_knowledge.json", None)
-    if not isinstance(knowledge, dict):
+    from confirmed_dictionary_sources import available_snapshots
+    if not preferred_source_ids:
         return ""
+    try:
+        snapshots = tuple(item for item in available_snapshots(Path(_get_user_config_dir(username)))
+                          if item["source_id"] in preferred_source_ids)
+    except Exception:
+        logging.getLogger(__name__).exception("Current database knowledge unavailable")
+        return ""
+    if not snapshots:
+        return ""
+    knowledge = {"source_label": ", ".join(item["source_label"] for item in snapshots),
+                 "refreshed_at": ", ".join(str(item.get("refreshed_at") or "") for item in snapshots),
+                 "truncated": any(item.get("truncated") for item in snapshots),
+                 "tables": [{**table, "source_id": item["source_id"]} for item in snapshots for table in item.get("tables", ())]}
     tables = knowledge.get("tables")
     if not isinstance(tables, list) or not tables:
         return ""
@@ -15419,7 +15512,7 @@ def build_current_database_knowledge_context(
         if not isinstance(table, dict):
             continue
         blob_parts = [str(table.get("name", "")), str(table.get("comment", ""))]
-        columns = table.get("columns") if isinstance(table.get("columns"), list) else []
+        columns = table.get("columns") if isinstance(table.get("columns"), (list, tuple)) else []
         blob_parts.append(
             " ".join(
                 str(col.get("name", ""))
@@ -15441,10 +15534,10 @@ def build_current_database_knowledge_context(
         if not name:
             continue
         comment = str(table.get("comment", "") or "").strip()
-        columns = table.get("columns") if isinstance(table.get("columns"), list) else []
-        header = name + (f"（{comment}）" if comment else "")
+        columns = table.get("columns") if isinstance(table.get("columns"), (list, tuple)) else []
+        header = f"[{table.get('source_id', '')}] " + name + (f"（{comment}）" if comment else "")
         lines.append(f"- 表 {header}")
-        if isinstance(columns, list) and columns:
+        if isinstance(columns, (list, tuple)) and columns:
             for col in columns[:max_columns_per_table]:
                 if not isinstance(col, dict):
                     continue
@@ -15481,7 +15574,7 @@ def build_current_database_knowledge_context(
     if truncated:
         note_parts.append("已截断，仅含部分表")
 
-    header = f"[当前可用数据知识·已授权]（{'；'.join(note_parts)}）以下为已授权、可直接取数的最相关表结构："
+    header = f"[当前可用数据知识·已绑定数据源快照]（{'；'.join(note_parts)}）以下为实际读取的表结构；访问权限和结构变化仍以本次查询结果为准："
     context_text = header + "\n" + "\n".join(lines)
 
     return trim_text_for_budget(context_text, max_chars=max_chars)
@@ -16031,117 +16124,27 @@ def upsert_confirmed_data_dictionary(
 
 
 def build_confirmed_data_dictionary_context(
-    username: str,
-    user_query: str,
+    username: str, user_query: str,
     preferred_source_labels: Optional[List[str]] = None,
-    analysis_language: str = "zh-CN",
-    max_items: int = 18,
-    max_chars: int = 1800,
+    analysis_language: str = "zh-CN", max_items: int = 18, max_chars: int = 2600,
+    preferred_source_ids: Optional[List[str]] = None,
 ) -> str:
-    username = str(username or "default").strip() or "default"
-    kb_data = _load_user_config(username, "data_dictionary_knowledge_base.json", {"entries": []})
-    raw_entries = kb_data.get("entries", [])
-    if not isinstance(raw_entries, list) or not raw_entries:
+    """Only selected physical sources grant access to deterministic fused semantics."""
+    from confirmed_dictionary_sources import ensure_dictionary
+
+    if not username or not preferred_source_ids:
         return ""
-
-    entries = [item for item in raw_entries if isinstance(item, dict)]
-    if not entries:
-        return ""
-
-    preferred_labels = set(
-        str(item or "").strip()
-        for item in (preferred_source_labels or [])
-        if str(item or "").strip()
-    )
-    if preferred_labels:
-        matched_entries = [
-            item for item in entries
-            if str(item.get("source_label", "") or "").strip() in preferred_labels
-        ]
-        if matched_entries:
-            entries = matched_entries
-
-    query_text = str(user_query or "").lower()
-    query_tokens = [
-        token
-        for token in re.findall(r"[a-zA-Z0-9_\u4e00-\u9fff]{2,}", query_text)
-        if token
-    ]
-
-    def _entry_score(entry: Dict[str, Any]) -> int:
-        source_label = str(entry.get("source_label", "") or "").lower()
-        table_name = str(entry.get("table", "") or "").lower()
-        field_name = str(entry.get("field", "") or "").lower()
-        meaning = str(entry.get("meaning", "") or "").lower()
-        question = str(entry.get("question", "") or "").lower()
-        usage = str(entry.get("analysis_usage", "") or "").lower()
-        aliases = " ".join(str(alias or "") for alias in entry.get("aliases", [])).lower()
-        blob = f"{source_label} {table_name} {field_name} {meaning} {question} {usage} {aliases}"
-        if not query_tokens:
-            return 1
-        score = 0
-        for token in query_tokens:
-            if token in table_name or token in field_name:
-                score += 6
-            if token in meaning or token in question or token in usage:
-                score += 4
-            if token in source_label or token in aliases:
-                score += 2
-            if token in blob:
-                score += 1
-        return score
-
-    ranked_entries = sorted(
-        entries,
-        key=lambda item: (_entry_score(item), _safe_iso_ts(item.get("updated_at") or item.get("confirmed_at") or "")),
-        reverse=True,
-    )
-
-    selected_entries = ranked_entries[:max_items]
-    if not selected_entries:
-        return ""
-
-    lines: List[str] = []
-    if analysis_language == "en":
-        lines.append("Knowledge-base data dictionary context (possibly unauthorized, semantic reference only):")
-    else:
-        lines.append("知识库中的数据字典理解（可能未授权，仅语义参考）：")
-
-    for item in selected_entries:
-        source_label = str(item.get("source_label", "") or "").strip()
-        table_name = str(item.get("table", "") or "").strip()
-        field_name = str(item.get("field", "") or "").strip()
-        meaning = _shorten_text(item.get("ai_understanding") or item.get("meaning") or item.get("code_explanation", ""), max_len=120)
-        code_explanation = _shorten_text(item.get("code_explanation", ""), max_len=80)
-        confidence = str(item.get("confidence", "") or "").strip()
-        usage = _shorten_text(item.get("analysis_usage", ""), max_len=80)
-
-        subject = f"{table_name}.{field_name}" if table_name and field_name else table_name or field_name or "(unknown)"
-        if source_label:
-            subject = f"{source_label}::{subject}"
-
-        if analysis_language == "en":
-            line = f"- {subject} => {meaning or 'knowledge-base business meaning'}"
-            if code_explanation and code_explanation != meaning:
-                line += f"; schema note: {code_explanation}"
-            if confidence:
-                line += f" (confidence: {confidence})"
-            if usage:
-                line += f"; usage: {usage}"
-        else:
-            line = f"- {subject} => {meaning or '知识库业务含义'}"
-            if code_explanation and code_explanation != meaning:
-                line += f"；代码释义：{code_explanation}"
-            if confidence:
-                line += f"（置信度：{confidence}）"
-            if usage:
-                line += f"；分析用途：{usage}"
-        lines.append(line)
-
-    context_text = "\n".join(lines).strip()
-    if len(context_text) > max_chars:
-        context_text = context_text[: max_chars - 1] + "…"
-    return context_text
+    root = Path(_get_user_config_dir(username))
+    contexts = []
+    for source_id in dict.fromkeys(preferred_source_ids):
+        try:
+            store, _ = ensure_dictionary(root, source_id)
+            contexts = [*contexts, store.context([source_id], user_query, max_items, max_chars)]
+        except LookupError:
+            continue  # No physical snapshot: never promote legacy model guesses.
+        except Exception:
+            logging.getLogger(__name__).exception("Confirmed dictionary context unavailable")
+    return "\n".join(value for value in contexts if value)[:max_chars]
 
 
 def build_database_context_snapshot(db_type: str, config: dict) -> Dict[str, Any]:
@@ -16621,6 +16624,20 @@ def _profile_workspace_file(file_path: Path, workspace_root: Path) -> Dict[str, 
 
     extension = file_path.suffix.lower()
     try:
+        if extension == ".parquet":
+            import pyarrow.parquet as pq
+            with pq.ParquetFile(file_path) as dataset:
+                names = dataset.schema_arrow.names[:80]
+                batch = next(dataset.iter_batches(batch_size=1000, columns=names), None)
+                count = batch.num_rows if batch is not None else 0
+                return {**profile, "status": "profiled", "row_count_sampled": count,
+                        "row_count": dataset.metadata.num_rows,
+                        "column_count": len(dataset.schema_arrow),
+                        "columns": [{"name": name, "dtype": str(dataset.schema_arrow.field(name).type),
+                                     "non_null_sampled": count - batch.column(index).null_count if batch is not None else 0,
+                                     "null_sampled": batch.column(index).null_count if batch is not None else 0,
+                                     "sample_values": [str(value)[:80] for value in batch.column(index).slice(0, 3).to_pylist() if value is not None] if batch is not None else []}
+                                    for index, name in enumerate(names)]}
         if extension in {".csv", ".tsv", ".txt"}:
             separator = "\t" if extension == ".tsv" else ","
             df = pd.read_csv(file_path, nrows=1000, sep=separator)
@@ -17370,6 +17387,9 @@ async def generate_sql(request: Request, body: dict = Body(...)):
         except Exception:
             pass
 
+        if normalize_db_type(db_type) == "maxcompute":
+            methodology_line += "\n" + build_sql_dialect_guidance(config)
+
         system_msg = f"""你是一个精通 SQL 的专家。请根据以下数据库 Schema 和用户需求，生成适用于 {db_type} 数据库的 SQL 查询语句。
     严格基于所提供的 Schema 生成查询，不要虚构不存在的表或列。
     每个 SQL 代码块必须只包含一条只读 SQL 语句；如果需要两条查询，请返回两个独立的 SQL 代码块，而不是把它们放进同一块。
@@ -17416,7 +17436,13 @@ async def execute_db_sql(body: dict = Body(...)):
         sql = body.get("sql")
         dataset_name = body.get("dataset_name", "query_result")
         mode = body.get("mode", "overwrite") # overwrite 或 append
-        format = body.get("format", "csv") # csv 或 json
+        format = body.get("format", "csv") # csv、json 或 parquet
+        if format not in {"csv", "json", "parquet"}:
+            return {"success": False, "message": "不支持的数据格式"}
+        if format == "parquet" and mode == "append":
+            return {"success": False, "message": "Parquet 当前支持完整覆盖保存；追加请使用现有 CSV/JSON 模式。"}
+        if Path(str(dataset_name)).name != str(dataset_name) or str(dataset_name) in {"", ".", ".."}:
+            return {"success": False, "message": "数据集名称必须为文件名"}
         session_id = body.get("session_id", "default")
         username = body.get("username", "default")
         preview = bool(body.get("preview", False))
@@ -17469,6 +17495,16 @@ async def execute_db_sql(body: dict = Body(...)):
                         "max_rows": max_rows, "reader_mode": result_mc.reader_mode,
                         "tunnel_fallback": result_mc.tunnel_fallback,
                         "message": "MaxCompute SQL 预览成功" + ("；Tunnel 不可达，已自动回退 Result 接口" if result_mc.tunnel_fallback else "")}
+            if format == "parquet":
+                from dataset_artifacts import write_dataset
+                target = Path(get_session_workspace(session_id, username)) / f"{dataset_name}.parquet"
+                artifact = write_dataset(
+                    [tuple(row.get(name) for name in columns_mc) for row in rows], columns_mc, target,
+                    {"dialect": "maxcompute", "truncated": truncated_mc}, csv_compat=False,
+                )
+                return {"success": True, "message": "MaxCompute 查询已保存为 Parquet",
+                        "filename": target.name, "row_count": artifact["row_count"],
+                        "columns": columns_mc, "truncated": truncated_mc}
             df_mc = pd.DataFrame(rows, columns=columns_mc if columns_mc else None)
             workspace_dir = get_session_workspace(session_id, username)
             file_ext = ".csv" if format == "csv" else ".json"
@@ -17488,9 +17524,22 @@ async def execute_db_sql(body: dict = Body(...)):
             with engine.connect() as conn:
                 result = conn.execute(text(effective_sql))
                 columns = list(result.keys()) if result.returns_rows else []
-                fetched = result.fetchmany(max_rows + 1) if result.returns_rows else []
-                truncated = len(fetched) > max_rows
-                preview_rows = [dict(row._mapping) for row in fetched[:max_rows]]
+                preview_rows: List[Dict[str, Any]] = []
+                parquet_rows: List[Tuple[Any, ...]] = []
+                truncated = False
+                if result.returns_rows and preview:
+                    fetched = result.fetchmany(max_rows + 1)
+                    truncated = len(fetched) > max_rows
+                    preview_rows = [
+                        dict(getattr(row, "_mapping", dict(zip(columns, tuple(row)))))
+                        for row in fetched[:max_rows]
+                    ]
+                elif result.returns_rows and format == "parquet":
+                    while True:
+                        batch = result.fetchmany(8192)
+                        if not batch:
+                            break
+                        parquet_rows.extend(tuple(row) for row in batch)
 
             if preview:
                 return {
@@ -17503,6 +17552,16 @@ async def execute_db_sql(body: dict = Body(...)):
                     "max_rows": max_rows,
                     "message": "SQL 预览成功",
                 }
+
+            if format == "parquet":
+                from dataset_artifacts import write_dataset, preview_dataset
+                target = Path(get_session_workspace(session_id, username)) / f"{dataset_name}.parquet"
+                artifact = write_dataset(parquet_rows, columns, target,
+                                         {"dialect": normalized_type, "truncated": False}, csv_compat=False)
+                sample = preview_dataset(target, max_rows=min(max_rows, 20))
+                return {"success": True, "message": "查询已保存为 Parquet", "filename": target.name,
+                        "row_count": artifact["row_count"], "columns": columns, "rows": sample["rows"],
+                        "truncated": False, "preview_truncated": artifact["row_count"] > sample["preview_count"]}
 
             # 使用 pandas 执行查询并保存完整结果
             df = pd.read_sql(text(effective_sql), engine)
@@ -18344,8 +18403,24 @@ async def save_user_knowledge_settings(body: dict = Body(...)):
     }
 
 
+from business_knowledge.api_limits import make_rate_limiter as _make_dictionary_rate_limiter
+_dictionary_rate_limit = _make_dictionary_rate_limiter()
+
+
+def _require_dictionary_owner(request: Request, requested: str = "") -> str:
+    from business_knowledge.identity import valid_username
+    owner = get_current_user_from_token(request)
+    if not valid_username(owner):
+        raise HTTPException(401, "请先登录后再访问数据字典。")
+    if requested and requested not in ("default", owner):
+        raise HTTPException(403, "无权访问其他账户的数据字典。")
+    _dictionary_rate_limit(owner, 240)
+    return owner
+
+
 @app.get("/api/config/data-dictionary")
-async def get_user_data_dictionary(username: str = Query("default"), limit: int = Query(200, ge=1, le=800)):
+async def get_user_data_dictionary(request: Request, username: str = Query("default"), limit: int = Query(200, ge=1, le=800)):
+    username = _require_dictionary_owner(request, username)
     data = _load_user_config(username, "data_dictionary_knowledge_base.json", {"entries": []})
     entries = data.get("entries", [])
     if not isinstance(entries, list):
@@ -18359,8 +18434,8 @@ async def get_user_data_dictionary(username: str = Query("default"), limit: int 
 
 
 @app.post("/api/config/data-dictionary")
-async def save_user_data_dictionary(body: dict = Body(...)):
-    username = body.get("username", "default")
+async def save_user_data_dictionary(request: Request, body: dict = Body(...)):
+    username = _require_dictionary_owner(request, str(body.get("username") or ""))
     session_id = body.get("session_id", "")
     source_labels = body.get("source_labels", [])
     selected_ids = body.get("selected_ids", [])
@@ -18388,11 +18463,13 @@ async def save_user_data_dictionary(body: dict = Body(...)):
 
 @app.post("/api/config/data-dictionary/import")
 async def import_user_data_dictionary(
+    request: Request,
     file: UploadFile = File(...),
     username: str = Form("default"),
     session_id: str = Form(""),
     default_source_label: str = Form(""),
 ):
+    username = _require_dictionary_owner(request, username)
     filename = str(file.filename or "").strip()
     if not filename:
         raise HTTPException(status_code=400, detail="缺少上传文件名")
@@ -18437,8 +18514,8 @@ async def import_user_data_dictionary(
 
 
 @app.delete("/api/config/data-dictionary")
-async def delete_user_data_dictionary(body: dict = Body(...)):
-    username = body.get("username", "default")
+async def delete_user_data_dictionary(request: Request, body: dict = Body(...)):
+    username = _require_dictionary_owner(request, str(body.get("username") or ""))
     raw_ids = body.get("ids", [])
     ids = {
         str(item or "").strip()
@@ -18478,7 +18555,8 @@ async def delete_user_data_dictionary(body: dict = Body(...)):
 
 
 @app.get("/api/config/current-database-knowledge")
-async def get_current_database_knowledge(username: str = Query("default")):
+async def get_current_database_knowledge(request: Request, username: str = Query("default")):
+    username = _require_dictionary_owner(request, username)
     data = _load_user_config(username, "current_database_knowledge.json", None)
     if not isinstance(data, dict) or not data.get("tables"):
         return {"success": False, "message": "尚未生成当前可用数据知识", "knowledge": None}
@@ -18486,12 +18564,13 @@ async def get_current_database_knowledge(username: str = Query("default")):
 
 
 @app.post("/api/config/current-database-knowledge/refresh")
-async def refresh_current_database_knowledge(body: dict = Body(...)):
-    username = str(body.get("username") or "default").strip() or "default"
+async def refresh_current_database_knowledge(request: Request, body: dict = Body(...)):
+    username = _require_dictionary_owner(request, str(body.get("username") or ""))
     source_id = str(body.get("source_id") or "").strip()
     db_type = str(body.get("db_type") or "").strip()
     config = body.get("config") if isinstance(body.get("config"), dict) else {}
 
+    _label = ""
     if source_id:
         try:
             db_type, config, _label = _saved_database_preview_source(username, source_id)
@@ -18509,6 +18588,11 @@ async def refresh_current_database_knowledge(body: dict = Body(...)):
     except Exception as exc:
         return {"success": False, "message": f"读取数据库字段信息失败：{format_db_error(exc, 'maxcompute')}"}
 
+    if source_id:
+        knowledge = {**knowledge, "source_id": source_id, "source_label": _label or knowledge.get("source_label", "")}
+        previous = _load_user_config(username, "current_database_knowledge_sources.json", {"sources": {}})
+        snapshots = previous.get("sources", {}) if isinstance(previous, dict) else {}
+        _save_user_config(username, "current_database_knowledge_sources.json", {"sources": {**snapshots, source_id: knowledge}})
     _save_user_config(username, "current_database_knowledge.json", knowledge)
     loaded = int(knowledge.get("loaded_table_count") or 0)
     failed = int(knowledge.get("failed_table_count") or 0)
@@ -18530,8 +18614,14 @@ async def refresh_current_database_knowledge(body: dict = Body(...)):
 
 
 @app.delete("/api/config/current-database-knowledge")
-async def delete_current_database_knowledge(body: dict = Body(...)):
-    username = str(body.get("username") or "default").strip() or "default"
+async def delete_current_database_knowledge(request: Request, body: dict = Body(...)):
+    username = _require_dictionary_owner(request, str(body.get("username") or ""))
+    current = _load_user_config(username, "current_database_knowledge.json", {})
+    source_id = str(current.get("source_id") or "")
+    if source_id:
+        saved = _load_user_config(username, "current_database_knowledge_sources.json", {"sources": {}})
+        retained = {key: value for key, value in saved.get("sources", {}).items() if key != source_id}
+        _save_user_config(username, "current_database_knowledge_sources.json", {"sources": retained})
     _save_user_config(username, "current_database_knowledge.json", {"tables": []})
     return {"success": True, "message": "已清空当前可用数据知识"}
 
@@ -19372,6 +19462,39 @@ async def import_user_config(body: Optional[dict] = Body(default=None)):
         "restored": restored,
         "message": f"已从本地文件恢复 {len(restored)} 项配置",
     }
+
+
+from confirmed_dictionary_api import create_router as create_confirmed_dictionary_router
+app.include_router(create_confirmed_dictionary_router(_get_user_config_dir, get_current_user_from_token))
+
+from dataset_api import create_dataset_router
+from office_preview import create_office_router
+from runtime_diagnostics import create_runtime_diagnostics_router
+from tactics.routes import create_tactics_router, TacticsBodyLimitMiddleware
+from tactics_runtime import complete_tactic
+
+app.add_middleware(TacticsBodyLimitMiddleware)
+app.include_router(create_tactics_router(
+    get_current_user_from_token,
+    lambda owner: Path(_get_user_config_dir(owner)) / "tactics",
+    lambda owner, system, prompt: complete_tactic(
+        owner, system, prompt, _resolve_saved_model_provider, get_runtime_llm,
+    ),
+))
+
+app.include_router(create_dataset_router(
+    get_current_user_from_token,
+    lambda owner, session: get_session_workspace(session, owner),
+))
+app.include_router(create_office_router(
+    get_current_user_from_token,
+    lambda owner, session: get_session_workspace(session, owner),
+))
+app.include_router(create_runtime_diagnostics_router(
+    root_for_user=lambda owner: Path(get_session_workspace("default", owner)).parent,
+    resolve_user=get_current_user_from_token,
+    version=(Path(__file__).resolve().parents[2] / "VERSION").read_text().strip(),
+))
 
 
 if __name__ == "__main__":

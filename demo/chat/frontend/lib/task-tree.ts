@@ -36,6 +36,72 @@ function jsonEnd(text: string, start: number): number {
   return -1;
 }
 
+/** Collect all node ids in the tree (depth-first), used for default select-all. */
+export function collectTaskIds(nodes: TaskTreeNode[]): Set<string> {
+  const ids = new Set<string>();
+  const walk = (list: TaskTreeNode[]) =>
+    list.forEach((n) => {
+      ids.add(n.id);
+      if (n.children) walk(n.children);
+    });
+  walk(nodes);
+  return ids;
+}
+
+/** Swap a node with its previous/next sibling (same level only; returns original tree at boundary). */
+export function moveTaskInTree(
+  nodes: TaskTreeNode[],
+  taskId: string,
+  direction: "up" | "down"
+): TaskTreeNode[] {
+  const index = nodes.findIndex((n) => n.id === taskId);
+  if (index >= 0) {
+    const target = index + (direction === "up" ? -1 : 1);
+    if (target < 0 || target >= nodes.length) return nodes;
+    const next = [...nodes];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    return next;
+  }
+  return nodes.map((n) =>
+    n.children?.length ? { ...n, children: moveTaskInTree(n.children, taskId, direction) } : n
+  );
+}
+
+/** Lift a node out of its parent into the parent's sibling level, right after the parent. */
+export function promoteTaskInTree(nodes: TaskTreeNode[], taskId: string): TaskTreeNode[] {
+  const next: TaskTreeNode[] = [];
+  for (const node of nodes) {
+    const childIndex = node.children?.findIndex((c) => c.id === taskId) ?? -1;
+    if (childIndex >= 0 && node.children) {
+      const child = node.children[childIndex];
+      next.push({ ...node, children: node.children.filter((_, i) => i !== childIndex) });
+      next.push(child);
+    } else {
+      next.push(
+        node.children?.length
+          ? { ...node, children: promoteTaskInTree(node.children, taskId) }
+          : node
+      );
+    }
+  }
+  return next;
+}
+
+/** Demote a node into the children of its previous sibling (appended at the end). */
+export function demoteTaskInTree(nodes: TaskTreeNode[], taskId: string): TaskTreeNode[] {
+  const index = nodes.findIndex((n) => n.id === taskId);
+  if (index > 0) {
+    const prev = nodes[index - 1];
+    const node = nodes[index];
+    const mergedPrev: TaskTreeNode = { ...prev, children: [...(prev.children ?? []), node] };
+    return [...nodes.slice(0, index - 1), mergedPrev, ...nodes.slice(index + 1)];
+  }
+  return nodes.map((n) =>
+    n.children?.length ? { ...n, children: demoteTaskInTree(n.children, taskId) } : n
+  );
+}
+
 /** Validate the complete tree, never recover a fragment of a malformed tree. */
 export function parseTaskTreeContent(raw: string): { tasks: TaskTreeNode[] } | null {
   if (!raw || raw.length > 100_000) return null;
