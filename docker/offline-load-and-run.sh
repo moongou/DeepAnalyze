@@ -3,6 +3,13 @@
 set -euo pipefail
 BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$BUNDLE_DIR"
+
+# 清除 macOS 拷贝到 Windows/Linux 时产生的影子文件/影子目录（._* / .DS_Store / __MACOSX），
+# 否则 offline_bundle.py verify 会把它们当作多余文件报 manifest mismatch。
+find . -name '._*' -delete 2>/dev/null || true
+find . -name '.DS_Store' -delete 2>/dev/null || true
+rm -rf __MACOSX 2>/dev/null || true
+
 CONTAINER_NAME="${CONTAINER_NAME:-deepanalyze-local}"
 PLATFORM="$(docker info --format '{{.OSType}}/{{.Architecture}}')"
 PLATFORM="${PLATFORM/x86_64/amd64}"

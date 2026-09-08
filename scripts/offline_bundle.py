@@ -40,8 +40,21 @@ def verify_manifest(root: Path, *, expected_platform: str = None, filename: str 
     if expected_platform and manifest.get('platform') != expected_platform:
         raise ValueError('Bundle architecture does not match Docker target')
     expected = manifest.get('files')
-    if not isinstance(expected, dict) or not expected or inventory(root) != expected:
-        raise ValueError('Manifest mismatch: missing, modified or extra file')
+    if not isinstance(expected, dict) or not expected:
+        raise ValueError('Manifest.json missing or empty files section')
+    actual = inventory(root)
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    modified = sorted(f for f in expected if f in actual and expected[f] != actual[f])
+    if missing or extra or modified:
+        details = []
+        if missing:
+            details.append(f'missing={missing}')
+        if extra:
+            details.append(f'extra={extra}')
+        if modified:
+            details.append(f'modified={modified}')
+        raise ValueError(f"Manifest mismatch: {'; '.join(details)}")
     return manifest
 
 
@@ -66,13 +79,32 @@ def backup_container(container: str, destination: Path) -> None:
     if details['State']['Running']:
         raise ValueError('Stop the container before consistent backup; no backup taken')
     destination.mkdir(parents=True, mode=0o700)
+    missing = []
     for part in DATA_PARTS:
         (destination / part).mkdir()
-        subprocess.run(['docker', 'cp', f'{container}:/app/demo/chat/{part}/.',
-                        str(destination / part)], check=True, capture_output=True)
+        # Surface docker cp stderr: silently swallowed output makes backup failures undiagnosable.
+        result = subprocess.run(['docker', 'cp', f'{container}:/app/demo/chat/{part}/.',
+                                 str(destination / part)], capture_output=True, text=True)
+        if result.returncode != 0:
+            # Only optional operational history may be absent. Never certify a
+            # legacy layout missing application data as a valid upgrade backup.
+            if 'No such container:path' in result.stderr:
+                if part not in ('logs', 'yutu_backups'):
+                    raise ValueError(
+                        f'Missing critical data directory {part}; upgrade aborted. '
+                        'Migrate the old layout first, including root deepanalyze.db '
+                        'to state/deepanalyze.db when applicable. Keep the old container.')
+                missing = [*missing, part]
+                continue
+            raise ValueError(f'docker cp failed for {part}: {result.stderr.strip()}')
+    if missing:
+        print(f"Warning: parts absent from the old container and skipped: {', '.join(missing)}. "
+              'Migrate their data manually if it exists elsewhere.')
     _check_databases(destination)
     snapshot = {'storage_schema': SCHEMA_VERSION, 'image_id': details['Image'],
                 'image_ref': details['Config']['Image'], 'files': inventory(destination)}
+    if missing:
+        snapshot['missing_parts'] = missing
     (destination / 'snapshot.json').write_text(json.dumps(snapshot, indent=2), encoding='utf-8')
 
 

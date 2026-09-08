@@ -47,6 +47,9 @@
 
 ## Parquet and Intranet Runtime
 
+- “已确认数据字典”由 `confirmed_dictionary*.py` 从账户已保存数据源的物理快照派生；表/字段/类型/长度以实测为准，上传资料只补含义与代码。完整名称精确匹配，省略前缀仅在唯一对应时融合，跨Schema歧义不猜测。旧模型推测JSON不可回退成确认事实。分析注入须同时校验token账户和选中source_id，融合内容使用独立预算。
+- “战法生成”位于 `tactics/`，由账户configs下SQLite与sources原件持久化；仅审核published方法参与当前分析参考，编辑/撤销/导入回draft。新任务必须重验真实数据，方法命中不等于步骤成功。原文按页/段追溯，PDF/DOCX及常见Office、文本、HTML、OFD本地读取；EID须配置DEEPANALYZE_EID_CONVERTER本地适配器，不能宣称原生支持。HTML只做转义正文预览，图片语义不假装已理解；不执行文章/战法中的任意代码。ZIP备份保留原件及版本，跨平台导入校验路径、哈希和限额，不携带凭据。Docker构建须通过 `docker/knowledge_tactics_smoke.py` 和 `docker/tactics_formats_smoke.py`。
+
 - Office预览由 `office_preview.py` 认证路由与 `office_conversion.py` 本地转换提供，左侧文件入口使用私有Blob PDF。202轮询避免代理超时；不要接入公网Office查看器。Docker须包含Writer/Impress/Calc并通过 `docker/office_preview_smoke.py`。Excel当前仅打印预览，不宣称在线编辑/公式交互。
 
 - PPTX统一经 `agent_utils.generate_report_pptx` → `pptx_planner` → `pptx_renderer`；后端自动导出也复用该入口。不得再引入独立固定版式或截断长内容/仅保留前两图。图表缺失明确失败，旧报告原子保护；布局改动须实际渲染审查。离线构建执行 `docker/pptx_smoke.py`。
@@ -57,3 +60,7 @@
 - 离线 ARM64 打包及运维见 `docker/OFFLINE_OPERATIONS.md`；目标麒麟实机部署验收不能由 macOS 回归结果替代。
 - PDF/Word图片行可以紧邻图题，不要求空行；段落解析必须在图片行停止。报告回归应检查实际嵌入的业务图表，不能把封面图片或非空文件当成功依据。
 - Python生成产物路径在IO边界解析，不能全局替换文件名字符串（会误改字典键、Markdown与拼接表达式）；Path.glob使用相对模式。真实嵌套文件优先保留，仅对不存在目标且规范同名文件存在的重复generated路径纠错。
+
+## About Dialog
+
+- 用户菜单“关于”复用 `AboutDialog.tsx`。正式版本来自根目录 `VERSION`，更新日期来自 `demo/chat/frontend/lib/release-info.json`，由Next配置在构建时注入；发布时同步维护日期，不使用浏览器当前时间或Docker启动时间。作者为moongou，保留原项目及第三方许可声明。

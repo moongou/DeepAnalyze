@@ -1,3 +1,8 @@
+import { readFileSync } from "node:fs"
+
+const appVersion = readFileSync(new URL("../../../VERSION", import.meta.url), "utf8").trim()
+const releaseInfo = JSON.parse(readFileSync(new URL("./lib/release-info.json", import.meta.url), "utf8"))
+
 const stripTrailingSlash = (value) => value.replace(/\/+$/, "")
 
 // Browser-relative bases are not upstreams: rewriting to the same route loops.
@@ -20,6 +25,10 @@ const fileServerTarget = stripTrailingSlash(
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  env: {
+    NEXT_PUBLIC_APP_VERSION: appVersion,
+    NEXT_PUBLIC_APP_UPDATED_AT: releaseInfo.updatedAt,
+  },
   eslint: {
     ignoreDuringBuilds: true,
   },

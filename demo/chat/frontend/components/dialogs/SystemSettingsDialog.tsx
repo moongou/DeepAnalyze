@@ -1,5 +1,4 @@
 "use client";
-
 import { DatasetExportFormat } from "./DatasetExportFormat";
 import type { DatasetExportFormat as ExportFormat } from "@/lib/dataset-export";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -34,7 +33,6 @@ import {
   type AnalysisHistorySettings,
 } from "./AnalysisHistorySettingsPanel";
 import {
-  DataDictionarySettingsPanel,
   type DataDictionaryKnowledgeEntry,
 } from "./DataDictionarySettingsPanel";
 import {
@@ -46,13 +44,15 @@ import {
 } from "./MarketplaceSettingsPanel";
 import { UserLoginActivityPanel } from "./UserLoginActivityPanel";
 import { BusinessKnowledgePanel } from "./BusinessKnowledgePanel";
+import { ConfirmedDictionaryPanel } from "./ConfirmedDictionaryPanel";
 import { CurrentDatabaseKnowledgePanel } from "./CurrentDatabaseKnowledgePanel";
 import { DatabaseTablePreview } from "./DatabaseTablePreview";
 import { DatabaseKnowledgeReconciliation } from "./DatabaseKnowledgeReconciliation";
+import { TacticsPanel } from "../tactics/TacticsPanel";
 
 import { RuntimeDiagnosticsPanel } from "./RuntimeDiagnosticsPanel";
 
-export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "marketplace" | "loginActivity" | "runtime";
+export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "tactics" | "marketplace" | "loginActivity" | "runtime";
 
 interface DbConfig {
   host: string;
@@ -939,16 +939,21 @@ export function SystemSettingsDialog({
         </DialogHeader>
         <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
           <Tabs value={systemSettingsTab} onValueChange={(value) => setSystemSettingsTab(value as SystemSettingsTab)} className="h-full flex flex-col">
-            <TabsList className={`grid w-full max-w-[1280px] ${isSuperUser ? "grid-cols-8" : "grid-cols-7"}`}>
+            <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
               <TabsTrigger value="model">模型设置</TabsTrigger>
               <TabsTrigger value="database">数据库设置</TabsTrigger>
               <TabsTrigger value="knowledge">知识库设置</TabsTrigger>
               <TabsTrigger value="marketplace">工具与技能</TabsTrigger>
               <TabsTrigger value="dictionary">数据字典</TabsTrigger>
+              <TabsTrigger value="tactics">战法生成</TabsTrigger>
               <TabsTrigger value="history">分析历史</TabsTrigger>
               <TabsTrigger value="runtime">运行诊断</TabsTrigger>
               {isSuperUser ? <TabsTrigger value="loginActivity">登录管理</TabsTrigger> : null}
             </TabsList>
+
+            <TabsContent value="tactics" className="mt-0 flex-1 min-h-0 overflow-hidden">
+              <TacticsPanel key={currentUser || "guest"} currentUser={currentUser} />
+            </TabsContent>
 
             <TabsContent value="runtime" className="mt-4 flex-1 overflow-y-auto">
               <RuntimeDiagnosticsPanel />
@@ -2038,20 +2043,11 @@ export function SystemSettingsDialog({
                   <BusinessKnowledgePanel currentUser={currentUser} modelProvider={modelRoleStates.parsing.config} />
                 </TabsContent>
                 <TabsContent value="confirmed" className="min-h-0 overflow-hidden">
-              <DataDictionarySettingsPanel
-                entries={dataDictionaryEntries}
-                total={dataDictionaryTotal}
-                isLoading={isLoadingDataDictionary}
-                isDeleting={isDeletingDataDictionary}
-                isImporting={isImportingDataDictionary}
-                onRefresh={handleRefreshDataDictionary}
-                onDelete={handleDeleteDataDictionaryEntries}
-                onSaveUnderstanding={handleSaveDataDictionaryEntry}
-                onImportFile={handleImportDataDictionaryFile}
-              />
+                  <ConfirmedDictionaryPanel key={currentUser || "guest"} currentUser={currentUser} />
                 </TabsContent>
                 <TabsContent value="current" className="min-h-0 overflow-y-auto">
                   <CurrentDatabaseKnowledgePanel
+                    key={currentUser || "guest"}
                     currentUser={currentUser}
                     savedDbConnections={savedDbConnections}
                   />
@@ -2546,7 +2542,9 @@ export function SystemSettingsDialog({
               : systemSettingsTab === "database"
                 ? `数据库测试状态：${isDbTested ? "已通过" : "未测试"}`
                 : systemSettingsTab === "dictionary"
-                  ? `AI 数据字典理解 ${dataDictionaryTotal} 条`
+                  ? "数据字典：离线知识、已确认融合字典、当前数据库结构"
+                : systemSettingsTab === "tactics"
+                  ? "战法生成：草稿审核发布后供后续分析参考"
                 : systemSettingsTab === "history"
                   ? `已加载分析历史 ${analysisHistoryRuns.length} 条`
                 : systemSettingsTab === "marketplace"

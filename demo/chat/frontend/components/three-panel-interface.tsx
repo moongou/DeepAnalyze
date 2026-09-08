@@ -4,6 +4,7 @@ import { isCurrentAnalysisCallback } from "@/lib/analysis-activity-clock";
 import { buildAnalysisRetry, createAnalysisRetryContext, type AnalysisRetryContext } from "@/lib/analysis-retry";
 import { buildTaskSelectionSubmission } from "@/lib/task-selection-submit";
 import { OfficeFilePreview } from "@/components/office-file-preview";
+import { AboutDialog } from "@/components/dialogs/AboutDialog";
 import { isOfficePreview } from "@/lib/office-preview";
 import { datasetRelativePath } from "@/lib/dataset-preview";
 import { extractStreamingDelta } from "@/lib/streaming-delta";
@@ -45,6 +46,7 @@ import {
   KeyRound,
   History,
   LogOut,
+  Info,
   Paperclip,
   X,
   Check,
@@ -1581,6 +1583,7 @@ export function ThreePanelInterface() {
   const [autoCollapseEnabled, setAutoCollapseEnabled] = useState(true);
   const [manualLocks, setManualLocks] = useState<Record<string, boolean>>({});
   const [showAccountDetailsDialog, setShowAccountDetailsDialog] = useState(false);
+  const [showAboutDialog, setShowAboutDialog] = useState(false);
   const [showChangePasswordDialog, setShowChangePasswordDialog] = useState(false);
   const [currentPasswordInput, setCurrentPasswordInput] = useState("");
   const [newPasswordInput, setNewPasswordInput] = useState("");
@@ -8206,7 +8209,7 @@ ${analysisContent}
                       {itemCount > 0 ? `AI 已生成并记录 ${itemCount} 条数据字典理解` : "AI 已生成并记录数据字典理解"}
                     </div>
                     <div className="text-xs text-gray-500">
-                      这些字段释义已写入设置 → 数据字典。分析不会等待人工确认，您可以稍后在知识库中修改并保存。
+                      已保存为历史辅助释义；已确认数据字典以当前物理结构与离线资料融合结果为准。
                     </div>
                   </div>
                 );
@@ -10520,6 +10523,10 @@ ${analysisContent}
                             <History className="mr-2 h-4 w-4" />
                             帐号使用记录
                           </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setShowAboutDialog(true)}>
+                            <Info className="mr-2 h-4 w-4" />
+                            关于
+                          </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem variant="destructive" onClick={handleLogout}>
                             <LogOut className="mr-2 h-4 w-4" />
@@ -11091,6 +11098,7 @@ ${analysisContent}
         onConfirm={performLogout}
       />
 
+      <AboutDialog open={showAboutDialog} onOpenChange={setShowAboutDialog} />
       <Dialog open={showAccountDetailsDialog} onOpenChange={setShowAccountDetailsDialog}>
         <DialogContent className="sm:max-w-[520px]">
           <DialogHeader>

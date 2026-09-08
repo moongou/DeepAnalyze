@@ -96,6 +96,8 @@ COPY . /app/
 RUN python /app/docker/parquet_smoke.py
 RUN python /app/docker/pptx_smoke.py
 RUN python /app/docker/office_preview_smoke.py
+RUN python /app/docker/knowledge_tactics_smoke.py
+RUN python /app/docker/tactics_formats_smoke.py
 
 RUN rm -f /app/demo/chat/deepanalyze.db /app/demo/chat/deepanalyze.db-* /app/demo/chat/yutu_zhanyilu.html \
     && rm -rf /app/demo/chat/configs

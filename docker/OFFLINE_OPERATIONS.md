@@ -30,6 +30,18 @@ Office预览要求镜像内同时具备LibreOffice Writer、Impress、Calc；新
 
 ## 目标机发布验收
 
+已确认数据字典与战法数据都保存在账户configs卷：融合字典是可重建的SQLite索引，战法包含SQLite状态及`sources/`原件。不要只复制数据库文件而遗漏原件。系统设置“战法生成”的ZIP备份可在macOS导出、在Linux容器页面导入；导入追加为待审核草稿，不覆盖原战法，审核启用后才参与分析。模型配置与凭据不包含在战法包中，目标机须单独配置可达的解析/分析模型。
+
+新镜像构建执行 `docker/knowledge_tactics_smoke.py`；目标机可运行 `docker exec deepanalyze-local python /app/docker/knowledge_tactics_smoke.py`。该检查用合成数据验证正式字段类型/前导零、Word本地读取、战法审核隔离、含原件备份及新目录恢复，不调用模型或业务数据库，也不下载依赖。它不能替代真实模型学习质量、原文视觉理解或真实数据分析的业务验收。
+
 阻断公网但允许内网模型和数据库后首次启动；检查模型真实最小调用、MaxCompute取数和Tunnel回退、Parquet精度、自定义字体PDF/DOCX、鉴权下载/预览、长时间SSE、浏览器断开/重连以及备份恢复。当前仅完成脚本与本机组件测试，未经目标麒麟 ARM64 实机验收不得声称部署成功。
 
 容器内部 API 端口固定为 8200，因为 Next 的 API/文件代理在镜像构建时确定。runtime.env 不得把 DEEPANALYZE_API_PORT 改为其他端口，否则入口脚本会明确中止。宿主机端口可通过 Docker `-p 宿主端口:8200` 变更，无需改容器内端口。
+
+### 战法学习扩展格式
+
+镜像复用已有 LibreOffice Writer/Impress/Calc、python-docx、python-pptx、openpyxl、xlrd、pypdfium2、BeautifulSoup及defusedxml。TXT/HTML/OFD读取不依赖云服务，运行时不安装包。构建增加 `docker/tactics_formats_smoke.py`，使用合成TXT、HTML、XLSX、PPTX、OFD校验提取及携带原件的备份恢复；可在目标机执行 `docker exec deepanalyze-local python /app/docker/tactics_formats_smoke.py`。
+
+EID为条件支持：如需使用，管理员须提前在镜像中安装合法授权、兼容Linux ARM64的转换组件及适配脚本，并设置 `DEEPANALYZE_EID_CONVERTER` 为容器内可执行文件绝对路径。适配脚本接受两个参数：输入EID、输出PDF；不接受模型生成的命令。该组件当前未打包，未配置时请将EID另存为DOCX/PDF后上传。迁移含EID原件的备份也需目标机转换组件。其他新增格式不需要该专有组件。
+
+升级备份缺少 `configs`、`workspace`、`projects` 或 `state` 时必须中止；仅 `logs` 和 `yutu_backups` 可作为可选历史目录记录缺失。旧版根目录 `deepanalyze.db` 必须先完成到 `state/deepanalyze.db` 的布局迁移并核验，不能把缺失state当成空数据库继续自动升级。原容器保留用于恢复。

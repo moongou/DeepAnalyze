@@ -101,7 +101,7 @@ export function CurrentDatabaseKnowledgePanel({
       if (!token) return {};
       return { Authorization: `Bearer ${token}` };
     },
-    [],
+    [currentUser],
   );
 
   const loadKnowledge = useCallback(async () => {

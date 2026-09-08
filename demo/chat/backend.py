@@ -7,6 +7,7 @@ from llm_stream_progress import StreamProgress, content_wait_timeout
 from task_tree_protocol import TaskTreeStream, parse_task_tree, task_tree_action
 from typing import Optional, List, Dict, Any, Tuple
 import json
+import logging
 import os
 import shutil
 import re
@@ -6356,6 +6357,10 @@ async def get_workspace_public_file(file_path: str):
 
 # --- v1 path rewrite map (frontend expects /v1/*, backend has legacy paths) ---
 _V1_REWRITE = {
+    "/v1/confirmed-dictionary/sources": "/api/confirmed-dictionary/sources",
+    "/v1/confirmed-dictionary/rebuild": "/api/confirmed-dictionary/rebuild",
+    "/v1/confirmed-dictionary/tables": "/api/confirmed-dictionary/tables",
+    "/v1/confirmed-dictionary/fields": "/api/confirmed-dictionary/fields",
     "/v1/office/preview": "/api/office/preview",
     "/v1/datasets/preview": "/api/datasets/preview",
     "/v1/datasets/export-csv": "/api/datasets/export-csv",
@@ -6428,6 +6433,7 @@ _V1_REWRITE = {
     "/v1/code/execute":           "/execute",
 }
 _V1_PREFIX_REWRITE = {
+    "/v1/tactics/": "/api/tactics/",
     "/v1/business-knowledge/": "/api/business-knowledge/",
     "/v1/config/snapshots/": "/api/config/snapshots/",
     "/v1/knowledge/yutu/":  "/api/yutu/",
@@ -9953,10 +9959,13 @@ def bot_stream(
         database_data_context = (
             f"{database_data_context}\n\n" if database_data_context else ""
         ) + loaded_session_db_context
-    if active_sources:
+    if active_sources and knowledge_username:
+        # Private dictionaries require the authenticated owner and exact selected source IDs.
+        selected_knowledge_source_ids = [str(item.get("id") or "") for item in active_sources if item.get("id")]
         # 当前可用数据知识（用户主动刷新的物理表结构）优先注入，字段级事实最重要
         current_db_knowledge_context = build_current_database_knowledge_context(
-            username=username,
+            preferred_source_ids=selected_knowledge_source_ids,
+            username=knowledge_username,
             user_query=latest_user_query,
             analysis_language=analysis_language,
         )
@@ -9965,7 +9974,7 @@ def bot_stream(
                 f"{database_data_context}\n\n" if database_data_context else ""
             ) + current_db_knowledge_context
         db_kb_context = build_database_knowledge_context(
-            username=username,
+            username=knowledge_username,
             user_query=latest_user_query,
             preferred_source_labels=preferred_source_labels,
             analysis_language=analysis_language,
@@ -9975,15 +9984,12 @@ def bot_stream(
                 f"{database_data_context}\n\n" if database_data_context else ""
             ) + db_kb_context
         data_dictionary_context = build_confirmed_data_dictionary_context(
-            username=username,
+            preferred_source_ids=selected_knowledge_source_ids,
+            username=knowledge_username,
             user_query=latest_user_query,
             preferred_source_labels=preferred_source_labels,
             analysis_language=analysis_language,
         )
-        if data_dictionary_context:
-            database_data_context = (
-                f"{database_data_context}\n\n" if database_data_context else ""
-            ) + data_dictionary_context
     if database_data_context:
         database_data_context = trim_text_for_budget(database_data_context, max_chars=6400)
     if database_context_started_ts is not None:
@@ -10221,6 +10227,29 @@ def bot_stream(
             messages[-1]["content"] = f"# Instruction\n{user_message}"
         # A separate bounded section preserves the existing data/report prompt budget.
         messages = attach_knowledge_context(messages, project_knowledge_context)
+        from confirmed_dictionary import attach_dictionary_context
+        messages = attach_dictionary_context(messages, data_dictionary_context)
+        if knowledge_username:
+            from tactics.learning import build_tactics_context
+            from tactics_runtime import attach_tactics_context
+            try:
+                tactics_context = build_tactics_context(
+                    Path(_get_user_config_dir(knowledge_username)) / "tactics",
+                    latest_user_query, budget=5000, run_id=history_recorder.run_id,
+                )
+                messages = attach_tactics_context(messages, tactics_context)
+                history_recorder.log(
+                    stage="knowledge", event="tactics_context_prepared", status="running",
+                    message="已检索审核战法供本轮参考；实际采用步骤须以执行证据核对",
+                    details={"context_chars": len(tactics_context),
+                             "context_preview": tactics_context[:1200]},
+                )
+            except Exception:
+                logging.getLogger(__name__).exception("Tactics context retrieval failed")
+                history_recorder.log(
+                    stage="knowledge", event="tactics_context_unavailable", status="warning",
+                    message="战法检索暂不可用，本轮保留原分析流程", details={},
+                )
         history_recorder.log(
             stage="prompt",
             event="user_message_prepared",
@@ -15449,19 +15478,30 @@ def build_current_database_knowledge_context(
     max_tables: int = 10,
     max_columns_per_table: int = 20,
     max_chars: int = 2600,
+    preferred_source_ids: Optional[List[str]] = None,
 ) -> str:
-    """从「当前可用数据知识」检索与用户问题最相关的表结构，注入为字段级事实上下文。
+    """Read physical snapshots only for selected, authenticated source IDs.
 
-    该知识由用户在系统设置→数据字典→「当前可用数据知识」中主动刷新生成
-    （configs/<username>/current_database_knowledge.json），代表当前账号在
-    MaxCompute Project 下最确定可用的物理表与字段。这里按用户问题对表名、
-    注释、字段名打分排序，挑选最相关的表并展开字段，供规划与 SQL 生成阶段使用。
+    Current MaxCompute metadata and existing full-schema synchronization snapshots
+    share the source boundary; uploaded semantics cannot replace physical facts.
     """
     if not isinstance(username, str) or not username:
         return ""
-    knowledge = _load_user_config(username, "current_database_knowledge.json", None)
-    if not isinstance(knowledge, dict):
+    from confirmed_dictionary_sources import available_snapshots
+    if not preferred_source_ids:
         return ""
+    try:
+        snapshots = tuple(item for item in available_snapshots(Path(_get_user_config_dir(username)))
+                          if item["source_id"] in preferred_source_ids)
+    except Exception:
+        logging.getLogger(__name__).exception("Current database knowledge unavailable")
+        return ""
+    if not snapshots:
+        return ""
+    knowledge = {"source_label": ", ".join(item["source_label"] for item in snapshots),
+                 "refreshed_at": ", ".join(str(item.get("refreshed_at") or "") for item in snapshots),
+                 "truncated": any(item.get("truncated") for item in snapshots),
+                 "tables": [{**table, "source_id": item["source_id"]} for item in snapshots for table in item.get("tables", ())]}
     tables = knowledge.get("tables")
     if not isinstance(tables, list) or not tables:
         return ""
@@ -15472,7 +15512,7 @@ def build_current_database_knowledge_context(
         if not isinstance(table, dict):
             continue
         blob_parts = [str(table.get("name", "")), str(table.get("comment", ""))]
-        columns = table.get("columns") if isinstance(table.get("columns"), list) else []
+        columns = table.get("columns") if isinstance(table.get("columns"), (list, tuple)) else []
         blob_parts.append(
             " ".join(
                 str(col.get("name", ""))
@@ -15494,10 +15534,10 @@ def build_current_database_knowledge_context(
         if not name:
             continue
         comment = str(table.get("comment", "") or "").strip()
-        columns = table.get("columns") if isinstance(table.get("columns"), list) else []
-        header = name + (f"（{comment}）" if comment else "")
+        columns = table.get("columns") if isinstance(table.get("columns"), (list, tuple)) else []
+        header = f"[{table.get('source_id', '')}] " + name + (f"（{comment}）" if comment else "")
         lines.append(f"- 表 {header}")
-        if isinstance(columns, list) and columns:
+        if isinstance(columns, (list, tuple)) and columns:
             for col in columns[:max_columns_per_table]:
                 if not isinstance(col, dict):
                     continue
@@ -15534,7 +15574,7 @@ def build_current_database_knowledge_context(
     if truncated:
         note_parts.append("已截断，仅含部分表")
 
-    header = f"[当前可用数据知识·已授权]（{'；'.join(note_parts)}）以下为已授权、可直接取数的最相关表结构："
+    header = f"[当前可用数据知识·已绑定数据源快照]（{'；'.join(note_parts)}）以下为实际读取的表结构；访问权限和结构变化仍以本次查询结果为准："
     context_text = header + "\n" + "\n".join(lines)
 
     return trim_text_for_budget(context_text, max_chars=max_chars)
@@ -16084,117 +16124,27 @@ def upsert_confirmed_data_dictionary(
 
 
 def build_confirmed_data_dictionary_context(
-    username: str,
-    user_query: str,
+    username: str, user_query: str,
     preferred_source_labels: Optional[List[str]] = None,
-    analysis_language: str = "zh-CN",
-    max_items: int = 18,
-    max_chars: int = 1800,
+    analysis_language: str = "zh-CN", max_items: int = 18, max_chars: int = 2600,
+    preferred_source_ids: Optional[List[str]] = None,
 ) -> str:
-    username = str(username or "default").strip() or "default"
-    kb_data = _load_user_config(username, "data_dictionary_knowledge_base.json", {"entries": []})
-    raw_entries = kb_data.get("entries", [])
-    if not isinstance(raw_entries, list) or not raw_entries:
+    """Only selected physical sources grant access to deterministic fused semantics."""
+    from confirmed_dictionary_sources import ensure_dictionary
+
+    if not username or not preferred_source_ids:
         return ""
-
-    entries = [item for item in raw_entries if isinstance(item, dict)]
-    if not entries:
-        return ""
-
-    preferred_labels = set(
-        str(item or "").strip()
-        for item in (preferred_source_labels or [])
-        if str(item or "").strip()
-    )
-    if preferred_labels:
-        matched_entries = [
-            item for item in entries
-            if str(item.get("source_label", "") or "").strip() in preferred_labels
-        ]
-        if matched_entries:
-            entries = matched_entries
-
-    query_text = str(user_query or "").lower()
-    query_tokens = [
-        token
-        for token in re.findall(r"[a-zA-Z0-9_\u4e00-\u9fff]{2,}", query_text)
-        if token
-    ]
-
-    def _entry_score(entry: Dict[str, Any]) -> int:
-        source_label = str(entry.get("source_label", "") or "").lower()
-        table_name = str(entry.get("table", "") or "").lower()
-        field_name = str(entry.get("field", "") or "").lower()
-        meaning = str(entry.get("meaning", "") or "").lower()
-        question = str(entry.get("question", "") or "").lower()
-        usage = str(entry.get("analysis_usage", "") or "").lower()
-        aliases = " ".join(str(alias or "") for alias in entry.get("aliases", [])).lower()
-        blob = f"{source_label} {table_name} {field_name} {meaning} {question} {usage} {aliases}"
-        if not query_tokens:
-            return 1
-        score = 0
-        for token in query_tokens:
-            if token in table_name or token in field_name:
-                score += 6
-            if token in meaning or token in question or token in usage:
-                score += 4
-            if token in source_label or token in aliases:
-                score += 2
-            if token in blob:
-                score += 1
-        return score
-
-    ranked_entries = sorted(
-        entries,
-        key=lambda item: (_entry_score(item), _safe_iso_ts(item.get("updated_at") or item.get("confirmed_at") or "")),
-        reverse=True,
-    )
-
-    selected_entries = ranked_entries[:max_items]
-    if not selected_entries:
-        return ""
-
-    lines: List[str] = []
-    if analysis_language == "en":
-        lines.append("Knowledge-base data dictionary context (possibly unauthorized, semantic reference only):")
-    else:
-        lines.append("知识库中的数据字典理解（可能未授权，仅语义参考）：")
-
-    for item in selected_entries:
-        source_label = str(item.get("source_label", "") or "").strip()
-        table_name = str(item.get("table", "") or "").strip()
-        field_name = str(item.get("field", "") or "").strip()
-        meaning = _shorten_text(item.get("ai_understanding") or item.get("meaning") or item.get("code_explanation", ""), max_len=120)
-        code_explanation = _shorten_text(item.get("code_explanation", ""), max_len=80)
-        confidence = str(item.get("confidence", "") or "").strip()
-        usage = _shorten_text(item.get("analysis_usage", ""), max_len=80)
-
-        subject = f"{table_name}.{field_name}" if table_name and field_name else table_name or field_name or "(unknown)"
-        if source_label:
-            subject = f"{source_label}::{subject}"
-
-        if analysis_language == "en":
-            line = f"- {subject} => {meaning or 'knowledge-base business meaning'}"
-            if code_explanation and code_explanation != meaning:
-                line += f"; schema note: {code_explanation}"
-            if confidence:
-                line += f" (confidence: {confidence})"
-            if usage:
-                line += f"; usage: {usage}"
-        else:
-            line = f"- {subject} => {meaning or '知识库业务含义'}"
-            if code_explanation and code_explanation != meaning:
-                line += f"；代码释义：{code_explanation}"
-            if confidence:
-                line += f"（置信度：{confidence}）"
-            if usage:
-                line += f"；分析用途：{usage}"
-        lines.append(line)
-
-    context_text = "\n".join(lines).strip()
-    if len(context_text) > max_chars:
-        context_text = context_text[: max_chars - 1] + "…"
-    return context_text
+    root = Path(_get_user_config_dir(username))
+    contexts = []
+    for source_id in dict.fromkeys(preferred_source_ids):
+        try:
+            store, _ = ensure_dictionary(root, source_id)
+            contexts = [*contexts, store.context([source_id], user_query, max_items, max_chars)]
+        except LookupError:
+            continue  # No physical snapshot: never promote legacy model guesses.
+        except Exception:
+            logging.getLogger(__name__).exception("Confirmed dictionary context unavailable")
+    return "\n".join(value for value in contexts if value)[:max_chars]
 
 
 def build_database_context_snapshot(db_type: str, config: dict) -> Dict[str, Any]:
@@ -18453,8 +18403,24 @@ async def save_user_knowledge_settings(body: dict = Body(...)):
     }
 
 
+from business_knowledge.api_limits import make_rate_limiter as _make_dictionary_rate_limiter
+_dictionary_rate_limit = _make_dictionary_rate_limiter()
+
+
+def _require_dictionary_owner(request: Request, requested: str = "") -> str:
+    from business_knowledge.identity import valid_username
+    owner = get_current_user_from_token(request)
+    if not valid_username(owner):
+        raise HTTPException(401, "请先登录后再访问数据字典。")
+    if requested and requested not in ("default", owner):
+        raise HTTPException(403, "无权访问其他账户的数据字典。")
+    _dictionary_rate_limit(owner, 240)
+    return owner
+
+
 @app.get("/api/config/data-dictionary")
-async def get_user_data_dictionary(username: str = Query("default"), limit: int = Query(200, ge=1, le=800)):
+async def get_user_data_dictionary(request: Request, username: str = Query("default"), limit: int = Query(200, ge=1, le=800)):
+    username = _require_dictionary_owner(request, username)
     data = _load_user_config(username, "data_dictionary_knowledge_base.json", {"entries": []})
     entries = data.get("entries", [])
     if not isinstance(entries, list):
@@ -18468,8 +18434,8 @@ async def get_user_data_dictionary(username: str = Query("default"), limit: int 
 
 
 @app.post("/api/config/data-dictionary")
-async def save_user_data_dictionary(body: dict = Body(...)):
-    username = body.get("username", "default")
+async def save_user_data_dictionary(request: Request, body: dict = Body(...)):
+    username = _require_dictionary_owner(request, str(body.get("username") or ""))
     session_id = body.get("session_id", "")
     source_labels = body.get("source_labels", [])
     selected_ids = body.get("selected_ids", [])
@@ -18497,11 +18463,13 @@ async def save_user_data_dictionary(body: dict = Body(...)):
 
 @app.post("/api/config/data-dictionary/import")
 async def import_user_data_dictionary(
+    request: Request,
     file: UploadFile = File(...),
     username: str = Form("default"),
     session_id: str = Form(""),
     default_source_label: str = Form(""),
 ):
+    username = _require_dictionary_owner(request, username)
     filename = str(file.filename or "").strip()
     if not filename:
         raise HTTPException(status_code=400, detail="缺少上传文件名")
@@ -18546,8 +18514,8 @@ async def import_user_data_dictionary(
 
 
 @app.delete("/api/config/data-dictionary")
-async def delete_user_data_dictionary(body: dict = Body(...)):
-    username = body.get("username", "default")
+async def delete_user_data_dictionary(request: Request, body: dict = Body(...)):
+    username = _require_dictionary_owner(request, str(body.get("username") or ""))
     raw_ids = body.get("ids", [])
     ids = {
         str(item or "").strip()
@@ -18587,7 +18555,8 @@ async def delete_user_data_dictionary(body: dict = Body(...)):
 
 
 @app.get("/api/config/current-database-knowledge")
-async def get_current_database_knowledge(username: str = Query("default")):
+async def get_current_database_knowledge(request: Request, username: str = Query("default")):
+    username = _require_dictionary_owner(request, username)
     data = _load_user_config(username, "current_database_knowledge.json", None)
     if not isinstance(data, dict) or not data.get("tables"):
         return {"success": False, "message": "尚未生成当前可用数据知识", "knowledge": None}
@@ -18595,12 +18564,13 @@ async def get_current_database_knowledge(username: str = Query("default")):
 
 
 @app.post("/api/config/current-database-knowledge/refresh")
-async def refresh_current_database_knowledge(body: dict = Body(...)):
-    username = str(body.get("username") or "default").strip() or "default"
+async def refresh_current_database_knowledge(request: Request, body: dict = Body(...)):
+    username = _require_dictionary_owner(request, str(body.get("username") or ""))
     source_id = str(body.get("source_id") or "").strip()
     db_type = str(body.get("db_type") or "").strip()
     config = body.get("config") if isinstance(body.get("config"), dict) else {}
 
+    _label = ""
     if source_id:
         try:
             db_type, config, _label = _saved_database_preview_source(username, source_id)
@@ -18618,6 +18588,11 @@ async def refresh_current_database_knowledge(body: dict = Body(...)):
     except Exception as exc:
         return {"success": False, "message": f"读取数据库字段信息失败：{format_db_error(exc, 'maxcompute')}"}
 
+    if source_id:
+        knowledge = {**knowledge, "source_id": source_id, "source_label": _label or knowledge.get("source_label", "")}
+        previous = _load_user_config(username, "current_database_knowledge_sources.json", {"sources": {}})
+        snapshots = previous.get("sources", {}) if isinstance(previous, dict) else {}
+        _save_user_config(username, "current_database_knowledge_sources.json", {"sources": {**snapshots, source_id: knowledge}})
     _save_user_config(username, "current_database_knowledge.json", knowledge)
     loaded = int(knowledge.get("loaded_table_count") or 0)
     failed = int(knowledge.get("failed_table_count") or 0)
@@ -18639,8 +18614,14 @@ async def refresh_current_database_knowledge(body: dict = Body(...)):
 
 
 @app.delete("/api/config/current-database-knowledge")
-async def delete_current_database_knowledge(body: dict = Body(...)):
-    username = str(body.get("username") or "default").strip() or "default"
+async def delete_current_database_knowledge(request: Request, body: dict = Body(...)):
+    username = _require_dictionary_owner(request, str(body.get("username") or ""))
+    current = _load_user_config(username, "current_database_knowledge.json", {})
+    source_id = str(current.get("source_id") or "")
+    if source_id:
+        saved = _load_user_config(username, "current_database_knowledge_sources.json", {"sources": {}})
+        retained = {key: value for key, value in saved.get("sources", {}).items() if key != source_id}
+        _save_user_config(username, "current_database_knowledge_sources.json", {"sources": retained})
     _save_user_config(username, "current_database_knowledge.json", {"tables": []})
     return {"success": True, "message": "已清空当前可用数据知识"}
 
@@ -19483,9 +19464,23 @@ async def import_user_config(body: Optional[dict] = Body(default=None)):
     }
 
 
+from confirmed_dictionary_api import create_router as create_confirmed_dictionary_router
+app.include_router(create_confirmed_dictionary_router(_get_user_config_dir, get_current_user_from_token))
+
 from dataset_api import create_dataset_router
 from office_preview import create_office_router
 from runtime_diagnostics import create_runtime_diagnostics_router
+from tactics.routes import create_tactics_router, TacticsBodyLimitMiddleware
+from tactics_runtime import complete_tactic
+
+app.add_middleware(TacticsBodyLimitMiddleware)
+app.include_router(create_tactics_router(
+    get_current_user_from_token,
+    lambda owner: Path(_get_user_config_dir(owner)) / "tactics",
+    lambda owner, system, prompt: complete_tactic(
+        owner, system, prompt, _resolve_saved_model_provider, get_runtime_llm,
+    ),
+))
 
 app.include_router(create_dataset_router(
     get_current_user_from_token,
