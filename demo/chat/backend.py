@@ -6433,6 +6433,7 @@ _V1_REWRITE = {
     "/v1/code/execute":           "/execute",
 }
 _V1_PREFIX_REWRITE = {
+    "/v1/user-workspace/": "/api/user-workspace/",
     "/v1/tactics/": "/api/tactics/",
     "/v1/business-knowledge/": "/api/business-knowledge/",
     "/v1/config/snapshots/": "/api/config/snapshots/",
@@ -8107,6 +8108,7 @@ def build_tree(path: Path, root: Optional[Path] = None) -> dict:
         node["children"] = children
     else:
         node["size"] = path.stat().st_size
+        node["modified"] = str(path.stat().st_mtime_ns)
         node["extension"] = path.suffix.lower()
         node["icon"] = get_file_icon(path.suffix)
         rel = _rel_path(path, root)
@@ -11368,6 +11370,16 @@ def bot_stream(
 
 @app.post("/chat/completions")
 async def chat(request: Request, body: dict = Body(...)):
+    conversation_mode = body.get("conversation_mode", "analysis")
+    if conversation_mode not in ("analysis", "chat"):
+        raise HTTPException(status_code=422, detail="会话模式无效，请选择只是聊天或执行分析。")
+    if conversation_mode == "chat":
+        from plain_chat import plain_chat_response
+        chat_body = {**body, "username": canonicalize_username(body.get("username")) if isinstance(body.get("username"), str) else ""}
+        return await plain_chat_response(
+            chat_body, get_current_user_from_token(request), _get_user_config_dir,
+            normalize_model_provider_config, _resolve_saved_model_provider,
+        )
     messages = body.get("messages", [])
     workspace = body.get("workspace", [])
     session_id = body.get("session_id", "default")
@@ -19472,6 +19484,13 @@ from office_preview import create_office_router
 from runtime_diagnostics import create_runtime_diagnostics_router
 from tactics.routes import create_tactics_router, TacticsBodyLimitMiddleware
 from tactics_runtime import complete_tactic
+from user_workspace_api import create_user_workspace_router, UserWorkspaceBodyLimitMiddleware
+
+app.add_middleware(UserWorkspaceBodyLimitMiddleware)
+app.include_router(create_user_workspace_router(
+    get_current_user_from_token,
+    lambda owner, session: get_session_workspace(session, owner),
+))
 
 app.add_middleware(TacticsBodyLimitMiddleware)
 app.include_router(create_tactics_router(

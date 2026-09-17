@@ -45,3 +45,13 @@ Office预览要求镜像内同时具备LibreOffice Writer、Impress、Calc；新
 EID为条件支持：如需使用，管理员须提前在镜像中安装合法授权、兼容Linux ARM64的转换组件及适配脚本，并设置 `DEEPANALYZE_EID_CONVERTER` 为容器内可执行文件绝对路径。适配脚本接受两个参数：输入EID、输出PDF；不接受模型生成的命令。该组件当前未打包，未配置时请将EID另存为DOCX/PDF后上传。迁移含EID原件的备份也需目标机转换组件。其他新增格式不需要该专有组件。
 
 升级备份缺少 `configs`、`workspace`、`projects` 或 `state` 时必须中止；仅 `logs` 和 `yutu_backups` 可作为可选历史目录记录缺失。旧版根目录 `deepanalyze.db` 必须先完成到 `state/deepanalyze.db` 的布局迁移并核验，不能把缺失state当成空数据库继续自动升级。原容器保留用于恢复。
+
+### 本机工作空间与普通聊天
+
+主页“+”可切换普通聊天，默认仍为数据分析智能体。普通聊天只读本地元数据/知识和内网模型，不执行查询或生成代码。
+
+“工作空间”选的是访问网页的电脑目录，而不是ECS或Docker容器目录。无需把用户电脑目录挂载进容器；系统将勾选资料上传为隔离工作副本，通过既有同源认证文件代理把成果保存回用户电脑。内部configs/workspace/state持久化卷仍必须保留，禁止改挂整个应用代码目录。
+
+自动写回需要支持File System Access的浏览器（例如适配版本的Chrome/Edge）以及受信HTTPS；`localhost`本机开发也可。内网IP的普通HTTP通常不可用，界面会改用目录文件选择和标准下载，不请求公网服务。内网部署建议为应用同源入口配置受信的内网HTTPS证书；不要绕过证书校验或用公网Office查看器。浏览器需保持页面打开，刷新后重新选择目录。详情见[MDN目录选择条件](https://developer.mozilla.org/en-US/docs/Web/API/Window/showDirectoryPicker)。
+
+验收应覆盖：内网HTTPS选目录→勾选含中文路径/前导零CSV与Word→分析读取工作副本→PDF/Word/Markdown和图表快照落盘→断网重试→切换账户与新会话。普通HTTP须显示手动回退。麒麟ARM64与目标浏览器的实际目录授权能力需在目标机验收。

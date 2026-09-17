@@ -24,3 +24,11 @@ export function extractStreamingDelta(line: string): string | null {
   }
 }
 
+export function extractStreamingError(line: string): string | null {
+  try {
+    const value = JSON.parse(line.trim().replace(/^data:\s*/i, ""));
+    return typeof value?.error?.message === "string" ? value.error.message : null;
+  } catch {
+    return null;
+  }
+}

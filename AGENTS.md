@@ -64,3 +64,9 @@
 ## About Dialog
 
 - 用户菜单“关于”复用 `AboutDialog.tsx`。正式版本来自根目录 `VERSION`，更新日期来自 `demo/chat/frontend/lib/release-info.json`，由Next配置在构建时注入；发布时同步维护日期，不使用浏览器当前时间或Docker启动时间。关于对话框标注 moongou 为“全面改造”，保留原项目及第三方许可声明。
+
+## Conversation Role and User Workspace
+
+- `conversation_mode=chat` 独立走 `plain_chat.py`，默认/analysis保留bot_stream。聊天不执行SQL/代码/任务树/字典写入，只读认证账户的安全系统环境与本地知识摘录；前端消息记录角色并分开模型历史，进入系统/新分析恢复analysis。
+- 用户本机目录由浏览器File System Access授权，普通HTTP或不支持时手动目录上传/下载；不接受任意服务端目录挂载。`user_workspace_api.py`认证导入到会话 `inputs/user_workspace/<批次>/`，原始bytes保留，文档旁车可见、失败明确警告。
+- generated产物稳定后以保留相对资源路径的完整快照写回本机；目录权限仅内存，账户切换断开，清空会话不删除本机文件。禁止将旧账户/会话的迟到文件写入新目录；自动同步失败须可见，不能伪称保存成功。

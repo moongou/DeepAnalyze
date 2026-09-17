@@ -7,7 +7,11 @@ import { OfficeFilePreview } from "@/components/office-file-preview";
 import { AboutDialog } from "@/components/dialogs/AboutDialog";
 import { isOfficePreview } from "@/lib/office-preview";
 import { datasetRelativePath } from "@/lib/dataset-preview";
-import { extractStreamingDelta } from "@/lib/streaming-delta";
+import { extractStreamingDelta, extractStreamingError } from "@/lib/streaming-delta";
+import { useUserWorkspace } from "@/hooks/useUserWorkspace";
+import { UserWorkspaceDialog } from "@/components/dialogs/UserWorkspaceDialog";
+import { workspaceArtifacts } from "@/lib/workspace-artifact-list";
+import type { UserWorkspaceEntry } from "@/lib/user-workspace";
 
 import type React from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -41,6 +45,7 @@ import {
 } from "@/components/ui/resizable";
 import {
   Send,
+  Plus,
   Sparkles,
   User,
   KeyRound,
@@ -169,6 +174,7 @@ interface Message {
   timestamp: Date;
   attachments?: FileAttachment[];
   localOnly?: boolean;
+  conversationMode?: "analysis" | "chat";
 }
 
 const WELCOME_MESSAGE_CONTENT = "您好！很高兴和您一起运用大数据开展海关风险分析。我将按您的分析目标和要求，协助您深入分析进出口业务数据，运用规律分析、统计分析、对比分析、关联分析等方法，开展多角度逻辑推理，协助您挖掘走私违规、逃证逃税及违反安全准入等潜在风险，维护贸易秩序。指定数据源，提出分析目标、要求，让我们开始深度洞察。";
@@ -482,6 +488,8 @@ const DATA_SOURCE_FILE_EXTENSIONS = new Set([
   "orc",
   "db",
   "sqlite",
+  "pdf", "doc", "docx", "rtf", "md", "html", "htm", "ofd",
+  "ppt", "pptx", "odt", "ods", "odp", "eid",
 ]);
 
 interface SavedDatabaseConnection {
@@ -519,6 +527,7 @@ type WorkspaceNode = {
   extension?: string;
   icon?: string;
   download_url?: string;
+  modified?: string;
   children?: WorkspaceNode[];
   is_generated?: boolean; // 标识是否为代码生成的文件或文件夹
   is_converted?: boolean; // 标识是否为 UTF-8 编码转换后的文件
@@ -1177,7 +1186,9 @@ const ChatMessageItem = memo(
                 观雨
               </div>
               <div className="space-y-4 min-w-0">
-                {isStreaming ? (
+                {message.conversationMode === "chat" ? (
+                  <div className="markdown-content break-words"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown></div>
+                ) : isStreaming ? (
                   renderAssistantStreaming(message.content, messageIndex)
                 ) : (
                   renderAssistant(message.content, messageIndex)
@@ -1652,6 +1663,10 @@ export function ThreePanelInterface() {
     deleteFile,
     deleteDir,
   } = useWorkspace({ sessionId, userRef });
+  const userWorkspace = useUserWorkspace({ accountId: currentUser || "", sessionId });
+  const [showUserWorkspace, setShowUserWorkspace] = useState(false);
+  const importControllerRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { importControllerRef.current?.abort(); }, [currentUser, sessionId]);
 
   const [selectedCodeSection, setSelectedCodeSection] = useState<string>("");
   const [codeEditorContent, setCodeEditorContent] = useState("");
@@ -1661,6 +1676,8 @@ export function ThreePanelInterface() {
   const [analysisStrategy, setAnalysisStrategy] = useState<string>("聚焦诉求");
   const [temperature, setTemperature] = useState<number | null>(null); // null means auto based on strategy
   const [analysisMode, setAnalysisMode] = useState<string>("full_agent"); // "interactive" or "full_agent"
+  const [conversationMode, setConversationMode] = useState<"analysis" | "chat">("analysis");
+  useEffect(() => { setConversationMode("analysis"); }, [currentUser, isLoggedIn]);
   const [modelVersion, setModelVersion] = useState<"mlx" | "gpu" | "cpu">(STARTUP_MODE === "cpu_only" ? "cpu" : "mlx");
   const [showSettingsDialog, setShowSettingsDialog] = useState(false); // 系统设置弹窗
   // 七大原则开关
@@ -1865,7 +1882,13 @@ export function ThreePanelInterface() {
   const [caseFindingConfigReloadToken, setCaseFindingConfigReloadToken] = useState(0);
 
   const workspaceDataSourceFiles = useMemo(() => {
-    return workspaceFiles.filter((file) => {
+    const inputFiles = (node: WorkspaceNode | null): WorkspaceFile[] => {
+      if (!node || node.path.startsWith("generated/")) return [];
+      if (node.is_dir) return (node.children || []).flatMap(inputFiles);
+      return [{ name: node.path, size: node.size || 0, extension: node.extension || "", icon: node.icon || "", download_url: node.download_url || "" }];
+    };
+    const allFiles = [...new Map([...workspaceFiles, ...inputFiles(workspaceTree as WorkspaceNode | null)].map(file => [file.download_url || file.name, file])).values()];
+    return allFiles.filter((file) => {
       const name = String(file.name || "").trim();
       if (!name) {
         return false;
@@ -1877,7 +1900,7 @@ export function ThreePanelInterface() {
       const ext = String(file.extension || "").replace(/^\./, "").toLowerCase();
       return Boolean(ext) && DATA_SOURCE_FILE_EXTENSIONS.has(ext);
     });
-  }, [workspaceFiles]);
+  }, [workspaceFiles, workspaceTree]);
 
   const hasWorkspaceDataSource = workspaceDataSourceFiles.length > 0;
 
@@ -4132,6 +4155,11 @@ export function ThreePanelInterface() {
   ]);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false); // 是否正在分析中
+  useEffect(() => {
+    if (!isTyping && !isAnalyzing && runtimeAnalysisRun?.status !== "running" && isLoggedIn) {
+      userWorkspace.syncArtifacts(workspaceArtifacts(workspaceTree as WorkspaceNode | null, currentUser || "", sessionId));
+    }
+  }, [workspaceTree, isTyping, isAnalyzing, runtimeAnalysisRun?.status, isLoggedIn, currentUser, sessionId, userWorkspace.syncArtifacts]);
 
   useEffect(() => {
     const shouldPollRuntimeTrace = isAnalyzing || runtimeAnalysisRun?.status === "running";
@@ -4686,7 +4714,7 @@ ${analysisContent}
   // 更新分析完成状态（当有Answer区块时）
   useEffect(() => {
     const hasAnswer = messages.some(m =>
-      m.sender === "ai" && m.content && /<answer>/i.test(m.content)
+      m.sender === "ai" && m.conversationMode !== "chat" && m.content && /<answer>/i.test(m.content)
     );
     setHasAnalysisCompleted(hasAnswer);
   }, [messages]);
@@ -5175,12 +5203,17 @@ ${analysisContent}
   }, [dataSourceSelection.selectedDbSourceIds, effectiveSelectedDbSourceIds, savedDbConnections]);
 
   const resetToFreshAnalysisSession = useCallback(async (options?: { suppressToast?: boolean }) => {
-    if (isTyping) {
-      toast({ description: "执行中，暂时无法开启新会话", variant: "destructive" });
+    if (isTyping || isUploading) {
+      toast({ description: "正在执行或导入文件，暂时无法开启新会话", variant: "destructive" });
+      return null;
+    }
+    if (userWorkspace.syncItems.some(item => item.status === "pending" || item.status === "saving")) {
+      toast({ description: "成果正在保存到本机工作空间，请待同步完成后开启新分析。", variant: "destructive" });
       return null;
     }
 
     pendingCaseFindingAutoSendRef.current = null;
+    setConversationMode("analysis");
 
     suppressWorkspaceRefreshCount.current += 1;
     try {
@@ -5225,7 +5258,7 @@ ${analysisContent}
       toast({ description: "已开启全新分析会话" });
     }
     return newSid;
-  }, [currentUser, isTyping, sessionId, toast]);
+  }, [currentUser, isTyping, isUploading, sessionId, toast, userWorkspace.syncItems]);
 
   const handleOpenCaseFindingTaskInHome = useCallback((
     analysisPrompt: string,
@@ -5811,7 +5844,7 @@ ${analysisContent}
 
   // 输入完成后平滑滚动到底部（避免流式期间 setInterval 导致频繁布局计算）
   useEffect(() => {
-    if (isTyping) return;
+    if (isTyping || isUploading) return;
     if (!stickToBottomRef.current) return;
     const timer = setTimeout(() => {
       if (!manualStepNavigationRef.current && stickToBottomRef.current && messagesContainerRef.current) {
@@ -6587,6 +6620,35 @@ ${analysisContent}
       setTimeout(() => setUploadMsg(""), 2500);
     }
     setIsUploading(false);
+  };
+
+  const importUserWorkspaceFiles = async (entries: UserWorkspaceEntry[]) => {
+    if (isTyping) throw new Error("请等待当前回复结束后导入文件。");
+    if (!entries.length || entries.length > 20) throw new Error("每次请选择1至20个文件。");
+    const scope = `${currentUser}:${sessionId}`;
+    const controller = new AbortController();
+    importControllerRef.current?.abort();
+    importControllerRef.current = controller;
+    setIsUploading(true);
+    try {
+      const form = new FormData();
+      entries.forEach(entry => form.append("files", entry.file));
+      form.append("paths", JSON.stringify(entries.map(entry => entry.relativePath)));
+      form.append("session_id", sessionId);
+      const response = await fetch("/v1/user-workspace/import", { method: "POST", body: form, headers: getAnalysisHistoryAuthHeaders(), signal: controller.signal });
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "文件导入失败，请检查大小、格式与目录权限。");
+      if (controller.signal.aborted || analysisScopeRef.current !== scope) return;
+      const files = result.files as { path: string; text_path?: string }[];
+      const references = files.map(file => file.text_path ? `${file.path}（文字副本：${file.text_path}）` : file.path);
+      setInputValue(value => `${value}${value ? "\n\n" : ""}已导入的工作空间文件：\n${references.join("\n")}\n请按我的要求使用这些资料：`);
+      await loadWorkspaceFiles();
+      await loadWorkspaceTree();
+      if (result.warnings?.length) toast({ description: result.warnings.join("；"), variant: "destructive" });
+      else toast({ description: `已导入${files.length}个文件工作副本，原始目录未修改。` });
+    } finally {
+      if (importControllerRef.current === controller) { importControllerRef.current = null; setIsUploading(false); }
+    }
   };
 
   const openNode = async (node: WorkspaceNode) => {
@@ -7412,11 +7474,12 @@ ${analysisContent}
   }, [isAnalyzing, runtimeAnalysisEvents, runtimeAnalysisRun]);
 
   const analysisStepSections = useMemo(() => {
+    if (conversationMode === "chat") return [];
     let lastAiMsgIndex = -1;
     let lastAiMsg: Message | null = null;
 
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].sender === "ai" && !messages[i].localOnly) {
+      if (messages[i].sender === "ai" && !messages[i].localOnly && messages[i].conversationMode !== "chat") {
         lastAiMsg = messages[i];
         lastAiMsgIndex = i;
         break;
@@ -7425,9 +7488,10 @@ ${analysisContent}
 
     if (!lastAiMsg || lastAiMsgIndex === -1) return [];
     return extractSections(lastAiMsg.content, lastAiMsgIndex);
-  }, [messages]);
+  }, [messages, conversationMode]);
 
   const displayStepSections = useMemo<DisplayStepSection[]>(() => {
+    if (conversationMode === "chat") return [];
     const shouldPreferRuntimeSteps =
       runtimeProgressMilestones.length > 0 &&
       analysisStepSections.length === 0;
@@ -7450,7 +7514,7 @@ ${analysisContent}
       source: "message",
       targetSectionKey: section.sectionKey,
     }));
-  }, [analysisStepSections, isAnalyzing, runtimeAnalysisRun?.status, runtimeProgressMilestones]);
+  }, [analysisStepSections, isAnalyzing, runtimeAnalysisRun?.status, runtimeProgressMilestones, conversationMode]);
 
   useEffect(() => {
     if (!displayStepSections.length || manualStepNavigationRef.current) return;
@@ -8588,12 +8652,16 @@ ${analysisContent}
       sourceSelectionConfirmed?: boolean;
       confirmedSelectedDbSourceIds?: string[];
       confirmedAnalysisMode?: string;
+      confirmedConversationMode?: "analysis" | "chat";
       // 续传重试：把 messageText 作为「系统续传指令」发送，但不计入用户历史输入
       isRetry?: boolean;
     }
   ) => {
     const messageText = overrideMessage ?? inputValue;
     const outgoingAttachments = overrideMessage ? [] : attachments;
+    const roleForRequest = options?.confirmedConversationMode ?? conversationMode;
+    const isChatRequest = roleForRequest === "chat";
+    if (isTyping) return;
     if (!messageText.trim() && outgoingAttachments.length === 0) return;
 
     if (!isModelProviderConfigured) {
@@ -8623,12 +8691,12 @@ ${analysisContent}
       selectedSourcesForRequest.length === 0 &&
       !hasWorkspaceDataSource;
 
-    if (shouldPromptSourceSelection || shouldPromptMissingSourceSelection) {
+    if (!isChatRequest && (shouldPromptSourceSelection || shouldPromptMissingSourceSelection)) {
       openDataSourcePicker(overrideMessage ?? null);
       return;
     }
 
-    if (!hasDataSource) {
+    if (!isChatRequest && !hasDataSource) {
       toast({
         description: "请至少选择一个数据库数据源，或先上传一个数据文件后再开始分析。",
         variant: "destructive",
@@ -8651,10 +8719,10 @@ ${analysisContent}
     const databaseSourcesForRequest = selectedSourcesForRequest;
     const modeForRequest = options?.confirmedAnalysisMode ?? analysisMode;
     analysisRetryContextRef.current = createAnalysisRetryContext(
-      `${currentUser}:${sessionId}`, modeForRequest, selectedSourceIdsForRequest,
+      `${currentUser}:${sessionId}`, modeForRequest, selectedSourceIdsForRequest, roleForRequest,
     );
 
-    setIsAnalyzing(true);
+    setIsAnalyzing(!isChatRequest);
     runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || runtimeTraceExcludeRunIdRef.current;
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
@@ -8668,7 +8736,7 @@ ${analysisContent}
     if (userInput.includes("pdf")) detectedTypes.push("pdf");
     if (userInput.includes("docx") || userInput.includes("word")) detectedTypes.push("docx");
     if (userInput.includes("pptx") || userInput.includes("ppt")) detectedTypes.push("pptx");
-    const normalizedDetectedTypes = Array.from(new Set(detectedTypes));
+    const normalizedDetectedTypes = isChatRequest ? [] : Array.from(new Set(detectedTypes));
     const effectiveReportTypes = normalizedDetectedTypes.length > 0 ? normalizedDetectedTypes : reportTypes;
     if (normalizedDetectedTypes.length > 0) {
       setReportTypes(normalizedDetectedTypes);
@@ -8676,6 +8744,7 @@ ${analysisContent}
     }
 
     const newMessage: Message = {
+      conversationMode: roleForRequest,
       id: createClientId(),
       content: messageText,
       sender: "user",
@@ -8695,6 +8764,7 @@ ${analysisContent}
     const controller = new AbortController();
     abortControllerRef.current = controller;
     let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let activeAiId: string | null = null;
 
     try {
       const response = await fetch(API_URLS.CHAT_COMPLETIONS, {
@@ -8709,7 +8779,7 @@ ${analysisContent}
           username: currentUser || "default", // 添加 username
           messages: [
             ...messages
-              .filter((m) => !m.localOnly)
+              .filter((m) => !m.localOnly && (m.conversationMode ?? "analysis") === roleForRequest)
               .map((msg) => ({
                 role: msg.sender === "user" ? "user" : "assistant",
                 content: msg.content,
@@ -8723,6 +8793,7 @@ ${analysisContent}
           session_id: sessionId,
           strategy: analysisStrategy,
           analysis_mode: modeForRequest,
+          conversation_mode: roleForRequest,
           analysis_language: analysisLanguage,
           report_types: effectiveReportTypes,
           selected_database_sources: databaseSourcesForRequest,
@@ -8751,18 +8822,21 @@ ${analysisContent}
           ...prev,
           {
             id: fallbackAiId,
+            conversationMode: roleForRequest,
             sender: "ai",
             content,
             timestamp: new Date(),
           },
         ]);
-        autoCollapseForContent(content, aiMessageIndex);
-        if (/<file>/i.test(content)) {
+        if (!isChatRequest) autoCollapseForContent(content, aiMessageIndex);
+        if (!isChatRequest && /<file>/i.test(content)) {
           await loadWorkspaceTree();
           await loadWorkspaceFiles();
         }
-        void loadAnalysisHistory({ silent: true });
-        void loadRuntimeAnalysisTrace({ silent: true });
+        if (!isChatRequest) {
+          void loadAnalysisHistory({ silent: true });
+          void loadRuntimeAnalysisTrace({ silent: true });
+        }
         setIsTyping(false);
         setIsAnalyzing(false);
         return;
@@ -8781,11 +8855,13 @@ ${analysisContent}
 
       // 预先插入 AI 消息占位
       const aiMsgId = createClientId();
+      activeAiId = aiMsgId;
       setStreamingMessageId(aiMsgId);
       setMessages((prev) => [
         ...prev,
         {
           id: aiMsgId,
+          conversationMode: roleForRequest,
           sender: "ai",
           content: "",
           timestamp: new Date(),
@@ -8815,7 +8891,7 @@ ${analysisContent}
           return next;
         });
 
-        if (/<file>/i.test(visibleText)) {
+        if (!isChatRequest && /<file>/i.test(visibleText)) {
           if (fileRefreshTimerRef.current) {
             window.clearTimeout(fileRefreshTimerRef.current);
           }
@@ -8844,7 +8920,7 @@ ${analysisContent}
         });
       };
 
-      flushAiMessage(STREAM_STARTING_STATUS);
+      flushAiMessage(isChatRequest ? "正在连接模型，准备回复…" : STREAM_STARTING_STATUS);
 
       let buffer = "";
       let stalled = false;
@@ -8871,6 +8947,8 @@ ${analysisContent}
         buffer = lines.pop() || "";
 
         for (const line of lines) {
+          const streamError = extractStreamingError(line);
+          if (streamError) throw new Error(streamError);
           const deltaContent = extractStreamingDelta(line);
           if (deltaContent !== null) {
             if (!accumulatedMessage) {
@@ -8892,7 +8970,7 @@ ${analysisContent}
           cancelAnimationFrame(streamRafRef.current);
           streamRafRef.current = null;
         }
-        const partial = accumulatedMessage.trim() ? accumulatedMessage : STREAM_STARTING_STATUS;
+        const partial = accumulatedMessage.trim() ? accumulatedMessage : (isChatRequest ? "模型暂未返回回复，请重试。" : STREAM_STARTING_STATUS);
         aiDisplayedContentRef.current = partial;
         flushAiMessage(partial);
         setShowStallDialog(true);
@@ -8902,6 +8980,8 @@ ${analysisContent}
       if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       const tail = `${buffer}${decoder.decode()}`;
       if (tail.trim()) {
+        const streamError = extractStreamingError(tail);
+        if (streamError) throw new Error(streamError);
         const deltaContent = extractStreamingDelta(tail);
         if (deltaContent !== null) {
           accumulatedMessage += deltaContent;
@@ -8917,13 +8997,13 @@ ${analysisContent}
         streamRafRef.current = null;
       }
       // 强制同步最后状态
-      const finalMessage = accumulatedMessage.trim() ? accumulatedMessage : STREAM_EMPTY_FALLBACK;
+      const finalMessage = accumulatedMessage.trim() ? accumulatedMessage : (isChatRequest ? "模型未返回回复，请检查连接后重试。" : STREAM_EMPTY_FALLBACK);
       aiDisplayedContentRef.current = finalMessage;
       flushAiMessage(finalMessage);
-      autoCollapseForContent(accumulatedMessage, aiMessageIndex);
+      if (!isChatRequest) autoCollapseForContent(accumulatedMessage, aiMessageIndex);
 
       // 检测 <TaskTree> 并自动弹出交互式任务选择对话框
-      if (/<tasktree>/i.test(accumulatedMessage)) {
+      if (!isChatRequest && /<tasktree>/i.test(accumulatedMessage)) {
         const taskTreeMatch = accumulatedMessage.match(/<tasktree>([\s\S]*?)<\/tasktree>/i);
         if (taskTreeMatch) {
           const parsed = parseTaskTreeContent(taskTreeMatch[1]);
@@ -8939,7 +9019,7 @@ ${analysisContent}
       }
 
       // 检测 <DataDictionary> 并自动写入知识库，不再弹出确认对话框
-      if (/<datadictionary>/i.test(accumulatedMessage)) {
+      if (!isChatRequest && /<datadictionary>/i.test(accumulatedMessage)) {
         const dictionaryMatch = accumulatedMessage.match(/<datadictionary>([\s\S]*?)<\/datadictionary>/i);
         if (dictionaryMatch) {
           const parsed = parseDataDictionaryContent(dictionaryMatch[1]);
@@ -8958,8 +9038,10 @@ ${analysisContent}
       // 结束后刷新一次文件列表确保无遗漏
       await loadWorkspaceFiles();
       await loadWorkspaceTree();
-      void loadAnalysisHistory({ silent: true });
-      void loadRuntimeAnalysisTrace({ silent: true });
+      if (!isChatRequest) {
+        void loadAnalysisHistory({ silent: true });
+        void loadRuntimeAnalysisTrace({ silent: true });
+      }
       if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       setIsTyping(false); // 结束加载状态
       setIsAnalyzing(false);
@@ -8969,9 +9051,15 @@ ${analysisContent}
       if (isAnalysisCancelled(controller.signal)) return;
       if (abortControllerRef.current !== controller) return;
       console.error("Error sending message:", error);
-      toast({ description: "分析连接中断，请查看分析历史中的最后执行步骤后重试。", variant: "destructive" });
-      void loadAnalysisHistory({ silent: true });
-      void loadRuntimeAnalysisTrace({ silent: true });
+      if (isChatRequest && activeAiId) {
+        const reason = error instanceof Error ? error.message : "聊天回复失败，请检查模型连接后重试。";
+        setMessages(previous => previous.map(message => message.id === activeAiId ? { ...message, content: `${message.content.startsWith("正在连接模型") ? "" : message.content}\n\n${reason}`.trim() } : message));
+      }
+      toast({ description: isChatRequest ? "聊天连接中断，请检查模型连接后重试。" : "分析连接中断，请查看分析历史中的最后执行步骤后重试。", variant: "destructive" });
+      if (!isChatRequest) {
+        void loadAnalysisHistory({ silent: true });
+        void loadRuntimeAnalysisTrace({ silent: true });
+      }
     } finally {
       try {
         streamReader?.releaseLock();
@@ -9906,7 +9994,7 @@ ${analysisContent}
                       <AlertDialogHeader>
                         <AlertDialogTitle>开启全新分析？</AlertDialogTitle>
                         <AlertDialogDescription>
-                          将清空当前聊天、工作区文件、运行轨迹以及本会话缓存上下文，但保留已保存的模型与数据库配置。
+                          将清空当前聊天、服务端工作副本、运行轨迹以及本会话缓存上下文，并恢复数据分析智能体角色。已保存的模型、数据库配置和您本机工作空间的文件均保留。
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
@@ -10201,7 +10289,7 @@ ${analysisContent}
                           onPaste={handleComposerPaste}
                           aria-label="分析指令输入框"
                           title="分析指令输入框"
-                          placeholder="在此输入分析指令或提问..."
+                          placeholder={conversationMode === "chat" ? "只是聊天：可以讨论系统功能、已选数据库结构或业务知识…" : "在此输入分析指令或提问..."}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" && !e.shiftKey) {
                               e.preventDefault();
@@ -10240,6 +10328,29 @@ ${analysisContent}
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                          <Button variant="outline" size="sm" className="h-9 px-3" onClick={() => setShowUserWorkspace(true)} disabled={isTyping} title="连接本机目录，导入资料与自动保存成果">
+                            <FolderOpen className="mr-2 h-4 w-4" />工作空间
+                            {userWorkspace.writable && <span className="ml-2 h-2 w-2 rounded-full bg-emerald-500" aria-label="自动保存已启用" />}
+                            {userWorkspace.syncItems.some(item => item.status === "error") && <span className="ml-2 text-xs text-destructive">同步失败</span>}
+                            {userWorkspace.syncItems.some(item => item.status === "pending" || item.status === "saving") && <span className="ml-2 text-xs">保存中</span>}
+                          </Button>
+                          <span className="text-xs text-muted-foreground" role="status">{conversationMode === "chat" ? "只是聊天" : "数据分析智能体"}</span>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="outline" size="sm" className="h-9 w-9 p-0" aria-label="切换聊天或分析模式" title="切换聊天或分析模式" disabled={isTyping}>
+                                <Plus className="h-4 w-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuLabel>当前角色</DropdownMenuLabel>
+                              <DropdownMenuItem onSelect={() => { setConversationMode("chat"); setShowTaskTreeDialog(false); setShowStallDialog(false); }}>
+                                {conversationMode === "chat" ? <Check className="mr-2 h-4 w-4" /> : <span className="mr-2 w-4" />}只是聊天
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => { setConversationMode("analysis"); setShowStallDialog(false); }}>
+                                {conversationMode === "analysis" ? <Check className="mr-2 h-4 w-4" /> : <span className="mr-2 w-4" />}执行分析
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                           <AlertDialog>
                             <AlertDialogTrigger asChild>
                               <Button
@@ -10562,7 +10673,9 @@ ${analysisContent}
                   </div>
                 </div>
 
-                {!showCodeEditor ? (
+                {!showCodeEditor && conversationMode === "chat" ? (
+                  <div className="p-4 text-sm leading-7 text-muted-foreground">当前为“只是聊天”。可以了解系统功能及已选数据源的已保存结构、数据字典和离线知识；不会执行查询、代码或生成风险分析任务。需要取数和编制报告时，请切换“执行分析”。</div>
+                ) : !showCodeEditor ? (
                   <AnalysisRuntimeSidebar
                     run={runtimeAnalysisRun}
                     events={runtimeAnalysisEvents}
@@ -11099,6 +11212,7 @@ ${analysisContent}
       />
 
       <AboutDialog open={showAboutDialog} onOpenChange={setShowAboutDialog} />
+      <UserWorkspaceDialog key={currentUser || "anonymous"} open={showUserWorkspace} onOpenChange={setShowUserWorkspace} workspace={userWorkspace} onImport={importUserWorkspaceFiles} />
       <Dialog open={showAccountDetailsDialog} onOpenChange={setShowAccountDetailsDialog}>
         <DialogContent className="sm:max-w-[520px]">
           <DialogHeader>
