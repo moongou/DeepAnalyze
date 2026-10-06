@@ -69,7 +69,7 @@ test('workspace directory selection imports only checked files and exposes their
   await page.getByPlaceholder('请输入用户名').fill('rfg');
   await page.getByRole('button',{name:'登录',exact:true}).click();
   await page.getByRole('button',{name:'工作空间',exact:true}).click();
-  await page.getByLabel('选择本机目录文件').setInputFiles(directory);
+  await page.getByLabel('指定本机资料目录').setInputFiles(directory);
   expect(imported).toBe(false);
   await page.getByRole('dialog').getByRole('checkbox').first().check();
   await page.getByRole('button',{name:'导入所选文件到当前会话'}).click();

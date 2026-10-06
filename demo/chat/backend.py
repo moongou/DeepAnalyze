@@ -10170,6 +10170,20 @@ def bot_stream(
     protocol_prompt = _build_task_execution_protocol(analysis_mode, messages)
     messages.insert(2, {"role": "system", "content": protocol_prompt})
 
+    # Methodology prompt is also injected as a standalone system message so it
+    # survives the general prompt's character budget. It is purely additive:
+    # any failure only skips the injection and never affects the main flow.
+    try:
+        from analysis_methodology import build_analysis_methodology_prompt
+
+        methodology_prompt = build_analysis_methodology_prompt(analysis_language)
+        if methodology_prompt:
+            messages.insert(3, {"role": "system", "content": methodology_prompt})
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "analysis methodology prompt unavailable; continuing without it"
+        )
+
     original_cwd = os.getcwd()
     WORKSPACE_DIR = get_session_workspace(session_id, username)
     os.makedirs(WORKSPACE_DIR, exist_ok=True)

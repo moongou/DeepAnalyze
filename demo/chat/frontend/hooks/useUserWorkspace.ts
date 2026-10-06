@@ -103,7 +103,7 @@ export function useUserWorkspace({ accountId, sessionId }: { accountId: string; 
 
   const chooseDirectory = useCallback(async () => {
     const picker = (window as WorkspacePickerWindow).showDirectoryPicker;
-    if (!window.isSecureContext || !picker) { setError('当前浏览器不支持目录自动写回，请使用“选择目录文件”。'); return; }
+    if (!window.isSecureContext || !picker) { setError('当前浏览器不支持目录自动写回，请使用“指定资料目录”。'); return; }
     let operationSignal = controllerRef.current.signal;
     try {
       const root = await picker.call(window, { mode: 'readwrite' });
