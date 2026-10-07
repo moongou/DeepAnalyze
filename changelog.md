@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.0.50] - 2026-10-08
+
+### 新增与改进
+- `demo/chat/start.sh`：启动时为回环地址（localhost/127.0.0.1/::1）导出 `NO_PROXY`/`no_proxy` 旁路，本机模型与 LLM 端点在任何 VPN/系统代理状态下都不再被代理劫持；进程清理收敛为仅匹配本项目 `backend.py` 绝对路径，废除会误杀其他项目 dev server 的宽泛 `pkill` 模式（`npm.*dev`、`node.*vite`、`react-scripts` 等），本项目残留实例由端口检查（8100/8200/FRONTEND_PORT）负责终止。
+- `demo/chat/stop.sh`：同样的清理范围收敛——仅按 `$SCRIPT_DIR` 路径精确匹配 `backend.py`，保留 `mlx_lm.server`/`vllm`（本机无其他项目使用）；前端 npm/next 进程不携带项目路径，统一经 PID 文件与前端端口释放终止。
+- 更新错误经验库页面 `demo/chat/yutu_zhanyilu.html`：新增第 181 条错误记录（matplotlib 字体注册相关 TypeError），统计更新为错误记录 181、失败观测 241。
+
+### 验证与限制
+- 脚本改动为 shell 层进程管理与代理环境处理，未触碰后端/前端应用代码与分析链路；宽泛 `pkill` 模式在两个脚本中零残留。
+- 本次未执行 Docker 离线打包，未生成镜像包，也未进行麒麟 ARM64 实机验收。
+
+---
+
 ## [2.0.49] - 2026-10-06
 
 ### 新增与改进

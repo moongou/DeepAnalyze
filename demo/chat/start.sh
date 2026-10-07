@@ -5,6 +5,12 @@ echo "=========================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+# Local models and domestic LLM endpoints must never be routed through a
+# VPN/system proxy: bypass the proxy for loopback so manual starts (outside the
+# dev-dashboard env injection) keep working in any VPN state.
+export NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost,127.0.0.1,::1"
+export no_proxy="$NO_PROXY"
 LOG_DIR="$SCRIPT_DIR/logs"
 VENV_PYTHON="$SCRIPT_DIR/../jupyter/.venv/bin/python"
 
@@ -312,14 +318,13 @@ check_port() {
     fi
 }
 
-# Clean up old processes
-echo "Cleaning old processes..."
-pkill -f "python.*backend.py" 2>/dev/null || true
-pkill -f "npm.*dev" 2>/dev/null || true
-# Extra cleanup for child processes that may outlive npm
-pkill -f "vite.*serve" 2>/dev/null || true
-pkill -f "node.*vite" 2>/dev/null || true
-pkill -f "react-scripts.*start" 2>/dev/null || true
+# Clean up stale processes of THIS PROJECT ONLY.
+# NOTE: never use broad patterns like `pkill -f "npm.*dev"` / "node.*vite" here —
+# they match dev servers of unrelated projects on this machine and kill them.
+# Our own stale instances are all listeners on our own ports (8100/8200/FRONTEND_PORT),
+# which check_port below already terminates.
+echo "Cleaning old processes (scoped to this project's ports)..."
+pkill -f "python.*${SCRIPT_DIR}/backend\.py" 2>/dev/null || true
 
 # Frontend port (default 4000, can override via FRONTEND_PORT)
 FRONTEND_PORT=${FRONTEND_PORT:-4000}

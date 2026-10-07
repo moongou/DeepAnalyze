@@ -40,15 +40,12 @@ stop_service "React Frontend" "logs/frontend.pid"
 echo ""
 echo "Cleaning up remaining processes..."
 
-# Kill by process name (just in case)
-pkill -f "python.*backend.py" 2>/dev/null && echo "   Cleaned up backend.py process." || true
-pkill -f "npm.*dev" 2>/dev/null && echo "   Cleaned up npm dev process." || true
-pkill -f "next.*dev" 2>/dev/null && echo "   Cleaned up next dev process." || true
-pkill -f "next-server" 2>/dev/null && echo "   Cleaned up next-server process." || true
-pkill -f "detached-flush.js.*dev" 2>/dev/null && echo "   Cleaned up next telemetry process." || true
-pkill -f "vite.*serve" 2>/dev/null && echo "   Cleaned up vite serve process." || true
-pkill -f "node.*vite" 2>/dev/null && echo "   Cleaned up node-vite process." || true
-pkill -f "react-scripts.*start" 2>/dev/null && echo "   Cleaned up react-scripts start process." || true
+# Kill by process name (scoped: NEVER touch other projects' dev servers).
+# - backend.py is launched with its absolute path, so matching $SCRIPT_DIR is precise.
+# - mlx_lm.server / vllm are model servers not used by any other project on this host.
+# - npm/next frontend processes don't carry the project path in their command lines;
+#   they are terminated via PID files above and the FRONTEND_PORT release below.
+pkill -f "python.*${SCRIPT_DIR}/backend\.py" 2>/dev/null && echo "   Cleaned up backend.py process." || true
 pkill -f "mlx_lm.server" 2>/dev/null && echo "   Cleaned up mlx model server process." || true
 pkill -f "vllm.entrypoints.openai.api_server" 2>/dev/null && echo "   Cleaned up vllm model server process." || true
 
@@ -84,12 +81,12 @@ rm -f "logs/model.port"
 
 echo ""
 echo "Checking for remaining processes..."
-remaining=$(ps aux | grep -E "(api\.py|backend\.py|npm.*dev|next.*dev|next-server|detached-flush\.js.*dev|vite.*serve|react-scripts.*start|node.*vite)" | grep -v grep | wc -l)
+remaining=$(ps aux | grep -E "(${SCRIPT_DIR}/backend\.py|mlx_lm\.server|vllm\.entrypoints\.openai\.api_server)" | grep -v grep | wc -l)
 if [ "$remaining" -eq 0 ]; then
     echo "   All processes have been stopped."
 else
     echo "   Warning: $remaining related processes are still running:"
-    ps aux | grep -E "(api\.py|backend\.py|npm.*dev|next.*dev|next-server|detached-flush\.js.*dev|vite.*serve|react-scripts.*start|node.*vite)" | grep -v grep
+    ps aux | grep -E "(${SCRIPT_DIR}/backend\.py|mlx_lm\.server|vllm\.entrypoints\.openai\.api_server)" | grep -v grep
 fi
 
 echo ""
