@@ -19,6 +19,7 @@
 
 ## Known Pitfalls
 
+- 长时间闲置后登录 500 若伴随 `Too many open files`，检查后台案件轮询的 SQLite 连接释放。`with conn` 只提交/回滚、不关闭连接；自有连接须使用 `with closing(conn) as conn, conn` 或 `finally: conn.close()`，不能依赖 GC 或单纯提高文件句柄上限。
 - 8420 历史上可能被 `frps` 占用；处理 HTTPS 入口前先确认它未占用该端口。
 - Detached release 长时间显示 `pending` 不等于失败；如果远端 `npm install` 或 `npm ci` 仍在运行且 `demo/chat/frontend/node_modules` 持续增长，先继续等待。
 - `deepanalyze-web` 如果在 systemd 下以 `status=127` 失败，优先检查是否仍通过相对 PATH 启动 Next.js；已验证可用的方式是绝对 `node` 加绝对 `next` 路径。

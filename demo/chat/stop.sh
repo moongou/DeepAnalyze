@@ -5,6 +5,17 @@ echo "======================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR" || exit 1
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+OWNERSHIP_HELPER="$SCRIPT_DIR/scripts/dashboard_ownership.py"
+STOP_FAILED=0
+
+run_ownership() {
+    if ! python3 "$OWNERSHIP_HELPER" --root "$PROJECT_ROOT" "$@"; then
+        STOP_FAILED=1
+        return 1
+    fi
+    return 0
+}
 
 # Stop service by PID file
 stop_service() {
@@ -15,13 +26,7 @@ stop_service() {
         local pid=$(cat "$pid_file")
         if kill -0 "$pid" 2>/dev/null; then
             echo "Stopping $service_name (PID: $pid)..."
-            kill "$pid" 2>/dev/null || true
-            sleep 1
-            # Force kill if still running
-            if kill -0 "$pid" 2>/dev/null; then
-                echo "   Force stopping $service_name..."
-                kill -9 "$pid" 2>/dev/null || true
-            fi
+            run_ownership pid "$pid" || true
             echo "   $service_name stopped."
         else
             echo "   $service_name process not found."
@@ -45,9 +50,9 @@ echo "Cleaning up remaining processes..."
 # - mlx_lm.server / vllm are model servers not used by any other project on this host.
 # - npm/next frontend processes don't carry the project path in their command lines;
 #   they are terminated via PID files above and the FRONTEND_PORT release below.
-pkill -f "python.*${SCRIPT_DIR}/backend\.py" 2>/dev/null && echo "   Cleaned up backend.py process." || true
-pkill -f "mlx_lm.server" 2>/dev/null && echo "   Cleaned up mlx model server process." || true
-pkill -f "vllm.entrypoints.openai.api_server" 2>/dev/null && echo "   Cleaned up vllm model server process." || true
+run_ownership fragment "${SCRIPT_DIR}/backend.py" || true
+run_ownership fragment "mlx_lm.server" || true
+run_ownership fragment "vllm.entrypoints.openai.api_server" || true
 
 echo ""
 echo "Releasing ports..."
@@ -68,13 +73,7 @@ for port in $PORTS_TO_RELEASE; do
     pids=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
     if [ -n "$pids" ]; then
         echo "   Releasing port $port (PIDs: $pids)..."
-        kill $pids 2>/dev/null || true
-        sleep 1
-        pids2=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
-        if [ -n "$pids2" ]; then
-            echo "   Force releasing port $port (PIDs: $pids2)..."
-            kill -9 $pids2 2>/dev/null || true
-        fi
+        run_ownership port "$port" || true
     fi
 done
 rm -f "logs/model.port"
@@ -94,3 +93,8 @@ echo "System stopped successfully."
 echo ""
 echo "Log files are kept in the logs/ directory."
 echo "To restart the system: ./start.sh"
+
+if [ "$STOP_FAILED" -ne 0 ]; then
+    echo "One or more project-owned processes could not be stopped." >&2
+    exit 1
+fi

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import closing
+import logging
 import hashlib
 import json
 import os
@@ -1395,9 +1397,13 @@ class CaseFindingService:
 
     def _connect(self, username: str) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._db_path(username)))
-        conn.row_factory = sqlite3.Row
-        self._ensure_schema(conn)
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            self._ensure_schema(conn)
+            return conn
+        except BaseException:
+            conn.close()
+            raise
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(
@@ -2291,7 +2297,7 @@ class CaseFindingService:
         return "、".join(labels)
 
     def overview(self, username: str) -> Dict[str, Any]:
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             item_count = conn.execute("SELECT COUNT(*) FROM case_items").fetchone()[0]
             hypothesis_count = conn.execute("SELECT COUNT(*) FROM case_hypotheses").fetchone()[0]
             queued_count = conn.execute("SELECT COUNT(*) FROM case_tasks WHERE status = 'queued'").fetchone()[0]
@@ -3858,7 +3864,7 @@ class CaseFindingService:
             "prompt_theme_weights": prompt_theme_weights,
         }
 
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             existing = conn.execute("SELECT id FROM case_items WHERE id = ?", (item_id,)).fetchone()
             status = "updated" if existing else "new"
             conn.execute(
@@ -4296,7 +4302,7 @@ class CaseFindingService:
                 conn.close()
 
     def get_item_detail(self, username: str, item_id: str) -> Dict[str, Any]:
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             row = conn.execute(
                 """
                 SELECT
@@ -4737,7 +4743,12 @@ class CaseFindingService:
 
     def _connector_scheduler_loop(self) -> None:
         while not self._scheduler_stop.wait(30):
-            for username in self._iter_case_finding_users():
+            try:
+                usernames = self._iter_case_finding_users()
+            except OSError:
+                logging.getLogger(__name__).exception("Case connector scheduler could not enumerate users; retrying next cycle")
+                continue
+            for username in usernames:
                 try:
                     config = self.get_config(username)
                 except Exception:
@@ -4783,7 +4794,7 @@ class CaseFindingService:
 
     def enqueue_task(self, username: str, task_id: str, session_id: str = "") -> Dict[str, Any]:
         normalized_session_id = str(session_id or "").strip()
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             row = conn.execute("SELECT id, status, meta_json, output_path FROM case_tasks WHERE id = ?", (task_id,)).fetchone()
             if not row:
                 raise KeyError(task_id)
@@ -4834,7 +4845,7 @@ class CaseFindingService:
         return {"task_id": task_id, "status": "queued", "overview": self.overview(username)}
 
     def pause_task(self, username: str, task_id: str) -> Dict[str, Any]:
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             row = conn.execute("SELECT id, status, meta_json FROM case_tasks WHERE id = ?", (task_id,)).fetchone()
             if not row:
                 raise KeyError(task_id)
@@ -4865,7 +4876,7 @@ class CaseFindingService:
         return {"task_id": task_id, "status": "draft", "overview": self.overview(username)}
 
     def delete_task(self, username: str, task_id: str) -> Dict[str, Any]:
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             row = conn.execute(
                 "SELECT id, status FROM case_tasks WHERE id = ? LIMIT 1",
                 (task_id,),
@@ -4884,7 +4895,7 @@ class CaseFindingService:
         }
 
     def clear_completed_tasks(self, username: str) -> Dict[str, Any]:
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             rows = conn.execute(
                 """
                 SELECT id
@@ -4929,12 +4940,12 @@ class CaseFindingService:
         assignments = ", ".join(f"{column} = ?" for column in normalized_fields.keys())
         params = [normalized_fields[column] for column in normalized_fields.keys()]
         params.append(task_id)
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             conn.execute(f"UPDATE case_tasks SET {assignments} WHERE id = ?", tuple(params))
             conn.commit()
 
     def _load_task_execution_bundle(self, username: str, task_id: str) -> Dict[str, Any]:
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             task_row = conn.execute(
                 """
                 SELECT task.*, item.title AS case_title, item.summary AS case_summary,
@@ -4974,7 +4985,7 @@ class CaseFindingService:
                     continue
                 self._active_task_threads.pop(thread_key, None)
 
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             rows = conn.execute("SELECT id FROM case_tasks WHERE status = 'running'").fetchall()
             now = _now_iso()
             for row in rows:
@@ -5002,7 +5013,7 @@ class CaseFindingService:
         if limit <= 0:
             return []
         now = _now_iso()
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             rows = conn.execute(
                 """
                 SELECT id
@@ -5034,7 +5045,7 @@ class CaseFindingService:
         return task_ids
 
     def _count_running_tasks(self, username: str) -> int:
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             row = conn.execute("SELECT COUNT(*) FROM case_tasks WHERE status = 'running'").fetchone()
         return int(row[0] or 0) if row else 0
 
@@ -5102,7 +5113,7 @@ class CaseFindingService:
 
     def _mark_next_queued_task_waiting(self, username: str, message: str) -> None:
         now = _now_iso()
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             row = conn.execute(
                 """
                 SELECT id
@@ -5128,7 +5139,7 @@ class CaseFindingService:
 
     def _pause_remaining_queued_tasks(self, username: str, reason: str) -> int:
         now = _now_iso()
-        with self._connect(username) as conn:
+        with closing(self._connect(username)) as conn, conn:
             rows = conn.execute("SELECT id, meta_json FROM case_tasks WHERE status = 'queued'").fetchall()
             for row in rows:
                 task_meta = _json_loads(row["meta_json"], {}) if isinstance(row["meta_json"], str) else {}

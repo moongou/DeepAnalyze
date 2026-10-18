@@ -350,9 +350,9 @@ const DB_TYPES = [
   { id: "analyticdb_postgresql", label: "AnalyticDB PostgreSQL / ADS", icon: "📊" },
   { id: "mssql", label: "SQL Server", icon: "🪟" },
   { id: "postgresql", label: "PostgreSQL", icon: "🐘" },
+  { id: "maxcompute", label: "ODPS / MaxCompute", icon: "☁️" },
   { id: "oracle", label: "Oracle", icon: "🏢" },
   { id: "sqlite", label: "SQLite", icon: "📂" },
-  { id: "maxcompute", label: "ODPS / MaxCompute", icon: "☁️" },
   { id: "dataworks", label: "DataWorks API", icon: "🧭" },
   { id: "clickhouse", label: "ClickHouse", icon: "🖱️" },
   { id: "mongodb", label: "MongoDB", icon: "🍃" },
@@ -1509,16 +1509,18 @@ export function SystemSettingsDialog({
               </section>
             </TabsContent>
 
-            <TabsContent value="database" className="mt-4 flex-1 overflow-y-auto">
+            <TabsContent value="database" className="mt-4 min-h-0 flex-1 overflow-hidden">
               <div className="h-full min-h-0 overflow-hidden rounded-lg border">
-                <ResizablePanelGroup direction="horizontal" className="h-full min-h-[560px]">
-                  <ResizablePanel defaultSize={20} minSize={15} className="bg-gray-50 dark:bg-gray-900/20 border-r">
-                    <div className="p-4 space-y-4">
-                      <Label className="text-sm font-semibold">选择数据库类型</Label>
-                      <RadioGroup value={dbType} onValueChange={handleDbTypeChange} className="space-y-2">
+                <ResizablePanelGroup direction="horizontal" className="h-full min-h-0">
+                  <ResizablePanel defaultSize={20} minSize={15} className="min-h-0 overflow-hidden border-r bg-gray-50 dark:bg-gray-900/20">
+                    <div className="flex h-full min-h-0 flex-col">
+                      <div className="shrink-0 px-4 pb-2 pt-4">
+                        <Label className="text-sm font-semibold">选择数据库类型</Label>
+                      </div>
+                      <RadioGroup value={dbType} onValueChange={handleDbTypeChange} className="min-h-0 flex-1 space-y-2 overflow-y-scroll overscroll-contain px-4 pb-4 scrollbar-auto">
                         {DB_TYPES.map((item) => (
                           <div key={item.id} className="flex items-center space-x-2 p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
-                            <RadioGroupItem value={item.id} id={`system-${item.id}`} />
+                            <RadioGroupItem value={item.id} id={`system-${item.id}`} className="border-slate-500 dark:border-slate-400 data-[state=checked]:border-primary" />
                             <Label htmlFor={`system-${item.id}`} className="flex-1 cursor-pointer flex items-center gap-2">
                               <span className={`h-2.5 w-2.5 rounded-full ${activeSavedDbTypeSet.has(item.id) ? "bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.18)]" : "bg-transparent border border-transparent"}`} />
                               <span>{item.icon}</span>

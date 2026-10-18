@@ -5,6 +5,7 @@ echo "=========================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+OWNERSHIP_HELPER="$SCRIPT_DIR/scripts/dashboard_ownership.py"
 
 # Local models and domestic LLM endpoints must never be routed through a
 # VPN/system proxy: bypass the proxy for loopback so manual starts (outside the
@@ -300,31 +301,20 @@ rm -f "$MODEL_PID_FILE" "$MODEL_PORT_FILE"
 # Function to check and free ports
 check_port() {
     local port=$1
-    # Only target TCP LISTENers to avoid killing incidental connections
     local pids
     pids=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
     if [ -n "$pids" ]; then
-        echo "Port $port in use by PIDs: $pids. Terminating..."
-        kill $pids 2>/dev/null || true
-        sleep 1
-        # Force kill if still present
-        local pids2
-        pids2=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
-        if [ -n "$pids2" ]; then
-            echo "Force terminating remaining PIDs on $port: $pids2"
-            kill -9 $pids2 2>/dev/null || true
-            sleep 1
-        fi
+        echo "Port $port in use by PIDs: $pids. Terminating only project-owned listeners..."
+        python3 "$OWNERSHIP_HELPER" --root "$PROJECT_ROOT" port "$port" || true
     fi
 }
-
 # Clean up stale processes of THIS PROJECT ONLY.
 # NOTE: never use broad patterns like `pkill -f "npm.*dev"` / "node.*vite" here —
 # they match dev servers of unrelated projects on this machine and kill them.
 # Our own stale instances are all listeners on our own ports (8100/8200/FRONTEND_PORT),
 # which check_port below already terminates.
 echo "Cleaning old processes (scoped to this project's ports)..."
-pkill -f "python.*${SCRIPT_DIR}/backend\.py" 2>/dev/null || true
+python3 "$OWNERSHIP_HELPER" --root "$PROJECT_ROOT" fragment "${SCRIPT_DIR}/backend.py" || true
 
 # Frontend port (default 4000, can override via FRONTEND_PORT)
 FRONTEND_PORT=${FRONTEND_PORT:-4000}
