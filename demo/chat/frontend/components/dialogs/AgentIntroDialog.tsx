@@ -136,7 +136,7 @@ const introSectionGroups: IntroSectionGroup[] = [
 
 const heroMetrics = [
   { label: "模型预设", value: "13+", note: "内置与兼容 OpenAI 风格接口" },
-  { label: "分析轮次", value: "30", note: "自治推理与执行上限" },
+  { label: "分析轮次", value: "100", note: "自治推理与执行上限" },
   { label: "核心设置面板", value: "6", note: "模型、数据库、知识、工具、字典、历史" },
   { label: "关键环节", value: "4", note: "模型、数据、分析、复核" },
 ];

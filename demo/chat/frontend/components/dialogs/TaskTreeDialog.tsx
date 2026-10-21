@@ -111,8 +111,14 @@ export const TaskTreeItem = memo(function TaskTreeItem({
             {node.name}
           </div>
           {node.description && (
-            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">{node.description}</div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 whitespace-pre-wrap">{node.description}</div>
           )}
+          {node.requirements?.length ? <details className="mt-1 text-xs text-muted-foreground">
+            <summary className="cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{isEnglish ? 'Acceptance requirements' : '验收条件'}（{node.requirements.length}）</summary>
+            <ul className="mt-1 list-disc space-y-1 pl-4 leading-5">{node.requirements.map(requirement =>
+              <li key={requirement.id}>{requirement.description}{requirement.artifact_suffix ? ` · ${requirement.artifact_suffix}` : ''}{requirement.columns?.length ? ` · ${requirement.columns.join('、')}` : ''}{requirement.min_rows !== undefined ? ` · ${requirement.allow_empty ? '非空时' : ''}至少 ${requirement.min_rows} 行` : ''}{requirement.allow_empty === true ? (isEnglish ? ' · Empty results allowed' : ' · 允许空结果') : ''}</li>
+            )}</ul>
+          </details> : null}
         </div>
         <Button
           type="button"

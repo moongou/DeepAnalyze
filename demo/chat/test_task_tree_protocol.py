@@ -1,4 +1,5 @@
 import pytest
+import json
 from task_tree_protocol import parse_task_tree, TaskTreeStream, task_tree_action
 
 
@@ -32,3 +33,17 @@ def test_full_agent_and_selected_interactive_continue():
     assert task_tree_action('interactive', True, True) == 'continue'
     assert task_tree_action('interactive', False, True) == 'wait'
     assert task_tree_action('interactive', False, False) == 'repair'
+
+
+def test_task_acceptance_requirements_survive_plan_validation():
+    requirements = [
+        {'id': 'entities', 'text': '企业清单', 'kind': 'artifact', 'artifact_suffix': '.csv', 'columns': ['enterprise_id']},
+        {'id': 'declarations', 'text': '报关单清单', 'kind': 'artifact', 'artifact_suffix': '.csv', 'columns': ['declaration_no']},
+    ]
+    plan = {'tasks': [{'id': '5.2', 'name': '重点清单', 'requirements': requirements}]}
+    assert parse_task_tree(json.dumps(plan))['tasks'][0]['requirements'] == requirements
+
+
+@pytest.mark.parametrize('requirements', ['bad', [{}], [{'id': 'r', 'text': 'x', 'kind': 'shell'}]])
+def test_malformed_acceptance_requirements_reject_entire_plan(requirements):
+    assert parse_task_tree(json.dumps({'tasks': [{'name': 'task', 'requirements': requirements}]})) is None

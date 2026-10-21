@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.0.52] - 2026-10-21
+
+### 新增与改进
+- **分析任务执行账本**：新增 `analysis_execution_api.py` / `analysis_task_runtime.py`，分析主链以令牌账户私有 `configs/<owner>/task_execution/` 账本保存计划、要求、状态与服务端证据；TaskTree 叶任务明确独立 `requirements`，TaskProgress 逐项推进；`completed` 与 `acceptance_verified` 区分基础执行与完整交付，最终答复前重核已完成任务的产物哈希，停止/恢复以运行编号隔离迟到结果（协议见 `docs/ANALYSIS_TASK_EXECUTION.md`）。
+- **Python 代码可读性**：新增 `python_readability.py` 与 `execution_code_archive.py`——模型执行代码原文按字节归档于私有 `task_execution_code/`；Black 25.1.0 仅生成行宽 100 的展示副本（限 64KiB/5 秒，AST 与稳定性校验，失败回原文）。前端 `useFormattedCode` / `code-display-format.ts` 展示排版副本，执行、编辑与报错定位始终对应原文，不因排版重跑模型。
+- **天网战法协作**：入口 `?settings=tactics` 仅在已登录后直达战法页；新增 `POST /api/tactics/compose`（同源 `/v1/tactics/compose`）以认证账户既有解析模型做一次有界草案生成——限 20 份来源、单正文 10 万字符、总材料 20 万字符、HTTP 体 600KiB、每账户每分钟 4 次；只返回可编辑 Markdown 与结构/引用检查，不落库、不执行 SQL/代码、不自动发布（详见 `docs/TACTICS_COMPOSE.md`）。
+- **启停中央化**：根目录与 `demo/chat/` 的 start/stop 脚本改为 exec 中央 `stack_runner.py` / `local_service.py`，固定 UI 4000 / API 8200 / 文件 8100；`start --backend cpu` 显式模式（MLX/auto/未知参数退出码 64，不静默更换模式）；`scripts/dev-dashboard-service.json` 同步更新，废除旧 CHILD 绕过与 PID/端口/cwd 停止 helper 的日常入口。
+- 前端 e2e 新增 task-readability 套件（独立 Playwright 配置，`DEEPANALYZE_NEXT_DIST_DIR` 隔离构建目录）；依赖新增 `black==25.1.0`（仅本地展示排版用途）；更新错误经验库页面记录与统计。
+
+### 验证与限制
+- 新增单元测试覆盖 analysis execution / task runtime / code archive / readability / tactics compose / execution exit status；任务树协议测试同步更新。
+- compose 与任务账本均为增量链路，不改变主体分析路径；2026-10-20 统一验收中真实模型调用与真实账户导入均为 0。
+- 本次未执行 Docker 离线打包，未生成镜像包，也未进行麒麟 ARM64 实机验收。
+
+---
+
 ## [2.0.51] - 2026-10-18
 
 ### 新增与改进

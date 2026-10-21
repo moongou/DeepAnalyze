@@ -1,6 +1,6 @@
 import { parseExtractedTextPreview, TACTIC_SOURCE_ACCEPT } from '../lib/tactic-source-preview';
 import { expect, test } from '@playwright/test';
-import { folderOptions, isActiveTacticJob, mergeTacticSourceSelection, TACTIC_TEMPLATE, toggleTacticSourceSelection, type TacticNode } from '../lib/tactics';
+import { shouldOpenTacticsSettings, folderOptions, isActiveTacticJob, mergeTacticSourceSelection, TACTIC_TEMPLATE, toggleTacticSourceSelection, type TacticNode } from '../lib/tactics';
 
 test('folder destinations exclude the edited folder and its descendants without mutating nodes', () => {
   const nodes = [
@@ -36,4 +36,15 @@ test('extracted source previews validate text segments and keep source script te
   expect(() => parseExtractedTextPreview({ ...payload, segments: [{ anchor: '第1页', text: { html: '<script>' } }] })).toThrow('格式异常');
   expect(() => parseExtractedTextPreview({ ...payload, preview_kind: 'html' })).toThrow('格式异常');
   for (const extension of ['.doc', '.pptx', '.xlsx', '.rtf', '.ofd', '.eid', '.html', '.tsv']) expect(TACTIC_SOURCE_ACCEPT.split(',')).toContain(extension);
+});
+
+
+test('tactics deeplink only opens the panel for an authenticated user and preserves other parameters', () => {
+  const query = '?settings=tactics&haisee_handoff=keep&other=value';
+  expect(shouldOpenTacticsSettings(query, true)).toBeTruthy();
+  expect(shouldOpenTacticsSettings(query, false)).toBeFalsy();
+  expect(shouldOpenTacticsSettings('?settings=model', true)).toBeFalsy();
+  expect(shouldOpenTacticsSettings('?settings=tactics-extra', true)).toBeFalsy();
+  expect(shouldOpenTacticsSettings('', true)).toBeFalsy();
+  expect(query).toContain('haisee_handoff=keep&other=value');
 });

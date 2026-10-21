@@ -57,3 +57,8 @@ export function mergeTacticSourceSelection(sourceIds: string[], incomingIds: str
 export function isActiveTacticJob(status: TacticJob['status']) {
   return status === 'queued' || status === 'running';
 }
+
+
+export function shouldOpenTacticsSettings(search: string, isLoggedIn: boolean) {
+  return isLoggedIn && new URLSearchParams(search).get('settings') === 'tactics';
+}

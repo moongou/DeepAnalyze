@@ -3,6 +3,34 @@ import json
 import re
 
 
+def _requirements(value):
+    if not isinstance(value, list) or not value or len(value) > 30:
+        raise ValueError('invalid acceptance requirements')
+    result = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError('invalid requirement')
+        identifier, text = item.get('id'), item.get('text', item.get('description'))
+        kind = item.get('kind', 'execution')
+        if (not isinstance(identifier, str) or not 0 < len(identifier) <= 128
+                or not isinstance(text, str) or not 0 < len(text.strip()) <= 4000
+                or kind not in ('execution', 'artifact', 'review')):
+            raise ValueError('invalid requirement fields')
+        if identifier in {requirement['id'] for requirement in result}:
+            raise ValueError('duplicate requirement')
+        columns = item.get('columns', [])
+        suffix = item.get('artifact_suffix', '')
+        minimum = item.get('min_rows', 0)
+        if (not isinstance(columns, list) or len(columns) > 256
+                or any(not isinstance(column, str) or not column or len(column) > 256 for column in columns)
+                or not isinstance(suffix, str) or len(suffix) > 16
+                or not isinstance(minimum, int) or isinstance(minimum, bool) or minimum < 0
+                or not isinstance(item.get('allow_empty', False), bool)):
+            raise ValueError('invalid artifact requirements')
+        result = [*result, {**item, 'id': identifier, 'text': text, 'kind': kind}]
+    return result
+
+
 def _nodes(items, seen, depth=0):
     if not isinstance(items, list) or depth > 12:
         raise ValueError('invalid children')
@@ -21,7 +49,10 @@ def _nodes(items, seen, depth=0):
         if not isinstance(description, str):
             raise ValueError('invalid description')
         children = _nodes(item.get('children', []), seen, depth + 1)
-        result.append(dict(id=node_id, name=name, description=description, children=children))
+        node = dict(id=node_id, name=name, description=description, children=children)
+        if 'requirements' in item:
+            node = {**node, 'requirements': _requirements(item['requirements'])}
+        result.append(node)
     return result
 
 

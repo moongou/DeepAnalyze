@@ -1,5 +1,7 @@
 """Replay real bot_stream control flow with deterministic model streams (no DB/model calls)."""
 import ast
+import shutil
+import pytest
 import json
 import queue
 import re
@@ -12,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from llm_stream_progress import StreamProgress, content_wait_timeout
 from artifact_paths import build_artifact_context
 from task_tree_protocol import TaskTreeStream, parse_task_tree, task_tree_action
+from analysis_task_runtime import ControlStream
 
 
 def replay(mode, replies, selected=False, progress_events=None, overrides=None):
@@ -45,6 +48,7 @@ history_final_message = ''
     env = dict(globals(), MAX_AGENT_ROUNDS=5, MAX_EMPTY_LLM_ROUNDS=2,
         messages=[{'role':'user','content':'用户选择了以下分析任务：1' if selected else '分析分布'}],
         dialect_contexts=(), analysis_mode=mode, analysis_history_settings={}, session_id='test', WORKSPACE_DIR='/tmp',
+        task_runtime=None,
         analysis_language='zh-CN',
         history_recorder=SimpleNamespace(log=lambda **kw:events.append(kw)),
         SESSION_GUIDANCE={}, llm_model='stub', llm_client=None,runtime_provider={},effective_temperature=0,
@@ -128,7 +132,7 @@ def test_reasoning_stream_past_120_seconds_executes_selected_code():
         time_module=SimpleNamespace(monotonic=lambda:ticks['now'], time=lambda:ticks['now']),
         active_sources=[], Chinese_matplot_str='',
         _extract_executable_blocks=lambda _: [{'code':'print(1)', 'language':'python'}],
-        _rewrite_file_paths=lambda code,_:code, normalize_artifact_literals=lambda code,_:code,
+            _rewrite_file_paths=lambda code,_,**_kwargs:code, normalize_artifact_literals=lambda code,_:code,
         _truncate_history_text=lambda text,_:text, _collect_workspace_file_state=lambda _: {},
         execute_code_safe=execute, run_with_progress=lambda operation:iter([('result',operation())]),
         detect_and_record_error=lambda *_:{}, _promote_pending_error_after_success=lambda *_:None,
@@ -160,3 +164,78 @@ def test_continuous_metadata_is_bounded_in_real_stream_loop():
     assert ticks['now'] == 300
     assert any(e['event']=='llm_content_wait_timeout' for e in events)
     assert '300 秒' in output
+
+
+def _tracked_runtime(tmp_path, with_plan=True):
+    from analysis_task_runtime import AnalysisTaskRuntime
+    from task_execution import TaskExecutionStore
+    plan = {'tasks': [{'id': 't', 'name': '清单', 'requirements': [
+        {'id': 'r', 'text': '实际清单', 'kind': 'artifact', 'columns': ['id'], 'min_rows': 1},
+    ]}]}
+    runtime = AnalysisTaskRuntime(TaskExecutionStore(tmp_path / 'configs'), 'alice', 's',
+                                  'run', tmp_path / 'work', plan=plan if with_plan else None)
+    return runtime, plan
+
+
+def test_real_loop_holds_unverified_final_answer_and_returns_truthful_partial(tmp_path):
+    runtime, _ = _tracked_runtime(tmp_path)
+    state, output, _ = replay('interactive', ['<Answer>全任务已完美交付</Answer>'] * 2,
+                              selected=True, overrides={'task_runtime': runtime})
+    assert state['status'] == 'warning'
+    assert '全任务已完美交付' not in output
+    assert '部分完成' in output and '尚未通过' in output
+
+
+def test_real_full_agent_registers_plan_without_reopening_selection(tmp_path):
+    runtime, plan = _tracked_runtime(tmp_path, with_plan=False)
+    state, output, events = replay('full_agent', [
+        '<TaskTree>' + json.dumps(plan) + '</TaskTree>', '<Answer>全部完成</Answer>', '<Answer>全部完成</Answer>',
+    ], overrides={'task_runtime': runtime})
+    assert runtime.ledger is not None
+    assert state['rounds'] == 3 and not state['waiting']
+    assert '<TaskTree>' not in output and '部分完成' in output
+    assert any(event['event'] == 'task_plan_registered' for event in events)
+
+
+def test_real_loop_never_executes_unattributed_code(tmp_path):
+    runtime, _ = _tracked_runtime(tmp_path)
+    state, output, _ = replay('interactive', ['<Code>print(1)</Code>'] * 4, selected=True,
+        overrides={'task_runtime': runtime, '_extract_executable_blocks': lambda _: pytest.fail('unattributed execution')})
+    assert state['status'] == 'warning'
+    assert runtime.ledger['evidence'] == []
+
+
+def test_real_loop_successful_task_uses_actual_execution_evidence(tmp_path):
+    import os
+    runtime, _ = _tracked_runtime(tmp_path)
+    workspace = tmp_path / 'work'
+    workspace.mkdir()
+    (workspace / 'generated').mkdir()
+    output_file = workspace / 'result.csv'
+    execute_calls = []
+
+    def execute(code, directory):
+        execute_calls.append(code)
+        output_file.write_text('id\n001\n')
+        return '清单已保存'
+
+    def snapshot(_):
+        return {output_file: (output_file.stat().st_size, 1)} if output_file.exists() else {}
+
+    first = '<TaskProgress>{"action":"start","task_id":"t"}</TaskProgress><Code>print(1)</Code>'
+    final = '<TaskProgress>{"action":"complete","task_id":"t","requirement_results":[{"requirement_id":"r","evidence_ids":["e1"],"conclusion":"已生成实际清单"}]}</TaskProgress><Answer>分析完成</Answer>'
+    overrides = dict(task_runtime=runtime, active_sources=[], Chinese_matplot_str='',
+        _extract_executable_blocks=lambda _: [{'code': 'print(1)', 'language': 'python'}],
+        _rewrite_file_paths=lambda code, _, **kwargs: code, normalize_artifact_literals=lambda code, _: code,
+        _truncate_history_text=lambda text, _: text, _collect_workspace_file_state=snapshot,
+        execute_code_safe=execute, run_with_progress=lambda operation: iter([('result', operation())]),
+        detect_and_record_error=lambda *_: {}, _promote_pending_error_after_success=lambda *_: None,
+        trim_text_for_budget=lambda text, **_: text, os=os, initial_workspace=set(), workspace=[],
+        WORKSPACE_DIR=str(workspace), GENERATED_DIR=str(workspace / 'generated'), username='alice',
+        build_download_url=lambda path: '/files/' + path, shutil=shutil, uniquify_path=lambda path:path,
+    )
+    state, output, events = replay('interactive', [first, final], selected=True, overrides=overrides)
+    assert execute_calls == ['\nprint(1)']
+    assert state['status'] == 'completed' and runtime.all_completed()
+    assert '<TaskProgress>' not in output and '系统验收' in output
+    assert any(event['event'] == 'task_execution_evidence' for event in events)

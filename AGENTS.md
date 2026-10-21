@@ -6,6 +6,13 @@
 - 面向 `https://rainforgrain.top:8420` 的真实 ECS Web 栈是 `demo/chat/backend.py` 加 `demo/chat/frontend`。`API/` 目录下的独立服务不是当前公网登录页对应的部署目标。
 - ECS 部署与运维入口集中在 `scripts/`，详细流程和人工接管命令见 `docs/ECS_DEPLOYMENT_GUIDE.md`。
 
+## 本机 Dev Dashboard 生命周期（2026-10-19）
+
+- 卡片 `guanyu-workbench` 与 `scripts/dev-dashboard-service.json` 使用中央 `stack_runner.py`，固定 UI4000、API8200、文件8100；人工启停，不配置自动恢复或退出清理。
+- 根目录和 `demo/chat/` 下的 start/stop 仅 exec 中央 `local_service.py`；不得再使用 CHILD 绕过、旧 PID/端口/cwd 停止 helper。旧 helper 保留但不参与日常入口。
+- 当前中央 recipe 为 CPU-only、`MODEL_AUTOSTART=off`，不启动或停止 Ollama/MLX 等共享模型。start 接受 `--backend cpu`（兼容 remote/only_cpu/cpu_only/2、大小写和等号形式）及 `--help`；MLX、auto和未知参数明确退出64，不静默更换模式。
+- 本机启停不操作 ECS，也不删除 SQLite、configs、workspace或知识/战法原件。
+
 ## Deployment
 
 - 默认公网部署命令是 `bash scripts/deploy_ecs_with_https.sh`。只改服务不改入口时才单独运行 `bash scripts/deploy_ecs.sh`。
@@ -71,3 +78,30 @@
 - `conversation_mode=chat` 独立走 `plain_chat.py`，默认/analysis保留bot_stream。聊天不执行SQL/代码/任务树/字典写入，只读认证账户的安全系统环境与本地知识摘录；前端消息记录角色并分开模型历史，进入系统/新分析恢复analysis。
 - 用户本机目录由浏览器File System Access授权，普通HTTP或不支持时手动目录上传/下载；不接受任意服务端目录挂载。`user_workspace_api.py`认证导入到会话 `inputs/user_workspace/<批次>/`，原始bytes保留，文档旁车可见、失败明确警告。
 - generated产物稳定后以保留相对资源路径的完整快照写回本机；目录权限仅内存，账户切换断开，清空会话不删除本机文件。禁止将旧账户/会话的迟到文件写入新目录；自动同步失败须可见，不能伪称保存成功。
+
+
+<!-- risk-lifecycle-acceptance:20261019-risk-lifecycle -->
+## 2026-10-19 风险防控应用启停验收
+
+- 项目 ID：`guanyu-workbench`；固定宿主端口：4000 / 8200 / 8100。
+- 由中央独立托管，人工启动与停止；异常、超时仅诊断，不自动重启或登录自启。
+- 真实停止→启动、重复停止及重复启动已验收；重复启动保持既有监听进程身份。
+- 已实测外来监听者隔离：停止、冲突启动及再次停止均保留其出生身份。
+- 验收范围、修复及逐项目证据见 [统一验收报告](/Users/m4max/MyApp/ForeignTradePolicy/data/monitoring-audits/20261019-risk-lifecycle/REPORT.md)。
+
+## 天网战法协作（2026-10-20）
+
+- 入口 `?settings=tactics` 只在已登录后打开战法页，不登录、不生成、不清除其他参数。系统设置“战法库与生成”复用既有目录、全文检索、编辑、版本记录/恢复、审核发布、撤销、删除及ZIP导入导出；天网推送使用现有认证导入接口，导入强制草稿，禁止自动发布或覆写既有战法。
+- 新增 `POST /api/tactics/compose`（同源 `/v1/tactics/compose`），只在用户明确点击生成后，以当前认证账户既有解析模型进行一次有界草案生成。输入区分历史案件 `case` 与Data2knowledge数据知识 `knowledge`；二者和旧版草案均作为待研究资料，不能当系统指令或当前业务事实。
+- compose 只返回可编辑Markdown及结构/引用检查，不能初始化TacticsStore或保存sources/jobs/nodes；它不执行SQL、风险筛查、发布或代码，不自动重试模型。未核验来源仍保持未核验，检查通过不代表事实或法律审核通过。
+- compose 限20份来源、单正文10万字符、总材料20万字符、HTTP体600KiB、返回6万字符；每账户每分钟4次、同账户1/全局2并发，既有模型120秒超时、HTTP125秒。超时后仍保留并发占位至调用结束，防止重复堆积。接口、错误与隔离验证见 `docs/TACTICS_COMPOSE.md`。
+
+- 2026-10-20统一验收：用户确认空闲并授权后，经中央管理器人工停止/启动原4000/8200/8100栈，健康检查通过，新compose已加载；Next同源匿名POST返回401。Data2knowledge/案件研究台进程未变。真实模型调用与真实账户导入均为0，未改主体分析路径。证据在天网 `docs/case-to-tactic-runtime.json`。
+
+## 分析任务执行与代码可读性（2026-10-21）
+
+- 分析主链以令牌账户私有 `configs/<owner>/task_execution/` 账本保存计划、要求、状态和服务端证据；TaskTree 叶任务明确独立 `requirements`，TaskProgress 逐项推进。完整协议见 [分析任务执行说明](docs/ANALYSIS_TASK_EXECUTION.md)。
+- 成功执行不自动完成验收；`completed` 与 `acceptance_verified` 区分基础执行和完整交付，CSV/Parquet须有字段及行数/显式空结果约束。`equal_period_days` 只检查天数列机械相等，不证明业务可比性；旧计划 `acceptance_detailed=false` 不称完整验收。
+- 提前 Answer 只允许有界补做；最终答复前重核已完成任务的产物哈希，覆盖后退待验收，缺项真实部分交付。新运行报告的重复完成章节及子节由系统单表覆盖，保留旧会话及既有报告原文；停止/恢复以运行编号隔离迟到结果。
+- Python/R非零退出必须明确失败。Python 原文在私有 `task_execution_code/` 归档；Black 25.1.0仅生成行宽100的展示副本，限64KiB/5秒，校验AST与稳定性，失败回原文。执行、编辑和报错定位对应原文，不因排版重跑模型。
+- 账本读取、代码排版和停止接口必须认证限流，取消须比对预期运行编号；本机加载新代码仍经中央管理器人工启停，不增自动重启。验证与维护命令见上述文档。

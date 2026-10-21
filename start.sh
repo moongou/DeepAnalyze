@@ -1,216 +1,36 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
-
-# BEGIN DEV_DASHBOARD_SERVICE_GUARD
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-dashboard_service_guard() {
-  if [[ "${DEV_DASHBOARD_SERVICE_CHILD:-}" == "1" ]]; then
-    return 0
-  fi
-  local dashboard_home="${DEV_DASHBOARD_HOME:-$HOME/VS-CODE-PROJECT/dev-dashboard}"
-  local dashboard_python="${dashboard_home}/venv/bin/python3"
-  local local_service="${dashboard_home}/local_service.py"
-  local spec_file="${PROJECT_ROOT}/scripts/dev-dashboard-service.json"
-  if [[ ! -x "${dashboard_python}" ]]; then
-    echo "[dev-dashboard] Dashboard Python not found or not executable: ${dashboard_python}" >&2
-    exit 127
-  fi
-  if [[ ! -f "${local_service}" ]]; then
-    echo "[dev-dashboard] Dashboard local_service.py not found: ${local_service}" >&2
-    exit 127
-  fi
-  if [[ ! -f "${spec_file}" ]]; then
-    echo "[dev-dashboard] Service spec not found: ${spec_file}" >&2
-    exit 78
-  fi
-  exec "${dashboard_python}" "${local_service}" start --spec "${spec_file}"
-}
-
-dashboard_service_guard
-# END DEV_DASHBOARD_SERVICE_GUARD
-
-SCRIPT_DIR="${PROJECT_ROOT}"
-
-print_banner() {
-	local term_cols
-	term_cols="$(tput cols 2>/dev/null || echo 80)"
-	if [[ ! "$term_cols" =~ ^[0-9]+$ ]]; then
-		term_cols=80
-	fi
-
-	print_centered_line() {
-		local line="$1"
-		local width="$2"
-		local line_len="${#line}"
-		if (( line_len >= width )); then
-			echo "$line"
-			return
-		fi
-		local pad=$(( (width - line_len) / 2 ))
-		printf "%*s%s\n" "$pad" "" "$line"
-	}
-
-	while IFS= read -r line; do
-		print_centered_line "$line" "$term_cols"
-	done <<'EOF'
-           ▄▄▄▄▄▄▄▄▄▄    ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-   ███████ ██▀▀▀▀▀▀██    ▀▀▀▀▀▀▀▀▀██▀▀▀▀▀▀▀▀▀
-       ▄█▀ ██  ▄▄  ██      ▄▄▄▄▄▄▄██▄▄▄▄▄▄▄
-   ██▄ ██  ██  ██  ██     ▀██▀▀▀▀▀██▀▀▀▀▀██▀
-    ▀█▄██  ██  ██  ██      ██ ▄▄  ██ ██▄ ██
-      ██▄  ██ ▄█▀  ██      ██  ▀█ ██  ▀█ ██
-    ▄██▀█▄ ▀  ████         ██ ▄▄  ██ █▄  ██
-  ▄██▀  ▀▀  ▄██▀██   ▄     ██ ▀██ ██  ██ ██
-  ▀▀     ▄▄██▀  ██  ███    ██     ██   ▄▄██
-        ▀█▀▀    ▀▀▀▀▀▀    ▀▀▀          ▀█▀▀
-EOF
-	echo ""
-	print_centered_line "AI-powered Customs Risk Analysis Expert" "$term_cols"
-	echo ""
-}
-
-ask_continue() {
-	local msg="$1"
-	local confirm
-
-	if [[ "${DEEPANALYZE_ASSUME_YES:-}" == "1" ]]; then
-		echo "Warning: $msg"
-		echo "Auto-continue enabled by DEEPANALYZE_ASSUME_YES=1"
-		return 0
-	fi
-
-	if [[ ! -t 0 ]]; then
-		echo "Warning: $msg"
-		echo "Non-interactive shell detected, continue by default."
-		return 0
-	fi
-
-	echo ""
-	echo "⚠️  WARNING / 警告: $msg"
-	read -r -p "Continue anyway? / 是否仍然继续？ (y/N): " confirm
-	confirm="${confirm:-N}"
-	if [[ "$confirm" =~ ^[Yy]$ ]]; then
-		return 0
-	fi
-
-	echo "Aborted. / 已取消。"
-	return 1
-}
-
-normalize_backend() {
-	local raw="${1:-}"
-	raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
-	case "$raw" in
-		1|mlx|apple|apple_silicon) echo "mlx" ;;
-		2|cpu|remote|only_cpu|cpu_only) echo "cpu" ;;
-		*) echo "" ;;
-	esac
-}
-
-detect_default_backend() {
-	if [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]]; then
-		echo "mlx"
-	else
-		echo "cpu"
-	fi
-}
-
-apply_backend_profile() {
-	local backend="$1"
-	if [[ "$backend" == "mlx" ]]; then
-		local mlx_model_dir
-		mlx_model_dir="${DEEPANALYZE_MLX_MODEL_DIR:-$SCRIPT_DIR/DeepAnalyze-8B-MLX-FP16}"
-		if [[ ! -d "$mlx_model_dir" && -d "$SCRIPT_DIR/DeepAnalyze-8B-MLX-4bit" ]]; then
-			mlx_model_dir="$SCRIPT_DIR/DeepAnalyze-8B-MLX-4bit"
-		fi
-		export DEEPANALYZE_MLX_MODEL_DIR="$mlx_model_dir"
-		export DEEPANALYZE_COMPUTE_BACKEND="mlx"
-		export DEEPANALYZE_DEFAULT_PROVIDER_TYPE="${DEEPANALYZE_MLX_PROVIDER_TYPE:-openai_compatible}"
-		export DEEPANALYZE_DEFAULT_PROVIDER_LABEL="${DEEPANALYZE_MLX_PROVIDER_LABEL:-DeepAnalyze MLX}"
-		export DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="${DEEPANALYZE_MLX_PROVIDER_DESCRIPTION:-项目默认本地 MLX 服务}"
-		export DEEPANALYZE_DEFAULT_MODEL_BASE_URL="${DEEPANALYZE_MLX_BASE_URL:-http://localhost:8000/v1}"
-		export DEEPANALYZE_DEFAULT_MODEL_NAME="${DEEPANALYZE_MLX_MODEL:-$mlx_model_dir}"
-		export DEEPANALYZE_STARTUP_MODE="auto"
-		export DEEPANALYZE_MODEL_AUTOSTART="${DEEPANALYZE_MODEL_AUTOSTART:-auto}"
-	else
-		export DEEPANALYZE_COMPUTE_BACKEND="cpu"
-		export DEEPANALYZE_STARTUP_MODE="cpu_only"
-		export DEEPANALYZE_MODEL_AUTOSTART="off"
-		export DEEPANALYZE_DEFAULT_PROVIDER_TYPE="${DEEPANALYZE_CPU_PROVIDER_TYPE:-openai}"
-		export DEEPANALYZE_DEFAULT_PROVIDER_LABEL="${DEEPANALYZE_CPU_PROVIDER_LABEL:-Remote API (CPU Only)}"
-		export DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION="${DEEPANALYZE_CPU_PROVIDER_DESCRIPTION:-仅 CPU 模式，需配置远程 API 模型}"
-		export DEEPANALYZE_DEFAULT_MODEL_BASE_URL="${DEEPANALYZE_CPU_BASE_URL:-https://api.openai.com/v1}"
-		export DEEPANALYZE_DEFAULT_MODEL_NAME="${DEEPANALYZE_CPU_MODEL:-gpt-5}"
-	fi
-
-	# Frontend runtime defaults (picked up by Next.js dev server at startup)
-	export NEXT_PUBLIC_AI_API_URL="$DEEPANALYZE_DEFAULT_MODEL_BASE_URL"
-	export NEXT_PUBLIC_DEFAULT_PROVIDER_TYPE="$DEEPANALYZE_DEFAULT_PROVIDER_TYPE"
-	export NEXT_PUBLIC_DEFAULT_PROVIDER_LABEL="$DEEPANALYZE_DEFAULT_PROVIDER_LABEL"
-	export NEXT_PUBLIC_DEFAULT_PROVIDER_DESCRIPTION="$DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION"
-	export NEXT_PUBLIC_DEFAULT_MODEL_NAME="$DEEPANALYZE_DEFAULT_MODEL_NAME"
-	export NEXT_PUBLIC_STARTUP_MODE="$DEEPANALYZE_STARTUP_MODE"
-	export NEXT_PUBLIC_COMPUTE_BACKEND="$DEEPANALYZE_COMPUTE_BACKEND"
-}
-
-print_profile_summary() {
-	echo "Selected compute backend: $DEEPANALYZE_COMPUTE_BACKEND"
-	echo "Startup mode:            $DEEPANALYZE_STARTUP_MODE"
-	echo "Default model endpoint:   $DEEPANALYZE_DEFAULT_MODEL_BASE_URL"
-	echo "Default model name:       $DEEPANALYZE_DEFAULT_MODEL_NAME"
-	echo "Default provider type:    $DEEPANALYZE_DEFAULT_PROVIDER_TYPE"
-}
-
-warn_if_backend_mismatch() {
-	if [[ "$DEEPANALYZE_COMPUTE_BACKEND" == "mlx" ]]; then
-		if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
-			ask_continue "MLX profile is best for Apple Silicon (Darwin arm64)." || exit 1
-		fi
-	else
-		echo "CPU-only startup selected; local MLX autostart is disabled."
-	fi
-}
-
-print_banner
-
-BACKEND_ARG=""
-if [[ "${1:-}" == "--backend" ]]; then
-	BACKEND_ARG="$(normalize_backend "${2:-}")"
-elif [[ "${1:-}" == --backend=* ]]; then
-	BACKEND_ARG="$(normalize_backend "${1#--backend=}")"
+# Lifecycle belongs to the central manager, including manual stop and ownership.
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/." && pwd)"
+# The central recipe is CPU-only and never starts a local model.
+backend="${DEEPANALYZE_COMPUTE_BACKEND:-cpu}"
+if [[ $# -gt 0 ]]; then
+  case "$1" in
+    --help|-h)
+      [[ $# -eq 1 ]] || { echo "--help does not accept extra arguments" >&2; exit 64; }
+      echo "Usage: $0 [--backend cpu|remote|only_cpu|cpu_only|2]"
+      echo "Central lifecycle uses CPU-only mode; local MLX startup is unsupported."
+      exit 0 ;;
+    --backend)
+      [[ $# -eq 2 ]] || { echo "Use --backend cpu" >&2; exit 64; }
+      backend="$2" ;;
+    --backend=*)
+      [[ $# -eq 1 ]] || { echo "Unexpected extra arguments" >&2; exit 64; }
+      backend="${1#--backend=}" ;;
+    *) echo "Unknown argument: $1; use --help" >&2; exit 64 ;;
+  esac
 fi
-
-SELECTED_BACKEND=""
-if [[ -n "$BACKEND_ARG" ]]; then
-	SELECTED_BACKEND="$BACKEND_ARG"
-elif [[ -n "${DEEPANALYZE_COMPUTE_BACKEND:-}" ]]; then
-	SELECTED_BACKEND="$(normalize_backend "$DEEPANALYZE_COMPUTE_BACKEND")"
+backend="$(printf '%s' "$backend" | tr '[:upper:]' '[:lower:]')"
+case "$backend" in
+  cpu|remote|only_cpu|cpu_only|2) ;;
+  *) echo "Unsupported backend: $backend. Central lifecycle supports CPU-only mode; use --backend cpu." >&2; exit 64 ;;
+esac
+MANAGER_DIR="${DEV_DASHBOARD_HOME:-${HOME}/VS-CODE-PROJECT/dev-dashboard}"
+PYTHON_BIN="${MANAGER_DIR}/venv/bin/python3"
+SERVICE="${MANAGER_DIR}/local_service.py"
+SPEC="${PROJECT_ROOT}/scripts/dev-dashboard-service.json"
+if [[ ! -x "$PYTHON_BIN" || ! -f "$SERVICE" || ! -f "$SPEC" ]]; then
+  echo "Central lifecycle manager or project spec is unavailable." >&2
+  exit 78
 fi
-
-if [[ -z "$SELECTED_BACKEND" ]]; then
-	DEFAULT_BACKEND="$(detect_default_backend)"
-	echo "DeepAnalyze startup profile selection"
-	echo "1) Apple Silicon / MLX"
-	echo "2) ONLY CPU / Remote API"
-	if [[ "$DEFAULT_BACKEND" == "mlx" ]]; then
-		read -t 12 -p "Choose backend [1]: " CHOICE
-		CHOICE="${CHOICE:-1}"
-	else
-		read -t 12 -p "Choose backend [2]: " CHOICE
-		CHOICE="${CHOICE:-2}"
-	fi
-	SELECTED_BACKEND="$(normalize_backend "$CHOICE")"
-fi
-
-if [[ -z "$SELECTED_BACKEND" ]]; then
-	echo "Invalid backend choice. Use --backend mlx|cpu"
-	exit 1
-fi
-
-apply_backend_profile "$SELECTED_BACKEND"
-warn_if_backend_mismatch
-print_profile_summary
-
-cd "$SCRIPT_DIR/demo/chat" || exit 1
-exec bash start.sh
+exec "$PYTHON_BIN" "$SERVICE" start --spec "$SPEC"

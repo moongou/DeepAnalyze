@@ -3,6 +3,9 @@ import { normalizeWorkspaceFileUrl as normalizeArtifactUrl, workspaceFetchUrl } 
 import { isCurrentAnalysisCallback } from "@/lib/analysis-activity-clock";
 import { buildAnalysisRetry, createAnalysisRetryContext, type AnalysisRetryContext } from "@/lib/analysis-retry";
 import { buildTaskSelectionSubmission } from "@/lib/task-selection-submit";
+import { ReadableCodeBlock as CodeBlockView } from "@/components/analysis/ReadableCodeBlock";
+import { TaskExecutionPanel } from "@/components/analysis/TaskExecutionPanel";
+import { useTaskExecution } from "@/hooks/useTaskExecution";
 import { OfficeFilePreview } from "@/components/office-file-preview";
 import { AboutDialog } from "@/components/dialogs/AboutDialog";
 import { isOfficePreview } from "@/lib/office-preview";
@@ -95,6 +98,7 @@ import { useKnowledgeBase } from "@/hooks/useKnowledgeBase";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { isSuperUserUsername } from "@/lib/userRoles";
 import { getStoredAuthToken } from "@/lib/auth";
+import { shouldOpenTacticsSettings } from "@/lib/tactics";
 import { AgentIntroDialog } from "@/components/dialogs/AgentIntroDialog";
 import { SideGuidanceDialog } from "@/components/dialogs/SideGuidanceDialog";
 import { isAnalysisCancelled } from "@/lib/analysis-stream";
@@ -1033,118 +1037,6 @@ const normalizeComparableUrl = (value?: string | null) =>
     .replace(/\/+$/, "")
     .toLowerCase();
 
-type CodeBlockViewProps = {
-  language: string;
-  code: string;
-  showHeader?: boolean;
-  isDarkMode: boolean;
-  onEdit: (code: string) => void;
-};
-
-const CodeBlockView = memo(function CodeBlockView({
-  language,
-  code,
-  showHeader = false,
-  isDarkMode,
-  onEdit,
-}: CodeBlockViewProps) {
-  const { toast } = useToast();
-  const [isCollapsed, setIsCollapsed] = useState(false);
-  const [isCopied, setIsCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(code.trim());
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 1500);
-      toast({ description: "已复制代码" });
-    } catch {
-      toast({ description: "复制失败", variant: "destructive" });
-    }
-  };
-
-  const isLargeCode = code.length > 8000;
-
-  return (
-    <div className="code-block my-3 border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-      {showHeader && (
-        <div className="flex items-center justify-between bg-gray-50 dark:bg-gray-800 px-3 py-2 text-xs">
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setIsCollapsed(!isCollapsed)}
-              className="h-5 w-5 p-0 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-            >
-              {isCollapsed ? (
-                <ChevronRight className="h-3 w-3" />
-              ) : (
-                <ChevronDown className="h-3 w-3" />
-              )}
-            </Button>
-            <span className="text-gray-600 dark:text-gray-300">Code</span>
-            <span className="text-gray-500 font-mono">{language || "text"}</span>
-            {isLargeCode && (
-              <span className="text-[10px] text-gray-400">
-                （代码较长，已关闭高亮）
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleCopy}
-              className="h-5 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-            >
-              {isCopied ? (
-                <Check className="h-3 w-3" />
-              ) : (
-                <Copy className="h-3 w-3" />
-              )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onEdit(code.trim())}
-              className="h-5 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-            >
-              <Edit className="h-3 w-3" />
-            </Button>
-          </div>
-        </div>
-      )}
-      {!showHeader || !isCollapsed ? (
-        isLargeCode ? (
-          <pre className="m-0 p-3 text-xs overflow-x-auto whitespace-pre-wrap font-mono bg-transparent">
-            {code.trim()}
-          </pre>
-        ) : (
-          <SyntaxHighlighter
-            language={language || "text"}
-            style={isDarkMode ? oneDark : oneLight}
-            customStyle={{
-              margin: 0,
-              background: "transparent",
-              overflowX: "hidden",
-              whiteSpace: "pre-wrap",
-            }}
-            codeTagProps={{
-              style: {
-                fontFamily: "var(--font-mono)",
-                fontSize: "0.875rem",
-                whiteSpace: "pre-wrap",
-              },
-            }}
-          >
-            {code.trim()}
-          </SyntaxHighlighter>
-        )
-      ) : null}
-    </div>
-  );
-});
-
 type ChatMessageItemProps = {
   message: Message;
   messageIndex: number;
@@ -1450,14 +1342,17 @@ const StreamingSectionBody = memo(
     isComplete,
     renderSectionContent,
     renderExecuteContent,
+    renderCodeContent,
   }: {
     type: StructuredSectionType;
     content: string;
     isComplete: boolean;
     renderSectionContent: (content: string) => React.ReactNode;
     renderExecuteContent: (content: string, isComplete: boolean) => React.ReactNode;
+    renderCodeContent: (content: string, isComplete: boolean) => React.ReactNode;
   }) {
     if (!content.trim()) return null;
+    if (type === "Code") return <>{renderCodeContent(content, isComplete)}</>;
     if (!isComplete) {
       if (type === "TaskTree") {
         return (
@@ -1475,13 +1370,6 @@ const StreamingSectionBody = memo(
       }
       if (type === "Execute") {
         return <>{renderExecuteContent(content, false)}</>;
-      }
-      if (type === "Code") {
-        return (
-          <pre className="m-0 text-xs overflow-x-auto whitespace-pre-wrap font-mono">
-            {content}
-          </pre>
-        );
       }
       return (
         <div className="text-sm break-words whitespace-pre-wrap">{content}</div>
@@ -1545,7 +1433,8 @@ const StreamingSectionBody = memo(
     prev.content === next.content &&
     prev.isComplete === next.isComplete &&
     prev.renderSectionContent === next.renderSectionContent &&
-    prev.renderExecuteContent === next.renderExecuteContent
+    prev.renderExecuteContent === next.renderExecuteContent &&
+    prev.renderCodeContent === next.renderCodeContent
 );
 
 // 智能体行为原则配置
@@ -1697,6 +1586,11 @@ export function ThreePanelInterface() {
   const [showCaseFindingWorkbench, setShowCaseFindingWorkbench] = useState(false);
   const [showDatabaseRelationshipDialog, setShowDatabaseRelationshipDialog] = useState(false);
   const [systemSettingsTab, setSystemSettingsTab] = useState<SystemSettingsTab>("model");
+  useEffect(() => {
+    if (!shouldOpenTacticsSettings(window.location.search, isLoggedIn)) return;
+    setSystemSettingsTab("tactics");
+    setShowSystemSettings(true);
+  }, [isLoggedIn]);
   const [modelProviderConfig, setModelProviderConfig] = useState<ModelProviderConfig>(
     cloneModelProviderConfig()
   );
@@ -4155,6 +4049,7 @@ export function ThreePanelInterface() {
   ]);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false); // 是否正在分析中
+  const taskExecution = useTaskExecution(isLoggedIn ? currentUser || "" : "", sessionId, isAnalyzing || runtimeAnalysisRun?.status === "running");
   useEffect(() => {
     if (!isTyping && !isAnalyzing && runtimeAnalysisRun?.status !== "running" && isLoggedIn) {
       userWorkspace.syncArtifacts(workspaceArtifacts(workspaceTree as WorkspaceNode | null, currentUser || "", sessionId));
@@ -5773,6 +5668,11 @@ ${analysisContent}
   };
 
   const stopGeneration = () => {
+    if (conversationMode === "analysis") {
+      void taskExecution.cancelTrackedRun().catch(() => {
+        if (analysisScopeRef.current === `${currentUser || ""}:${sessionId}`) toast({ description: "本地请求已停止，后台任务停止确认暂不可用，请检查任务执行状态。", variant: "destructive" });
+      });
+    }
     runtimeTraceExcludeRunIdRef.current = runtimeAnalysisRun?.run_id || runtimeTraceExcludeRunIdRef.current;
     setRuntimeAnalysisRun(null);
     setRuntimeAnalysisEvents([]);
@@ -7197,6 +7097,7 @@ ${analysisContent}
                 key={index}
                 language={language || "python"}
                 code={code}
+                scope={`${currentUser}:${sessionId}`}
                 showHeader={!withinSection}
                 isDarkMode={isDarkMode}
                 onEdit={(c) => {
@@ -7283,7 +7184,7 @@ ${analysisContent}
         })}
       </div>
     );
-  }, [isDarkMode]);
+  }, [isDarkMode, currentUser, sessionId]);
 
   const renderSectionContent = useCallback(
     (content: string) => {
@@ -7291,6 +7192,19 @@ ${analysisContent}
     },
     [renderMarkdownContent]
   );
+
+  const renderCodeSectionContent = useCallback((content: string, complete: boolean) => {
+    // Preserve every fenced block and surrounding explanation in a completed section.
+    if (complete && content.includes("```")) return renderMarkdownContent(content, { withinSection: true });
+    const fenced = content.match(/^```(\w+)?\n([\s\S]*)$/);
+    const code = fenced ? fenced[2] : content;
+    return <CodeBlockView language={fenced?.[1] || "python"} code={code} complete={complete}
+      scope={`${currentUser}:${sessionId}`} isDarkMode={isDarkMode} onEdit={(original) => {
+        setCodeEditorContent(original);
+        setSelectedCodeSection(content);
+        setShowCodeEditor(true);
+      }} />;
+  }, [currentUser, sessionId, isDarkMode, renderMarkdownContent]);
 
   const renderExecuteSectionContent = useCallback(
     (content: string, isComplete: boolean) => {
@@ -7866,6 +7780,7 @@ ${analysisContent}
                   isComplete={isComplete}
                   renderSectionContent={renderSectionContent}
                   renderExecuteContent={renderExecuteSectionContent}
+                  renderCodeContent={renderCodeSectionContent}
                 />
               </div>
             )}
@@ -7900,7 +7815,7 @@ ${analysisContent}
 
       return <>{parts}</>;
     },
-    [collapsedSections, renderMarkdownContent, renderSectionContent]
+    [collapsedSections, renderMarkdownContent, renderSectionContent, renderCodeSectionContent, renderExecuteSectionContent]
   );
 
   const renderMessageWithSections = useCallback((
@@ -8133,18 +8048,14 @@ ${analysisContent}
                   <Download className="h-3 w-3" />
                 </Button>
               )}
-              {(match.type === "Code" ||
-                match.type === "Analyze" ||
+              {(match.type === "Analyze" ||
                 match.type === "Understand") && (
                   <>
                     <Button
                       variant="ghost"
                       size="sm"
                       onClick={async () => {
-                        const text =
-                          match.type === "Code"
-                            ? extractCode(match.content)
-                            : match.content;
+                        const text = match.content;
                         const ok = await copyToClipboard(text.trim());
                         toast({
                           description: ok ? "已复制" : "复制失败",
@@ -8155,21 +8066,6 @@ ${analysisContent}
                     >
                       <Copy className="h-3 w-3" />
                     </Button>
-                    {match.type === "Code" && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          const code = extractCode(match.content);
-                          setCodeEditorContent(code);
-                          setSelectedCodeSection(match.content);
-                          setShowCodeEditor(true);
-                        }}
-                        className="h-5 px-2 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
-                      >
-                        <Edit className="h-3 w-3" />
-                      </Button>
-                    )}
                   </>
                 )}
               {match.type === "Execute" && (
@@ -8277,7 +8173,7 @@ ${analysisContent}
                     </div>
                   </div>
                 );
-              })() : match.type === "Execute" ? renderExecuteSectionContent(sectionBody, true) : renderSectionContent(sectionBody)}
+              })() : match.type === "Execute" ? renderExecuteSectionContent(sectionBody, true) : match.type === "Code" ? renderCodeSectionContent(sectionBody, true) : renderSectionContent(sectionBody)}
               {fileGallery}
             </div>
           )}
@@ -8300,7 +8196,7 @@ ${analysisContent}
     }
 
     return <>{parts}</>;
-  }, [collapsedSections, isTyping, renderMarkdownContent, renderSectionContent, renderExecuteSectionContent, toast]);
+  }, [collapsedSections, isTyping, renderMarkdownContent, renderSectionContent, renderCodeSectionContent, renderExecuteSectionContent, toast]);
 
   // 根据完整内容自动折叠：除最后一个块外全部折叠
   const autoCollapseForContent = useCallback(
@@ -8653,6 +8549,7 @@ ${analysisContent}
       confirmedSelectedDbSourceIds?: string[];
       confirmedAnalysisMode?: string;
       confirmedConversationMode?: "analysis" | "chat";
+      taskPlan?: { tasks: TaskTreeNode[] };
       // 续传重试：把 messageText 作为「系统续传指令」发送，但不计入用户历史输入
       isRetry?: boolean;
     }
@@ -8794,6 +8691,7 @@ ${analysisContent}
           strategy: analysisStrategy,
           analysis_mode: modeForRequest,
           conversation_mode: roleForRequest,
+          ...(options?.taskPlan && !isChatRequest ? { task_plan: options.taskPlan } : {}),
           analysis_language: analysisLanguage,
           report_types: effectiveReportTypes,
           selected_database_sources: databaseSourcesForRequest,
@@ -10676,6 +10574,8 @@ ${analysisContent}
                 {!showCodeEditor && conversationMode === "chat" ? (
                   <div className="p-4 text-sm leading-7 text-muted-foreground">当前为“只是聊天”。可以了解系统功能及已选数据源的已保存结构、数据字典和离线知识；不会执行查询、代码或生成风险分析任务。需要取数和编制报告时，请切换“执行分析”。</div>
                 ) : !showCodeEditor ? (
+                  <>
+                  <TaskExecutionPanel execution={taskExecution} />
                   <AnalysisRuntimeSidebar
                     run={runtimeAnalysisRun}
                     events={runtimeAnalysisEvents}
@@ -10687,6 +10587,7 @@ ${analysisContent}
                       setShowSystemSettings(true);
                     }}
                   />
+                  </>
                 ) : (
                   <div
                     className="editor-container flex flex-1 min-h-0 flex-col overflow-hidden p-4"

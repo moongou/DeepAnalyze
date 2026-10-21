@@ -945,7 +945,7 @@ export function SystemSettingsDialog({
               <TabsTrigger value="knowledge">知识库设置</TabsTrigger>
               <TabsTrigger value="marketplace">工具与技能</TabsTrigger>
               <TabsTrigger value="dictionary">数据字典</TabsTrigger>
-              <TabsTrigger value="tactics">战法生成</TabsTrigger>
+              <TabsTrigger value="tactics">战法库与生成</TabsTrigger>
               <TabsTrigger value="history">分析历史</TabsTrigger>
               <TabsTrigger value="runtime">运行诊断</TabsTrigger>
               {isSuperUser ? <TabsTrigger value="loginActivity">登录管理</TabsTrigger> : null}
@@ -2546,7 +2546,7 @@ export function SystemSettingsDialog({
                 : systemSettingsTab === "dictionary"
                   ? "数据字典：离线知识、已确认融合字典、当前数据库结构"
                 : systemSettingsTab === "tactics"
-                  ? "战法生成：草稿审核发布后供后续分析参考"
+                  ? "战法库：查看、编辑、版本记录、导入导出；审核发布后供分析参考"
                 : systemSettingsTab === "history"
                   ? `已加载分析历史 ${analysisHistoryRuns.length} 条`
                 : systemSettingsTab === "marketplace"

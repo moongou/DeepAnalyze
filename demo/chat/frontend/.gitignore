@@ -82,6 +82,7 @@ web_modules/
 
 # Next.js build output
 .next
+.next-task-e2e/
 out
 
 # Nuxt.js build / generate output

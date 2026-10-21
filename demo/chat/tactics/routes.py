@@ -17,6 +17,8 @@ from .documents import add_sources, MAX_SOURCE_BYTES
 from .learning import learn, validate_request
 from .store import TacticsStore
 from .formats import TEXT_PREVIEW_FORMATS
+from .compose import MAX_COMPOSE_BODY
+from .compose_routes import create_compose_router
 
 LOG = logging.getLogger(__name__)
 BODY_MAX = MAX_ARCHIVE_BYTES + 1024 * 1024
@@ -30,7 +32,8 @@ class TacticsBodyLimitMiddleware:
         path = scope.get('path','')
         if scope['type']!='http' or not any(path.startswith(p+'/') or path==p for p in ('/api/tactics','/v1/tactics')):
             return await self.app(scope,receive,send)
-        maximum = BODY_MAX if path.endswith(('/sources','/import')) else 1024*1024
+        maximum = (MAX_COMPOSE_BODY if path.endswith('/compose') else
+                   BODY_MAX if path.endswith(('/sources','/import')) else 1024*1024)
         error = _declared_body_error(scope,maximum)
         if error:
             return await error(scope,receive,send)
@@ -98,6 +101,7 @@ def create_tactics_router(resolve_user,root_for,generate_text):
     rate = make_rate_limiter()
     active, previews = {}, {}
     router = APIRouter(prefix='/api/tactics',tags=['tactics'],route_class=SafeRoute)
+    router.include_router(create_compose_router(resolve_user, generate_text))
 
     async def private(request: Request):
         owner = resolve_user(request)

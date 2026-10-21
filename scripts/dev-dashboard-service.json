@@ -2,28 +2,23 @@
   "id": "guanyu-workbench",
   "dir": "/Users/m4max/IdeaProjects/DeepAnalyze",
   "cmd": [
-    "bash",
-    "-lc",
-    "./start.sh --backend cpu && for _ in $(seq 1 30); do lsof -tiTCP:4000 -sTCP:LISTEN >/dev/null 2>&1 && break; sleep 1; done && while lsof -tiTCP:4000 -sTCP:LISTEN >/dev/null 2>&1; do sleep 5; done"
+    "/Users/m4max/VS-CODE-PROJECT/dev-dashboard/venv/bin/python3",
+    "/Users/m4max/VS-CODE-PROJECT/dev-dashboard/stack_runner.py",
+    "--id",
+    "guanyu-workbench",
+    "--root",
+    "/Users/m4max/IdeaProjects/DeepAnalyze"
   ],
+  "lifecycle_control": "manual",
+  "lifecycle_version": 2,
   "env": {
-    "DEV_DASHBOARD_SERVICE_CHILD": "1"
+    "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   },
+  "port": 4000,
   "ports": [
-    4000,
     8200,
     8100
   ],
-  "stop_cmd": [
-    "/usr/bin/env",
-    "DEV_DASHBOARD_SERVICE_CHILD=1",
-    "bash",
-    "stop.sh"
-  ],
-  "recovery_cmd": [
-    "/usr/bin/env",
-    "DEV_DASHBOARD_SERVICE_CHILD=1",
-    "bash",
-    "stop.sh"
-  ]
+  "startup_timeout": 120,
+  "persistent_target": true
 }

@@ -107,7 +107,6 @@ export function YutuPanel({
                   备份与恢复
                 </Button>
               </div>
-              <span className="text-xs text-gray-500">共 {yutuRecords.length} 条记录</span>
             </div>
           )}
 

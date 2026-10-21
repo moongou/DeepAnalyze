@@ -5,6 +5,8 @@ from artifact_paths import normalize_artifact_literals, build_artifact_context
 from execution_progress import run_with_progress
 from llm_stream_progress import StreamProgress, content_wait_timeout
 from task_tree_protocol import TaskTreeStream, parse_task_tree, task_tree_action
+from analysis_task_runtime import AnalysisTaskRuntime, ControlStream, replace_task_coverage
+from task_execution import TaskExecutionStore, LedgerError
 from typing import Optional, List, Dict, Any, Tuple
 import json
 import logging
@@ -639,6 +641,8 @@ def execute_code_safe(
             env=child_env,
         )
         output = (completed.stdout or "") + (completed.stderr or "")
+        if completed.returncode != 0:
+            return f"[Error]: Python process exited with exit code {completed.returncode}\n{output}"
         return output
     except subprocess.TimeoutExpired:
         return f"[Timeout]: execution exceeded {timeout_sec} seconds"
@@ -1419,7 +1423,10 @@ def execute_r_code_safe(code_str: str, workspace_dir: str = None, timeout_sec: i
             timeout=timeout_sec,
             env=child_env,
         )
-        return (completed.stdout or "") + (completed.stderr or "")
+        output = (completed.stdout or "") + (completed.stderr or "")
+        if completed.returncode != 0:
+            return f"[R Error]: R process exited with exit code {completed.returncode}\n{output}"
+        return output
     except subprocess.TimeoutExpired:
         return f"[R Timeout]: execution exceeded {timeout_sec} seconds"
     except Exception as exc:
@@ -1543,7 +1550,7 @@ DEFAULT_PROVIDER_TYPE = (os.getenv("DEEPANALYZE_DEFAULT_PROVIDER_TYPE", "deepana
 DEFAULT_PROVIDER_LABEL = (os.getenv("DEEPANALYZE_DEFAULT_PROVIDER_LABEL", "DeepAnalyze 默认") or "DeepAnalyze 默认").strip()
 DEFAULT_PROVIDER_DESCRIPTION = (os.getenv("DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPTION", "DeepAnalyze 默认服务") or "DeepAnalyze 默认服务").strip()
 DEFAULT_PROVIDER_API_KEY = (os.getenv("DEEPANALYZE_DEFAULT_MODEL_API_KEY", "") or "").strip()
-MAX_AGENT_ROUNDS = 30
+MAX_AGENT_ROUNDS = 100
 MAX_EMPTY_LLM_ROUNDS = 3
 ANALYSIS_HISTORY_STALE_RUNNING_MS = 120000
 LLM_RETRY_MAX_ATTEMPTS = 3
@@ -1579,6 +1586,7 @@ WORKSPACE_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "w
 PROJECTS_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects")
 CONFIG_BASE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs")
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deepanalyze.db")
+TASK_EXECUTION_STORE = TaskExecutionStore(CONFIG_BASE_DIR)
 case_finding_service = CaseFindingService(CONFIG_BASE_DIR, WORKSPACE_BASE_DIR)
 haisee_handoff_store = HaiSeeHandoffStore()
 
@@ -4892,7 +4900,7 @@ def _is_analysis_resume_instruction(text: str) -> bool:
 
 def _build_task_execution_protocol(analysis_mode, messages) -> str:
     if str(analysis_mode).lower() != "interactive":
-        return '当前为自动分析：不要输出TaskTree或等待任务选择；持续执行查询、分析、图表和报告，最终输出<Answer>。'
+        return '当前为自动分析：先输出合法TaskTree登记任务及每个叶任务的独立验收条件，随后自动继续；不要等待用户选择。按账本执行查询、分析、图表和报告，经逐项验收后输出<Answer>。'
     if _has_user_task_selection(messages):
         return (
             '当前交互任务已确认，已进入执行阶段。以用户原始目标和已确认任务的条件、顺序与层级为准。'
@@ -9527,6 +9535,8 @@ def bot_stream(
     selected_database_sources=None,
     source_selection_explicit=False,
     knowledge_username=None,
+    task_plan=None,
+    task_runtime_ref=None,
 ):
     analysis_language = normalize_analysis_language(analysis_language)
 
@@ -10293,6 +10303,20 @@ def bot_stream(
     sql_materialized_this_run = False
     waiting_for_task_selection = False
     invalid_tasktree_rounds = 0
+    task_runtime = None
+    if knowledge_username:
+        try:
+            task_runtime = AnalysisTaskRuntime(
+                TASK_EXECUTION_STORE, knowledge_username, session_id,
+                history_recorder.run_id, WORKSPACE_DIR, plan=task_plan,
+            )
+            if task_runtime_ref is not None:
+                task_runtime_ref["runtime"] = task_runtime
+        except (ValueError, OSError):
+            logging.getLogger(__name__).exception("Task tracking could not start")
+            history_recorder.finalize(status="failed", message="任务账本无法初始化", details={})
+            yield "<Answer>任务计划无法安全恢复，请检查任务计划或保存状态后重试。</Answer>"
+            return
     while not finished and round_count < MAX_AGENT_ROUNDS:
         round_count += 1
         history_recorder.log(
@@ -10337,6 +10361,7 @@ def bot_stream(
             {"role": "system", "content": build_artifact_context(Path(WORKSPACE_DIR))},
             *dialect_contexts,
             *messages,
+            *([{"role": "system", "content": task_runtime.prompt()}] if task_runtime else []),
         ])
         stop_sequences = [
             "</Code>",
@@ -10446,7 +10471,7 @@ def bot_stream(
             break
 
         cur_res = ""
-        tasktree_stream = TaskTreeStream()
+        tasktree_stream = ControlStream() if task_runtime else TaskTreeStream()
         last_finish_reason = None
         saw_final_answer_this_round = False
         stream_chunk_count = 0
@@ -10723,7 +10748,23 @@ def bot_stream(
             raw_tree = re.split(r"<tasktree>", cur_res, flags=re.IGNORECASE)[1]
             raw_tree = re.split(r"</tasktree>", raw_tree, flags=re.IGNORECASE)[0]
             parsed_tree = parse_task_tree(raw_tree)
+            if task_runtime and parsed_tree and not task_runtime.validate_plan(parsed_tree):
+                parsed_tree = None
             action = task_tree_action(analysis_mode, _has_user_task_selection(messages), bool(parsed_tree))
+            if task_runtime and action == "continue" and task_runtime.ledger is None:
+                try:
+                    task_runtime.accept_plan(parsed_tree)
+                    history_recorder.log(stage="tasks", event="task_plan_registered", status="running",
+                                         message="结构化任务计划已登记", details={"round": round_count})
+                    messages.append({"role": "user", "content": "任务计划已登记，请用TaskProgress开始首个叶任务，不等待再次确认。"})
+                except (ValueError, TypeError):
+                    invalid_tasktree_rounds += 1
+                    messages.append({"role": "user", "content": "计划或验收条件无效；父节点仅分组，各叶任务须分别列出requirements，请重新输出合法TaskTree。"})
+                    if invalid_tasktree_rounds >= 2:
+                        history_final_status = "warning"
+                        history_final_message = "任务计划两次未通过校验，未执行分析"
+                        finished = True
+                continue
             if action == "wait":
                 tree_block = "<TaskTree>" + json.dumps(parsed_tree, ensure_ascii=False) + "</TaskTree>"
                 assistant_reply += tree_block
@@ -10751,6 +10792,18 @@ def bot_stream(
                 history_recorder.log(stage="planner", event="tasktree_ignored_during_execution",
                                      status="running", message="continue analysis without interactive pause", details={})
             continue
+
+        if task_runtime:
+            progress_error = task_runtime.apply_progress(cur_res)
+            if progress_error:
+                messages.append({"role": "user", "content": progress_error + "。按服务端账本修正，不要重新规划已确认任务。"})
+                history_recorder.log(stage="tasks", event="task_progress_rejected", status="warning",
+                                     message=progress_error, details={"round": round_count})
+                if task_runtime.protocol_errors >= 4:
+                    history_final_status = "warning"
+                    history_final_message = "任务协议多次未通过，已保留未完成状态"
+                    finished = True
+                continue
 
         has_dictionary_open = re.search(r"<datadictionary>", cur_res, re.IGNORECASE) is not None
         has_dictionary_close = re.search(r"</datadictionary>", cur_res, re.IGNORECASE) is not None
@@ -10807,6 +10860,18 @@ def bot_stream(
                 )
                 continue
 
+            execution_task_id = ""
+            if task_runtime:
+                try:
+                    execution_task_id = task_runtime.execution_task()
+                except (ValueError, OSError) as task_error:
+                    task_runtime.protocol_errors += 1
+                    messages.append({"role": "user", "content": str(task_error)[:300] + "。先按账本登记TaskProgress，再执行代码。"})
+                    if task_runtime.protocol_errors >= 4:
+                        history_final_status = "warning"
+                        history_final_message = "任务执行归属未通过校验，未继续执行代码"
+                        finished = True
+                    continue
             executable_blocks = _extract_executable_blocks(cur_res)
             if executable_blocks:
                 messages.append({"role": "assistant", "content": cur_res})
@@ -10838,7 +10903,12 @@ def bot_stream(
                     if not code_str:
                         continue
 
+                    if task_runtime:
+                        task_runtime.execution_task()
                     execution_started_ts = time_module.time()
+                    raw_code_archive = {}
+                    if task_runtime and code_language == "python":
+                        raw_code_archive = task_runtime.save_code(raw_code_str, round_count, block_index)
                     if code_language == "python":
                         if (
                             active_sources
@@ -10867,7 +10937,9 @@ def bot_stream(
                             "language": code_language,
                             "raw_language": executable_block.get("raw_language") or "",
                             "code_chars": len(code_str),
-                            "code_preview": _truncate_history_text(code_str, 700),
+                            "code_preview": _truncate_history_text(raw_code_str, 700),
+                            "task_id": execution_task_id,
+                            **raw_code_archive,
                             "block_index": block_index,
                             "block_count": total_executable_blocks,
                             "sql_source_id": (
@@ -11048,6 +11120,19 @@ def bot_stream(
                             "block_count": total_executable_blocks,
                         },
                     )
+                    if task_runtime:
+                        failure = bool(error_info.get("has_error")) or bool(re.search(
+                            r"(?:Traceback \(most recent|\[(?:SQL Error|R Error|R Timeout|Timeout|SQL-first Guard|Error)\]|^Error:)", str(exe_output or ""), re.M))
+                        evidence = task_runtime.record_execution(
+                            execution_task_id, round_count, block_index, code_language,
+                            str(exe_output or ""), failure, artifact_paths,
+                        )
+                        messages.append({"role": "user", "content":
+                            "服务端执行证据：" + json.dumps({"id": evidence["id"], "task_id": execution_task_id,
+                            "success": evidence["success"], "artifacts": evidence["artifacts"]}, ensure_ascii=False)})
+                        history_recorder.log(stage="tasks", event="task_execution_evidence", status="running",
+                            message="执行结果已绑定任务，等待逐项验收", details={"task_id": execution_task_id,
+                            "evidence_id": evidence["id"], "round": round_count, "block_index": block_index})
                     assistant_reply += full_execution_block
                     yield full_execution_block
                     messages.append(
@@ -11074,11 +11159,30 @@ def bot_stream(
                         initial_workspace.update(new_files)
 
                 if saw_final_answer_this_round:
-                    finished = True
+                    if task_runtime:
+                        accepted, answer = task_runtime.final_answer(cur_res)
+                        if accepted:
+                            assistant_reply += answer
+                            yield answer
+                        else:
+                            messages.append({"role": "user", "content": answer})
+                        finished = accepted
+                    else:
+                        finished = True
 
                 continue
 
         if saw_final_answer_this_round:
+            if task_runtime:
+                accepted, answer = task_runtime.final_answer(cur_res)
+                if not accepted:
+                    messages.append({"role": "user", "content": answer})
+                    continue
+                assistant_reply += answer
+                yield answer
+                if not task_runtime.all_completed():
+                    history_final_status = "warning"
+                    history_final_message = "任务尚有未验收要求，已交付明确的部分结果"
             if cur_res.strip():
                 messages.append({"role": "assistant", "content": cur_res})
                 history_recorder.log(
@@ -11173,6 +11277,11 @@ def bot_stream(
                 )
                 md_text += "\n\n" + (assistant_reply or "")
 
+            if task_runtime:
+                md_text = replace_task_coverage(md_text, task_runtime.coverage_markdown())
+                if best_generated_report_md is not None:
+                    task_runtime.write_report_coverage(best_generated_report_md, md_text)
+
             cover_note = _build_report_cover_note(report_history, analysis_language=analysis_language)
 
             generated_image_names = _collect_generated_image_names(GENERATED_DIR)
@@ -11189,6 +11298,8 @@ def bot_stream(
                 if new_pdf_paths:
                     latest_pdf_path = max(new_pdf_paths, key=lambda path: path.stat().st_mtime)
                     if _enhance_pdf_report_in_place(latest_pdf_path, md_text, cover_note=cover_note):
+                        if task_runtime:
+                            task_runtime.refresh_report_artifact(latest_pdf_path)
                         history_recorder.log(
                             stage="report",
                             event="report_pdf_enhanced_in_place",
@@ -11291,6 +11402,8 @@ def bot_stream(
     if not final_has_answer and not waiting_for_task_selection:
         fallback_reason = history_final_message or "analysis finished without a complete </Answer> block"
         fallback_answer_block = _build_missing_conclusion_answer(fallback_reason, analysis_language)
+        if task_runtime:
+            _, fallback_answer_block = task_runtime.final_answer(fallback_answer_block, allow_retry=False)
         assistant_reply += fallback_answer_block
         yield fallback_answer_block
         final_has_answer = True
@@ -11332,6 +11445,13 @@ def bot_stream(
                 },
             )
 
+    if task_runtime and not waiting_for_task_selection:
+        if not task_runtime.all_completed():
+            history_final_status = "warning" if history_final_status == "completed" else history_final_status
+            history_final_message = "部分任务尚未通过验收；报告存在不代表全部任务完成"
+        if task_runtime_ref is not None:
+            task_runtime_ref["finished"] = True
+        task_runtime.finish()
     history_recorder.finalize(
         status=history_final_status,
         message=history_final_message,
@@ -11394,6 +11514,9 @@ async def chat(request: Request, body: dict = Body(...)):
             chat_body, get_current_user_from_token(request), _get_user_config_dir,
             normalize_model_provider_config, _resolve_saved_model_provider,
         )
+    task_plan = body.get("task_plan")
+    if task_plan is not None and (not isinstance(task_plan, dict) or parse_task_tree(json.dumps(task_plan, ensure_ascii=False)) is None):
+        raise HTTPException(status_code=422, detail="任务计划或验收条件无效。")
     messages = body.get("messages", [])
     workspace = body.get("workspace", [])
     session_id = body.get("session_id", "default")
@@ -11402,6 +11525,10 @@ async def chat(request: Request, body: dict = Body(...)):
         get_current_user_from_token(request),
         canonicalize_username(username) if isinstance(username, str) else "",
     )
+    if task_plan is not None and not knowledge_username:
+        raise HTTPException(status_code=403, detail="任务计划必须属于当前登录账户。")
+    if get_current_user_from_token(request) and not knowledge_username:
+        raise HTTPException(status_code=403, detail="分析账户必须与当前登录账户一致。")
     strategy = body.get("strategy", "聚焦诉求")
     temperature = body.get("temperature", None)  # Optional: user can override temperature
     analysis_mode = body.get("analysis_mode", "full_agent")
@@ -11417,7 +11544,9 @@ async def chat(request: Request, body: dict = Body(...)):
     # 动态构建 workspace 目录，确保能正确识别当前 session 的文件
     actual_workspace_dir = get_session_workspace(session_id, username)
 
-    def generate():
+    task_runtime_ref = {}
+
+    def generate_content():
         for delta_content in bot_stream(
             messages,
             workspace,
@@ -11432,6 +11561,8 @@ async def chat(request: Request, body: dict = Body(...)):
             selected_database_sources,
             source_selection_explicit,
             knowledge_username=knowledge_username,
+            task_plan=task_plan,
+            task_runtime_ref=task_runtime_ref,
         ):
             # print(delta_content)
             chunk = {
@@ -11461,6 +11592,17 @@ async def chat(request: Request, body: dict = Body(...)):
             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
         }
         yield json.dumps(end_chunk) + "\n"
+
+    def generate():
+        try:
+            yield from generate_content()
+        finally:
+            runtime = task_runtime_ref.get("runtime")
+            if runtime and not task_runtime_ref.get("finished"):
+                try:
+                    runtime.cancel("分析连接已结束，未验收任务保留供恢复")
+                except (ValueError, OSError):
+                    logging.getLogger(__name__).exception("Task cancellation could not be recorded")
 
     return StreamingResponse(
         generate(),
@@ -19528,6 +19670,10 @@ app.include_router(create_runtime_diagnostics_router(
     resolve_user=get_current_user_from_token,
     version=(Path(__file__).resolve().parents[2] / "VERSION").read_text().strip(),
 ))
+
+
+from analysis_execution_api import create_analysis_execution_router
+app.include_router(create_analysis_execution_router(get_current_user_from_token, TASK_EXECUTION_STORE))
 
 
 if __name__ == "__main__":

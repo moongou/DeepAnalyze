@@ -25,6 +25,7 @@ const fileServerTarget = stripTrailingSlash(
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...(process.env.DEEPANALYZE_NEXT_DIST_DIR ? { distDir: process.env.DEEPANALYZE_NEXT_DIST_DIR } : {}),
   env: {
     NEXT_PUBLIC_APP_VERSION: appVersion,
     NEXT_PUBLIC_APP_UPDATED_AT: releaseInfo.updatedAt,

@@ -1,8 +1,48 @@
+export interface TaskRequirement {
+  id: string;
+  description: string;
+  kind: 'execution' | 'artifact' | 'review';
+  text?: string;
+  artifact_suffix?: string;
+  columns?: string[];
+  min_rows?: number;
+  allow_empty?: boolean;
+  review_check?: string;
+  column?: string;
+}
+
 export interface TaskTreeNode {
   id: string;
   name: string;
   description: string;
   children?: TaskTreeNode[];
+  requirements?: TaskRequirement[];
+}
+
+function normalizeRequirements(value: unknown): TaskRequirement[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 30) throw new Error('Invalid requirements');
+  const ids = new Set<string>();
+  return value.map((item) => {
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim() || ids.has(item.id)) throw new Error('Invalid requirement id');
+    const description = item.description ?? item.text;
+    if (typeof description !== 'string' || !description.trim()) throw new Error('Invalid requirement description');
+    if (!['execution', 'artifact', 'review'].includes(item.kind)) throw new Error('Invalid requirement kind');
+    if (item.artifact_suffix !== undefined && typeof item.artifact_suffix !== 'string') throw new Error('Invalid artifact suffix');
+    if (item.columns !== undefined && (!Array.isArray(item.columns) || item.columns.some((column: unknown) => typeof column !== 'string'))) throw new Error('Invalid requirement columns');
+    if (item.min_rows !== undefined && (!Number.isInteger(item.min_rows) || item.min_rows < 0 || item.min_rows > 10_000_000)) throw new Error('Invalid minimum rows');
+    if (item.allow_empty !== undefined && typeof item.allow_empty !== 'boolean') throw new Error('Invalid empty-result acceptance');
+    for (const key of ['text', 'review_check', 'column']) if (item[key] !== undefined && typeof item[key] !== 'string') throw new Error('Invalid requirement text');
+    ids.add(item.id);
+    return { id: item.id, description, kind: item.kind,
+      ...(item.artifact_suffix !== undefined ? { artifact_suffix: item.artifact_suffix } : {}),
+      ...(item.columns !== undefined ? { columns: [...item.columns] } : {}),
+      ...(item.min_rows !== undefined ? { min_rows: item.min_rows } : {}),
+      ...(item.allow_empty !== undefined ? { allow_empty: item.allow_empty } : {}),
+      ...(item.text !== undefined ? { text: item.text } : {}),
+      ...(item.review_check !== undefined ? { review_check: item.review_check } : {}),
+      ...(item.column !== undefined ? { column: item.column } : {}) };
+  });
 }
 
 function normalizeNodes(value: unknown, ids: Set<string>, depth = 0): TaskTreeNode[] {
@@ -15,7 +55,9 @@ function normalizeNodes(value: unknown, ids: Set<string>, depth = 0): TaskTreeNo
     ids.add(id);
     const description = item.description ?? '';
     if (typeof description !== 'string') throw new Error('Invalid description');
-    return { id, name, description, children: normalizeNodes(item.children ?? [], ids, depth + 1) };
+    const requirements = normalizeRequirements(item.requirements);
+    return { id, name, description, children: normalizeNodes(item.children ?? [], ids, depth + 1),
+      ...(requirements !== undefined ? { requirements } : {}) };
   });
 }
 
