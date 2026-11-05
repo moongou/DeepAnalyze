@@ -204,13 +204,20 @@ async def plain_chat_response(body: dict, owner: str | None, root_for: Callable,
     if provider is not None and not isinstance(provider, dict):
         raise HTTPException(422, '模型配置格式无效。')
     try:
-        from hub_model_connections import runtime_model_provider
-        config = await asyncio.wait_for(asyncio.to_thread(
-            runtime_model_provider, owner, 'chat', root_for_user=root_for), 30)
+        raw_provider = provider if isinstance(provider, dict) and provider else None
+        if raw_provider is None:
+            raw_provider, _role = await asyncio.wait_for(
+                asyncio.to_thread(resolve_saved_provider, owner, 'chat'), 30)
+        config = normalize_provider(raw_provider)
         context = await asyncio.wait_for(asyncio.to_thread(build_context, Path(root_for(owner)), history[-1]['content'], selected), 30)
-        from hub_resources import openai_client
-        client = openai_client(task='chat', provider=config, asynchronous=True,
-                               timeout=max(1, MODEL_IDLE_SECONDS - 1))
+        headers = {key: value for key, value in (config.get('headers') or {}).items()
+                   if key.lower() != 'authorization'}
+        client = openai.AsyncOpenAI(
+            base_url=config['baseUrl'],
+            api_key=config.get('apiKey') or 'dummy',
+            default_headers=headers or None,
+            timeout=max(1, MODEL_IDLE_SECONDS - 1),
+        )
 
     except Exception as error:
         LOGGER.warning('Ordinary chat preparation failed', exc_info=True)

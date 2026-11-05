@@ -62,5 +62,5 @@ exports/
 generated/
 save_memory.md
 
-# Hub 本机接入身份（含 agent_key，不入库）
-.hub/agent.json
+# Agent Resource Hub 本机接入身份（本分支不使用，不入库）
+.hub/

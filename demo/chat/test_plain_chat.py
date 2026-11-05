@@ -136,9 +136,6 @@ def test_backend_mode_dispatch_keeps_analysis_default_and_rejects_unknown(monkey
         calls.append(('chat', args[1]))
         return 'ordinary-response'
     monkeypatch.setattr(plain_chat, 'plain_chat_response', ordinary)
-    import hub_model_connections
-    monkeypatch.setattr(hub_model_connections, 'runtime_model_provider',
-                        lambda *args, **kwargs: {'model': 'hub-route'})
     namespace = {'Request':Request, 'Body':Body, 'HTTPException':HTTPException,
                  'canonicalize_username':lambda owner:owner, 'get_current_user_from_token':lambda req:'alice',
                  '_get_user_config_dir':lambda owner:tmp_path/owner,
@@ -165,7 +162,6 @@ def test_backend_mode_dispatch_keeps_analysis_default_and_rejects_unknown(monkey
 
 def test_http_response_provider_options_and_authentication(monkeypatch,tmp_path):
     import plain_chat
-    import hub_resources
     from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
     app = FastAPI()
@@ -174,12 +170,7 @@ def test_http_response_provider_options_and_authentication(monkeypatch,tmp_path)
     def factory(**kwargs):
         created.append(kwargs)
         return client
-    monkeypatch.setattr(hub_resources,'openai_client',factory)
-    (tmp_path/'hub_resource_preferences.json').write_text(json.dumps({'model_resources':{'chat':'chat-model'}}))
-    class Hub:
-        def resolve(self,*args,**kwargs):
-            return {'candidates':[{'resource_id':'chat-model','eligible':True}]}
-    monkeypatch.setattr(hub_resources,'get_hub',lambda **kwargs:Hub())
+    monkeypatch.setattr(plain_chat.openai, 'AsyncOpenAI', factory)
     @app.post('/chat')
     async def route(request:Request,body:dict):
         return await plain_chat.plain_chat_response(body,request.headers.get('x-user'),lambda _:tmp_path,
@@ -193,8 +184,8 @@ def test_http_response_provider_options_and_authentication(monkeypatch,tmp_path)
         assert result.status_code==200
         assert result.headers['content-type'].startswith('application/x-ndjson')
         assert '普通回复' in result.text and 'LOCAL_SECRET' not in result.text
-        assert created[0]['asynchronous'] is True and created[0]['task']=='chat'
-        assert created[0]['provider']['hub_resource_id']=='chat-model'
+        assert created[0]['base_url']=='http://model.local/v1'
+        assert created[0]['api_key']=='LOCAL_SECRET'
         assert 'LOCAL_SECRET' not in str(client.kwargs['messages'])
         assert http.post('/chat',headers={'x-user':'alice'},json={**body,'temperature':5}).status_code==422
         assert http.post('/chat',headers={'x-user':'alice'},json={**body,'selected_database_sources':'all'}).status_code==422
@@ -242,10 +233,8 @@ def test_unavailable_local_metadata_is_explicit_and_chat_can_continue(tmp_path):
 
 def test_failed_provider_preparation_returns_safe_503(monkeypatch,tmp_path):
     from plain_chat import plain_chat_response
-    import hub_model_connections
     def broken(*args, **kwargs):
         raise ValueError('SECRET internal config')
-    monkeypatch.setattr(hub_model_connections, 'runtime_model_provider', broken)
     async def run():
         with pytest.raises(HTTPException) as error:
             await plain_chat_response({'username':'alice','messages':[{'role':'user','content':'你好'}]},'alice',lambda _:tmp_path,broken,lambda *_:({},'analysis'))
@@ -254,32 +243,20 @@ def test_failed_provider_preparation_returns_safe_503(monkeypatch,tmp_path):
     asyncio.run(run())
 
 
-def test_chat_invokes_saved_account_model_and_ignores_browser_reference(monkeypatch, tmp_path):
-    import hub_resources
+def test_chat_uses_saved_account_model_when_body_has_none(monkeypatch, tmp_path):
     import plain_chat
-    root = tmp_path/'alice'
-    root.mkdir()
-    (root/'hub_resource_preferences.json').write_text(json.dumps({'model_resources':{'chat':'owned-chat'}}))
-    calls = []
-    class Hub:
-        def resolve(self, capability, task=None):
-            assert task == 'chat'
-            return {'candidates':[{'resource_id':'owned-chat','eligible':True}]}
-        def invoke(self, capability, operation, payload, **kwargs):
-            calls.append(kwargs)
-            return {'success':True, 'resource_id':'owned-chat', 'actual_model':'chat-model',
-                    'result':{'content':'来自已选模型'}}
-    monkeypatch.setattr(hub_resources, 'get_hub', lambda **kwargs: Hub())
+    created = []
+    client = Client(Stream(['来自已选模型']))
+    monkeypatch.setattr(plain_chat.openai, 'AsyncOpenAI', lambda **kwargs: (created.append(kwargs), client)[1])
     async def run():
-        body={'username':'alice','messages':[{'role':'user','content':'你好'}],
-              'model_provider':{'hub_resource_id':'forged','hub_task':'analysis','apiKey':'SECRET'}}
+        body={'username':'alice','messages':[{'role':'user','content':'你好'}]}
         response = await plain_chat.plain_chat_response(body,'alice',lambda user:tmp_path/user,
-            lambda _: (_ for _ in ()).throw(AssertionError('legacy credentials must not be used')),
-            lambda *_: ({},'analysis'))
+            lambda item: item,
+            lambda *_: ({'baseUrl':'http://saved.local/v1','model':'saved-model','apiKey':'SAVED_KEY'},'chat'))
         text=''.join([chunk async for chunk in response.body_iterator])
-        assert '来自已选模型' in text and 'SECRET' not in text
+        assert '来自已选模型' in text and 'SAVED_KEY' not in text
     asyncio.run(run())
-    assert calls == [{'task':'chat','purpose':'business','resource_id':'owned-chat'}]
+    assert created[0]['base_url']=='http://saved.local/v1'
 
 
 def test_truncated_model_completion_is_not_marked_successful():

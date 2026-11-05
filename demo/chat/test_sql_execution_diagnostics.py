@@ -161,9 +161,8 @@ def test_non_postgresql_errors_do_not_receive_postgresql_advice(tmp_path, monkey
     assert engine.dispose_count == 1
 
 
-@pytest.mark.parametrize('mode', ['hub', 'maxcompute'])
 @pytest.mark.parametrize('fails', [False, True])
-def test_special_routes_do_not_create_local_sqlalchemy_engine(tmp_path, monkeypatch, mode, fails):
+def test_special_routes_do_not_create_local_sqlalchemy_engine(tmp_path, monkeypatch, fails):
     calls = []
     engine = FakeEngine()
     execute = load_executor(engine, monkeypatch)
@@ -174,10 +173,7 @@ def test_special_routes_do_not_create_local_sqlalchemy_engine(tmp_path, monkeypa
         return '[SQL OK] synthetic special route'
 
     execute.__globals__['_execute_sql_maxcompute'] = special_route
-    monkeypatch.setitem(sys.modules, 'hub_sql_runtime', SimpleNamespace(
-        execute_analysis=special_route))
-    source = {'id': 'fake', 'db_type': 'maxcompute' if mode == 'maxcompute' else 'postgresql',
-              'config': {'connection_mode': 'hub'} if mode == 'hub' else {}}
+    source = {'id': 'fake', 'db_type': 'maxcompute', 'config': {}}
 
     output = execute('SELECT 1', str(tmp_path), source)
 

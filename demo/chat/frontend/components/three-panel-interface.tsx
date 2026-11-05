@@ -99,8 +99,6 @@ import { useKnowledgeBase } from "@/hooks/useKnowledgeBase";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { isSuperUserUsername } from "@/lib/userRoles";
 import { getStoredAuthToken } from "@/lib/auth";
-import { hubDatabaseConfig, hubModelProvider, type HubSavedConnection } from "@/lib/hub-connections";
-import { useHubModels } from "@/hooks/useHubModels";
 import { shouldOpenTacticsSettings } from "@/lib/tactics";
 import { AgentIntroDialog } from "@/components/dialogs/AgentIntroDialog";
 import { SideGuidanceDialog } from "@/components/dialogs/SideGuidanceDialog";
@@ -517,9 +515,6 @@ interface SavedDatabaseConnection {
     quota_name?: string;
     endpoint_mode?: string;
     schema?: string;
-    connection_mode?: "local" | "hub";
-    hub_resource_id?: string;
-    hub_task?: string;
   };
 }
 
@@ -844,7 +839,6 @@ const buildDatabaseConnectionId = (
   config: Record<string, unknown>
 ) => {
   const normalizedType = normalizeDbTypeForRequest(dbType);
-  if (config.connection_mode === "hub") return `hub_${String(config.hub_resource_id || "").trim()}`;
   const dbName = sanitizeDbSourceToken(config.database);
   if (normalizedType === "sqlite") {
     return `db_${normalizedType}_${dbName || "local"}`;
@@ -880,7 +874,7 @@ const normalizeSavedDbConnections = (connections: unknown): SavedDatabaseConnect
       port: String(sourceConfig.port || "").trim(),
       user: String(sourceConfig.user || "").trim(),
       password: String(sourceConfig.password || ""),
-      database: String(sourceConfig.database || (sourceConfig.connection_mode === "hub" ? sourceConfig.hub_resource_id : "") || "").trim(),
+      database: String(sourceConfig.database || "").trim(),
       properties: String(sourceConfig.properties || sourceConfig.jdbc_properties || "").trim(),
       region: String(sourceConfig.region || sourceConfig.region_id || "").trim(),
       use_env_credentials: Boolean(sourceConfig.use_env_credentials),
@@ -889,12 +883,8 @@ const normalizeSavedDbConnections = (connections: unknown): SavedDatabaseConnect
       quota_name: String(sourceConfig.quota_name || "").trim(),
       endpoint_mode: String(sourceConfig.endpoint_mode || "").trim(),
       schema: String(sourceConfig.schema || "").trim(),
-      connection_mode: sourceConfig.connection_mode === "hub" ? "hub" as const : "local" as const,
-      hub_resource_id: String(sourceConfig.hub_resource_id || "").trim(),
-      hub_task: String(sourceConfig.hub_task || "analysis"),
     };
 
-    if (normalizedConfig.connection_mode === "hub" && !normalizedConfig.hub_resource_id) return;
     if (!normalizedConfig.database) {
       return;
     }
@@ -914,7 +904,7 @@ const normalizeSavedDbConnections = (connections: unknown): SavedDatabaseConnect
       id: uniqueId,
       dbType,
       label: String(source.label || "").trim() || defaultLabel,
-      config: normalizedConfig.connection_mode === "hub" ? hubDatabaseConfig({ ...normalizedConfig }) : normalizedConfig,
+      config: normalizedConfig,
     });
   });
 
@@ -973,7 +963,6 @@ const getFirstRemoteModelPreset = () =>
   MODEL_PROVIDER_PRESETS.find((item) => !item.isLocal) || MODEL_PROVIDER_PRESETS[0];
 
 const isLocalModelProvider = (config?: Partial<ModelProviderConfig> | null) => {
-  if (config?.providerType === "hub") return false;
   const baseUrl = String(config?.baseUrl || "").trim();
   return Boolean(config?.isLocal) || isLikelyLocalModelBaseUrl(baseUrl);
 };
@@ -1603,17 +1592,17 @@ export function ThreePanelInterface() {
     setSystemSettingsTab("tactics");
     setShowSystemSettings(true);
   }, [isLoggedIn]);
-  const hubModels = useHubModels(currentUser, isLoggedIn);
-  const [modelProviderConfig, setModelProviderConfig] = useState<ModelProviderConfig>(() => hubModelProvider("analysis"));
+  const [modelProviderConfig, setModelProviderConfig] = useState<ModelProviderConfig>(
+    cloneModelProviderConfig()
+  );
   const [modelProviderLibrary, setModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
-  const [vectorModelProviderConfig, setVectorModelProviderConfig] = useState<ModelProviderConfig>(() => hubModelProvider("analysis"));
+  const [vectorModelProviderConfig, setVectorModelProviderConfig] = useState<ModelProviderConfig>(
+    cloneModelProviderConfig()
+  );
   const [vectorModelProviderLibrary, setVectorModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
-  const [parsingModelProviderConfig, setParsingModelProviderConfig] = useState<ModelProviderConfig>(() => hubModelProvider("parser"));
-  useEffect(() => {
-    setModelProviderConfig(hubModels.providers.analysis);
-    setVectorModelProviderConfig(hubModels.providers.analysis);
-    setParsingModelProviderConfig(hubModels.providers.parser);
-  }, [hubModels.providers]);
+  const [parsingModelProviderConfig, setParsingModelProviderConfig] = useState<ModelProviderConfig>(
+    cloneModelProviderConfig()
+  );
   const [parsingModelProviderLibrary, setParsingModelProviderLibrary] = useState<Record<string, ModelProviderConfig>>({});
   const [serverDefaultProviderState, setServerDefaultProviderState] = useState<{
     baseUrl: string;
@@ -1718,8 +1707,6 @@ export function ThreePanelInterface() {
     fetchMaxComputeTables: handleFetchMaxComputeTables,
     buildPayload: buildDbRequestPayload,
     workspaceFilesRef,
-    applyHubVerification,
-    clearHubVerification,
   } = useDatabase({
     sessionId,
     currentUser,
@@ -1870,8 +1857,29 @@ export function ThreePanelInterface() {
         : "生成上传文件语义上下文；如已连接数据库会自动补充字段映射")
     : "请先上传数据文件；如已连接数据库，生成时会自动补充字段关联";
 
-  const activeHubModel = hubModels.provider(conversationMode === "chat" ? "chat" : "analysis");
-  const isModelProviderConfigured = activeHubModel.enabled === true;
+  const isModelProviderConfigured = useMemo(() => {
+    const normalized = normalizeModelProviderEntry(modelProviderConfig);
+    const baseUrl = String(normalized.baseUrl || "").trim();
+    const modelName = String(normalized.model || "").trim();
+    if (!baseUrl || !modelName || modelName === "your-model-name") {
+      return false;
+    }
+
+    if (isCpuOnlyStartupMode && isLocalModelProvider(normalized)) {
+      return false;
+    }
+
+    const providerType = String(normalized.providerType || "").toLowerCase();
+    const requiresApiKey =
+      !normalized.isLocal && !["deepanalyze", "ollama"].includes(providerType);
+    const isServerManagedRemoteProvider =
+      normalizeComparableUrl(baseUrl) === normalizeComparableUrl(serverDefaultProviderState.baseUrl) &&
+      serverDefaultProviderState.hasApiKey;
+    if (requiresApiKey && !String(normalized.apiKey || "").trim() && !isServerManagedRemoteProvider) {
+      return false;
+    }
+    return true;
+  }, [isCpuOnlyStartupMode, modelProviderConfig, serverDefaultProviderState]);
 
   useEffect(() => {
     if (!isCpuOnlyStartupMode) {
@@ -3095,14 +3103,6 @@ export function ThreePanelInterface() {
     setSourceSelectionExplicit(true);
   }, []);
 
-  const handleHubDatabaseSaved = useCallback((connection: HubSavedConnection) => {
-    const savedItem = normalizeSavedDbConnections([connection])[0];
-    if (!savedItem) return;
-    rememberDatabaseConnection(savedItem);
-    handleDbTypeChange(savedItem.dbType);
-    setDbConfig({ host: "", port: "", user: "", password: "", ...hubDatabaseConfig({ ...savedItem.config }) });
-  }, [rememberDatabaseConnection, handleDbTypeChange, setDbConfig]);
-
   const handleSaveDatabaseConfig = useCallback(async (options?: { silent?: boolean }) => {
     const username = (currentUser || "default").trim() || "default";
     const scope = analysisScopeRef.current;
@@ -3115,10 +3115,9 @@ export function ThreePanelInterface() {
       database: (dbConfig.database || "").trim(),
     };
     try {
-      const normalizedConfig = dbConfig.connection_mode === "hub" ? hubDatabaseConfig({ ...dbConfig }) : localConfig;
+      const normalizedConfig = localConfig;
       const connectionId = buildDatabaseConnectionId(normalizedType, { ...normalizedConfig });
-      const label = dbConfig.connection_mode === "hub" ? `Hub / ${normalizedConfig.database}`
-        : normalizedType === "sqlite" ? `${normalizedType}@${normalizedConfig.database}`
+      const label = normalizedType === "sqlite" ? `${normalizedType}@${normalizedConfig.database}`
         : `${normalizedType}@${localConfig.user || "anonymous"}@${localConfig.host}:${localConfig.port}/${normalizedConfig.database}`;
       const response = await fetch(API_URLS.CONFIG_DATABASES_SAVE, {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${getStoredAuthToken()}` },
@@ -3139,11 +3138,11 @@ export function ThreePanelInterface() {
 
   const prevDbTestedRef = useRef(false);
   useEffect(() => {
-    if (isDbTested && !prevDbTestedRef.current && dbConfig.connection_mode !== "hub") {
+    if (isDbTested && !prevDbTestedRef.current) {
       void handleSaveDatabaseConfig({ silent: true });
     }
     prevDbTestedRef.current = isDbTested;
-  }, [isDbTested, handleSaveDatabaseConfig, dbConfig.connection_mode]);
+  }, [isDbTested, handleSaveDatabaseConfig]);
 
   const handleApplySavedDbConnection = useCallback((connectionId: string) => {
     const target = savedDbConnections.find((item) => item.id === connectionId);
@@ -3167,9 +3166,6 @@ export function ThreePanelInterface() {
       quota_name: target.config.quota_name || "",
       endpoint_mode: target.config.endpoint_mode || "",
       schema: target.config.schema || "",
-      connection_mode: target.config.connection_mode || "local",
-      hub_resource_id: target.config.hub_resource_id || "",
-      hub_task: target.config.hub_task || "analysis",
     }));
 
     setSelectedDbSourceIds((prev) => {
@@ -5876,8 +5872,99 @@ ${analysisContent}
       setIsRightPanelDocked(savedRightDockedState === "true");
     }
 
-    // Hub model references are loaded from the authenticated account by useHubModels.
-    // Legacy supplier caches remain available for an explicit migration outside this flow.
+    const applyLoadedRoleState = (role: ModelConfigRole, roleState?: Partial<ModelProviderRoleState> | null) => {
+      const resolved = resolveModelRoleState(roleState, startupMode);
+      if (role === "analysis") {
+        setModelProviderLibrary(resolved.library);
+        setModelProviderConfig(resolved.config);
+        setModelHeadersInput(resolved.headersInput);
+        return;
+      }
+      if (role === "vector") {
+        setVectorModelProviderLibrary(resolved.library);
+        setVectorModelProviderConfig(resolved.config);
+        setVectorModelHeadersInput(resolved.headersInput);
+        return;
+      }
+      setParsingModelProviderLibrary(resolved.library);
+      setParsingModelProviderConfig(resolved.config);
+      setParsingModelHeadersInput(resolved.headersInput);
+    };
+
+    let hasLoadedModelProvider = false;
+    const savedModelRoleStore = localStorage.getItem(MODEL_PROVIDER_ROLES_STORE_KEY);
+    if (savedModelRoleStore) {
+      try {
+        const parsedRoles = JSON.parse(savedModelRoleStore);
+        const normalizedRoles = normalizeModelProviderRoles(parsedRoles, startupMode);
+        MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+          applyLoadedRoleState(id, normalizedRoles[id]);
+        });
+        hasLoadedModelProvider = true;
+      } catch {
+        // ignore invalid role store cache
+      }
+    }
+
+    if (!hasLoadedModelProvider) {
+      const savedModelProviderStore = localStorage.getItem(MODEL_PROVIDER_STORE_KEY);
+      if (savedModelProviderStore) {
+        try {
+          const parsedStore = JSON.parse(savedModelProviderStore);
+          const providers = Array.isArray(parsedStore?.providers)
+            ? parsedStore.providers
+            : [];
+          if (providers.length > 0) {
+            const normalizedRoles = normalizeModelProviderRoles(
+              {
+                roles: {
+                  analysis: {
+                    providers,
+                    selectedId:
+                      typeof parsedStore?.selectedId === "string"
+                        ? parsedStore.selectedId
+                        : providers[0]?.id,
+                  },
+                },
+              },
+              startupMode
+            );
+            MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+              applyLoadedRoleState(id, normalizedRoles[id]);
+            });
+            hasLoadedModelProvider = true;
+          }
+        } catch {
+          // ignore invalid store cache
+        }
+      }
+    }
+
+    if (!hasLoadedModelProvider) {
+      const savedModelProvider = localStorage.getItem("modelProviderConfig");
+      if (savedModelProvider) {
+        try {
+          const parsed = JSON.parse(savedModelProvider);
+          const nextConfig = sanitizeModelProviderForStartupMode(parsed, startupMode);
+          applyLoadedRoleState("analysis", {
+            providers: [nextConfig],
+            selectedId: nextConfig.id,
+          });
+          hasLoadedModelProvider = true;
+        } catch {
+          // ignore invalid legacy cache
+        }
+      }
+    }
+
+    if (!hasLoadedModelProvider) {
+      applyLoadedRoleState("analysis", null);
+    }
+
+    if (!savedModelRoleStore) {
+      applyLoadedRoleState("vector", null);
+      applyLoadedRoleState("parsing", null);
+    }
 
     if (!isLoggedIn) {
       setShowAuthModal(true);
@@ -5896,6 +5983,74 @@ ${analysisContent}
     let cancelled = false;
     (async () => {
       try {
+        // 1. 加载模型配置
+        const modelRes = await fetch(
+          `${API_URLS.CONFIG_MODELS_GET}?username=${currentUser}`
+        );
+        if (cancelled || configScope !== analysisScopeRef.current) return;
+        if (modelRes.ok) {
+          const modelData = await modelRes.json();
+          const serverDefaultProvider = modelData?.server_default_provider;
+          setServerDefaultProviderState({
+            baseUrl:
+              typeof serverDefaultProvider?.base_url === "string" && serverDefaultProvider.base_url.trim()
+                ? serverDefaultProvider.base_url
+                : API_CONFIG.AI_API_BASE_URL,
+            hasApiKey: Boolean(serverDefaultProvider?.has_api_key),
+          });
+          const normalizedRoles = normalizeModelProviderRoles(modelData, startupMode);
+          MODEL_CONFIG_ROLE_OPTIONS.forEach(({ id }) => {
+            const resolved = resolveModelRoleState(normalizedRoles[id], startupMode);
+            if (id === "analysis") {
+              setModelProviderLibrary(resolved.library);
+              setModelProviderConfig(resolved.config);
+              setModelHeadersInput(resolved.headersInput);
+            } else if (id === "vector") {
+              setVectorModelProviderLibrary(resolved.library);
+              setVectorModelProviderConfig(resolved.config);
+              setVectorModelHeadersInput(resolved.headersInput);
+            } else {
+              setParsingModelProviderLibrary(resolved.library);
+              setParsingModelProviderConfig(resolved.config);
+              setParsingModelHeadersInput(resolved.headersInput);
+            }
+          });
+
+          if (typeof window !== "undefined") {
+            const analysisResolved = resolveModelRoleState(normalizedRoles.analysis, startupMode);
+            localStorage.setItem("modelProviderConfig", JSON.stringify(analysisResolved.config));
+            localStorage.setItem(
+              MODEL_PROVIDER_STORE_KEY,
+              JSON.stringify({
+                selectedId: analysisResolved.config.id,
+                providers: analysisResolved.ordered,
+              })
+            );
+            localStorage.setItem(
+              MODEL_PROVIDER_ROLES_STORE_KEY,
+              JSON.stringify({
+                roles: Object.fromEntries(
+                  MODEL_CONFIG_ROLE_OPTIONS.map(({ id }) => {
+                    const resolved = resolveModelRoleState(normalizedRoles[id], startupMode);
+                    return [
+                      id,
+                      {
+                        selectedId: resolved.config.id,
+                        providers: resolved.ordered,
+                      },
+                    ];
+                  })
+                ),
+              })
+            );
+          }
+        } else {
+          setServerDefaultProviderState({
+            baseUrl: API_CONFIG.AI_API_BASE_URL,
+            hasApiKey: false,
+          });
+        }
+
         // 2. 加载数据库配置与数据源选择状态
         const applyDbSettings = (typeValue: unknown, configValue: unknown) => {
           const normalizedType = normalizeDbTypeForRequest(String(typeValue || "mysql"));
@@ -6152,7 +6307,7 @@ ${analysisContent}
   // 仅把当前运行时配置写入 localStorage 兜底恢复；
   // 刻意不再把当前配置自动合并进已保存列表——列表条目只能由显式「保存当前模型 / 另存为」产生。
   useEffect(() => {
-    if (typeof window === "undefined" || modelProviderConfig.providerType === "hub") return;
+    if (typeof window === "undefined") return;
     localStorage.setItem(
       "modelProviderConfig",
       JSON.stringify(normalizeModelProviderEntry(modelProviderConfig))
@@ -6160,7 +6315,7 @@ ${analysisContent}
   }, [modelProviderConfig]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || modelProviderConfig.providerType === "hub") return;
+    if (typeof window === "undefined") return;
 
     const buildRolePayload = (
       config: ModelProviderConfig,
@@ -8366,7 +8521,7 @@ ${analysisContent}
     if (isTyping) return;
     if (!messageText.trim() && outgoingAttachments.length === 0) return;
 
-    if (!hubModels.provider(isChatRequest ? "chat" : "analysis").enabled) {
+    if (!isModelProviderConfigured) {
       setShowModelConfigAlert(true);
       return;
     }
@@ -8477,7 +8632,7 @@ ${analysisContent}
         },
         signal: controller.signal,
         body: JSON.stringify({
-          model: "hub-route",
+          model: "DeepAnalyze-8B", // 修正模型名
           username: currentUser || "default", // 添加 username
           messages: [
             ...messages
@@ -8503,7 +8658,7 @@ ${analysisContent}
           source_selection_explicit:
             Boolean(options?.sourceSelectionConfirmed) ||
             sourceSelectionExplicit,
-          model_provider: hubModels.provider(isChatRequest ? "chat" : "analysis"),
+          model_provider: modelProviderConfig,
           ...(temperature !== null && { temperature }),
         }),
       });
@@ -10086,13 +10241,61 @@ ${analysisContent}
                             </AlertDialogContent>
                           </AlertDialog>
 
-                          <Button variant="outline" size="sm" title="选择 Hub 模型"
-                            aria-label="选择 Hub 模型" className="h-9 max-w-[240px] px-3"
-                            onClick={() => { setSystemSettingsTab("model"); setShowSystemSettings(true); }}>
-                            <span className={`mr-2 h-2 w-2 shrink-0 rounded-full ${isModelProviderConfigured ? "bg-cyan-500" : "bg-amber-500"}`} />
-                            <span className="truncate">{hubModels.loading ? "正在读取 Hub 模型…" : activeHubModel.label}</span>
-                            <ChevronDown className="ml-1.5 h-3.5 w-3.5 shrink-0 opacity-60" />
-                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                title="切换当前启用模型"
+                                className="h-9 max-w-[180px] px-3"
+                              >
+                                <span
+                                  className={`mr-2 h-2 w-2 shrink-0 rounded-full ${getModelDotClass(getModelConnectionDot(modelProviderConfig))}`}
+                                />
+                                <span className="truncate">
+                                  {modelProviderConfig.label || modelProviderConfig.model || "选择模型"}
+                                </span>
+                                <ChevronDown className="ml-1.5 h-3.5 w-3.5 shrink-0 opacity-60" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-64">
+                              <DropdownMenuLabel className="flex flex-col gap-1">
+                                <span className="text-sm font-medium">当前启用模型</span>
+                                <span className="text-[11px] font-normal text-gray-500 dark:text-gray-400">
+                                  仅展示已启用的分析模型，点击即可切换
+                                </span>
+                              </DropdownMenuLabel>
+                              <DropdownMenuSeparator />
+                              {(() => {
+                                const saved = orderModelProviders(modelProviderLibrary);
+                                const enabled = saved.filter((item) => isModelProviderEnabled(item));
+                                if (enabled.length === 0) {
+                                  return (
+                                    <div className="px-2 py-3 text-center text-xs text-gray-400">
+                                      暂无已启用模型，请在系统设置中配置并启用。
+                                    </div>
+                                  );
+                                }
+                                return enabled.map((item) => {
+                                  const dot = getModelConnectionDot(item);
+                                  const active = item.id === modelProviderConfig.id;
+                                  return (
+                                    <DropdownMenuItem
+                                      key={item.id}
+                                      onClick={() => handleSwitchActiveModel(item.id)}
+                                      className="flex items-center gap-2"
+                                    >
+                                      <span className={`h-2 w-2 shrink-0 rounded-full ${getModelDotClass(dot)}`} />
+                                      <span className="min-w-0 flex-1 truncate">
+                                        {item.label || item.model || item.id}
+                                      </span>
+                                      {active ? <Check className="h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" /> : null}
+                                    </DropdownMenuItem>
+                                  );
+                                });
+                              })()}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
 
                           {isTyping ? (
                             <Button
@@ -10777,7 +10980,9 @@ ${analysisContent}
           <AlertDialogHeader>
             <AlertDialogTitle>请先配置 AI 模型</AlertDialogTitle>
             <AlertDialogDescription>
-              {hubModels.loading ? "正在读取 Hub 模型路由，请稍后重试。" : hubModels.error || "当前任务的 Hub 模型路由不可用。请在系统设置中刷新并选择当前项目已绑定的模型，或到 Hub 检查任务绑定与资源健康状态。"}
+              {isCpuOnlyStartupMode
+                ? "当前服务以 ONLY CPU 模式启动，本地模型已禁用。请先在系统设置中配置远程 API 模型地址、模型名称，以及对应的 API Key。"
+                : "当前模型配置不完整，暂时无法开始分析任务。请先在系统设置中补全模型地址、模型名称，以及需要时的 API Key。"}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -11168,7 +11373,7 @@ ${analysisContent}
         handleFetchDatabaseNames={handleFetchDatabaseNames}
         handleTestConnection={handleTestConnection}
         isTestingDb={isTestingDb}
-        isDbTested={isDbTested}
+        isDbTested={isDbReady}
         dbPrompt={dbPrompt}
         setDbPrompt={setDbPrompt}
         handleGenerateSql={handleGenerateSql}
@@ -11191,11 +11396,6 @@ ${analysisContent}
         handleExecuteDbSql={handleExecuteDbSql}
         isExecutingDbSql={isExecutingDbSql}
         handleSaveDatabaseConfig={handleSaveDatabaseConfig}
-        onHubDatabaseSaved={handleHubDatabaseSaved}
-        onHubDatabaseVerified={applyHubVerification}
-        onHubDatabaseVerificationStarted={clearHubVerification}
-        resourceScope={`${currentUser || "guest"}:${sessionId}`}
-        onHubModelsChanged={() => void hubModels.reload()}
         savedDbConnections={savedDbConnections}
         selectedDbSourceIds={selectedDbSourceIds}
         handleToggleSavedDbSourceSelection={handleToggleSavedDbSourceSelection}
@@ -11298,7 +11498,7 @@ ${analysisContent}
         onFetchDatabaseNames={handleFetchDatabaseNames}
         onTestConnection={handleTestConnection}
         isTestingDb={isTestingDb}
-        isDbTested={isDbTested}
+        isDbTested={isDbReady}
         dbPrompt={dbPrompt}
         setDbPrompt={setDbPrompt}
         onGenerateSql={handleGenerateSql}

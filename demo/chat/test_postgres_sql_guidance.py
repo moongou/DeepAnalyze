@@ -53,10 +53,10 @@ def _analysis_dialect_contexts(sources, language):
     return scope["dialect_contexts"]
 
 
-def test_analysis_adds_postgres_guidance_once_for_selected_hub_source():
+def test_analysis_adds_postgres_guidance_once_for_selected_source():
     sources = [
-        {"db_type": "postgresql", "config": {"connection_mode": "hub"}},
-        {"db_type": "postgresql", "config": {}},
+        {"db_type": "postgresql", "config": {"database": "a"}},
+        {"db_type": "postgresql", "config": {"database": "b"}},
         {"db_type": "maxcompute", "config": {}},
     ]
 
