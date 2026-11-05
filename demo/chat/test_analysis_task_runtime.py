@@ -134,7 +134,7 @@ def test_later_task_cannot_overwrite_already_accepted_evidence(tmp_path):
     assert run.ledger['tasks'][0]['status'] != 'completed'
 
 
-@pytest.mark.parametrize('days,accepted', [('30\n30', True), ('31\n25', False)])
+@pytest.mark.parametrize('days,accepted', [('30\n30', True), ('31\n25', False), ('30', False)])
 def test_period_comparison_review_reads_actual_saved_values(tmp_path, days, accepted):
     selected = {'tasks': [{'id': '5.2', 'name': '可比窗口', 'requirements': [{
         'id': 'days', 'text': '同比环比窗口可比', 'kind': 'review',
@@ -152,6 +152,72 @@ def test_period_comparison_review_reads_actual_saved_values(tmp_path, days, acce
     assert bool(error) is not accepted
     assert run.ledger['evidence'][-1]['kind'] == 'review'
     assert run.ledger['evidence'][-1]['success'] is accepted
+    assert run.store.load('alice', 's')['evidence'][-1]['success'] is accepted
+    if not accepted:
+        assert '比较窗口不足、缺失或天数不同' in error
+        assert '本次' in error and '证据' in error
+        assert '缺失、失败或其他任务' not in error
+        assert run.ledger['tasks'][0]['status'] == 'awaiting_review'
+
+
+def test_cross_task_review_evidence_remains_rejected_before_server_review(tmp_path):
+    tasks = [{'id': identifier, 'name': identifier, 'requirements': [{
+        'id': 'days', 'text': '窗口可比', 'kind': 'review',
+        'review_check': 'equal_period_days', 'column': 'period_days',
+    }]} for identifier in ('a', 'b')]
+    run = runtime(tmp_path, {'tasks': tasks})
+    file = tmp_path / 'work' / 'periods.csv'
+    file.parent.mkdir()
+    file.write_text('period_days\n30\n30\n')
+    assert not run.apply_progress(progress('start', task_id='a'))
+    evidence = run.record_execution('a', 1, 1, 'sql', 'windows', False, [file])
+    result = [{'requirement_id': 'days', 'evidence_ids': [evidence['id']], 'conclusion': '已核验'}]
+    assert not run.apply_progress(progress('complete', task_id='a', requirement_results=result))
+    assert not run.apply_progress(progress('start', task_id='b'))
+    previous_evidence_count = len(run.ledger['evidence'])
+    error = run.apply_progress(progress('complete', task_id='b', requirement_results=result))
+    assert '执行证据缺失、失败或已过期' in error
+    assert len(run.ledger['evidence']) == previous_evidence_count
+    assert run.ledger['tasks'][1]['status'] == 'in_progress'
+
+
+def test_period_review_requires_resubmission_of_matching_comparison_evidence(tmp_path):
+    selected = {'tasks': [{'id': '5.2', 'name': '可比窗口', 'requirements': [{
+        'id': 'days', 'text': '窗口可比', 'kind': 'review',
+        'review_check': 'equal_period_days', 'column': 'period_days',
+    }]}]}
+    run = runtime(tmp_path, selected)
+    assert not run.apply_progress(progress('start'))
+    directory = tmp_path / 'work'
+    directory.mkdir()
+    old_file = directory / 'old.csv'
+    new_file = directory / 'new.csv'
+    old_file.write_text('period_days\n31\n25\n')
+    new_file.write_text('period_days\n30\n30\n')
+    old = run.record_execution('5.2', 1, 1, 'sql', 'old', False, [old_file])
+    new = run.record_execution('5.2', 2, 1, 'sql', 'new', False, [new_file])
+    def complete(ids):
+        return run.apply_progress(progress('complete', requirement_results=[{
+            'requirement_id': 'days', 'evidence_ids': ids, 'conclusion': '核验',
+        }]))
+    assert '服务端同天数审查未通过' in complete([old['id'], new['id']])
+    assert not run.all_completed()
+    assert not complete([new['id']])
+    assert run.all_completed()
+    assert [e['success'] for e in run.ledger['evidence'] if e['kind'] == 'review'] == [False, True]
+
+
+@pytest.mark.parametrize('missing', [True, False])
+def test_non_review_invalid_execution_evidence_keeps_original_error(tmp_path, missing):
+    run = runtime(tmp_path, plan())
+    assert not run.apply_progress(progress('start'))
+    failed = run.record_execution('5.2', 1, 1, 'sql', 'failed', True, [])
+    identifier = 'e999' if missing else failed['id']
+    error = run.apply_progress(progress('complete', requirement_results=[{
+        'requirement_id': 'entities', 'evidence_ids': [identifier], 'conclusion': '交付',
+    }]))
+    assert '执行证据缺失、失败或已过期' in error
+    assert '同天数审查' not in error
 
 
 def test_cancelled_or_superseded_run_cannot_start_another_execution(tmp_path):
@@ -206,3 +272,138 @@ def test_invalid_group_requirements_are_repaired_before_user_selection(tmp_path)
     invalid = {'tasks': [{'id': 'p', 'name': '组', 'requirements': [{'id': 'r', 'text': '不能丢失'}],
                          'children': [{'id': 'c', 'name': '子'}]}]}
     assert not run.validate_plan(invalid)
+
+
+def test_protocol_recovery_budget_resets_after_successful_execution(tmp_path):
+    run = runtime(tmp_path, plan())
+    run.apply_progress(progress('start'))
+    for _ in range(3):
+        assert run.apply_progress(progress('unknown'))
+    run.record_execution('5.2', 1, 1, 'python', '实际成功推进', False, [])
+    assert run.protocol_errors == 0
+    assert run.apply_progress(progress('unknown'))
+    assert run.protocol_errors == 1
+
+
+def test_empty_rounds_repeated_start_and_failed_execution_do_not_reset_budget(tmp_path):
+    run = runtime(tmp_path, plan())
+    run.apply_progress(progress('start'))
+    assert run.apply_progress(progress('unknown'))
+    assert not run.apply_progress('<Analyze>继续思考</Analyze>')
+    assert not run.apply_progress(progress('start'))
+    run.record_execution('5.2', 1, 1, 'python', '执行失败', True, [])
+    assert run.protocol_errors == 1
+
+
+def test_json_repair_feedback_is_strict_and_tells_model_to_escape_quotes(tmp_path):
+    run = runtime(tmp_path, plan())
+    error = run.apply_progress('<TaskProgress>{"action":"start","task_id":"5.2}</TaskProgress>')
+    assert 'JSON' in error and '转义' in error
+    assert run.ledger['tasks'][0]['status'] == 'pending'
+    assert run.protocol_errors == 1
+
+
+def test_confirmed_plan_prompt_does_not_request_another_tree(tmp_path):
+    run = runtime(tmp_path, plan())
+    assert '首先输出合法 <TaskTree>' not in run.prompt()
+    assert '禁止再次输出TaskTree' in run.prompt()
+    assert '首先输出合法 <TaskTree>' in runtime(tmp_path / 'fresh').prompt()
+
+
+def test_first_valid_start_resets_budget_but_repeat_after_execution_does_not(tmp_path):
+    run = runtime(tmp_path, plan())
+    assert run.apply_progress(progress('unknown'))
+    assert not run.apply_progress(progress('start'))
+    assert run.protocol_errors == 0
+    run.record_execution('5.2', 1, 1, 'python', 'success', False, [])
+    assert run.apply_progress(progress('unknown'))
+    assert not run.apply_progress(progress('start'))
+    assert run.protocol_errors == 1
+
+
+def test_oversized_progress_responses_also_consume_recovery_budget(tmp_path):
+    run = runtime(tmp_path, plan())
+    assert run.apply_progress('x' * 2_000_001)
+    assert run.protocol_errors == 1
+
+
+def test_custom_request_can_expand_into_verified_children_without_replacing_original(tmp_path):
+    run = runtime(tmp_path, {'tasks': [{'id': '5.2', 'name': '自定义要求',
+                                      'description': '交付企业清单和完整报告'}]})
+    original_plan = run.ledger['original_plan']
+    children = [{'id': identifier, 'name': label, 'requirements': [requirement]}
+                for identifier, label, requirement in [
+        ('list', '企业清单', {'id': 'r', 'text': '实际企业主键', 'kind': 'artifact',
+                           'columns': ['enterprise_id'], 'min_rows': 1}),
+        ('report', '完整报告', {'id': 'r', 'text': '报告正文', 'kind': 'artifact',
+                             'artifact_suffix': '.md'}),
+    ]]
+    assert run.apply_progress(progress('start'))
+    assert not run.apply_progress(progress('expand', children=children, reason='把原要求细化为独立交付'))
+    assert run.protocol_errors == 0
+    assert run.ledger['original_plan'] == original_plan
+    directory = tmp_path / 'work'
+    directory.mkdir()
+    for identifier, filename, content in [('list', 'entities.csv', 'enterprise_id\n001\n'),
+                                           ('report', 'report.md', '# 完整报告\n分析正文')]:
+        assert not run.apply_progress(progress('start', task_id=identifier))
+        file = directory / filename
+        file.write_text(content)
+        evidence = run.record_execution(identifier, 1, 1, 'python', '已交付', False, [file])
+        assert not run.apply_progress(progress('complete', task_id=identifier, requirement_results=[{
+            'requirement_id': 'r', 'evidence_ids': [evidence['id']], 'conclusion': '已由实际产物核验',
+        }]))
+    assert run.all_completed()
+    assert run.ledger['tasks'][0]['description'] == '交付企业清单和完整报告'
+
+
+def test_custom_task_expansion_still_rejects_weak_children(tmp_path):
+    run = runtime(tmp_path, {'tasks': [{'id': '5.2', 'name': '必须交付实际清单'}]})
+    assert run.apply_progress(progress('expand', children=[{'id': 'child', 'name': '仅执行'}], reason='细化'))
+    assert run.ledger['tasks'][0]['child_ids'] == []
+    assert not run.all_completed()
+
+
+def test_implicit_custom_requirement_must_expand_before_any_execution(tmp_path):
+    run = runtime(tmp_path, {'tasks': [{'id': '5.2', 'name': '自定义要求',
+                                      'description': '完整分析并交付风险清单'}]})
+    previous = run.ledger
+    error = run.apply_progress(progress('start'))
+    assert 'expand' in error
+    assert run.ledger == previous == run.store.load('alice', 's')
+    assert run.ledger['tasks'][0]['status'] == 'pending'
+    assert run.ledger['evidence'] == []
+    with pytest.raises(ValueError):
+        run.execution_task()
+
+
+def test_explicit_basic_execution_remains_basic_and_cannot_become_full_acceptance(tmp_path):
+    run = runtime(tmp_path, {'tasks': [{'id': '5.2', 'name': '仅执行核验', 'requirements': [
+        {'id': 'basic', 'text': '执行过程无错误', 'kind': 'execution'},
+    ]}]})
+    assert not run.apply_progress(progress('start'))
+    evidence = run.record_execution('5.2', 1, 1, 'python', '运行成功', False, [])
+    assert not run.apply_progress(progress('complete', requirement_results=[{
+        'requirement_id': 'basic', 'evidence_ids': [evidence['id']], 'conclusion': '仅证实运行成功',
+    }]))
+    assert run.ledger['tasks'][0]['status'] == 'completed'
+    assert not run.ledger['tasks'][0]['acceptance_verified']
+    assert not run.all_completed()
+
+
+@pytest.mark.parametrize('chunk_size', [1, 7, 1000])
+def test_confirmed_plan_stream_resumes_after_repeated_tree(chunk_size):
+    raw = '<Analyze>之前</Analyze><TaskTree>{"tasks":[]}</TaskTree>'
+    raw += progress('start') + '<Analyze>继续执行</Analyze><Code>print(1)</Code>'
+    raw += '<Answer>尚未验收不可展示</Answer>'
+    stream = ControlStream(confirmed_plan=True)
+    shown = ''.join(stream.feed(raw[index:index + chunk_size])
+                    for index in range(0, len(raw), chunk_size)) + stream.finish()
+    assert shown == '<Analyze>之前</Analyze><Analyze>继续执行</Analyze><Code>print(1)</Code>'
+
+
+def test_unconfirmed_tree_still_suppresses_following_unvalidated_content():
+    stream = ControlStream()
+    shown = stream.feed('<Analyze>规划</Analyze><TaskTree>{"tasks":[]}</TaskTree>')
+    shown += stream.feed('<Analyze>不得擅自执行</Analyze><Code>print(1)</Code>') + stream.finish()
+    assert shown == '<Analyze>规划</Analyze>'

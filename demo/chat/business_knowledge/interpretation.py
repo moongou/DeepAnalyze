@@ -152,14 +152,20 @@ class LLMLayoutInterpreter:
 
 
 def openai_interpreter(config: Mapping[str, Any]) -> LLMLayoutInterpreter:
-    import openai
-
-    base_url = str(config.get("baseUrl") or config.get("base_url") or "http://localhost:8000/v1").strip()
-    model = str(config.get("model") or "DeepAnalyze-8B").strip()
-    api_key = str(config.get("apiKey") or config.get("api_key") or "").strip()
-    headers = config.get("headers") if isinstance(config.get("headers"), Mapping) else {}
-    safe_headers = {str(key): str(value) for key, value in headers.items() if str(key).lower() != "authorization"}
-    client = openai.OpenAI(base_url=base_url, api_key=api_key or "dummy", default_headers=safe_headers or None)
+    from hub_resources import get_hub, openai_client
+    route = get_hub().resolve('llm.chat', task='parser')
+    resource_id = str(config.get('hub_resource_id') or '')
+    selected = route['primary']
+    if resource_id:
+        selected = next((item for item in route.get('candidates', ())
+                         if item.get('resource_id') == resource_id and item.get('eligible') is True), None)
+        if selected is None:
+            raise InterpretationError('所选 Hub 解析模型不可用，请刷新并重新选择。')
+    base_url = 'agent-resource-hub:' + str(selected['resource_id'])
+    model = str(selected.get('model_name') or 'hub-route')
+    client = openai_client(task='parser', provider={
+        'hub_task': 'parser', 'hub_resource_id': resource_id,
+    })
 
     def complete(system: str, prompt: str) -> str:
         response = client.chat.completions.create(

@@ -155,10 +155,55 @@ def _infer_kind(definition: str) -> str:
     return "caliber"
 
 
+_CONTROL_MESSAGE = re.compile(
+    r"^\s*(?:【(?:风调雨顺\s*-\s*过程指导/Side Task|系统续跑|系统恢复)[^】]*】"
+    r"|【独立\s*A\s*I\s*(?:续跑|复核)指导[^】]*】"
+    r"|(?:系统续跑|系统恢复)\s*[:：]"
+    r"|上一轮(?:模型返回了空响应|代码执行结果如下)|任务计划已(?:确认|登记))",
+    re.IGNORECASE,
+)
+_CONTROL_SENTENCE = re.compile(
+    r"TaskProgress|TaskTree|(?:最终报告|生成报告|交付报告)(?:前|之前)"
+    r"|(?:第[一二三四五六七八九十\d]+)?章(?:须|必须|应当)"
+    r"|(?:改为|改用|先用).{0,16}(?:子查询|CTE|代码)"
+    r"|(?:下一步|继续|请).{0,30}(?:账本|推进|执行|重试|登记|验收)"
+    r"|^\s*(?:[-*#\d.、 ]*)报告\s*(?:按|须|必须|应当)",
+    re.IGNORECASE,
+)
+
+
+def _business_definition_text(text: str) -> str:
+    """Remove control envelopes before matching; never infer from truncated terms."""
+    if _CONTROL_MESSAGE.search(text):
+        return ""
+    text = re.sub(r"```[^\n]*\n.*?(?:```|\Z)", "\n", text, flags=re.DOTALL)
+    text = re.sub(
+        r"<(TaskProgress|TaskTree|Code|Execute|ExecutionResult)\b[^>]*>.*?(?:</\1\s*>|\Z)",
+        "\n", text, flags=re.IGNORECASE | re.DOTALL,
+    )
+    text = re.sub(r"</?(?:Analyze|Answer)\b[^>]*>", "\n", text, flags=re.IGNORECASE)
+    return "\n".join(
+        sentence for sentence in re.split(r"[\n。；;]", text)
+        if not _CONTROL_SENTENCE.search(sentence)
+    )
+
+
+def snapshot_business_user_messages(messages: Any) -> Tuple[str, ...]:
+    """Copy user text before the execution loop appends internal user-role prompts."""
+    return tuple(
+        cleaned
+        for message in (messages or [])
+        if isinstance(message, dict) and message.get("role") == "user"
+        for cleaned in (str(message.get("content") or ""),)
+        if cleaned.strip() and not _CONTROL_MESSAGE.search(cleaned)
+    )
+
+
 def extract_caliber_rules(text: str, limit: int = 12) -> List[Dict[str, Any]]:
     """从一段对话 / 分析文本中抽取业务口径候选规则（保守、高置信）。"""
     if not text:
         return []
+    text = _business_definition_text(text)
     candidates: List[Dict[str, Any]] = []
 
     def _push(term: str, definition: str, kind: Optional[str] = None, sql: str = "") -> None:

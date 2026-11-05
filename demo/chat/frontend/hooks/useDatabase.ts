@@ -7,6 +7,7 @@ import { datasetExportOptions, type DatasetExportFormat } from "@/lib/dataset-ex
 import { useToast } from "@/hooks/use-toast";
 import { getStoredAuthToken } from "@/lib/auth";
 import { parseDockerFix, notifyDockerFix } from "@/lib/dockerFix";
+import { hubDatabasePayload, resourceErrorMessage, type HubVerification } from "@/lib/hub-connections";
 
 interface DbConfig {
   host: string;
@@ -22,6 +23,9 @@ interface DbConfig {
   quota_name?: string;
   endpoint_mode?: string;
   schema?: string;
+  connection_mode?: "local" | "hub";
+  hub_resource_id?: string;
+  hub_task?: string;
 }
 
 interface UseDatabaseOptions {
@@ -93,6 +97,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   // 统一处理数据库错误：剥离 docker 修复命令标记后 toast，并把修复命令弹窗推给界面
   const reportDbError = useCallback((error: unknown, prefix: string) => {
     const raw = error instanceof Error ? error.message : "未知错误";
+    if (raw === "stale_database_request") return;
     const { cleanMessage, commands } = parseDockerFix(raw);
     toast({ description: `${prefix}: ${cleanMessage}`, variant: "destructive" });
     if (commands.length > 0) {
@@ -135,6 +140,30 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   const [dbSchemaGraph, setDbSchemaGraph] = useState<any | null>(null);
 
   const workspaceFilesRef = useRef<{ name: string }[]>([]);
+  const applyHubVerification = useCallback((verification: HubVerification, configurationIdentity: string) => {
+    if (dbConfig.connection_mode !== "hub" || verification.resource_id !== dbConfig.hub_resource_id) return;
+    if (!configurationIdentity || verification.configuration_identity !== configurationIdentity) { setIsDbTested(false); return; }
+    setIsDbTested(verification.status === "passed" && verification.checks.some(check => check.stage === "query" && check.status === "passed"));
+  }, [dbConfig.connection_mode, dbConfig.hub_resource_id]);
+  const clearHubVerification = useCallback((resourceId: string) => {
+    if (dbConfig.connection_mode === "hub" && resourceId === dbConfig.hub_resource_id) setIsDbTested(false);
+  }, [dbConfig.connection_mode, dbConfig.hub_resource_id]);
+  const requestScope = JSON.stringify([sessionId, currentUser, dbType, dbConfig, dbGeneratedSql]);
+  const requestScopeRef = useRef(requestScope);
+  requestScopeRef.current = requestScope;
+  const fetchDatabase = useCallback(async (url: string, options: RequestInit) => {
+    const scope = requestScopeRef.current;
+    const token = getStoredAuthToken();
+    if (!token) throw new Error("请先登录后使用数据库连接。");
+    const response = await fetch(url, { ...options, headers: {
+      ...options.headers, Authorization: `Bearer ${token}`,
+    } });
+    const data = await response.json();
+    if (scope !== requestScopeRef.current) throw new Error("stale_database_request");
+    if (!response.ok) throw new Error(resourceErrorMessage(data, "数据库请求失败，请重试。"));
+    return { json: async () => data };
+  }, []);
+
 
   const handleDbTypeChange = useCallback((nextType: string) => {
     const normalizedNextType = normalizeDbType(nextType);
@@ -148,6 +177,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         !currentPort || currentPort === previousDefaultPort || currentPort === "0";
       return {
         ...prev,
+        connection_mode: "local", hub_resource_id: undefined, hub_task: undefined,
         port: shouldUseNextDefault ? nextDefaultPort : prev.port,
       };
     });
@@ -155,6 +185,10 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
 
   const buildPayload = useCallback(() => {
     const normalizedType = normalizeDbType(dbType);
+    if (dbConfig.connection_mode === "hub") {
+      try { return hubDatabasePayload(normalizedType, { ...dbConfig }); }
+      catch (error) { reportDbError(error, "连接配置无效"); return null; }
+    }
     const trimmedDatabase = (dbConfig.database || "").trim();
     if (!trimmedDatabase) {
       toast({
@@ -223,7 +257,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     const port = (dbConfig.port || "").trim() || getDefaultPort(normalizedType);
     const database = (dbConfig.database || "").trim();
 
-    if (normalizedType === "sqlite") {
+    if (dbConfig.connection_mode === "hub" || normalizedType === "sqlite") {
       setAvailableDatabaseNames(database ? [database] : []);
       setDatabaseListError("");
       return;
@@ -251,7 +285,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     setIsLoadingDatabaseNames(true);
     setDatabaseListError("");
     try {
-      const res = await fetch(API_URLS.DB_LIST, {
+      const res = await fetchDatabase(API_URLS.DB_LIST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -290,6 +324,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       }
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : "无法获取数据库列表";
+      if (rawMessage === "stale_database_request") return;
       const { cleanMessage, commands } = parseDockerFix(rawMessage);
       setAvailableDatabaseNames([]);
       setDatabaseListError(cleanMessage);
@@ -310,7 +345,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     setIsLoadingMaxComputeTables(true);
     setMaxComputeTableError("");
     try {
-      const response = await fetch(API_URLS.DB_TABLES, {
+      const response = await fetchDatabase(API_URLS.DB_TABLES, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...payload, query: query.trim(), offset, limit: 50 }),
@@ -323,6 +358,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       setMaxComputeTableOffset(Number(data.offset || 0));
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : "无法读取 MaxCompute 表名";
+      if (rawMessage === "stale_database_request") return;
       const { cleanMessage, commands } = parseDockerFix(rawMessage);
       setMaxComputeTables([]);
       setMaxComputeTableError(cleanMessage);
@@ -335,17 +371,18 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   }, [buildPayload, dbType]);
 
   const testConnectionMutation = useMutation({
+    onMutate: () => { setIsDbTested(false); },
     mutationFn: async () => {
       const payload = buildPayload();
       if (!payload) throw new Error("invalid_payload");
-      const res = await fetch(API_URLS.DB_TEST, {
+      const res = await fetchDatabase(API_URLS.DB_TEST, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.message || data.detail || "未知错误");
+        throw new Error(resourceErrorMessage(data, "数据库连接测试失败，请检查连接权限。"));
       }
       return data;
     },
@@ -370,8 +407,12 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         }
       }
 
+      if (!isMc && (data.query_ok === false || data.metadata_readable === false)) {
+        description = data.message || "连接可达，但结构读取或查询验证未通过，请检查数据库权限。";
+        variant = "destructive";
+      }
       toast({ description, variant });
-      setIsDbTested(true);
+      setIsDbTested(data.query_ok !== false && data.metadata_readable !== false && (!data.verification || data.verification.status === "passed"));
       void fetchDatabaseNames({ silent: true });
       if (isMc) {
         setMaxComputeTableTotal(Number(data.table_count || 0));
@@ -379,6 +420,8 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       }
     },
     onError: (error) => {
+      if (error.message === "stale_database_request") return;
+      setIsDbTested(false);
       if (error.message !== "invalid_payload") {
         reportDbError(error, "连接失败");
       }
@@ -389,7 +432,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     mutationFn: async () => {
       const payload = buildPayload();
       if (!payload) throw new Error("invalid_payload");
-      const res = await fetch(API_URLS.DB_GENERATE_SQL, {
+      const res = await fetchDatabase(API_URLS.DB_GENERATE_SQL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -418,7 +461,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       const payload = buildPayload();
       if (!payload) throw new Error("invalid_payload");
 
-      const res = await fetch(API_URLS.DB_EXECUTE, {
+      const res = await fetchDatabase(API_URLS.DB_EXECUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -461,7 +504,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         if (!window.confirm(`文件 "${fileName}" 已存在，确定要覆盖它吗？`)) throw new Error("cancelled");
       }
 
-      const res = await fetch(API_URLS.DB_EXECUTE, {
+      const res = await fetchDatabase(API_URLS.DB_EXECUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -481,7 +524,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       return data;
     },
     onSuccess: async (data) => {
-      toast({ description: `执行成功！结果已保存为 ${data.filename} (${data.row_count} 行)` });
+      toast({ description: `执行成功！结果已保存为 ${data.filename} (${data.row_count} 行)${data.truncated ? "；结果已截断，请缩小筛选范围或使用聚合。" : ""}` });
       setShowDialog(false);
       await onRefreshWorkspace();
     },
@@ -497,7 +540,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       const payload = buildPayload();
       if (!payload) throw new Error("invalid_payload");
 
-      const res = await fetch(API_URLS.DB_CONTEXT_LOAD, {
+      const res = await fetchDatabase(API_URLS.DB_CONTEXT_LOAD, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -548,7 +591,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       const payload = buildPayload();
       if (!payload) throw new Error("invalid_payload");
 
-      const res = await fetch(API_URLS.DB_SCHEMA_GRAPH, {
+      const res = await fetchDatabase(API_URLS.DB_SCHEMA_GRAPH, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -579,6 +622,13 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   }, [dbConfig, dbType]);
 
   useEffect(() => {
+    testConnectionMutation.reset();
+    generateSqlMutation.reset();
+    previewSqlMutation.reset();
+    executeSqlMutation.reset();
+    loadDbContextMutation.reset();
+    loadSchemaGraphMutation.reset();
+    setIsDbTested(false);
     setDbPrompt("");
     setDbGeneratedSql("");
     setDbDatasetName("query_result");
@@ -595,7 +645,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
 
   useEffect(() => {
     const normalizedType = normalizeDbType(dbType);
-    if (normalizedType === "sqlite") {
+    if (dbConfig.connection_mode === "hub" || normalizedType === "sqlite") {
       setAvailableDatabaseNames((dbConfig.database || "").trim() ? [(dbConfig.database || "").trim()] : []);
       setDatabaseListError("");
       return;
@@ -687,5 +737,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     fetchMaxComputeTables,
     buildPayload,
     workspaceFilesRef,
+    applyHubVerification,
+    clearHubVerification,
   };
 }

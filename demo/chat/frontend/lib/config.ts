@@ -32,6 +32,8 @@ export interface ModelProviderConfig {
   testedAt?: string | null;
   /** 保存时记录的提供商家族名（如 "自定义兼容接口"、"DeepSeek"），用于列表字段展示 */
   providerLabel?: string;
+  hub_resource_id?: string;
+  hub_task?: 'analysis' | 'chat' | 'parser';
 }
 
 export type ModelConfigRole = "analysis" | "vector" | "parsing";
@@ -299,6 +301,7 @@ export const getModelProviderFamilyLabel = (
   config?: Partial<ModelProviderConfig> | null
 ): string => {
   const source = config && typeof config === "object" ? config : {};
+  if (source.providerType === 'hub') return 'Agent Resource Hub';
   const byId = MODEL_PROVIDER_PRESETS.find((item) => item.id === source.id);
   if (byId) return byId.label;
 

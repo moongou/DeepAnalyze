@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import openai
 from artifact_paths import normalize_artifact_literals, build_artifact_context
+from report_filenames import safe_report_filename_stem as _safe_report_filename_stem
 from execution_progress import run_with_progress
 from llm_stream_progress import StreamProgress, content_wait_timeout
 from task_tree_protocol import TaskTreeStream, parse_task_tree, task_tree_action
 from analysis_task_runtime import AnalysisTaskRuntime, ControlStream, replace_task_coverage
-from task_execution import TaskExecutionStore, LedgerError
+from hub_error_diagnostics import hub_error_details
+from task_execution import TaskExecutionStore, LedgerError, inspect_artifact
 from typing import Optional, List, Dict, Any, Tuple
 import json
 import logging
@@ -35,6 +38,7 @@ import time as time_module
 import queue
 import jwt
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query, Depends, Request
+from business_knowledge.api_limits import make_rate_limiter
 
 
 # ========== 出站代理安全防护（本地 VPN 代理残留自愈） ==========
@@ -163,6 +167,7 @@ from business_knowledge.context import (
 )
 from business_knowledge.interpretation import openai_interpreter
 from business_knowledge.store import KnowledgeStore
+from postgres_sql_guidance import build_postgres_sql_guidance
 from maxcompute_adapter import (
     all_table_names as maxcompute_all_table_names,
     build_sql_hints as build_maxcompute_sql_hints,
@@ -1206,6 +1211,23 @@ def _should_retry_sql_with_grouping_fix(exc: Exception) -> bool:
     )
 
 
+def _postgresql_sql_error_hint(exc: Exception, protocol_type: str) -> str:
+    """Give bounded hints for known PostgreSQL errors without changing the query."""
+    if protocol_type != "postgresql":
+        return ""
+    original = getattr(exc, "orig", None)
+    code = getattr(original, "pgcode", None) or getattr(original, "sqlstate", None)
+    if code == "42702":
+        return "JOIN 存在同名字段时，请核对字段归属并使用表别名限定，不能猜测所属表。"
+    if code == "42803":
+        return "请核对 SELECT、聚合和 GROUP BY 的分组粒度；必要时先用子查询或 CTE 聚合，避免盲目增加分组字段。"
+    detail = str(getattr(getattr(original, "diag", None), "message_primary", "") or original or "")
+    if code == "0A000" and "distinct is not implemented for window functions" in detail.lower():
+        return ("PostgreSQL 不支持该 DISTINCT 窗口聚合；仅全分区统计可先按原分区键和过滤条件聚合再关联，"
+                "核对行数、粒度和 NULL 匹配。排序或滑动窗口帧须另行实现并保留原窗口语义。")
+    return ""
+
+
 def execute_sql_safe(
     sql: str,
     workspace_dir: str,
@@ -1264,7 +1286,14 @@ def execute_sql_safe(
             f"[SQL Preview]\n{preview_text}"
         )
 
+    engine = None
+    protocol_type = ""
     try:
+        source_config = db_source.get("config") or {}
+        if source_config.get("connection_mode") == "hub":
+            from hub_sql_runtime import execute_analysis
+            return execute_analysis(sql, workspace_dir, db_source,
+                lambda statement: _parse_readonly_sql_statements(statement, allow_multiple=True), max_rows)
         db_type = normalize_db_type(db_source.get("db_type") or db_source.get("dbType"))
         protocol_type = get_db_protocol_type(db_type)
 
@@ -1352,10 +1381,16 @@ def execute_sql_safe(
                     statement_suffix=statement_suffix,
                 ))
 
-        engine.dispose()
         return "\n\n".join(outputs)
     except Exception as exc:
-        return f"[SQL Error]: {str(exc)}"
+        hint = _postgresql_sql_error_hint(exc, protocol_type)
+        return f"[SQL Error]: {str(exc)}" + (f"\n[SQL 修复提示] {hint}" if hint else "")
+    finally:
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception as dispose_error:
+                logging.getLogger(__name__).warning("SQL engine disposal failed (%s)", type(dispose_error).__name__)
 
 
 def _python_code_appears_to_query_database(code_str: str) -> bool:
@@ -1552,6 +1587,8 @@ DEFAULT_PROVIDER_DESCRIPTION = (os.getenv("DEEPANALYZE_DEFAULT_PROVIDER_DESCRIPT
 DEFAULT_PROVIDER_API_KEY = (os.getenv("DEEPANALYZE_DEFAULT_MODEL_API_KEY", "") or "").strip()
 MAX_AGENT_ROUNDS = 100
 MAX_EMPTY_LLM_ROUNDS = 3
+HUB_ANALYSIS_MAX_TOKENS = 8192
+MAX_CONSECUTIVE_TRUNCATED_ROUNDS = 2
 ANALYSIS_HISTORY_STALE_RUNNING_MS = 120000
 LLM_RETRY_MAX_ATTEMPTS = 3
 LLM_RETRY_BACKOFF_SECONDS = [0.4, 0.8]
@@ -1567,7 +1604,8 @@ RUNTIME_NOISE_SUFFIXES = {".dylib", ".so", ".dll", ".a", ".o"}
 
 
 # Initialize OpenAI client
-client = openai.OpenAI(base_url=API_BASE, api_key=DEFAULT_PROVIDER_API_KEY or "dummy")
+from hub_resources import openai_client as _hub_openai_client
+client = _hub_openai_client(task='analysis')
 DEFAULT_MODEL_PROVIDER_CONFIG = {
     "id": "deepanalyze-default",
     "providerType": DEFAULT_PROVIDER_TYPE,
@@ -1725,6 +1763,9 @@ def _get_user_config_dir(username: str) -> str:
 
 
 def _load_user_config(username: str, filename: str, default=None):
+    if filename == "database_connections.json":
+        from database_connection_store import read_config
+        return read_config(_get_user_config_dir, username, filename, default)
     path = os.path.join(_get_user_config_dir(username), filename)
     if os.path.exists(path):
         try:
@@ -1746,6 +1787,9 @@ def _load_json_file(path: str, default=None):
 
 
 def _save_user_config(username: str, filename: str, data) -> str:
+    if filename == "database_connections.json":
+        from database_connection_store import write_config
+        return write_config(_get_user_config_dir, username, filename, data)
     path = os.path.join(_get_user_config_dir(username), filename)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
@@ -1756,6 +1800,7 @@ def _save_user_config(username: str, filename: str, data) -> str:
 # plan 阶段自动加载、任务结束自动沉淀。复用每用户 configs 目录。
 try:
     from datasource_memory import DataSourceMemoryStore as _DataSourceMemoryStore
+    from datasource_memory import snapshot_business_user_messages as _snapshot_business_user_messages
 
     DATASOURCE_MEMORY_STORE = _DataSourceMemoryStore(_get_user_config_dir)
 except Exception as _dsm_import_error:  # pragma: no cover - 容错降级
@@ -4485,6 +4530,11 @@ def redact_provider(provider: Dict[str, Any]) -> Dict[str, Any]:
 
 def normalize_model_provider_config(payload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     incoming = payload if isinstance(payload, dict) else {}
+    if incoming.get("providerType") == "hub":
+        return {"id": "hub-route", "providerType": "hub", "model": "hub-route",
+                "baseUrl": "hub://router", "apiKey": "", "headers": {},
+                "hub_resource_id": str(incoming.get("hub_resource_id") or ""),
+                "hub_task": str(incoming.get("hub_task") or "analysis")}
     merged = deep_merge_dict(DEFAULT_MODEL_PROVIDER_CONFIG, incoming)
     merged["providerType"] = (merged.get("providerType") or DEFAULT_PROVIDER_TYPE).strip() or DEFAULT_PROVIDER_TYPE
     merged["baseUrl"] = normalize_base_url(merged.get("baseUrl") or API_BASE)
@@ -4513,19 +4563,13 @@ def build_model_provider_headers(config: Dict[str, Any]) -> Dict[str, str]:
 
 
 def get_runtime_llm(model_provider: Optional[Dict[str, Any]] = None) -> Tuple[openai.OpenAI, str, Dict[str, Any]]:
-    normalized = normalize_model_provider_config(model_provider)
-    extra_headers = {
-        key: value
-        for key, value in (normalized.get("headers") or {}).items()
-        if key.lower() != "authorization"
-    }
-    runtime_client = openai.OpenAI(
-        base_url=normalized["baseUrl"],
-        api_key=normalized.get("apiKey") or "dummy",
-        default_headers=extra_headers or None,
-        timeout=_build_llm_client_timeout(),
-    )
-    return runtime_client, normalized["model"], normalized
+    from hub_resources import openai_client
+    provider = model_provider if isinstance(model_provider, dict) else {}
+    normalized = {'id': 'hub-route', 'providerType': 'hub', 'model': 'hub-route',
+                  'baseUrl': 'hub://router', 'apiKey': '', 'headers': {},
+                  'hub_resource_id': provider.get('hub_resource_id', ''),
+                  'hub_task': provider.get('hub_task') or 'analysis'}
+    return openai_client(provider=provider), 'hub-route', normalized
 
 
 def _build_llm_client_timeout():
@@ -6441,6 +6485,7 @@ _V1_REWRITE = {
     "/v1/code/execute":           "/execute",
 }
 _V1_PREFIX_REWRITE = {
+    "/v1/resource-connections/": "/api/resource-connections/",
     "/v1/user-workspace/": "/api/user-workspace/",
     "/v1/tactics/": "/api/tactics/",
     "/v1/business-knowledge/": "/api/business-knowledge/",
@@ -7117,6 +7162,9 @@ def find_database_tables_for_preview(
     username: str, source_id: str, query: str, known_table_names: Tuple[str, ...],
 ) -> List[Dict[str, Any]]:
     db_type, config, _label = _saved_database_preview_source(username, source_id)
+    if config.get("connection_mode") == "hub":
+        from hub_database import find_tables
+        return find_tables(db_type, config, query, known_table_names)
     normalized_type = normalize_db_type(db_type)
     if normalized_type == "maxcompute":
         client = _build_maxcompute_client(config)
@@ -7185,6 +7233,9 @@ def _preview_value(value: Any) -> Any:
 
 def preview_database_table_rows(username: str, source_id: str, table_id: str) -> Dict[str, Any]:
     db_type, config, label = _saved_database_preview_source(username, source_id)
+    if config.get("connection_mode") == "hub":
+        from hub_database import preview_table
+        return preview_table(db_type, config, table_id, source_id)
     normalized_type = normalize_db_type(db_type)
     if normalized_type == "maxcompute":
         client = _build_maxcompute_client(config)
@@ -7276,6 +7327,9 @@ def explore_database_for_reconciliation(
     function.
     """
     db_type, config, label = _saved_database_preview_source(username, source_id)
+    if config.get("connection_mode") == "hub":
+        from hub_database import explore
+        return explore(db_type, config, source_id, sample_row_limit)
     normalized_type = normalize_db_type(db_type)
     if normalized_type == "maxcompute":
         if isinstance(sample_row_limit, bool) or not isinstance(sample_row_limit, int) or not 1 <= sample_row_limit <= _RECONCILIATION_SAMPLE_ROWS:
@@ -7497,6 +7551,13 @@ def sync_database_for_knowledge(
     if isinstance(sample_row_limit, bool) or not isinstance(sample_row_limit, int) or not 1 <= sample_row_limit <= _FULL_SYNC_MAX_SAMPLE_ROWS:
         raise ValueError("全量同步样本行数必须介于 1 和 {} 之间。".format(_FULL_SYNC_MAX_SAMPLE_ROWS))
     db_type, config, label = _saved_database_preview_source(username, source_id)
+    if config.get("connection_mode") == "hub":
+        from hub_database import full_sync_tables
+        records, table_total = full_sync_tables(db_type, config, sample_row_limit)
+        saved = store.sync_database_snapshot(source_id, label, records, sample_row_limit, table_total)
+        failed = tuple(record["name"] for record in records if record.get("sample_state") == "unavailable")
+        return {**saved, "failed_tables": len(failed), "failed_table_examples": list(failed[:50]),
+                "complete": not failed}
     normalized_type = normalize_db_type(db_type)
     if normalized_type == "maxcompute":
         client = _build_maxcompute_client(config)
@@ -7582,14 +7643,20 @@ def sync_database_for_knowledge(
         engine.dispose()
 
 
+def _account_parser_provider(owner):
+    from hub_model_connections import runtime_model_provider
+    return runtime_model_provider(owner, "parser", root_for_user=_get_user_config_dir)
+
+
 app.include_router(create_knowledge_router(
     _get_user_config_dir,
     get_current_user_from_token,
-    lambda config: openai_interpreter(normalize_model_provider_config(config)),
+    lambda config: openai_interpreter(config),
     find_database_tables_for_preview,
     preview_database_table_rows,
     explore_database_for_reconciliation,
     sync_database_for_knowledge,
+    provider_for_owner=_account_parser_provider,
 ))
 
 
@@ -8515,7 +8582,7 @@ async def clear_workspace(session_id: str = Query("default"), username: str = Qu
         shutil.rmtree(workspace_dir)
     os.makedirs(workspace_dir, exist_ok=True)
     SESSION_GUIDANCE.pop(session_id, None)
-    SESSION_DB_CONTEXT.pop(session_id, None)
+    SESSION_DB_CONTEXT.pop((username, session_id), None)
     SESSION_DATA_PROFILE_CONTEXT.pop(session_id, None)
     return {"message": "Workspace cleared successfully"}
 
@@ -9386,6 +9453,7 @@ def get_compact_system_prompt_with_fonts() -> str:
         "5) 即使本轮分析无法完整交付，也必须在最终 <Answer> 中明确写出失败或不可实现的理由。\n\n"
         "【数据库知识使用与数据授权】\n"
         "1) 取数与事实的唯一依据是「当前可用数据知识」和当前会话已显式加载的数据库结构——它们代表你已获得授权、可直接查询的真实表字段。\n"
+        "对用户已选择的数据源，可以按需只读查询系统目录核实其实际表字段；这属于结构探查，不代表可以直接查询离线知识中未经核实的业务表。\n"
         "2) 其他来源（离线业务知识库、数据字典、数据库知识库等）仅作为业务语义参考，代表“数据可能存在但未必授权”，不得当作可直接取数的表，不得仅凭其中的表名/字段名生成 SQL 去查询。\n"
         "3) 若某项分析事务所需的数据在「当前可用数据知识」中找不到，但能在其他离线知识中找到相关表字段线索，应继续给出分析方案，并在 <Answer> 中明确报告用户：该表/字段仅存在于离线知识、当前缺少对应的数据授权，需授权后才能实际取数。\n"
         "4) 若用户要求全库视角，先给摘要，再分层展开关键表字段。\n\n"
@@ -9521,6 +9589,34 @@ def assemble_system_prompt(modules: List[str], max_chars: int = 5600) -> str:
     return trim_text_for_budget(prompt, max_chars=max_chars)
 
 
+def _database_discovery_context(sources, language):
+    """Give the analysis planner on-demand metadata rules, without querying a source."""
+    if not sources:
+        return None
+    if language == "en":
+        content = (
+            "For each selected source, if its physical tables or columns are missing or unverified, "
+            "include a read-only metadata discovery task first in the task plan. In interactive mode, "
+            "execute it only after the user selects tasks. Use the selected source and its dialect's "
+            "read-only system catalog; verify actual tables and fields before business SQL. Keep "
+            "source_id scopes separate; never infer table or field names from a source label. "
+            "Do not automatically scan all tables or persist knowledge. If permissions or metadata "
+            "are unavailable, mark the affected task blocked. Hub returns at most 50 rows per query; "
+            "truncated=true is partial, not a complete dataset: use bounded targeted queries or aggregation."
+        )
+    else:
+        content = (
+            "对每个已选数据源，若未提供或未核实实际表和字段，任务计划先列出该源的只读元数据探查任务；"
+            "交互模式仅在用户选择后执行。通过服务端已选连接使用对应数据库的只读系统目录，"
+            "核实实际表和字段后才能编写业务 SQL。不同数据源按 source_id 隔离，"
+            "不得凭数据源名称臆造表名或字段。不要自动全库扫描或写入持久知识；"
+            "权限不足或结构无法确认时，将受影响任务明确登记为受阻。"
+            "Hub 单次查询最多返回 50 行，truncated=true 是部分结果，不能当全量；"
+            "需要完整结果时使用受限定向查询或聚合并核验覆盖范围。"
+        )
+    return {"role": "system", "content": content}
+
+
 def bot_stream(
     messages,
     workspace,
@@ -9538,6 +9634,9 @@ def bot_stream(
     task_plan=None,
     task_runtime_ref=None,
 ):
+    business_memory_user_snapshot = (
+        _snapshot_business_user_messages(messages) if DATASOURCE_MEMORY_STORE is not None else ()
+    )
     analysis_language = normalize_analysis_language(analysis_language)
 
     # Strategy-specific prompts and default temperature
@@ -9712,6 +9811,10 @@ def bot_stream(
         for extra_key in ("properties", "jdbc_properties", "region", "region_id", "project", "endpoint"):
             if raw_config.get(extra_key) not in (None, ""):
                 normalized_config[extra_key] = raw_config.get(extra_key)
+        if raw_config.get("connection_mode") == "hub":
+            normalized_config = {"connection_mode": "hub",
+                "hub_resource_id": raw_config.get("hub_resource_id"), "hub_task": "analysis",
+                "database": normalized_config["database"], "host": "", "port": "", "user": "", "password": ""}
         if not normalized_config["database"]:
             return None
         return {
@@ -9743,6 +9846,14 @@ def bot_stream(
         {"role": "system", "content": build_sql_dialect_guidance(source.get("config", {}))}
         for source in active_sources if source.get("db_type") == "maxcompute"
     )
+    if any(source.get("db_type") == "postgresql" for source in active_sources):
+        dialect_contexts = (*dialect_contexts, {
+            "role": "system",
+            "content": build_postgres_sql_guidance("postgresql", analysis_language),
+        })
+    discovery_context = _database_discovery_context(active_sources, analysis_language)
+    if discovery_context:
+        dialect_contexts = (*dialect_contexts, discovery_context)
 
     database_source_prompt = ""
     database_data_context = ""
@@ -9750,7 +9861,9 @@ def bot_stream(
         source_lines = []
         for idx, source in enumerate(active_sources, start=1):
             cfg = source["config"]
-            if source["db_type"] == "sqlite":
+            if cfg.get("connection_mode") == "hub":
+                source_lines.append(f"{idx}. source_id={source['id']}, route=Hub, type={source['db_type']}, database={cfg['database']}; use server-side SQL execution; Hub queries return at most 50 rows and report truncation")
+            elif source["db_type"] == "sqlite":
                 source_lines.append(
                     f"{idx}. type={source['db_type']}, database={cfg['database']}"
                 )
@@ -9758,7 +9871,7 @@ def bot_stream(
                 source_lines.append(
                     f"{idx}. type={source['db_type']}, host={cfg['host'] or 'localhost'}, "
                     f"port={cfg['port'] or DB_DEFAULT_PORTS.get(source['db_type'], '')}, "
-                    f"database={cfg['database']}, user={cfg['user']}, password={cfg['password']}"
+                    f"database={cfg['database']}, source_id={source['id']}; use server-side SQL execution"
                 )
 
         if analysis_language == "en":
@@ -9766,7 +9879,7 @@ def bot_stream(
                 "\n\n**Connected database sources (use as primary analysis data source)**:"
                 f"\n{chr(10).join(source_lines)}"
                 "\n- Start from these connected databases directly. Do not wait for file uploads when they are available."
-                "\n- Use these credentials exactly as provided by the user configuration; do not fabricate or hardcode credentials."
+                "\n- Database access runs through the server-side SQL executor; never request, fabricate or embed credentials."
                 "\n- The first executable database access in this run must be a read-only SQL block that materializes a compact extract before Python/R analysis."
             )
             if any(source["db_type"] == "postgresql" for source in active_sources):
@@ -9784,7 +9897,7 @@ def bot_stream(
                 "\n\n**已连接数据库数据源（请优先作为本轮分析对象）**："
                 f"\n{chr(10).join(source_lines)}"
                 "\n- 当存在上述连接时，直接从数据库开始分析，不必等待用户上传文件。"
-                "\n- 连接参数必须严格使用用户配置值，不得臆造或硬编码。"
+                "\n- 数据库连接由服务端 SQL 执行器路由；不要请求、臆造或嵌入凭据。"
                 "\n- 本轮第一次可执行数据库访问必须先写只读 SQL，物化小数据集后再使用 Python/R。"
             )
             if any(source["db_type"] == "postgresql" for source in active_sources):
@@ -9819,7 +9932,9 @@ def bot_stream(
         except Exception as _dsm_load_error:
             print(f"[datasource-memory] load skipped: {_dsm_load_error}")
 
-    loaded_db_context = SESSION_DB_CONTEXT.get(session_id, {})
+    from database_connection_routes import selected_session_context
+    loaded_db_context = selected_session_context(SESSION_DB_CONTEXT, username, session_id, active_sources,
+        lambda source: build_db_context_cache_key(source["db_type"], source["config"]))
     loaded_db_source = str(loaded_db_context.get("source_label", "") or "").strip()
     loaded_db_table_count = int(loaded_db_context.get("table_count", 0) or 0)
     loaded_db_column_count = int(loaded_db_context.get("column_count", 0) or 0)
@@ -9989,6 +10104,7 @@ def bot_stream(
             username=knowledge_username,
             user_query=latest_user_query,
             preferred_source_labels=preferred_source_labels,
+            preferred_source_ids=[str(source.get("id") or "") for source in active_sources],
             analysis_language=analysis_language,
         )
         if db_kb_context:
@@ -10298,6 +10414,7 @@ def bot_stream(
     llm_client, llm_model, runtime_provider = get_runtime_llm(model_provider)
     round_count = 0
     consecutive_empty_llm_rounds = 0
+    consecutive_truncated_rounds = 0
     history_final_status = "completed"
     history_final_message = "analysis session finished"
     sql_materialized_this_run = False
@@ -10366,11 +10483,11 @@ def bot_stream(
         stop_sequences = [
             "</Code>",
             "</code>",
-            "</TaskTree>",
-            "</tasktree>",
             "</DataDictionary>",
             "</datadictionary>",
         ]
+        if not task_runtime or task_runtime.ledger is None:
+            stop_sequences.extend(["</TaskTree>", "</tasktree>"])
         if _provider_supports_vllm_controls(runtime_provider):
             stop_sequences.extend([
                 "</s>",
@@ -10386,6 +10503,14 @@ def bot_stream(
             "stop": stop_sequences,
             "stream_options": {"include_usage": True},
         }
+        # Hub's provider adapter otherwise applies its 1024-token default, which
+        # includes reasoning tokens and can truncate the analysis protocol.
+        buffered_hub_response = (runtime_provider or {}).get("providerType") == "hub"
+        if buffered_hub_response:
+            request_kwargs["max_tokens"] = HUB_ANALYSIS_MAX_TOKENS
+            # Hub does not expose which stop sequence matched. Require explicit
+            # protocol closers instead of fabricating a tag after natural stop.
+            request_kwargs.pop("stop")
         if _provider_supports_vllm_controls(runtime_provider):
             request_kwargs["extra_body"] = {
                 "add_generation_prompt": False,
@@ -10451,14 +10576,19 @@ def bot_stream(
         except Exception as create_exc:
             history_final_status = "failed"
             history_final_message = f"llm request failed: {create_exc}"
+            is_hub = (isinstance(runtime_provider, dict) and
+                      str(runtime_provider.get("providerType") or "").lower() == "hub")
+            hub_details = hub_error_details(create_exc) if is_hub else {}
             history_recorder.log(
                 stage="llm",
                 event="llm_request_failed",
                 status="failed",
                 message=history_final_message,
-                details={"round": round_count},
+                details={"round": round_count, **hub_details},
             )
-            error_block = _build_streaming_answer_error(str(create_exc))
+            detail_labels = {"hub_error_code": "Hub 错误码", "hub_trace_id": "Hub 追踪编号"}
+            diagnostic_suffix = "".join(f"\n{detail_labels[key]}：{value}" for key, value in hub_details.items())
+            error_block = _build_streaming_answer_error(f"{create_exc}{diagnostic_suffix}")
             assistant_reply += error_block
             yield error_block
             break
@@ -10471,7 +10601,9 @@ def bot_stream(
             break
 
         cur_res = ""
-        tasktree_stream = ControlStream() if task_runtime else TaskTreeStream()
+        hub_visible_buffer = ""
+        tasktree_stream = (ControlStream(confirmed_plan=task_runtime.ledger is not None)
+                           if task_runtime else TaskTreeStream())
         last_finish_reason = None
         saw_final_answer_this_round = False
         stream_chunk_count = 0
@@ -10617,18 +10749,25 @@ def bot_stream(
                             next_chunk_progress += int(analysis_history_settings.get("stream_progress_chunk_interval", 12))
                             next_char_progress += int(analysis_history_settings.get("stream_progress_char_interval", 500))
                         visible_delta = tasktree_stream.feed(delta)
-                        assistant_reply += visible_delta
-                        if visible_delta:
-                            yield visible_delta
+                        if buffered_hub_response:
+                            hub_visible_buffer += visible_delta
+                        else:
+                            assistant_reply += visible_delta
+                            if visible_delta:
+                                yield visible_delta
 
                 if re.search(r"</answer>", cur_res, re.IGNORECASE):
                     saw_final_answer_this_round = True
-                    break
+                    if not buffered_hub_response:
+                        break
                 # ---- TaskTree 检测（流式中途发现完整闭合标签） ----
-                if re.search(r"</tasktree>", cur_res, re.IGNORECASE):
+                if (re.search(r"</tasktree>", cur_res, re.IGNORECASE)
+                        and (not task_runtime or task_runtime.ledger is None)
+                        and not buffered_hub_response):
                     break
                 # ---- DataDictionary 检测（流式中途发现完整闭合标签） ----
-                if re.search(r"</datadictionary>", cur_res, re.IGNORECASE):
+                if (not buffered_hub_response and not finished
+                        and re.search(r"</datadictionary>", cur_res, re.IGNORECASE)):
                     messages.append({"role": "assistant", "content": cur_res})
                     finished = True
                     break
@@ -10644,13 +10783,55 @@ def bot_stream(
         if content_wait_expired:
             break
         stream_tail = tasktree_stream.finish()
-        assistant_reply += stream_tail
-        if stream_tail:
-            yield stream_tail
+        if buffered_hub_response:
+            hub_visible_buffer += stream_tail
+        else:
+            assistant_reply += stream_tail
+            if stream_tail:
+                yield stream_tail
         llm_has_tasktree = bool(re.search(r"<tasktree>", cur_res, re.IGNORECASE))
         llm_has_datadictionary = bool(re.search(r"<datadictionary>", cur_res, re.IGNORECASE))
         llm_has_code = bool(re.search(r"<code>|```", cur_res, re.IGNORECASE))
         llm_has_visible_output = bool(cur_res.strip())
+        pending_tree = llm_has_tasktree and (not task_runtime or task_runtime.ledger is None)
+        tree_openings = list(re.finditer(r"<tasktree>", cur_res, re.IGNORECASE))
+        tree_closings = list(re.finditer(r"</tasktree>", cur_res, re.IGNORECASE))
+        tree_closed = bool(tree_closings)
+        invalid_tree = False
+        if buffered_hub_response and pending_tree:
+            invalid_tree = len(tree_openings) != 1 or len(tree_closings) != 1
+            if not invalid_tree:
+                prefix = cur_res[:tree_openings[0].start()]
+                suffix = cur_res[tree_closings[0].end():]
+                invalid_tree = bool(suffix.strip() or re.search(
+                    r"</?(?:code|taskprogress|answer|datadictionary)>", prefix, re.IGNORECASE))
+        tree_incomplete = pending_tree and (not tree_closed or invalid_tree) and (
+            buffered_hub_response or last_finish_reason != "stop")
+        control_stack = ()
+        invalid_hub_control = False
+        if buffered_hub_response:
+            for control in re.finditer(r"<(/?)(code|taskprogress|answer|datadictionary|tasktree)>",
+                                       cur_res, re.IGNORECASE):
+                tag = control.group(2).lower()
+                if not control.group(1):
+                    if control_stack:
+                        invalid_hub_control = True
+                        break
+                    control_stack = (*control_stack, tag)
+                elif not control_stack or control_stack[-1] != tag:
+                    invalid_hub_control = True
+                    break
+                else:
+                    control_stack = control_stack[:-1]
+            invalid_hub_control = (invalid_hub_control or bool(control_stack)
+                                   or cur_res.count("```") % 2 != 0)
+        invalid_model_round = tree_incomplete or invalid_hub_control or (
+            last_finish_reason == "length") or (
+            buffered_hub_response and last_finish_reason not in ("stop", "length"))
+        if buffered_hub_response and not invalid_model_round:
+            assistant_reply += hub_visible_buffer
+            if hub_visible_buffer:
+                yield hub_visible_buffer
         history_recorder.log(
             stage="llm",
             event="llm_response_completed",
@@ -10739,21 +10920,81 @@ def bot_stream(
         else:
             consecutive_empty_llm_rounds = 0
 
+        if invalid_model_round:
+            consecutive_truncated_rounds += 1
+            if last_finish_reason == "length":
+                reason = "模型输出达到长度限制，任务清单被截断" if tree_incomplete else "模型输出达到长度限制，内容被截断"
+            elif last_finish_reason is None:
+                reason = "模型未返回结束原因，无法确认输出完整性"
+            elif last_finish_reason == "content_filter":
+                reason = "模型输出被内容过滤，无法确认输出完整性"
+            elif last_finish_reason == "stop":
+                reason = ("模型自然结束时任务清单未完整闭合或包含额外内容" if tree_incomplete
+                          else "模型自然结束时控制标签未完整闭合或顺序无效")
+            else:
+                reason = "模型返回异常结束状态，无法确认输出完整性"
+            event = ("tasktree_truncated" if tree_incomplete else
+                     "data_dictionary_truncated" if llm_has_datadictionary else
+                     "code_output_truncated" if llm_has_code else "model_output_incomplete")
+            history_recorder.log(stage="planner", event=event, status="warning", message=reason,
+                                 details={"attempt": consecutive_truncated_rounds,
+                                          "finish_reason": last_finish_reason})
+            if consecutive_truncated_rounds >= MAX_CONSECUTIVE_TRUNCATED_ROUNDS:
+                history_final_status = "warning"
+                history_final_message = "模型连续两次未能返回完整可用结果：" + reason + "；本轮未执行这些内容，已保留任务状态"
+                if tree_incomplete:
+                    history_final_message += "；尚未执行分析"
+                history_recorder.log(stage="planner", event="truncated_output_limit_reached",
+                                     status="warning", message=history_final_message,
+                                     details={"finish_reason": last_finish_reason})
+                answer = "<Answer>" + history_final_message
+                if task_runtime:
+                    answer += "\n\n" + task_runtime.coverage_markdown()
+                answer += "\n</Answer>"
+                assistant_reply += answer
+                yield answer
+                finished = True
+            else:
+                messages.append({"role": "user", "content": reason +
+                    "；本轮代码和任务状态未执行。请从头重新输出完整结果，正确闭合标签，不要虚报完成。"})
+            continue
+
+        if buffered_hub_response and re.search(r"</datadictionary>", cur_res, re.IGNORECASE):
+            messages.append({"role": "assistant", "content": cur_res})
+            finished = True
         if finished:
             # 已因 </Answer> / </TaskTree> / </DataDictionary> 结束，跳过后续代码执行逻辑
             continue
 
         has_tasktree_open = llm_has_tasktree
+        if has_tasktree_open and task_runtime and task_runtime.ledger is not None:
+            cur_res = re.sub(r'<tasktree>.*?(?:</tasktree>|$)', '', cur_res, flags=re.I | re.S)
+            has_tasktree_open = False
+            messages.append({"role": "user", "content":
+                "任务计划已确认，重复TaskTree已忽略；同轮合法TaskProgress仍会处理。"
+                "请按现有账本逐项执行和验收，不要重新规划；未细化待开始任务先用expand展开。"})
+            history_recorder.log(stage="planner", event="tasktree_ignored_during_execution",
+                                 status="running", message="confirmed ledger preserved", details={"round": round_count})
         if has_tasktree_open:
+            has_tasktree_close = bool(re.search(r"</tasktree>", cur_res, re.IGNORECASE))
             raw_tree = re.split(r"<tasktree>", cur_res, flags=re.IGNORECASE)[1]
             raw_tree = re.split(r"</tasktree>", raw_tree, flags=re.IGNORECASE)[0]
             parsed_tree = parse_task_tree(raw_tree)
+            if parsed_tree and not has_tasktree_close:
+                try:
+                    tree_text = raw_tree.strip()
+                    _, end = json.JSONDecoder().raw_decode(tree_text)
+                    if tree_text[end:].strip():
+                        parsed_tree = None
+                except (ValueError, TypeError):
+                    parsed_tree = None
             if task_runtime and parsed_tree and not task_runtime.validate_plan(parsed_tree):
                 parsed_tree = None
             action = task_tree_action(analysis_mode, _has_user_task_selection(messages), bool(parsed_tree))
             if task_runtime and action == "continue" and task_runtime.ledger is None:
                 try:
                     task_runtime.accept_plan(parsed_tree)
+                    consecutive_truncated_rounds = 0
                     history_recorder.log(stage="tasks", event="task_plan_registered", status="running",
                                          message="结构化任务计划已登记", details={"round": round_count})
                     messages.append({"role": "user", "content": "任务计划已登记，请用TaskProgress开始首个叶任务，不等待再次确认。"})
@@ -10794,20 +11035,35 @@ def bot_stream(
             continue
 
         if task_runtime:
+            old_states = tuple((item.get("id"), item.get("status"), tuple(item.get("child_ids", [])))
+                               for item in (task_runtime.ledger or {}).get("tasks", []))
             progress_error = task_runtime.apply_progress(cur_res)
             if progress_error:
+                messages.append({"role": "assistant", "content": cur_res})
                 messages.append({"role": "user", "content": progress_error + "。按服务端账本修正，不要重新规划已确认任务。"})
                 history_recorder.log(stage="tasks", event="task_progress_rejected", status="warning",
                                      message=progress_error, details={"round": round_count})
-                if task_runtime.protocol_errors >= 4:
+                if task_runtime.protocol_limit_reached():
                     history_final_status = "warning"
                     history_final_message = "任务协议多次未通过，已保留未完成状态"
                     finished = True
                 continue
+            new_states = tuple((item.get("id"), item.get("status"), tuple(item.get("child_ids", [])))
+                               for item in (task_runtime.ledger or {}).get("tasks", []))
+            if old_states != new_states:
+                consecutive_truncated_rounds = 0
 
         has_dictionary_open = re.search(r"<datadictionary>", cur_res, re.IGNORECASE) is not None
         has_dictionary_close = re.search(r"</datadictionary>", cur_res, re.IGNORECASE) is not None
         if has_dictionary_open and not has_dictionary_close:
+            if last_finish_reason != "stop":
+                history_final_status = "warning"
+                history_final_message = "数据字典输出未完整返回，尚未完成字典生成"
+                history_recorder.log(stage="planner", event="data_dictionary_truncated",
+                                     status="warning", message=history_final_message,
+                                     details={"round": round_count, "finish_reason": last_finish_reason})
+                finished = True
+                continue
             closing_tag = "</DataDictionary>"
             cur_res += closing_tag
             assistant_reply += closing_tag
@@ -10827,7 +11083,7 @@ def bot_stream(
         has_code_close = re.search(r"</code>", cur_res, re.IGNORECASE) is not None
         has_fenced_code = re.search(r"```\s*(?:python|py|sql|postgresql|mysql|sqlite|mssql|oracle|r|rscript)?\s*\n.*?```", cur_res, re.DOTALL | re.IGNORECASE) is not None
 
-        if last_finish_reason == "stop" and has_code_open and not has_code_close:
+        if last_finish_reason == "stop" and has_code_open and not has_code_close and not buffered_hub_response:
             if not re.search(r"</code>\s*$", cur_res, re.IGNORECASE):
                 missing_tag = "</Code>"
                 cur_res += missing_tag
@@ -10865,9 +11121,10 @@ def bot_stream(
                 try:
                     execution_task_id = task_runtime.execution_task()
                 except (ValueError, OSError) as task_error:
-                    task_runtime.protocol_errors += 1
-                    messages.append({"role": "user", "content": str(task_error)[:300] + "。先按账本登记TaskProgress，再执行代码。"})
-                    if task_runtime.protocol_errors >= 4:
+                    progress_error = task_runtime.reject_progress(str(task_error)[:300])
+                    messages.append({"role": "assistant", "content": cur_res})
+                    messages.append({"role": "user", "content": progress_error + "。先按账本登记TaskProgress，再执行代码。"})
+                    if task_runtime.protocol_limit_reached():
                         history_final_status = "warning"
                         history_final_message = "任务执行归属未通过校验，未继续执行代码"
                         finished = True
@@ -11010,12 +11267,23 @@ def bot_stream(
                         exe_output = f"[Error]: 工具执行失败（{type(execution_error).__name__}）"
                     if code_language == "sql" and str(exe_output or "").startswith("[SQL OK]"):
                         sql_materialized_this_run = True
-                    error_info: Dict[str, Any] = {}
+                    # Executors encode nonzero exits, timeouts and tool failures with these
+                    # leading markers. Exception names printed by successful code are diagnostics.
+                    execution_failed = bool(re.match(
+                        r"\[(?:SQL Error|R Error|R Timeout|Marketplace Error|Timeout|SQL-first Guard|Error)\]",
+                        str(exe_output or "").lstrip(), re.IGNORECASE,
+                    ))
+                    if not execution_failed:
+                        consecutive_truncated_rounds = 0
+                    error_info: Dict[str, Any] = {"has_error": execution_failed}
 
                     # ========== 自动检测并记录错误到雨途斩棘录 ==========
                     try:
-                        error_info = detect_and_record_error(exe_output, code_str, WORKSPACE_DIR, session_id)
-                        if error_info.get("has_error"):
+                        if execution_failed:
+                            error_info = {
+                                **detect_and_record_error(exe_output, code_str, WORKSPACE_DIR, session_id),
+                                "has_error": True,
+                            }
                             print(f"[雨途斩棘录] 检测到错误: {error_info.get('error_type')}")
                             if error_info.get("recorded"):
                                 print(f"[雨途斩棘录] 已记录为待验证")
@@ -11054,9 +11322,12 @@ def bot_stream(
                             print(f"Error moving file {p}: {e}")
                             artifact_paths.append(p)
 
-                    # 为修改的文件生成副本并移动到 generated 文件夹
+                    # generated 内修改产物保留真实路径；外部文件仍复制到 generated。
                     for p in modified_paths:
                         try:
+                            if Path(p).resolve().is_relative_to(Path(GENERATED_DIR).resolve()):
+                                artifact_paths.append(Path(p).resolve())
+                                continue
                             dest_name = f"{Path(p).stem}_modified{Path(p).suffix}"
                             dest_path = Path(GENERATED_DIR) / dest_name
                             dest_path = uniquify_path(dest_path)
@@ -11121,11 +11392,9 @@ def bot_stream(
                         },
                     )
                     if task_runtime:
-                        failure = bool(error_info.get("has_error")) or bool(re.search(
-                            r"(?:Traceback \(most recent|\[(?:SQL Error|R Error|R Timeout|Timeout|SQL-first Guard|Error)\]|^Error:)", str(exe_output or ""), re.M))
                         evidence = task_runtime.record_execution(
                             execution_task_id, round_count, block_index, code_language,
-                            str(exe_output or ""), failure, artifact_paths,
+                            str(exe_output or ""), execution_failed, artifact_paths,
                         )
                         messages.append({"role": "user", "content":
                             "服务端执行证据：" + json.dumps({"id": evidence["id"], "task_id": execution_task_id,
@@ -11261,6 +11530,7 @@ def bot_stream(
             best_generated_report_md = _select_best_generated_report_markdown(
                 generated_dir_path,
                 preexisting_report_snapshot.get("md", {}),
+                produced_pdf_names=produced_report_files.get("pdf", []),
             )
             if best_generated_report_md is not None:
                 try:
@@ -11286,7 +11556,7 @@ def bot_stream(
 
             generated_image_names = _collect_generated_image_names(GENERATED_DIR)
             if generated_image_names:
-                md_text = _inject_images_into_report_text(md_text, generated_image_names)
+                md_text = _inject_images_into_report_text(md_text, generated_image_names, generated_dir=GENERATED_DIR)
 
             new_pdf_files = produced_report_files.get("pdf", [])
             if "pdf" in requested_report_types and new_pdf_files and md_text:
@@ -11473,15 +11743,10 @@ def bot_stream(
         and history_final_status == "completed"
     ):
         try:
-            harvest_parts: List[str] = []
-            for msg in (messages or []):
-                if isinstance(msg, dict) and msg.get("role") == "user":
-                    harvest_parts.append(str(msg.get("content", "") or ""))
-            harvest_parts.append(assistant_reply or "")
             harvested_rules = DATASOURCE_MEMORY_STORE.harvest_from_session(
                 username,
                 active_sources,
-                "\n".join(harvest_parts),
+                "\n".join((*business_memory_user_snapshot, assistant_reply or "")),
                 origin_session=str(session_id or ""),
             )
             if harvested_rules:
@@ -11536,6 +11801,20 @@ async def chat(request: Request, body: dict = Body(...)):
     report_types = body.get("report_types", ["pdf"])
     model_provider = body.get("model_provider")
     selected_database_sources = body.get("selected_database_sources", [])
+    if not isinstance(selected_database_sources, list):
+        raise HTTPException(422, detail="数据源选择必须为列表。")
+    if knowledge_username:
+        from hub_model_connections import runtime_model_provider
+        from database_connection_routes import resolve_selected_sources
+        try:
+            model_provider = await asyncio.to_thread(runtime_model_provider, knowledge_username, "analysis",
+                root_for_user=_get_user_config_dir)
+            selected_database_sources = resolve_selected_sources(knowledge_username, selected_database_sources, _load_user_config)
+        except (ValueError, RuntimeError):
+            raise HTTPException(409, detail="所选 Hub 模型不可用，请在系统设置刷新并重新选择。") from None
+    elif any(isinstance(item, dict) and isinstance(item.get("config"), dict)
+             and item["config"].get("connection_mode") == "hub" for item in selected_database_sources):
+        raise HTTPException(401, detail="使用 Hub 数据库必须先登录。")
     source_selection_explicit = bool(body.get("source_selection_explicit", False))
     model_name = MODEL_PATH
     if isinstance(model_provider, dict):
@@ -11721,13 +12000,13 @@ def _build_image_caption(image_name: str, figure_index: int) -> str:
     return f"图{figure_index}：{display}"
 
 
-def _inject_images_into_report_text(report_text: str, image_names: List[str]) -> str:
+def _inject_images_into_report_text(report_text: str, image_names: List[str], generated_dir=None) -> str:
     if not report_text or not image_names:
         return report_text
 
-    cleaned_text = _strip_chart_appendix_section(report_text)
-    if not cleaned_text:
-        cleaned_text = report_text.strip()
+    from report_image_references import referenced_images
+
+    cleaned_text = report_text.strip()
     if not cleaned_text:
         return cleaned_text
 
@@ -11735,7 +12014,7 @@ def _inject_images_into_report_text(report_text: str, image_names: List[str]) ->
     if not paragraphs:
         paragraphs = [cleaned_text]
 
-    used_image_names = set()
+    used_image_names = referenced_images(cleaned_text, image_names, generated_dir)
     image_blocks_by_paragraph: Dict[int, List[str]] = {}
 
     for figure_index, image_name in enumerate(image_names, start=1):
@@ -11745,10 +12024,6 @@ def _inject_images_into_report_text(report_text: str, image_names: List[str]) ->
         image_key = normalized_image_name.lower()
         if image_key in used_image_names:
             continue
-        if f"({normalized_image_name})" in cleaned_text:
-            used_image_names.add(image_key)
-            continue
-
         keywords = _build_image_keywords(normalized_image_name)
         best_paragraph_index = len(paragraphs) - 1
         best_score = 0
@@ -11774,7 +12049,7 @@ def _inject_images_into_report_text(report_text: str, image_names: List[str]) ->
         used_image_names.add(image_key)
 
     if not image_blocks_by_paragraph:
-        return cleaned_text
+        return report_text
 
     merged_paragraphs: List[str] = []
     for idx, paragraph in enumerate(paragraphs):
@@ -12078,9 +12353,8 @@ def _looks_like_generated_report_slug(title: str) -> bool:
 
 def _build_report_base_name(messages: list[dict], report_text: str = "", analysis_language: str = "zh-CN") -> str:
     title = _derive_report_title(messages, report_text=report_text, analysis_language=analysis_language)
-    safe_title = re.sub(r"[\\/:*?\"<>|]+", "_", str(title or "")).strip()
-    safe_title = re.sub(r"\s+", "", safe_title)
-    return safe_title or ("Analysis_Report" if normalize_analysis_language(analysis_language) == "en" else "分析报告")
+    fallback = "Analysis_Report" if normalize_analysis_language(analysis_language) == "en" else "分析报告"
+    return _safe_report_filename_stem(str(title or ""), fallback)
 
 
 def _format_report_generation_date() -> str:
@@ -12142,18 +12416,22 @@ def _enhance_pdf_report_in_place(target_pdf_path: Path, md_text: str, cover_note
     if not target_pdf_path.parent.exists():
         return False
 
-    temp_pdf = target_pdf_path.with_name(f"{target_pdf_path.stem}.__enhance__.pdf")
+    temp_pdf = None
     try:
+        descriptor, temp_name = tempfile.mkstemp(prefix=".report-enhance-", suffix=".pdf", dir=target_pdf_path.parent)
+        os.close(descriptor)
+        temp_pdf = Path(temp_name)
         success = generate_pdf_module(md_text, str(temp_pdf), title=None, cover_note=cover_note)
         if not success or not temp_pdf.exists() or temp_pdf.stat().st_size <= 0:
             return False
         temp_pdf.replace(target_pdf_path)
         return True
     except Exception:
+        logging.getLogger(__name__).warning("Report PDF enhancement failed; retaining original", exc_info=True)
         return False
     finally:
         try:
-            if temp_pdf.exists():
+            if temp_pdf is not None and temp_pdf.exists():
                 temp_pdf.unlink()
         except Exception:
             pass
@@ -12202,6 +12480,7 @@ def _produced_report_names(
 def _select_best_generated_report_markdown(
     generated_dir_path: Path,
     preexisting_md_snapshot: Dict[str, str],
+    *, produced_pdf_names: Optional[List[str]] = None,
 ) -> Optional[Path]:
     if not generated_dir_path.exists():
         return None
@@ -12209,10 +12488,21 @@ def _select_best_generated_report_markdown(
     md_candidates = [
         path
         for path in generated_dir_path.glob("*.md")
-        if path.is_file() and preexisting_md_snapshot.get(path.name) != _report_file_fingerprint(path)
+        if path.is_file() and not path.is_symlink()
+        and preexisting_md_snapshot.get(path.name) != _report_file_fingerprint(path)
     ]
     if not md_candidates:
         return None
+
+    pdf_candidates = [generated_dir_path / name for name in (produced_pdf_names or [])
+                      if Path(name).name == name and Path(name).suffix.lower() == ".pdf"
+                      and (generated_dir_path / name).is_file()
+                      and not (generated_dir_path / name).is_symlink()]
+    if pdf_candidates:
+        latest_pdf = max(pdf_candidates, key=lambda path: path.stat().st_mtime)
+        paired_md = next((path for path in md_candidates if path.stem == latest_pdf.stem), None)
+        if paired_md is not None:
+            return paired_md
 
     def candidate_score(path: Path) -> tuple[int, float]:
         name = path.name.lower()
@@ -12685,7 +12975,8 @@ def _extract_sections_from_messages(messages: list[dict], analysis_language: str
 
 def _save_md(md_text: str, base_name: str, workspace_dir: str) -> Path:
     Path(workspace_dir).mkdir(parents=True, exist_ok=True)
-    md_path = uniquify_path(Path(workspace_dir) / f"{base_name}.md")
+    safe_base = _safe_report_filename_stem(base_name, "Report", max_bytes=220)
+    md_path = uniquify_path(Path(workspace_dir) / f"{safe_base}.md")
     with open(md_path, "w", encoding="utf-8") as f:
         f.write(md_text)
     return md_path
@@ -12693,7 +12984,8 @@ def _save_md(md_text: str, base_name: str, workspace_dir: str) -> Path:
 
 def _save_xlsx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
     Path(workspace_dir).mkdir(parents=True, exist_ok=True)
-    xlsx_path = uniquify_path(Path(workspace_dir) / f"{base_name}.xlsx")
+    safe_base = _safe_report_filename_stem(base_name, "Report", max_bytes=220)
+    xlsx_path = uniquify_path(Path(workspace_dir) / f"{safe_base}.xlsx")
 
     try:
         normalized_text = str(md_text or "").replace("\r\n", "\n")
@@ -12825,7 +13117,8 @@ def _pdf_has_visible_content(pdf_path: Path) -> bool:
 def _save_pdf(md_text: str, base_name: str, workspace_dir: str, cover_note: Optional[str] = None) -> Path | None:
     """使用 R with Cairo 生成中文 PDF（优先），失败则降级到 reportlab"""
     Path(workspace_dir).mkdir(parents=True, exist_ok=True)
-    pdf_path = uniquify_path(Path(workspace_dir) / f"{base_name}.pdf")
+    safe_base = _safe_report_filename_stem(base_name, "Report", max_bytes=220)
+    pdf_path = uniquify_path(Path(workspace_dir) / f"{safe_base}.pdf")
 
     # 先尝试 R Cairo 方案（对 CJK 字体支持最完整）
     r_result = None
@@ -12861,7 +13154,7 @@ def _save_pptx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
     try:
         from agent_utils import generate_report_pptx
 
-        safe_base_name = Path(base_name).name.replace("..", "")
+        safe_base_name = _safe_report_filename_stem(base_name, "Report", max_bytes=220)
         workspace = Path(workspace_dir).resolve()
         workspace.mkdir(parents=True, exist_ok=True)
         output = uniquify_path(workspace / f"{safe_base_name}.pptx")
@@ -12876,7 +13169,8 @@ def _save_pdf_with_r(md_text: str, base_name: str, workspace_dir: str) -> Path |
     import subprocess
 
     Path(workspace_dir).mkdir(parents=True, exist_ok=True)
-    pdf_path = uniquify_path(Path(workspace_dir) / f"{base_name}.pdf")
+    safe_base = _safe_report_filename_stem(base_name, "Report", max_bytes=220)
+    pdf_path = uniquify_path(Path(workspace_dir) / f"{safe_base}.pdf")
 
     font_path, font_name = _find_chinese_font()
     if not font_path:
@@ -13023,7 +13317,8 @@ def _save_docx(md_text: str, base_name: str, workspace_dir: str) -> Path | None:
     - 确保所有中文 run 都设置正确的 eastAsia 字体
     """
     Path(workspace_dir).mkdir(parents=True, exist_ok=True)
-    docx_path = uniquify_path(Path(workspace_dir) / f"{base_name}.docx")
+    safe_base = _safe_report_filename_stem(base_name, "Report", max_bytes=220)
+    docx_path = uniquify_path(Path(workspace_dir) / f"{safe_base}.docx")
 
     try:
         print(f"开始生成 DOCX: {docx_path}")
@@ -13050,7 +13345,8 @@ def _save_pdf_with_reportlab(md_text: str, base_name: str, workspace_dir: str, c
     统一调用 pdf_utils.generate_pdf，确保图文混排行为与导出接口一致。
     """
     Path(workspace_dir).mkdir(parents=True, exist_ok=True)
-    pdf_path = uniquify_path(Path(workspace_dir) / f"{base_name}.pdf")
+    safe_base = _safe_report_filename_stem(base_name, "Report", max_bytes=220)
+    pdf_path = uniquify_path(Path(workspace_dir) / f"{safe_base}.pdf")
 
     try:
         success = generate_pdf_module(md_text, str(pdf_path), title=None, cover_note=cover_note)
@@ -13067,83 +13363,120 @@ def _save_pdf_with_reportlab(md_text: str, base_name: str, workspace_dir: str, c
         traceback.print_exc()
         return None
 
+_REPORT_EXPORTS_PER_MINUTE = 6
+_report_export_rate_limit = make_rate_limiter()
+
+
+def _validate_report_export(request: Request, body: dict) -> str:
+    owner = get_current_user_from_token(request)
+    if not owner:
+        raise HTTPException(401, "请先登录，再导出报告。")
+    if body.get("username") not in (None, "", "default", owner):
+        raise HTTPException(403, "无权导出其他账户的报告。")
+    messages = body.get("messages", [])
+    if not isinstance(messages, list) or any(
+        not isinstance(item, dict) or item.get("role") not in ("user", "assistant", "ai", "execute", "system")
+        or not isinstance(item.get("content"), str) for item in messages
+    ):
+        raise HTTPException(400, "报告消息格式无效，请重新打开分析后导出。")
+    title = body.get("title", "")
+    if not isinstance(title, str):
+        raise HTTPException(400, "报告标题格式无效。")
+    if not isinstance(body.get("session_id", "default"), str) or not body.get("session_id", "default"):
+        raise HTTPException(400, "会话标识无效，请重新打开分析后导出。")
+    try:
+        title.encode("utf-8")
+        body.get("session_id", "default").encode("utf-8")
+        for item in messages:
+            item["content"].encode("utf-8")
+    except UnicodeError:
+        raise HTTPException(400, "报告文本编码无效。") from None
+    types = body.get("report_types") or ["pdf"]
+    if not isinstance(types, list) or any(kind not in ("md", "pdf", "docx", "pptx", "xlsx") for kind in types):
+        raise HTTPException(400, "请选择有效的报告格式。")
+    _report_export_rate_limit(owner, _REPORT_EXPORTS_PER_MINUTE)
+    return owner
+
+
+def _report_export_markdown(messages, analysis_language, export_dir, owner, session_id) -> str:
+    markdown = _extract_sections_from_messages(messages, analysis_language=analysis_language)
+    try:
+        ledger = TASK_EXECUTION_STORE.load(owner, session_id)
+    except (OSError, ValueError):
+        logging.getLogger(__name__).warning("Report provenance unavailable; exporting current conversation", exc_info=True)
+        return markdown
+    if not ledger or ledger.get("run_status") != "completed":
+        return markdown
+    verified = {artifact["path"]: artifact["sha256"]
+                for evidence in ledger.get("evidence", [])
+                if evidence.get("success") and not evidence.get("stale")
+                and evidence.get("run_id") == ledger.get("active_run_id")
+                for artifact in evidence.get("artifacts", [])}
+    directory = Path(export_dir)
+    excluded = {}
+    for path in directory.glob("*.md"):
+        try:
+            artifact = inspect_artifact(directory.parent, path)
+            eligible = artifact["sha256"] == verified.get(artifact["path"])
+        except (OSError, ValueError):
+            eligible = False
+        if not eligible:
+            excluded = {**excluded, path.name: _report_file_fingerprint(path)}
+    report = _select_best_generated_report_markdown(directory, excluded)
+    if report is not None:
+        try:
+            return report.read_text(encoding="utf-8").strip() or markdown
+        except (OSError, UnicodeError):
+            logging.getLogger(__name__).warning("Saved report unavailable; exporting current conversation", exc_info=True)
+    return markdown
+
+
+def _write_report_exports(markdown, base_name, export_dir, report_types, cover_note):
+    renderers = {"pdf": lambda: _save_pdf(markdown, base_name, export_dir, cover_note=cover_note),
+                 "docx": lambda: _save_docx(markdown, base_name, export_dir),
+                 "pptx": lambda: _save_pptx(markdown, base_name, export_dir),
+                 "xlsx": lambda: _save_xlsx(markdown, base_name, export_dir)}
+    paths = {"md": _save_md(markdown, base_name, export_dir),
+             **{kind: render() if kind in report_types else None for kind, render in renderers.items()}}
+    failed = tuple(kind.upper() for kind in report_types if paths[kind] is None)
+    if failed:
+        raise HTTPException(500, f"{'、'.join(failed)} 导出失败；Markdown 已保留，请检查报告内容后重试。")
+    return paths
+
+
 @app.post("/export/report")
-async def export_report(body: dict = Body(...)):
-    """
-    接收全部聊天历史（messages: [{role, content}...]），抽取 <Analyze>..~ <Answer>..
-    生成 Markdown, PDF (ReportLab) 和 DOCX 文件。
-    """
+async def export_report(request: Request, body: dict = Body(...)):
+    username = _validate_report_export(request, body)
     try:
         messages = body.get("messages", [])
         title = (body.get("title") or "").strip()
         session_id = body.get("session_id", "default")
-        username = body.get("username", "default")
         analysis_language = normalize_analysis_language(body.get("analysis_language", "zh-CN"))
         workspace_dir = get_session_workspace(session_id, username)
-
-        if not isinstance(messages, list):
-            raise HTTPException(status_code=400, detail="messages must be a list")
-
-        export_dir = os.path.join(workspace_dir, "generated")
-        os.makedirs(export_dir, exist_ok=True)
-
-        md_text = _extract_sections_from_messages(messages, analysis_language=analysis_language)
-        best_generated_report_md = _select_best_generated_report_markdown(Path(export_dir), set())
-        if best_generated_report_md is not None:
-            try:
-                generated_report_text = best_generated_report_md.read_text(encoding="utf-8", errors="replace").strip()
-                if generated_report_text:
-                    md_text = generated_report_text
-            except Exception:
-                pass
+        export_dir = Path(workspace_dir) / "generated"
+        if export_dir.is_symlink() or export_dir.resolve().parent != Path(workspace_dir).resolve():
+            raise HTTPException(400, "报告目录无效，请重新打开分析工作区。")
+        export_dir.mkdir(parents=True, exist_ok=True)
+        md_text = _report_export_markdown(messages, analysis_language, export_dir, username, session_id)
         if not md_text:
-            if analysis_language == "en":
-                md_text = "(No <Analyze>/<Understand>/<Code>/<Execute>/<Answer> sections found.)"
-            else:
-                md_text = "（未找到可导出的 <Analyze>/<Understand>/<Code>/<Execute>/<Answer> 内容。）"
-
+            raise HTTPException(400, "当前会话没有可导出的分析内容。")
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         default_title = "Report" if analysis_language == "en" else "报告"
-        safe_title = re.sub(r"[^\w\-_.]+", "_", title) if title else default_title
-        base_name = f"{safe_title}_{ts}"
-
+        base_name = f"{_safe_report_filename_stem(title, default_title)}_{ts}"
         cover_note = _build_report_cover_note(messages, analysis_language=analysis_language)
-
-        md_path = _save_md(md_text, base_name, export_dir)
-
-        # 根据请求的报告类型生成文件
-        report_types = body.get("report_types", ["pdf"])
-        if not report_types:
-            report_types = ["pdf"]
-
-        docx_path = _save_docx(md_text, base_name, export_dir) if "docx" in report_types else None
-        pdf_path = _save_pdf(md_text, base_name, export_dir, cover_note=cover_note) if "pdf" in report_types else None
-        pptx_path = _save_pptx(md_text, base_name, export_dir) if "pptx" in report_types else None
-        xlsx_path = _save_xlsx(md_text, base_name, export_dir) if "xlsx" in report_types else None
-
-        result = {
+        paths = _write_report_exports(md_text, base_name, export_dir, body.get("report_types") or ["pdf"], cover_note)
+        return JSONResponse({
             "message": "exported",
             "analysis_language": analysis_language,
-            "md": md_path.name,
-            "pdf": pdf_path.name if pdf_path else None,
-            "docx": docx_path.name if docx_path else None,
-            "pptx": pptx_path.name if pptx_path else None,
-            "xlsx": xlsx_path.name if xlsx_path else None,
-            "download_urls": {
-                "md": build_download_url(f"{username}/{session_id}/generated/{md_path.name}"),
-                "pdf": build_download_url(f"{username}/{session_id}/generated/{pdf_path.name}") if pdf_path else None,
-                "docx": build_download_url(f"{username}/{session_id}/generated/{docx_path.name}") if docx_path else None,
-                "pptx": build_download_url(f"{username}/{session_id}/generated/{pptx_path.name}") if pptx_path else None,
-                "xlsx": build_download_url(f"{username}/{session_id}/generated/{xlsx_path.name}") if xlsx_path else None,
-            },
-        }
-        return JSONResponse(result)
+            **{kind: path.name if path else None for kind, path in paths.items()},
+            "download_urls": {kind: build_download_url((Path(username) / session_id / "generated" / path.name).as_posix())
+                              if path else None for kind, path in paths.items()},
+        }, headers={"Cache-Control": "no-store"})
     except HTTPException:
         raise
-    except Exception as e:
-        print(f"Export report error: {e}")
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logging.getLogger(__name__).exception("Report export failed for session %s", session_id)
+        raise HTTPException(500, "报告导出未完成，已有文件已保留；请稍后重试。") from None
 
 
 @app.get("/api/users/list")
@@ -14179,6 +14512,10 @@ def build_db_context_cache_key(db_type: Optional[str], config: Optional[dict]) -
         "db_type": normalized_type,
         "database": str(config.get("database", "") or "").strip(),
     }
+    if config.get("connection_mode") == "hub":
+        return json.dumps({**payload, "connection_mode": "hub",
+            "hub_resource_id": config.get("hub_resource_id"), "hub_task": "analysis"},
+            sort_keys=True, ensure_ascii=False)
 
     if normalized_type == "sqlite":
         payload["database_path"] = str(config.get("database", "") or "").strip()
@@ -14196,6 +14533,8 @@ def build_db_context_cache_key(db_type: Optional[str], config: Optional[dict]) -
 
 def build_db_url(db_type: str, config: dict) -> str:
     """构建 SQLAlchemy 连接字符串（使用 URL.create，避免特殊字符导致解析错误）"""
+    if isinstance(config, dict) and config.get("connection_mode") == "hub":
+        raise ValueError("Hub 数据库只能经 Hub 代理执行，请使用已选择的 Hub 数据源。")
     db_type = normalize_db_type(db_type)
     protocol_type = get_db_protocol_type(db_type)
     config = config or {}
@@ -15329,6 +15668,9 @@ def upsert_database_knowledge_source(
     username = str(username or "default").strip() or "default"
 
     source_entry = {
+        "source_id": str(snapshot.get("source_id") or ""),
+        "connection_mode": "hub" if config.get("connection_mode") == "hub" else "local",
+        "hub_resource_id": str(config.get("hub_resource_id") or "") if config.get("connection_mode") == "hub" else "",
         "source_label": str(snapshot.get("source_label", "") or ""),
         "db_type": normalize_db_type(db_type),
         "host": str(config.get("host", "") or "").strip(),
@@ -15349,44 +15691,25 @@ def upsert_database_knowledge_source(
     if not isinstance(sources, list):
         sources = []
 
-    source_label = source_entry["source_label"]
-    source_db = source_entry["database"]
-    source_host = source_entry["host"]
-    source_port = source_entry["port"]
-    replaced = False
-
-    for idx, existing in enumerate(sources):
-        if not isinstance(existing, dict):
-            continue
-        existing_label = str(existing.get("source_label", "") or "").strip()
-        existing_db = str(existing.get("database", "") or "").strip()
-        existing_host = str(existing.get("host", "") or "").strip()
-        existing_port = str(existing.get("port", "") or "").strip()
-
-        if (
-            (source_label and existing_label == source_label)
-            or (
-                source_db
-                and source_host == existing_host
-                and source_port == existing_port
-                and source_db == existing_db
-            )
-        ):
-            sources[idx] = source_entry
-            replaced = True
-            break
-
-    if not replaced:
-        sources.append(source_entry)
-
+    def same_source(existing):
+        if source_entry["connection_mode"] == "hub":
+            return (existing.get("connection_mode") == "hub"
+                    and existing.get("hub_resource_id") == source_entry["hub_resource_id"])
+        if existing.get("connection_mode") == "hub":
+            return False
+        label = source_entry["source_label"]
+        fields = ("host", "port", "database")
+        return ((label and str(existing.get("source_label") or "").strip() == label)
+                or (source_entry["database"] and tuple(str(existing.get(key) or "").strip() for key in fields)
+                    == tuple(source_entry[key] for key in fields)))
+    sources = [item for item in sources if isinstance(item, dict) and not same_source(item)]
     sources = sorted(
-        [item for item in sources if isinstance(item, dict)],
+        [*sources, source_entry],
         key=lambda item: _safe_iso_ts(item.get("loaded_at", "")),
         reverse=True,
     )[:30]
 
-    kb_data["sources"] = sources
-    _save_user_config(username, "database_knowledge_base.json", kb_data)
+    _save_user_config(username, "database_knowledge_base.json", {**kb_data, "sources": sources})
     return source_entry
 
 
@@ -15398,6 +15721,7 @@ def build_database_knowledge_context(
     max_tables: int = 6,
     max_columns_per_table: int = 10,
     max_chars: int = 2600,
+    preferred_source_ids: Optional[List[str]] = None,
 ) -> str:
     """从数据库知识库检索与当前问题相关的结构化上下文。"""
     username = str(username or "default").strip() or "default"
@@ -15415,14 +15739,25 @@ def build_database_knowledge_context(
         for item in (preferred_source_labels or [])
         if str(item or "").strip()
     )
-    if preferred_labels:
-        matched_sources = [
-            item
-            for item in sources
-            if str(item.get("source_label", "") or "").strip() in preferred_labels
-        ]
-        if matched_sources:
-            sources = matched_sources
+    if preferred_source_ids is not None:
+        selected_ids = {str(item or "").strip() for item in preferred_source_ids if str(item or "").strip()}
+        if not selected_ids:
+            return ""
+        saved = _load_user_config(username, "database_connections.json", {"connections": []})
+        legacy_labels = {
+            str(item.get("label") or "").strip() for item in saved.get("connections", [])
+            if isinstance(item, dict) and item.get("id") in selected_ids
+            and (item.get("config") or {}).get("connection_mode") != "hub"
+        }
+        sources = [item for item in sources if item.get("source_id") in selected_ids or (
+            not item.get("source_id") and item.get("connection_mode") != "hub"
+            and str(item.get("source_label") or "").strip() in legacy_labels)]
+    elif preferred_labels:
+        sources = [item for item in sources if str(item.get("source_label") or "").strip() in preferred_labels]
+    else:
+        sources = [item for item in sources if item.get("connection_mode") != "hub"]
+    if not sources:
+        return ""
 
     query_text = str(user_query or "").lower()
     query_tokens = [
@@ -16317,6 +16652,9 @@ def build_confirmed_data_dictionary_context(
 
 def build_database_context_snapshot(db_type: str, config: dict) -> Dict[str, Any]:
     """提取数据库结构快照，用于注入分析上下文。"""
+    if isinstance(config, dict) and config.get("connection_mode") == "hub":
+        from hub_database import snapshot
+        return snapshot(db_type, config)
     normalized_type = normalize_db_type(db_type)
     protocol_type = get_db_protocol_type(normalized_type)
     config = config or {}
@@ -16573,8 +16911,27 @@ def _sync_database_knowledge_source(
     db_type: str,
     config: dict,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    hub_resource_id = str(config.get("hub_resource_id") or "") if config.get("connection_mode") == "hub" else ""
+    owned = None
+    if config.get("connection_mode") == "hub":
+        saved = _load_user_config(username, "database_connections.json", {"connections": []})
+        matches = tuple(item for item in saved.get("connections", []) if isinstance(item, dict)
+                        and (item.get("config") or {}).get("connection_mode") == "hub"
+                        and (item.get("config") or {}).get("hub_resource_id") == hub_resource_id and item.get("id"))
+        if not hub_resource_id or len(matches) != 1:
+            raise ValueError("请先在当前账户保存唯一的 Hub 数据库引用，再读取该数据源结构。")
+        owned = matches[0]
     snapshot = build_database_context_snapshot(db_type, config)
+    if owned:
+        snapshot = {**snapshot, "source_id": owned["id"], "connection_mode": "hub",
+                    "hub_resource_id": hub_resource_id,
+                    "source_label": str(owned.get("label") or snapshot.get("source_label") or owned["id"])}
     kb_entry = upsert_database_knowledge_source(username, db_type, config, snapshot)
+    if owned:
+        current = _load_user_config(username, "current_database_knowledge_sources.json", {"sources": {}})
+        previous = current.get("sources", {}) if isinstance(current.get("sources"), dict) else {}
+        _save_user_config(username, "current_database_knowledge_sources.json",
+                          {**current, "sources": {**previous, owned["id"]: snapshot}})
     return snapshot, kb_entry
 
 
@@ -16586,6 +16943,9 @@ def _schema_table_id(schema_name: Optional[str], table_name: str) -> str:
 
 def build_database_schema_graph(db_type: str, config: dict) -> Dict[str, Any]:
     """Build ChartDB-style table/relationship graph metadata from a live database."""
+    if isinstance(config, dict) and config.get("connection_mode") == "hub":
+        from hub_database import schema_graph
+        return schema_graph(db_type, config)
     normalized_type = normalize_db_type(db_type)
     protocol_type = get_db_protocol_type(normalized_type)
     config = config or {}
@@ -17077,6 +17437,15 @@ async def test_db_connection(body: dict = Body(...)):
     try:
         db_type = body.get("db_type")
         config = body.get("config", {})
+        if config.get("connection_mode") == "hub":
+            from database_connection_routes import run_database_verification
+            result = await asyncio.to_thread(run_database_verification, body.get("username", "default"),
+                str(config.get("hub_resource_id") or ""), _get_user_config_dir)
+            verification = result["verification"]
+            return {**result, "query_ok": verification.get("query_ok", False),
+                    "metadata_readable": verification.get("metadata_readable", False),
+                    "table_count": verification.get("table_count", 0),
+                    "message": verification["message"]}
         normalized_type = normalize_db_type(db_type)
 
         if normalized_type == "maxcompute":
@@ -17166,6 +17535,8 @@ async def test_db_connection(body: dict = Body(...)):
         if provider_note:
             message += f"。{provider_note}"
         return {"success": True, "message": message}
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"DB Test Error: {e}")
         return {"success": False, "message": format_db_error(e, body.get("db_type"))}
@@ -17177,6 +17548,10 @@ async def list_databases(body: dict = Body(...)):
     try:
         db_type = body.get("db_type")
         config = body.get("config", {})
+        if config.get("connection_mode") == "hub":
+            from hub_database import access
+            target = await asyncio.to_thread(access, db_type, config)
+            return {"success": True, "databases": [target.database] if target.database else []}
         databases = list_accessible_databases(db_type, config)
         return {"success": True, "databases": databases}
     except Exception as e:
@@ -17193,6 +17568,16 @@ async def list_database_tables(body: dict = Body(...)):
         query = str(body.get("query") or "").strip()[:200]
         offset = int(body.get("offset", 0) or 0)
         limit = int(body.get("limit", 50) or 50)
+        if config.get("connection_mode") == "hub":
+            from hub_database import snapshot
+            current = await asyncio.to_thread(snapshot, db_type, config)
+            names = [table["name"] for table in current["tables"]]
+            matched = [name for name in names if query.casefold() in name.casefold()]
+            offset, limit = max(0, offset), min(max(1, limit), 200)
+            return {"success": True, "tables": [{"name": name, "display_name": name}
+                    for name in matched[offset:offset + limit]], "total_available": len(names),
+                    "total_matched": len(matched), "offset": offset, "limit": limit,
+                    "has_more": offset + limit < len(matched)}
         normalized_type = normalize_db_type(db_type)
         if normalized_type != "maxcompute":
             raise ValueError("当前表名分页接口仅用于 ODPS / MaxCompute 数据源。")
@@ -17228,14 +17613,15 @@ async def load_db_context_into_session(body: dict = Body(...)):
         generated_dir.mkdir(parents=True, exist_ok=True)
 
         source_fingerprint = build_db_context_cache_key(db_type, config)
-        existing_context = SESSION_DB_CONTEXT.get(session_id, {}) if isinstance(SESSION_DB_CONTEXT.get(session_id, {}), dict) else {}
+        existing_context = SESSION_DB_CONTEXT.get((username, session_id), {})
         existing_context_text = str(existing_context.get("context_text", "") or "").strip()
         existing_snapshot_file = str(existing_context.get("snapshot_file", "") or "").strip()
         existing_snapshot_path = generated_dir / existing_snapshot_file if existing_snapshot_file else None
         existing_snapshot_exists = bool(existing_snapshot_path and existing_snapshot_path.exists())
 
         if (
-            existing_context.get("source_fingerprint") == source_fingerprint
+            config.get("connection_mode") != "hub"
+            and existing_context.get("source_fingerprint") == source_fingerprint
             and existing_context_text
             and (not existing_snapshot_file or existing_snapshot_exists)
         ):
@@ -17259,7 +17645,7 @@ async def load_db_context_into_session(body: dict = Body(...)):
                 "loaded_at": loaded_at,
             }
 
-        snapshot, kb_entry = _sync_database_knowledge_source(username, db_type, config)
+        snapshot, kb_entry = await asyncio.to_thread(_sync_database_knowledge_source, username, db_type, config)
         context_text = snapshot.get("context_text", "")
 
         safe_db_name = re.sub(r"[^A-Za-z0-9_-]+", "_", str(snapshot.get("database") or "database")).strip("_") or "database"
@@ -17272,7 +17658,7 @@ async def load_db_context_into_session(body: dict = Body(...)):
 
         loaded_at = datetime.now().isoformat(timespec="seconds")
 
-        SESSION_DB_CONTEXT[session_id] = {
+        SESSION_DB_CONTEXT[(username, session_id)] = {
             "context_text": context_text,
             "source_label": snapshot.get("source_label", ""),
             "table_count": snapshot.get("table_count", 0),
@@ -17349,12 +17735,13 @@ async def create_data_profile_report(body: dict = Body(...)):
             seen_sources.add(source_key)
 
             try:
-                snapshot, kb_entry = _sync_database_knowledge_source(username, source_db_type, source_config)
+                snapshot, kb_entry = await asyncio.to_thread(_sync_database_knowledge_source, username, source_db_type, source_config)
                 refreshed_knowledge_sources.append(
                     str(kb_entry.get("summary") or snapshot.get("summary") or source.get("label") or source_db_type or "database").strip()
                 )
                 if primary_snapshot is None:
                     primary_snapshot = snapshot
+                    primary_fingerprint = build_db_context_cache_key(source_db_type, source_config)
                     primary_summary = str(kb_entry.get("summary") or snapshot.get("summary") or "").strip()
             except Exception as snapshot_error:
                 refreshed_knowledge_sources.append(
@@ -17362,7 +17749,7 @@ async def create_data_profile_report(body: dict = Body(...)):
                 )
 
             try:
-                db_graphs.append(build_database_schema_graph(source_db_type, source_config))
+                db_graphs.append(await asyncio.to_thread(build_database_schema_graph, source_db_type, source_config))
             except Exception as graph_error:
                 db_graphs.append(
                     {
@@ -17375,7 +17762,8 @@ async def create_data_profile_report(body: dict = Body(...)):
                 )
 
         if primary_snapshot is not None:
-            SESSION_DB_CONTEXT[session_id] = {
+            SESSION_DB_CONTEXT[(username, session_id)] = {
+                "source_fingerprint": primary_fingerprint,
                 "context_text": primary_snapshot.get("context_text", ""),
                 "source_label": primary_snapshot.get("source_label", ""),
                 "table_count": primary_snapshot.get("table_count", 0),
@@ -17493,7 +17881,11 @@ async def generate_sql(request: Request, body: dict = Body(...)):
                 }
 
             # MaxCompute 专用 schema 获取
-            if normalized_type == "maxcompute":
+            if config.get("connection_mode") == "hub":
+                from hub_database import snapshot
+                current_snapshot = await asyncio.to_thread(snapshot, db_type, config)
+                schema_info = current_snapshot["context_text"]
+            elif normalized_type == "maxcompute":
                 odps_client = _build_maxcompute_client(config)
                 schema_name = _maxcompute_schema_name(config)
                 physical_names = maxcompute_all_table_names(odps_client, schema=schema_name)
@@ -17570,6 +17962,10 @@ SELECT ...
 ```"""
         user_msg = f"数据库 Schema：\n{schema_info}\n\n用户需求：{prompt}"
 
+        owner = get_current_user_from_token(request)
+        if owner:
+            from hub_model_connections import runtime_model_provider
+            model_provider = await asyncio.to_thread(runtime_model_provider, owner, "analysis", root_for_user=_get_user_config_dir)
         llm_client, llm_model, _ = get_runtime_llm(model_provider)
         response = llm_client.chat.completions.create(
             model=llm_model,
@@ -17601,6 +17997,9 @@ async def execute_db_sql(body: dict = Body(...)):
     try:
         db_type = body.get("db_type")
         config = body.get("config", {})
+        if config.get("connection_mode") == "hub":
+            from hub_sql_runtime import execute_manual
+            return await asyncio.to_thread(execute_manual, body, _validate_readonly_sql, get_session_workspace)
         sql = body.get("sql")
         dataset_name = body.get("dataset_name", "query_result")
         mode = body.get("mode", "overwrite") # overwrite 或 append
@@ -17958,29 +18357,9 @@ def _apply_model_provider_role_update(store: Dict[str, Any], role: str, payload:
 
 
 def _resolve_saved_model_provider(username: str, preferred_role: str = "analysis") -> Tuple[Dict[str, Any], str]:
-    store = _normalize_model_provider_store(
-        _load_user_config(username, "model_providers.json", {"providers": []})
-    )
-    target_roles: List[str] = []
-    for role in [preferred_role, "analysis"]:
-        role_key = role if role in MODEL_PROVIDER_ROLE_KEYS else "analysis"
-        if role_key not in target_roles:
-            target_roles.append(role_key)
-
-    roles_payload = store.get("roles", {}) if isinstance(store.get("roles"), dict) else {}
-    for role_key in target_roles:
-        role_state = roles_payload.get(role_key, {}) if isinstance(roles_payload.get(role_key), dict) else {}
-        providers = role_state.get("providers", []) if isinstance(role_state.get("providers"), list) else []
-        selected_id = str(role_state.get("selected_id", "") or "").strip()
-        if selected_id:
-            for provider in providers:
-                if isinstance(provider, dict) and str(provider.get("id", "") or "").strip() == selected_id:
-                    return deepcopy(provider), role_key
-        for provider in providers:
-            if isinstance(provider, dict):
-                return deepcopy(provider), role_key
-
-    return {}, "default"
+    from hub_model_connections import runtime_model_provider
+    task = "parser" if preferred_role == "parsing" else "analysis"
+    return runtime_model_provider(username, task, root_for_user=_get_user_config_dir), preferred_role
 
 
 def _normalize_role_provider_map(payload: Any) -> Dict[str, Dict[str, Any]]:
@@ -18253,19 +18632,10 @@ async def get_user_db_configs(username: str = Query("default")):
 async def save_user_db_config(body: dict = Body(...)):
     """保存用户的数据库连接配置（添加/更新）"""
     username = body.get("username", "default")
-    connection = body.get("connection", {})
-    conn_id = connection.get("id") or f"db_{int(time_module.time())}"
-    connection["id"] = conn_id
-
-    data = _load_user_config(username, "database_connections.json", {"connections": []})
-    idx = next((i for i, c in enumerate(data["connections"]) if c.get("id") == conn_id), None)
-    if idx is not None:
-        data["connections"][idx] = connection
-    else:
-        data["connections"].append(connection)
-
-    path = _save_user_config(username, "database_connections.json", data)
-    return {"success": True, "path": path, "connection": connection, "message": "数据库配置已保存到本地"}
+    from database_connection_store import update_connection
+    saved = await asyncio.to_thread(update_connection, username, body.get("connection", {}),
+                                    _load_user_config, _save_user_config)
+    return {"success": True, **saved, "message": "数据库配置已保存到本地"}
 
 
 @app.delete("/api/config/databases")
@@ -18273,9 +18643,8 @@ async def delete_user_db_config(body: dict = Body(...)):
     """删除用户保存的某个数据库连接配置"""
     username = body.get("username", "default")
     conn_id = body.get("id", "")
-    data = _load_user_config(username, "database_connections.json", {"connections": []})
-    data["connections"] = [c for c in data["connections"] if c.get("id") != conn_id]
-    _save_user_config(username, "database_connections.json", data)
+    from database_connection_store import delete_connection
+    await asyncio.to_thread(delete_connection, username, conn_id, _load_user_config, _save_user_config)
     return {"success": True, "message": "已删除"}
 
 
@@ -18745,14 +19114,20 @@ async def refresh_current_database_knowledge(request: Request, body: dict = Body
         except Exception as exc:
             return {"success": False, "message": f"未找到该数据库连接：{exc}"}
 
-    if normalize_db_type(db_type) != "maxcompute":
+    if normalize_db_type(db_type) != "maxcompute" and config.get("connection_mode") != "hub":
         return {"success": False, "message": "当前可用数据知识暂仅支持 MaxCompute 数据源"}
 
     if not config:
         return {"success": False, "message": "缺少数据库连接配置"}
 
     try:
-        knowledge = _build_current_database_knowledge(config)
+        if config.get("connection_mode") == "hub":
+            if not source_id:
+                return {"success": False, "message": "请先保存并选择当前账户的 Hub 数据源。"}
+            from hub_database import snapshot
+            knowledge = await asyncio.to_thread(snapshot, db_type, config)
+        else:
+            knowledge = await asyncio.to_thread(_build_current_database_knowledge, config)
     except Exception as exc:
         return {"success": False, "message": f"读取数据库字段信息失败：{format_db_error(exc, 'maxcompute')}"}
 
@@ -19100,8 +19475,10 @@ def _extract_case_finding_connector_token(request: Request, body: Optional[dict]
 
 
 @app.post("/api/case-finding/manual-analyze")
-async def manual_analyze_case_finding_item(body: dict = Body(...)):
-    username = str(body.get("username", "default") or "default").strip() or "default"
+async def manual_analyze_case_finding_item(request: Request, body: dict = Body(...)):
+    username = get_current_user_from_token(request)
+    if not username:
+        raise HTTPException(401, detail="请先登录后使用案件分析模型。")
     content = str(body.get("content") or body.get("text") or "").strip()
     selected_database_sources = body.get("selected_database_sources") if isinstance(body.get("selected_database_sources"), list) else []
     if not content:
@@ -19115,10 +19492,7 @@ async def manual_analyze_case_finding_item(body: dict = Body(...)):
         selected_database_sources=selected_database_sources,
         seed_payload={"content": content},
     )
-    provided_model = body.get("model_provider") if isinstance(body.get("model_provider"), dict) else None
-    role_providers = _normalize_role_provider_map(body.get("role_providers"))
-    if provided_model and "analysis" not in role_providers:
-        role_providers["analysis"] = deepcopy(provided_model)
+    role_providers = {}
 
     try:
         configured_targets = [
@@ -19165,7 +19539,7 @@ async def manual_analyze_case_finding_item(body: dict = Body(...)):
             f"案件原文：\n{content}"
         )
         prompt = "".join([prompt_prefix, f"{grounded_hint_text}\n" if grounded_hint_text else "", prompt_suffix])
-        candidate_roles = ["analysis", "parsing", "vector"]
+        candidate_roles = ["analysis"]
 
         def _run_manual_analysis_attempts(active_role_providers: Dict[str, Dict[str, Any]]):
             seen_signatures = set()
@@ -19674,6 +20048,20 @@ app.include_router(create_runtime_diagnostics_router(
 
 from analysis_execution_api import create_analysis_execution_router
 app.include_router(create_analysis_execution_router(get_current_user_from_token, TASK_EXECUTION_STORE))
+
+
+from hub_resources import install_resource_routes as _install_hub_resources
+_install_hub_resources(app, ('/api/config/models', '/api/model/models', '/api/models', '/api/model/test'),
+                       resolve_user=get_current_user_from_token)
+
+from hub_model_connections import create_router as create_hub_model_router, HubModelBodyLimitMiddleware
+from database_connection_routes import create_router as create_database_connection_router, DatabaseConnectionMiddleware
+
+app.include_router(create_hub_model_router(lambda owner: Path(_get_user_config_dir(owner)), get_current_user_from_token))
+app.include_router(create_database_connection_router(get_current_user_from_token, _load_user_config,
+    _save_user_config, root_for_user=_get_user_config_dir))
+app.add_middleware(HubModelBodyLimitMiddleware)
+app.add_middleware(DatabaseConnectionMiddleware, resolve_user=get_current_user_from_token, load_config=_load_user_config)
 
 
 if __name__ == "__main__":

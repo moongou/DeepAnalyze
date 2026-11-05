@@ -1,0 +1,122 @@
+{
+  "checked_at": "2026-10-27T14:51:16.066490+08:00",
+  "project": "guanyu-workbench",
+  "restart_authorized": true,
+  "restart_method": "central local_service via stop.sh/start.sh --backend cpu",
+  "health": {
+    "8200": {
+      "status": 200,
+      "health_status": "ok"
+    },
+    "4000": {
+      "status": 200,
+      "html": true
+    },
+    "8100": {
+      "status": 200,
+      "html": true
+    }
+  },
+  "anonymous": {
+    "/v1/resource-connections/models": 401,
+    "/v1/resource-connections/databases": 401,
+    "/v1/resources": 401,
+    "/v1/config/databases": 401
+  },
+  "models": {
+    "analysis": {
+      "primary_name": "GLM-5.3-flash",
+      "primary_model": "glm-5.3-flash",
+      "eligible_names": [
+        "GLM-5.3-flash",
+        "DS flash"
+      ],
+      "uses_default": true,
+      "error": null
+    },
+    "chat": {
+      "primary_name": "GLM-5.3-flash",
+      "primary_model": "glm-5.3-flash",
+      "eligible_names": [
+        "GLM-5.3-flash",
+        "DS flash"
+      ],
+      "uses_default": true,
+      "error": null
+    },
+    "parser": {
+      "primary_name": "GLM-5.3-flash",
+      "primary_model": "glm-5.3-flash",
+      "eligible_names": [
+        "GLM-5.3-flash",
+        "DS flash"
+      ],
+      "uses_default": true,
+      "error": null
+    }
+  },
+  "databases": {
+    "http_status": 200,
+    "route_available": false,
+    "available_count": 0,
+    "message": "Hub 数据库路由不可用或尚未绑定，请在 Hub 检查本项目的 db.sql / analysis 配置。"
+  },
+  "real_model_calls": 0,
+  "business_sql_executions": 0,
+  "hub_bindings_modified": false,
+  "resource_status": {
+    "registered": true,
+    "requirements": [
+      {
+        "capability": "llm.chat",
+        "task": "analysis",
+        "route_available": true,
+        "business_verified": false
+      },
+      {
+        "capability": "llm.chat",
+        "task": "chat",
+        "route_available": true,
+        "business_verified": false
+      },
+      {
+        "capability": "llm.chat",
+        "task": "parser",
+        "route_available": true,
+        "business_verified": false
+      }
+    ]
+  },
+  "saved_connection_count": 1,
+  "central_manager": {
+    "service_state": "running",
+    "ready": true,
+    "supervisor_verified": true,
+    "restart_attempts": 0,
+    "before_pid": 21470,
+    "after_pid": 65520
+  },
+  "listeners_before": {
+    "4000": 21784,
+    "8200": 21500,
+    "8100": 21500
+  },
+  "listeners_after": {
+    "4000": 65960,
+    "8200": 65563,
+    "8100": 65563
+  },
+  "ui_acceptance": {
+    "three_model_task_selectors": true,
+    "editable_candidates_visible": true,
+    "local_and_hub_database_modes": true,
+    "unbound_database_explained": true,
+    "unsaved_hub_selection_cannot_show_local_test_success": true,
+    "unsaved_hub_selection_cannot_save_local_config": true,
+    "typescript_check": "passed"
+  },
+  "screenshots": [
+    "model-settings-20261027.png",
+    "database-settings-20261027.png"
+  ]
+}

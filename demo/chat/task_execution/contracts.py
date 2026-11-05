@@ -7,6 +7,7 @@ import re
 
 MAX_TASKS = 200
 MAX_REQUIREMENTS = 30
+DOCUMENT_ARTIFACT_SUFFIXES = frozenset({'.md', '.markdown', '.pdf'})
 STATUSES = frozenset({'pending', 'in_progress', 'awaiting_review', 'completed', 'blocked', 'skipped'})
 
 
@@ -60,7 +61,16 @@ def requirement(value, task_id, index):
     return {'id': identifier(str(value.get('id', f'{task_id}-r{index + 1}'))),
             'text': description, 'description': description, 'kind': kind,
             'artifact_suffix': suffix.lower(), 'columns': columns,
-            'min_rows': minimum, 'allow_empty': allow_empty, 'review_check': check, 'column': column}
+            **_row_count_metadata(kind, suffix, columns, minimum),
+            'allow_empty': allow_empty, 'review_check': check, 'column': column}
+
+
+def _row_count_metadata(kind, suffix, columns, minimum):
+    if kind != 'artifact' or suffix.lower() not in DOCUMENT_ARTIFACT_SUFFIXES or columns or minimum != 1:
+        return {'min_rows': minimum}
+    return {'min_rows': 0, 'declared_min_rows': minimum,
+            'normalization_note': '文档不使用表格行数；原 min_rows=1 声明已保留，'
+                                  '按非空 Markdown 内容或有效 PDF 结构验收。'}
 
 
 def flatten_plan(plan, *, parent_id=None, derived=False):

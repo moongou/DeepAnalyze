@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { API_CONFIG, API_URLS, buildApiUrl, type ModelConfigRole, type ModelProviderConfig } from "@/lib/config";
+import { getStoredAuthToken } from "@/lib/auth";
 import { Bot, CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, CircleHelp, Copy, Database, ExternalLink, Eye, FileText, Filter, Inbox, ListChecks, Loader2, PauseCircle, PenSquare, PlayCircle, Plus, RefreshCw, Save, Search, Send, Settings2, ShieldCheck, SlidersHorizontal, Target, Trash2, Webhook, Workflow, X } from "lucide-react";
 
 type CaseExecutionMode = "foreground" | "background";
@@ -46,10 +47,7 @@ interface CaseFindingConnector {
   last_count?: number;
 }
 
-const DIRECT_MANUAL_ANALYZE_URL = buildApiUrl(
-  "/api/case-finding/manual-analyze",
-  API_CONFIG.BACKEND_BASE_URL || "http://127.0.0.1:8200",
-);
+const DIRECT_MANUAL_ANALYZE_URL = API_URLS.CASE_FINDING_MANUAL_ANALYZE;
 
 interface CaseFindingRuntimeConfig {
   enabled: boolean;
@@ -3508,7 +3506,7 @@ export function CaseFindingSettingsPanel({
     try {
       const response = await fetch(DIRECT_MANUAL_ANALYZE_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getStoredAuthToken()}` },
         body: JSON.stringify({
           username,
           content: normalizedContent,

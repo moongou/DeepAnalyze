@@ -19,7 +19,7 @@ export function TaskReadabilityHarness() {
     <button onClick={() => setActive(!active)}>切换执行状态</button>
     <button onClick={() => { void execution.cancelTrackedRun(); setActive(false); setStopped(true); }}>停止任务</button>
     <p data-testid="stop-state">{stopped ? '已立即停止本地请求' : ''}</p>
-    <TaskExecutionPanel execution={execution} />
+    <TaskExecutionPanel execution={execution} scope={sessionId} />
     <ReadableCodeBlock language="python" code={code} isDarkMode={false}
       complete={search.get('streaming') !== '1'} scope={sessionId} onEdit={setEdited} />
     <pre data-testid="editor-original">{edited}</pre>

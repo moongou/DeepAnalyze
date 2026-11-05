@@ -4,6 +4,11 @@ import pandas as pd
 from datetime import datetime, timedelta
 from pathlib import Path
 
+try:
+    from .report_filenames import safe_report_filename_stem, validate_report_output_path
+except ImportError:
+    from report_filenames import safe_report_filename_stem, validate_report_output_path
+
 # Try to import established utils
 try:
     from .pdf_utils import register_chinese_fonts, get_chinese_font_name, generate_pdf as gen_pdf_rl
@@ -136,9 +141,7 @@ def _extract_markdown_title(md_text):
 
 
 def _sanitize_report_filename(title, fallback_stem="analysis_report"):
-    safe_title = re.sub(r"[\\/:*?\"<>|]+", "_", str(title or "")).strip()
-    safe_title = re.sub(r"\s+", "", safe_title)
-    return safe_title or fallback_stem
+    return safe_report_filename_stem(title, fallback_stem)
 
 
 def _timestamped_report_filename(title, fallback_stem="analysis_report"):
@@ -363,6 +366,7 @@ def _prepare_report_args(md_text=None, output_path=None, title="分析报告", d
     if output_dir and not os.path.isabs(resolved_output_path):
         resolved_output_path = os.path.join(output_dir, resolved_output_path)
 
+    validate_report_output_path(resolved_output_path)
     output_dirname = os.path.dirname(resolved_output_path)
     if output_dirname:
         os.makedirs(output_dirname, exist_ok=True)

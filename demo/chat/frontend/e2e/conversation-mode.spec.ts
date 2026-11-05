@@ -25,7 +25,11 @@ test('structured stream failures are explicit rather than treated as success', (
 
 test('home chat role bypasses analysis workflow and fresh analysis resets default', async ({page}) => {
   let submitted: Record<string, unknown> | null = null;
-  await page.route('**/v1/config/models*',route=>route.fulfill({json:{providers:[{id:'chat-test',label:'聊天测试模型',providerType:'openai_compatible',baseUrl:'https://model.example.invalid/v1',apiKey:'synthetic-test',model:'test-model',enabled:true}],selectedId:'chat-test'}}));
+  await page.route('**/v1/resource-connections/models', route => route.fulfill({ json: { roles: Object.fromEntries(
+    ['analysis', 'chat', 'parser'].map(task => [task, { selected_resource_id: 'chat-test',
+      primary: { resource_id: 'chat-test', resource_name: '聊天测试模型', model_name: 'test-model', eligible: true },
+      resources: [{ resource_id: 'chat-test', resource_name: '聊天测试模型', model_name: 'test-model', eligible: true }] }]),
+  ) } }));
   await page.route('**/v1/auth/login',route=>route.fulfill({json:{username:'rfg',access_token:'chat-ui-test'}}));
   await page.route('**/v1/files/clear*',route=>route.fulfill({json:{message:'cleared mock session'}}));
   await page.route('**/v1/chat/completions',route=>{
@@ -38,7 +42,7 @@ test('home chat role bypasses analysis workflow and fresh analysis resets defaul
   await expect(page.getByRole('status').filter({hasText:'数据分析智能体'})).toBeVisible();
   await page.getByRole('button',{name:'切换聊天或分析模式'}).click();
   await page.getByRole('menuitem',{name:'只是聊天',exact:true}).click();
-  await expect(page.getByTitle('切换当前启用模型')).toContainText('聊天测试模型');
+  await expect(page.getByRole('button', { name: '选择 Hub 模型' })).toContainText('聊天测试模型');
   const previousReports=await page.evaluate(()=>localStorage.getItem('reportTypes'));
   await page.getByRole('textbox',{name:'分析指令输入框'}).fill('PDF和PPT报告有什么不同？');
   await page.getByRole('textbox',{name:'分析指令输入框'}).press('Enter');

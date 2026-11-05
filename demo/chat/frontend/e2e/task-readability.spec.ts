@@ -23,6 +23,53 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test('task acceptance starts compact and expands downward by mouse or keyboard', async ({ page }) => {
+  await page.goto('/e2e/task-readability');
+  const panel = page.getByRole('region', { name: '任务执行与验收' });
+  const trigger = panel.getByRole('button', { name: '任务执行与验收', exact: true });
+  await expect(panel).toContainText('已验收 0 / 1');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel.getByText('重点风险清单')).not.toBeVisible();
+  const closedHeight = (await panel.boundingBox())!.height;
+  expect(closedHeight).toBeLessThan(76);
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.getByText('重点风险清单')).toBeVisible();
+  expect((await panel.boundingBox())!.height).toBeGreaterThan(closedHeight);
+  await trigger.press('Space');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await trigger.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('switching sessions resets an expanded task acceptance panel to compact', async ({ page }) => {
+  await page.route('**/v1/task-execution?**', route => route.fulfill({ json: { ledger: {
+    ...ledger, active_run_id: route.request().url().includes('session-b') ? 'run-b' : 'run-a',
+  } } }));
+  await page.goto('/e2e/task-readability');
+  const panel = page.getByRole('region', { name: '任务执行与验收' });
+  const trigger = panel.getByRole('button', { name: '任务执行与验收', exact: true });
+  await expect(panel).toContainText('已验收 0 / 1');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('button', { name: '切换会话' }).click();
+  await expect(panel).toContainText('已验收 0 / 1');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel.getByText('重点风险清单')).not.toBeVisible();
+});
+
+test('switching between untracked historical sessions also closes the details', async ({ page }) => {
+  await page.route('**/v1/task-execution?**', route => route.fulfill({ json: { ledger: null } }));
+  await page.goto('/e2e/task-readability');
+  const panel = page.getByRole('region', { name: '任务执行与验收' });
+  const trigger = panel.getByRole('button', { name: '任务执行与验收', exact: true });
+  await expect(panel).toContainText('历史记录未跟踪');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('button', { name: '切换会话' }).click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('formatted Python is a display copy and editing always uses original', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/e2e/task-readability');
@@ -63,6 +110,7 @@ test('ledger shows server state, independent requirements and evidence', async (
   await page.goto('/e2e/task-readability');
   const panel = page.getByRole('region', { name: '任务执行与验收' });
   await expect(panel).toContainText('已验收 0 / 1');
+  await panel.getByRole('button', { name: '任务执行与验收', exact: true }).click();
   await panel.getByText('重点风险清单').click();
   await expect(panel).toContainText('企业清单');
   await expect(panel).toContainText('报关单清单');
@@ -72,12 +120,33 @@ test('ledger shows server state, independent requirements and evidence', async (
   await expect(panel).toContainText('已提供企业清单');
 });
 
+test('document acceptance explains normalized nonempty and format checks without claiming row or page counts', async ({ page }) => {
+  const note = '文档按非空与格式验收；原 min_rows=1 不代表页数或条数核验。';
+  await page.route('**/v1/task-execution?**', route => route.fulfill({ json: { ledger: { ...ledger,
+    tasks: ledger.tasks.map(task => ({ ...task, requirements: [{ id: 'report', description: '分析报告 PDF',
+      kind: 'artifact', artifact_suffix: '.pdf', min_rows: 0, declared_min_rows: 1, normalization_note: note }] })),
+  } } }));
+  await page.goto('/e2e/task-readability');
+  const panel = page.getByRole('region', { name: '任务执行与验收' });
+  await panel.getByRole('button', { name: '任务执行与验收', exact: true }).click();
+  await panel.getByText('重点风险清单').click();
+  await expect(panel).toContainText('分析报告 PDF');
+  await expect(panel.getByRole('note').filter({ hasText: note })).toBeVisible();
+  await expect(panel).toContainText('已验收 0 / 1');
+});
+
 test('malformed ledger stays visibly unavailable and never becomes completed', async ({ page }) => {
   await page.route('**/v1/task-execution?**', route => route.fulfill({ json: { ledger: { tracking: 'tracked', tasks: [{ id: 'unsafe', name: 'unsupported', status: 'complete' }] } } }));
   await page.goto('/e2e/task-readability');
   const panel = page.getByRole('region', { name: '任务执行与验收' });
-  await expect(panel.getByRole('alert')).toContainText('暂时无法读取任务账本');
+  await expect(panel.getByRole('alert')).toHaveText('读取失败');
+  await panel.getByRole('button', { name: '任务执行与验收', exact: true }).click();
+  await expect(panel.getByRole('alert').filter({ hasText: '暂时无法读取任务账本' })).toBeVisible();
   await expect(panel).not.toContainText('已验收');
+  await page.route('**/v1/task-execution?**', route => route.fulfill({ json: { ledger } }));
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(panel).toContainText('已验收 0 / 1');
+  await expect(panel.getByRole('alert')).toHaveCount(0);
 });
 
 test('formatter response for another original is rejected without replacing visible code', async ({ page }) => {
@@ -119,8 +188,11 @@ test('active execution refreshes server acceptance and stopping performs a final
   await page.goto('/e2e/task-readability');
   const panel = page.getByRole('region', { name: '任务执行与验收' });
   await expect(panel).toContainText('已验收 0 / 1');
+  const trigger = panel.getByRole('button', { name: '任务执行与验收', exact: true });
+  await trigger.click();
   await page.getByRole('button', { name: '切换执行状态' }).click();
   await expect(panel).toContainText('已验收 1 / 1');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   const beforeStop = reads;
   await page.getByRole('button', { name: '切换执行状态' }).click();
   await expect.poll(() => reads).toBeGreaterThan(beforeStop);
@@ -195,6 +267,7 @@ test('a legacy task with only basic execution never claims full business accepta
   const panel = page.getByRole('region', { name: '任务执行与验收' });
   await expect(panel).toContainText('已验收 0 / 1');
   await expect(panel).toContainText('基础执行核验 1 项');
+  await panel.getByRole('button', { name: '任务执行与验收', exact: true }).click();
   await panel.getByText('重点风险清单').click();
   await expect(panel).toContainText('验收条件待细化');
   await expect(panel).not.toContainText('已验收 1 / 1');
@@ -207,6 +280,7 @@ test('stale acceptance retains earlier conclusions without showing them as curre
   await page.goto('/e2e/task-readability');
   const panel = page.getByRole('region', { name: '任务执行与验收' });
   await expect(panel).toContainText('已验收 0 / 1');
+  await panel.getByRole('button', { name: '任务执行与验收', exact: true }).click();
   await panel.getByText('重点风险清单').click();
   await expect(panel).toContainText('既有核验记录');
   await expect(panel).toContainText('需重新验收');

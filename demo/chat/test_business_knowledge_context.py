@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sys
 
-from fastapi import Body, FastAPI, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 import pytest
 
@@ -147,6 +147,9 @@ def _chat_handler(tmp_path, authenticated):
         yield "report unchanged"
 
     namespace = {"app": FastAPI(), "Body": Body, "Request": Request, "StreamingResponse": StreamingResponse,
+                 "HTTPException": HTTPException, "asyncio": asyncio,
+                 "_get_user_config_dir": lambda owner: tmp_path / owner,
+                 "_load_user_config": lambda owner, filename, default=None: default,
                  "MODEL_PATH": "test", "normalize_analysis_language": str, "get_session_workspace": lambda *_: str(tmp_path),
                  "get_current_user_from_token": lambda _: authenticated, "canonicalize_username": lambda value: value or "",
                  "resolve_knowledge_identity": resolve_knowledge_identity, "bot_stream": stream, "json": json}
@@ -164,6 +167,12 @@ def test_real_chat_dispatch_only_passes_authenticated_knowledge_identity(tmp_pat
         response = await chat(request=request, body=body)
         return [chunk async for chunk in response.body_iterator]
 
+    if authenticated and authenticated != requested:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(consume())
+        assert error.value.status_code == 403
+        assert not captured
+        return
     chunks = asyncio.run(consume())
 
     assert captured[0][0][3] == requested

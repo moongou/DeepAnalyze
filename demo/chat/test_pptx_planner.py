@@ -90,8 +90,10 @@ def test_automatic_export_uses_shared_compiler(tmp_path):
     source=ast.parse(Path(__file__).with_name('backend.py').read_text())
     function=next(node for node in source.body if isinstance(node,ast.FunctionDef) and node.name=='_save_pptx')
     from datetime import datetime
+    from report_filenames import safe_report_filename_stem
     import traceback, re, os
-    namespace={'Path':Path,'uniquify_path':lambda path:path,'datetime':datetime,'traceback':traceback,'re':re,'os':os}
+    namespace={'Path':Path,'uniquify_path':lambda path:path,'datetime':datetime,'traceback':traceback,'re':re,'os':os,
+               '_safe_report_filename_stem':safe_report_filename_stem}
     exec(compile(ast.Module(body=[function],type_ignores=[]),'<backend>','exec'),namespace)
     output=namespace['_save_pptx']('# 实际报告标题\n\n## 限制\n保持证据不足结论。','自动报告',str(tmp_path))
     assert output and Presentation(output).slides[1].notes_slide.notes_text_frame.text.endswith('保持证据不足结论。')

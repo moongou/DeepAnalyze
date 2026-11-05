@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "requirements": [
+    {
+      "capability": "llm.chat",
+      "task": "analysis",
+      "purpose": "business",
+      "required": true
+    },
+    {
+      "capability": "llm.chat",
+      "task": "chat",
+      "purpose": "business",
+      "required": true
+    },
+    {
+      "capability": "llm.chat",
+      "task": "parser",
+      "purpose": "business",
+      "required": true
+    }
+  ]
+}

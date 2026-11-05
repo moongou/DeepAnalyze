@@ -1,4 +1,8 @@
 "use client";
+import HubResourceStatus from "./HubResourceStatus";
+import HubModelSettings from "./HubModelSettings";
+import HubDatabaseConnections from "./HubDatabaseConnections";
+import type { HubSavedConnection, HubVerification } from "@/lib/hub-connections";
 import { DatasetExportFormat } from "./DatasetExportFormat";
 import type { DatasetExportFormat as ExportFormat } from "@/lib/dataset-export";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -68,6 +72,9 @@ interface DbConfig {
   quota_name?: string;
   endpoint_mode?: "public" | "vpc" | "custom" | string;
   schema?: string;
+  connection_mode?: "local" | "hub";
+  hub_resource_id?: string;
+  hub_task?: string;
 }
 
 interface SavedDatabaseConnection {
@@ -88,6 +95,9 @@ interface SavedDatabaseConnection {
     quota_name?: string;
     endpoint_mode?: string;
     schema?: string;
+    connection_mode?: "local" | "hub";
+    hub_resource_id?: string;
+    hub_task?: string;
   };
 }
 
@@ -253,6 +263,11 @@ interface SystemSettingsDialogProps {
   handleExecuteDbSql: () => void;
   isExecutingDbSql: boolean;
   handleSaveDatabaseConfig: () => void;
+  onHubDatabaseSaved?: (connection: HubSavedConnection) => void;
+  onHubDatabaseVerified?: (verification: HubVerification, configurationIdentity: string) => void;
+  onHubDatabaseVerificationStarted?: (resourceId: string) => void;
+  resourceScope?: string;
+  onHubModelsChanged?: () => void;
   savedDbConnections: SavedDatabaseConnection[];
   selectedDbSourceIds: string[];
   handleToggleSavedDbSourceSelection: (connectionId: string, checked: boolean) => void;
@@ -526,7 +541,7 @@ export function SystemSettingsDialog({
   dbPreviewColumns, dbPreviewRows, dbPreviewRowCount, dbPreviewTruncated, dbPreviewMaxRows,
   handlePreviewSql, isPreviewingDbSql,
   handleExecuteDbSql, isExecutingDbSql,
-  handleSaveDatabaseConfig,
+  handleSaveDatabaseConfig, onHubDatabaseSaved, onHubDatabaseVerified, onHubDatabaseVerificationStarted, resourceScope, onHubModelsChanged,
   savedDbConnections, selectedDbSourceIds,
   handleToggleSavedDbSourceSelection, handleApplySavedDbConnection, handleDeleteSavedDbConnection,
   deletingDbConnectionId,
@@ -560,6 +575,16 @@ export function SystemSettingsDialog({
   const [showOdpsHelp, setShowOdpsHelp] = useState(false);
   const [maxComputeTableQuery, setMaxComputeTableQuery] = useState("");
   const isSuperUser = isSuperUserUsername(currentUser);
+  const [databaseRoute, setDatabaseRoute] = useState<"local" | "hub">(dbConfig.connection_mode === "hub" ? "hub" : "local");
+  useEffect(() => { setDatabaseRoute(dbConfig.connection_mode === "hub" ? "hub" : "local"); }, [dbConfig.connection_mode, currentUser]);
+  const databaseRouteApplied = databaseRoute === (dbConfig.connection_mode === "hub" ? "hub" : "local");
+  const selectDatabaseRoute = (mode: "local" | "hub") => {
+    setDatabaseRoute(mode);
+    if (mode === "local" && dbConfig.connection_mode === "hub") {
+      setDbConfig({ host: "localhost", port: getDefaultPort(dbType), user: "", password: "", database: "", connection_mode: "local" });
+    }
+  };
+
   const [activeModelRole, setActiveModelRole] = useState<ModelConfigRole>("analysis");
   const availablePresets = useMemo(
     () =>
@@ -960,6 +985,7 @@ export function SystemSettingsDialog({
             </TabsContent>
 
             <TabsContent value="model" className="mt-4 flex-1 overflow-y-auto">
+<HubResourceStatus key={`status:${currentUser || "guest"}`} /><HubModelSettings key={resourceScope || currentUser || "guest"} onChanged={onHubModelsChanged} />{Boolean(0) && <>
               <section className="space-y-4">
                 {startupMode === "cpu_only" ? (
                   <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
@@ -1507,7 +1533,8 @@ export function SystemSettingsDialog({
                   )}
                 </div>
               </section>
-            </TabsContent>
+            </>}
+</TabsContent>
 
             <TabsContent value="database" className="mt-4 min-h-0 flex-1 overflow-hidden">
               <div className="h-full min-h-0 overflow-hidden rounded-lg border">
@@ -1517,7 +1544,7 @@ export function SystemSettingsDialog({
                       <div className="shrink-0 px-4 pb-2 pt-4">
                         <Label className="text-sm font-semibold">选择数据库类型</Label>
                       </div>
-                      <RadioGroup value={dbType} onValueChange={handleDbTypeChange} className="min-h-0 flex-1 space-y-2 overflow-y-scroll overscroll-contain px-4 pb-4 scrollbar-auto">
+                      <RadioGroup disabled={databaseRoute === "hub"} value={dbType} onValueChange={handleDbTypeChange} className="min-h-0 flex-1 space-y-2 overflow-y-scroll overscroll-contain px-4 pb-4 scrollbar-auto">
                         {DB_TYPES.map((item) => (
                           <div key={item.id} className="flex items-center space-x-2 p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
                             <RadioGroupItem value={item.id} id={`system-${item.id}`} className="border-slate-500 dark:border-slate-400 data-[state=checked]:border-primary" />
@@ -1537,7 +1564,18 @@ export function SystemSettingsDialog({
                   <ResizablePanel defaultSize={80} minSize={50}>
                     <div className="h-full flex flex-col overflow-hidden">
                       <div className="flex-1 overflow-y-auto p-6 space-y-6">
+                        <div className="space-y-2">
+                          <div role="group" aria-label="数据库连接路由" className="inline-flex rounded-md border p-1 gap-1">
+                            <Button size="sm" variant={databaseRoute === "local" ? "default" : "ghost"} aria-pressed={databaseRoute === "local"} onClick={() => selectDatabaseRoute("local")}>本机连接</Button>
+                            <Button size="sm" variant={databaseRoute === "hub" ? "default" : "ghost"} aria-pressed={databaseRoute === "hub"} onClick={() => selectDatabaseRoute("hub")}>Hub 连接</Button>
+                          </div>
+                          <p className="text-xs text-muted-foreground">本机连接使用本项目保存的连接设置；Hub 连接通过共享资源代理取数。两类数据源都可在下方选择、更换或移除。</p>
+                        </div>
                         <section className="space-y-3">
+                          {databaseRoute === "hub" ? <>
+                            <HubDatabaseConnections key={resourceScope || currentUser || "guest"} selectedResourceId={dbConfig.connection_mode === "hub" ? dbConfig.hub_resource_id : ""} onSaved={connection => onHubDatabaseSaved?.(connection)} onVerified={onHubDatabaseVerified} onVerificationStarted={onHubDatabaseVerificationStarted} />
+                            {dbConfig.connection_mode === "hub" && <p className="text-sm">当前已应用：{dbConfig.database} / {dbType}</p>}
+                          </> : <>
                           <h3 className="text-sm font-semibold flex items-center gap-2">
                             <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px]">1</span>
                             配置连接信息
@@ -1699,21 +1737,22 @@ export function SystemSettingsDialog({
                               </section>
                             ) : null}
                           </div>
-                          <div className="flex gap-2 justify-end">
+                          </>}
+                          <div className="flex flex-wrap gap-2 justify-end">
                             <Button
                               variant="outline"
                               size="sm"
                               onClick={handleLoadDbContext}
-                              disabled={isLoadingDbContext}
+                              disabled={!databaseRouteApplied || isLoadingDbContext}
                             >
                               {isLoadingDbContext ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                               将当前数据库所有信息作为上下文
                             </Button>
-                            <Button variant="outline" size="sm" onClick={handleFetchDatabaseNames} disabled={isLoadingDatabaseNames || dbType === "sqlite" || ENDPOINT_STYLE_DB_TYPES.has(dbType)}>
+                            <Button variant="outline" size="sm" onClick={handleFetchDatabaseNames} disabled={databaseRoute === "hub" || isLoadingDatabaseNames || dbType === "sqlite" || ENDPOINT_STYLE_DB_TYPES.has(dbType)}>
                               {isLoadingDatabaseNames ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                               刷新数据库列表
                             </Button>
-                            <Button variant="outline" size="sm" onClick={handleTestConnection} disabled={isTestingDb}>
+                            <Button variant="outline" size="sm" onClick={handleTestConnection} disabled={!databaseRouteApplied || isTestingDb}>
                               {isTestingDb ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                               测试连接
                             </Button>
@@ -1726,7 +1765,7 @@ export function SystemSettingsDialog({
                                   共 {savedDbConnections.length} 条连接，已勾选 {selectedDbSourceIds.length} 条作为分析数据源
                                 </div>
                               </div>
-                              <Button size="sm" variant="outline" onClick={handleSaveDatabaseConfig}>
+                              <Button size="sm" variant="outline" onClick={handleSaveDatabaseConfig} disabled={databaseRoute === "hub" && dbConfig.connection_mode !== "hub"}>
                                 保存当前连接
                               </Button>
                             </div>
@@ -1905,7 +1944,7 @@ export function SystemSettingsDialog({
                               onChange={(e) => setDbPrompt(e.target.value)}
                             />
                             <div className="flex justify-end">
-                              <Button size="sm" className="bg-blue-600 hover:bg-blue-700" onClick={handleGenerateSql} disabled={isGeneratingSql || !dbPrompt.trim()}>
+                              <Button size="sm" className="bg-blue-600 hover:bg-blue-700" onClick={handleGenerateSql} disabled={!databaseRouteApplied || isGeneratingSql || !dbPrompt.trim()}>
                                 {isGeneratingSql ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Sparkles className="mr-2 h-3 w-3" />}
                                 生成 SQL
                               </Button>
@@ -1944,7 +1983,7 @@ export function SystemSettingsDialog({
                                 variant="outline"
                                 size="sm"
                                 onClick={handlePreviewSql}
-                                disabled={isPreviewingDbSql || !dbGeneratedSql.trim()}
+                                disabled={!databaseRouteApplied || isPreviewingDbSql || !dbGeneratedSql.trim()}
                               >
                                 {isPreviewingDbSql ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : <Play className="mr-2 h-3 w-3" />}
                                 预览结果样本
@@ -1994,7 +2033,7 @@ export function SystemSettingsDialog({
                         <Button
                           className="bg-green-600 hover:bg-green-700 text-white min-w-[120px]"
                           onClick={handleExecuteDbSql}
-                          disabled={isExecutingDbSql || !dbGeneratedSql.trim()}
+                          disabled={!databaseRouteApplied || isExecutingDbSql || !dbGeneratedSql.trim()}
                         >
                           {isExecutingDbSql ? (
                             <>
@@ -2540,9 +2579,9 @@ export function SystemSettingsDialog({
         <DialogFooter className="px-6 py-4 border-t justify-between">
           <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
             {systemSettingsTab === "model"
-              ? "模型提供商配置编辑中"
+              ? "Hub 模型选择可修改 · 凭据与授权在 Hub 管理"
               : systemSettingsTab === "database"
-                ? `数据库测试状态：${isDbTested ? "已通过" : "未测试"}`
+                ? !databaseRouteApplied ? "Hub 数据库尚未选择，请先添加连接引用" : `数据库测试状态：${isDbTested ? "已通过" : "未测试"}`
                 : systemSettingsTab === "dictionary"
                   ? "数据字典：离线知识、已确认融合字典、当前数据库结构"
                 : systemSettingsTab === "tactics"
@@ -2558,13 +2597,13 @@ export function SystemSettingsDialog({
                   : "尚未加载配置"}
           </div>
           <div className="flex items-center gap-2">
-            {systemSettingsTab === "model" ? (
+            {Boolean(0) && systemSettingsTab === "model" ? (
               <Button onClick={() => void commitModelSave()} disabled={isCommittingEdit}>
                 {editingModelId ? "保存编辑" : "保存模型配置"}
               </Button>
             ) : null}
             {systemSettingsTab === "database" ? (
-              <Button onClick={handleSaveDatabaseConfig}>保存数据库配置</Button>
+              <Button onClick={handleSaveDatabaseConfig} disabled={!databaseRouteApplied}>保存数据库配置</Button>
             ) : null}
             {systemSettingsTab === "history" ? (
               <Button onClick={handleSaveAnalysisHistorySettings} disabled={isSavingAnalysisHistorySettings}>

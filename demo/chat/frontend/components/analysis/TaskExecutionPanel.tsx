@@ -1,8 +1,10 @@
 'use client';
 
 import type { TaskExecutionQuery } from '@/hooks/useTaskExecution';
+import { ChevronDown } from 'lucide-react';
 import { ledgerCounts, taskStatusLabels, type ExecutionTask, type TaskEvidence, type TaskLedger } from '@/lib/task-execution';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
 function EvidenceList({ evidence }: { evidence: TaskEvidence[] }) {
   if (!evidence.length) return <p className="text-muted-foreground">尚无执行证据</p>;
@@ -32,6 +34,7 @@ function TaskDetail({ task, ledger }: { task: ExecutionTask; ledger: TaskLedger 
         const accepted = task.conclusions.find(item => item.requirement_id === requirement.id);
         return <li key={requirement.id} className="break-words">
           {accepted ? (task.status === 'completed' && task.acceptance_verified ? '已验收' : '既有核验记录，需重新验收') : '待验收'} · {requirement.description || requirement.text}
+          {typeof requirement.normalization_note === 'string' && <p role="note" className="text-muted-foreground">验收口径说明：{requirement.normalization_note}</p>}
           {accepted && <p className="text-muted-foreground">{accepted.conclusion} · 证据 {accepted.evidence_ids.join('、')}</p>}
         </li>;
       })}</ul> : <p className="text-muted-foreground">尚未定义独立验收条件</p>}
@@ -40,18 +43,35 @@ function TaskDetail({ task, ledger }: { task: ExecutionTask; ledger: TaskLedger 
   </details>;
 }
 
-export function TaskExecutionPanel({ execution: query }: { execution: TaskExecutionQuery }) {
+function TaskExecutionBody({ query, ledger }: { query: TaskExecutionQuery; ledger: TaskLedger | null | undefined }) {
+  if (query.isPending) return <p role="status" className="py-2 text-xs text-muted-foreground">读取任务账本…</p>;
+  if (query.isError) return <div role="alert" className="py-2 text-xs text-muted-foreground">暂时无法读取任务账本。<Button size="sm" variant="ghost" onClick={() => void query.refetch()}>刷新</Button></div>;
+  if (ledger?.tracking !== 'tracked') return <p className="py-2 text-xs text-muted-foreground">历史记录未跟踪；完成情况未验证。新确认的任务将按执行证据逐项验收。</p>;
+  return <div>{ledger.tasks.map(task => <TaskDetail key={task.id} task={task} ledger={ledger} />)}</div>;
+}
+
+export function TaskExecutionPanel({ execution: query, scope = '' }: { execution: TaskExecutionQuery; scope?: string }) {
   const ledger = query.data;
   const tracked = ledger?.tracking === 'tracked';
   const counts = tracked ? ledgerCounts(ledger) : null;
-  return <section aria-label="任务执行与验收" className="max-h-[42vh] shrink-0 overflow-auto border-b border-border bg-background px-4 py-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-sm font-medium">任务执行与验收</h2>
-      {counts && <span className="text-xs text-muted-foreground">已验收 {counts.completed} / {counts.total}{counts.basic ? ` · 基础执行核验 ${counts.basic} 项` : ''}</span>}
-    </div>
-    {query.isPending ? <p role="status" className="py-2 text-xs text-muted-foreground">读取任务账本…</p>
-      : query.isError ? <div role="alert" className="py-2 text-xs text-muted-foreground">暂时无法读取任务账本。<Button size="sm" variant="ghost" onClick={() => void query.refetch()}>刷新</Button></div>
-      : !tracked ? <p className="py-2 text-xs text-muted-foreground">历史记录未跟踪；完成情况未验证。新确认的任务将按执行证据逐项验收。</p>
-      : <div className="mt-2">{ledger.tasks.map(task => <TaskDetail key={task.id} task={task} ledger={ledger} />)}</div>}
-  </section>;
+  const identity = `${scope}:${ledger?.owner ?? ''}:${ledger?.session_id ?? ''}:${ledger?.active_run_id ?? 'untracked'}`;
+  return <Collapsible key={identity} defaultOpen={false} asChild>
+    <section aria-label="任务执行与验收" className="max-h-[42vh] shrink-0 overflow-hidden border-b border-border bg-background">
+      <h2 className="text-sm font-medium">
+        <CollapsibleTrigger aria-label="任务执行与验收" className="group flex w-full items-center gap-2 px-4 py-2 text-left hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform duration-200 ease-out group-data-[state=open]:rotate-180 motion-reduce:transition-none" />
+          <span className="shrink-0">任务执行与验收</span>
+          <span className="min-w-0 flex-1 truncate text-right text-xs font-normal text-muted-foreground">
+            {query.isPending ? <span role="status">读取中…</span>
+              : query.isError ? <span role="alert" className="text-amber-800 dark:text-amber-300">读取失败</span>
+              : counts ? <>已验收 {counts.completed} / {counts.total}{counts.basic ? ` · 基础执行核验 ${counts.basic} 项` : ''}</>
+              : '历史记录未跟踪'}
+          </span>
+        </CollapsibleTrigger>
+      </h2>
+      <CollapsibleContent className="max-h-[calc(42vh-3rem)] overflow-auto px-4 pb-3">
+        <TaskExecutionBody query={query} ledger={ledger} />
+      </CollapsibleContent>
+    </section>
+  </Collapsible>;
 }

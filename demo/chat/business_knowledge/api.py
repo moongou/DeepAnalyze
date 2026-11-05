@@ -226,11 +226,11 @@ def _interpreter(
         return None
     try:
         return factory(provider)
-    except Exception as error:
+    except Exception:
         LOGGER.exception("Unable to initialize business knowledge layout interpreter")
 
         def unavailable(_system: str, _prompt: str) -> str:
-            raise RuntimeError("解析模型配置不可用。") from error
+            raise RuntimeError("解析模型配置不可用。") from None
 
         return LLMLayoutInterpreter(unavailable, "unavailable")
 
@@ -302,6 +302,7 @@ class _KnowledgeAPI:
     preview_table: Optional[Callable[[str, str, str], dict]] = None
     explore_database: Optional[Callable[[str, str], dict]] = None
     sync_database: Optional[Callable[[str, str, int, KnowledgeStore], dict]] = None
+    provider_for_owner: Optional[Callable[[str], dict]] = None
 
     async def _account(self, request: Request) -> str:
         try:
@@ -468,12 +469,22 @@ class _KnowledgeAPI:
         result = await _reconciliation_call(store.apply_reconciliation_run, identifier, body.finding_ids)
         return {"success": True, "result": result}
 
+    def _configured_interpreter(self, user: str, provider: dict):
+        if self.provider_for_owner is None:
+            return _interpreter(self.interpreter_factory, provider)
+
+        def owned_factory(_provider):
+            return self.interpreter_factory(self.provider_for_owner(user))
+
+        return _interpreter(owned_factory if self.interpreter_factory else None, {})
+
     async def import_documents(self, request: Request):
-        store = await self._store(request)
+        user = await self._account(request)
+        store = await self._open_store(user)
         form = await _upload_form(request)
         try:
             files, paths, namespace, understanding, provider = _upload_metadata(form)
-            interpreter = _interpreter(self.interpreter_factory, provider) if understanding != "rules" else None
+            interpreter = await run_in_threadpool(self._configured_interpreter, user, provider) if understanding != "rules" else None
             results = ()
             for file, source_path in zip(files, paths):
                 result = await run_in_threadpool(
@@ -526,10 +537,12 @@ def create_router(
     preview_table: Optional[Callable[[str, str, str], dict]] = None,
     explore_database: Optional[Callable[[str, str], dict]] = None,
     sync_database: Optional[Callable[[str, str, int, KnowledgeStore], dict]] = None,
+    provider_for_owner: Optional[Callable[[str], dict]] = None,
 ) -> APIRouter:
     """Mount with the existing config directory callback and token resolver."""
     handlers = _KnowledgeAPI(
-        get_user_config_dir, resolve_user, limits.make_rate_limiter(), interpreter_factory, find_tables, preview_table, explore_database, sync_database,
+        get_user_config_dir, resolve_user, limits.make_rate_limiter(), interpreter_factory, find_tables, preview_table,
+        explore_database, sync_database, provider_for_owner,
     )
     router = APIRouter(prefix="/api/business-knowledge", tags=["business-knowledge"])
     routes = (

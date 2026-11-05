@@ -7,6 +7,8 @@ from .artifacts import strong_artifact, valid_artifact
 from .contracts import (LedgerError, MAX_TASKS, changed, flatten_plan, identifier,
                         leaves, require_run, task_at, text)
 
+MAX_TASK_DEPTH = 12
+
 
 def create_ledger(plan, run_id):
     return {'schema_version': 1, 'tracking': 'tracked', 'active_run_id': identifier(run_id, '运行编号'),
@@ -119,6 +121,31 @@ def complete_task(ledger, task_id, requirement_results, *, run_id):
                    'conclusions': deepcopy(requirement_results)}, event='task_completed')
 
 
+def reopen_task(ledger, task_id, *, reason, run_id):
+    """Invalidate completed acceptance before correcting the original task's results."""
+    require_run(ledger, run_id)
+    task = task_at(ledger, task_id)
+    if task['status'] != 'completed':
+        raise LedgerError('仅已完成的叶任务可以重新验收')
+    reason = text(reason, '重新验收原因')
+    ordered = leaves(ledger)
+    if any(item['status'] in ('in_progress', 'awaiting_review') for item in ordered):
+        raise LedgerError('请先完成当前进行中或待验收任务，再重开已完成任务')
+    previous = ordered[:next(index for index, item in enumerate(ordered) if item['id'] == task_id)]
+    if any(item['status'] not in ('completed', 'blocked', 'skipped') for item in previous):
+        raise LedgerError('前序任务尚未完成验收或说明受阻原因，不能重开后序任务')
+    identifiers = [item['id'] for item in ledger['evidence'] if item['task_id'] == task_id]
+    evidence = [{**item, 'stale': True} if item['task_id'] == task_id else item
+                for item in ledger['evidence']]
+    return changed(ledger, task_id, {
+        'status': 'awaiting_review', 'acceptance_verified': False, 'reason': reason,
+    }, event='task_reopened', evidence=evidence, details={
+        'reason': reason, 'invalidated_evidence_ids': identifiers,
+        'previous_conclusions': task['conclusions'],
+        'previous_acceptance_verified': task.get('acceptance_verified', False),
+    })
+
+
 def set_task_status(ledger, task_id, status, reason, *, run_id):
     require_run(ledger, run_id)
     task = task_at(ledger, task_id)
@@ -144,6 +171,59 @@ def add_derived_task(ledger, task, *, parent_id=None, reason, run_id):
                       if parent_id and not _is_descendant(tasks, tasks[index], parent_id)), len(tasks))
     return changed({**ledger, 'tasks': [*tasks[:insertion], *added, *tasks[insertion:]]},
                    event='task_derived', details={'reason': reason})
+
+
+def expand_task(ledger, task_id, children, *, reason, run_id):
+    """Refine an untouched weak leaf without replacing its original objective."""
+    require_run(ledger, run_id)
+    reason = text(reason, '任务细化原因')
+    parent = task_at(ledger, task_id)
+    if parent['status'] != 'pending':
+        raise LedgerError('只有待开始的未细化任务可以展开')
+    if parent.get('acceptance_detailed') is not False:
+        raise LedgerError('已有明确验收条件的任务不能通过展开替换')
+    if parent.get('conclusions') or any(item['task_id'] == task_id for item in ledger['evidence']):
+        raise LedgerError('已有证据或结论的任务不能展开')
+    if not isinstance(children, list):
+        raise LedgerError('细化子任务必须是列表')
+    added = flatten_plan(children, parent_id=task_id, derived=True)
+    existing_ids = {item['id'] for item in ledger['tasks']}
+    if len(ledger['tasks']) + len(added) > MAX_TASKS or existing_ids & {item['id'] for item in added}:
+        raise LedgerError('细化任务数量超限或编号重复')
+    _validate_expansion(ledger['tasks'], added)
+    child_ids = [item['id'] for item in added if item['parent_id'] == task_id]
+    tasks = [{**item, 'child_ids': child_ids} if item['id'] == task_id else item
+             for item in ledger['tasks']]
+    insertion = next(index for index, item in enumerate(tasks) if item['id'] == task_id) + 1
+    return changed({**ledger, 'tasks': [*tasks[:insertion], *added, *tasks[insertion:]]},
+                   task_id, event='task_expanded', details={'reason': reason, 'child_ids': child_ids})
+
+
+def _validate_expansion(existing, added):
+    by_id = {item['id']: item for item in [*existing, *added]}
+    for task in added:
+        depth, ancestor = 1, task['parent_id']
+        while ancestor:
+            depth, ancestor = depth + 1, by_id[ancestor]['parent_id']
+        if depth > MAX_TASK_DEPTH:
+            raise LedgerError('细化后的任务层级超限')
+        if not task['child_ids'] and (task.get('acceptance_detailed') is not True
+                or not all(_strong_requirement(item) for item in task['requirements'])):
+            raise LedgerError('细化叶任务必须明确服务端支持的强验收条件')
+
+
+def _strong_requirement(requirement):
+    if requirement['kind'] == 'review':
+        column = requirement['column']
+        return (requirement['review_check'] == 'equal_period_days'
+                and bool(column) and column == column.strip())
+    if requirement['kind'] != 'artifact':
+        return False
+    suffix, columns = requirement['artifact_suffix'], requirement['columns']
+    if suffix in ('.md', '.markdown', '.pdf'):
+        return not columns and requirement['min_rows'] == 0
+    return (suffix in ('', '.csv', '.parquet') and bool(columns)
+            and (requirement['min_rows'] >= 1 or requirement['allow_empty'] is True))
 
 
 def _is_descendant(tasks, task, parent_id):
