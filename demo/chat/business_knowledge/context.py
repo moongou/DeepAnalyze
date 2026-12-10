@@ -3,16 +3,31 @@
 from dataclasses import dataclass
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Optional, Sequence, Tuple
 
 from .identity import resolve_knowledge_identity
+from .search import MAX_SEARCH_LIMIT
 from .store import KnowledgeStore
 
 
 LOGGER = logging.getLogger(__name__)
-MAX_CONTEXT_CHARS = 2400
-MAX_CONTEXT_ITEMS = 8
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = str(os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return default
+
+
+# 分析时注入的离线知识：默认 20 条、6000 字符，可用环境变量调整。
+MAX_CONTEXT_CHARS = _env_int("DEEPANALYZE_KNOWLEDGE_CONTEXT_CHARS", 6000)
+MAX_CONTEXT_ITEMS = _env_int("DEEPANALYZE_KNOWLEDGE_CONTEXT_ITEMS", 20)
 MAX_PREFERRED_NAMESPACES = 4
 EXCERPT_CHARS = 360
 MEANING_CHARS = 160
@@ -80,7 +95,7 @@ def _record(hit: dict, english: bool) -> str:
 
 
 def _search(store: KnowledgeStore, query: str, namespaces: Sequence[str], limit: int) -> tuple:
-    candidate_limit = min(50, max(limit, limit * 3))
+    candidate_limit = min(MAX_SEARCH_LIMIT, max(limit, limit * 3))
     preferred = tuple(
         hit for namespace in tuple(dict.fromkeys(namespaces))[:MAX_PREFERRED_NAMESPACES]
         for hit in store.search(query, limit=candidate_limit, namespace=namespace)

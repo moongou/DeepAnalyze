@@ -1,0 +1,25 @@
+[Unit]
+Description=DeepAnalyze MCP Service (data analysis agent exposed over MCP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@ROOT@/current
+ExecStart=@ROOT@/bin/@NAME@ run
+# 异常退出（含管理页主动触发的重启）5 秒后拉起；正常停止与用法/配置错误不再自动重启。
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=64 78
+# 先只通知主进程，由它结束分析子进程并记录状态；超时后再强杀整个控制组。
+TimeoutStopSec=90
+KillMode=mixed
+LimitNOFILE=65536
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -23,6 +23,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import type { SavedDatabaseConnection } from "@/lib/database-connections";
 
 interface KnowledgeColumn {
   name: string;
@@ -51,13 +52,6 @@ interface CurrentKnowledge {
   truncated: boolean;
   max_tables: number;
   tables: KnowledgeTable[];
-}
-
-interface SavedDatabaseConnection {
-  id: string;
-  dbType: string;
-  label: string;
-  config: Record<string, unknown>;
 }
 
 interface CurrentDatabaseKnowledgePanelProps {

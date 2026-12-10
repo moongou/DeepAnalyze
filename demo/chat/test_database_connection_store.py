@@ -1,4 +1,5 @@
 """Database connection settings survive invalid files, failed writes and concurrent edits."""
+import ast
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
@@ -17,6 +18,17 @@ def root_for(tmp_path):
 
 def connection(identifier="source-a"):
     return {"id": identifier, "dbType": "sqlite", "config": {"database": "sample.sqlite"}}
+
+
+def maxcompute(identifier="odps-a", **config):
+    return {"id": identifier, "dbType": "maxcompute", "label": "生产 ODPS", "config": config}
+
+
+# The same MaxCompute parameters as an earlier MCP console saved them and as the application does.
+MCP_CONSOLE_SPELLING = {"endpoint": "http://service.odps.inc/api", "project": "dw", "access_id": "ak-id",
+                        "access_key": "ak-secret", "tunnel_endpoint": "http://dt.odps.inc", "quota_name": "quota-a"}
+APP_SPELLING = {"host": "http://service.odps.inc/api", "database": "dw", "user": "ak-id", "password": "ak-secret",
+                "tunnel_endpoint": "http://dt.odps.inc", "quota_name": "quota-a"}
 
 
 def test_missing_file_uses_independent_default_without_creating_file(root_for):
@@ -199,3 +211,93 @@ def test_unserializable_values_and_empty_ids_fail_before_write(root_for):
     for identifier in ("", None, 1):
         with pytest.raises(ValueError):
             store.delete_connection("alice", identifier, lambda *args: {}, lambda *args: None)
+
+
+def test_earlier_mcp_console_spelling_reads_as_the_application_spelling_without_rewriting_the_file(root_for):
+    stored = {"connections": [{**maxcompute("odps-a", **MCP_CONSOLE_SPELLING), "config": {**MCP_CONSOLE_SPELLING, "note": "keep"}}]}
+    directory = root_for("alice")
+    directory.mkdir()
+    path = directory / store.FILENAME
+    path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+    loaded = store.read_config(root_for, "alice")["connections"][0]
+    assert loaded == {**maxcompute("odps-a", **APP_SPELLING), "config": {**APP_SPELLING, "note": "keep"}}
+    assert json.loads(path.read_text(encoding="utf-8")) == stored
+    assert store.read_config(root_for, "alice")["connections"][0] == loaded
+
+
+def test_saving_returns_and_writes_the_application_spelling(root_for):
+    saved = []
+    result = store.update_connection("alice", maxcompute("odps-a", **MCP_CONSOLE_SPELLING), lambda *args: {"connections": []},
+                                     lambda owner, filename, data: saved.append(data) or "saved-path")
+    expected = [maxcompute("odps-a", **APP_SPELLING)]
+    assert result["connection"] == expected[0]
+    assert saved == [{"connections": expected}]
+    path = store.write_config(root_for, "alice", store.FILENAME, saved[0])
+    assert json.loads(Path(path).read_text(encoding="utf-8")) == {"connections": expected}
+
+
+def test_saving_any_connection_rewrites_earlier_spellings_in_the_same_file(root_for):
+    directory = root_for("alice")
+    directory.mkdir()
+    path = directory / store.FILENAME
+    path.write_text(json.dumps({"connections": [maxcompute("odps-a", **MCP_CONSOLE_SPELLING), connection("pg-a")]}), encoding="utf-8")
+    def load(owner, filename, default):
+        return store.read_config(root_for, owner, filename, default)
+    def save(owner, filename, data):
+        return store.write_config(root_for, owner, filename, data)
+    store.update_connection("alice", connection("pg-b"), load, save)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"connections": [
+        maxcompute("odps-a", **APP_SPELLING), connection("pg-a"), connection("pg-b")]}
+
+
+def test_application_spelling_round_trips_unchanged(root_for):
+    data = {"connections": [maxcompute("odps-a", **APP_SPELLING), connection()], "metadata": {"version": 1}}
+    before = deepcopy(data)
+    path = store.write_config(root_for, "alice", store.FILENAME, data)
+    assert store.read_config(root_for, "alice") == json.loads(Path(path).read_text(encoding="utf-8")) == data
+    assert data == before
+
+
+def test_explicitly_named_parameters_win_over_their_generic_twins():
+    config = store.canonical_config("maxcompute", {**APP_SPELLING, "endpoint": "http://other.inc/api", "project": "", "access_id": None})
+    assert config == {**APP_SPELLING, "host": "http://other.inc/api"}
+    # A named value that is only whitespace still wins, matching the order the backend reads them in.
+    assert store.canonical_config("maxcompute", {**APP_SPELLING, "endpoint": "  "})["host"] == "  "
+
+
+@pytest.mark.parametrize("db_type", ["odps", "ODPS", "mc", "aliyun_odps"])
+def test_maxcompute_type_aliases_and_the_snake_case_type_key_are_unified(db_type):
+    item = {"db_type": db_type, "config": dict(MCP_CONSOLE_SPELLING)}
+    assert store.canonical_config(item["db_type"], item["config"]) == APP_SPELLING
+
+
+def test_dataworks_shares_the_pairs_and_other_types_are_left_alone():
+    config = store.canonical_config("data_works", {"region": "cn-hangzhou", "project": "dw", "access_id": "ak-id", "access_key": "ak-secret"})
+    assert config == {"region": "cn-hangzhou", "database": "dw", "user": "ak-id", "password": "ak-secret"}
+    untouched = {"endpoint": "http://ch:8123", "project": "p", "access_id": "a", "access_key": "b", "prefer_tunnel": "false"}
+    for db_type in ("clickhouse", "postgresql", "", None):
+        assert store.canonical_config(db_type, untouched) is untouched
+
+
+@pytest.mark.parametrize("legacy, expected", [("false", False), ("true", True), ("auto", "unset"), (None, "unset")])
+def test_reader_choice_of_the_earlier_mcp_console_is_carried_over(legacy, expected):
+    config = store.canonical_config("maxcompute", {**APP_SPELLING, "prefer_tunnel": legacy})
+    assert "prefer_tunnel" not in config
+    if expected == "unset":
+        assert "use_instance_tunnel" not in config
+    else:
+        assert config["use_instance_tunnel"] is expected
+
+
+def test_an_explicit_reader_choice_is_not_replaced_by_the_earlier_one():
+    config = store.canonical_config("maxcompute", {"host": "h", "database": "d", "use_instance_tunnel": True, "prefer_tunnel": "false"})
+    assert config == {"host": "h", "database": "d", "use_instance_tunnel": True}
+
+
+def test_every_backend_alias_of_these_types_is_known_to_the_store():
+    # Importing backend.py starts threads and services, so read its alias table from the source instead.
+    tree = ast.parse((Path(__file__).parent / "backend.py").read_text(encoding="utf-8"))
+    aliases = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                   and any(isinstance(target, ast.Name) and target.id == "DB_TYPE_ALIASES" for target in node.targets))
+    for family, known in store.ALIASED_DB_TYPES.items():
+        assert {alias for alias, target in aliases.items() if target == family} == known

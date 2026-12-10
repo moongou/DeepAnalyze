@@ -9,7 +9,7 @@ from llm_stream_progress import StreamProgress, content_wait_timeout
 from task_tree_protocol import TaskTreeStream, parse_task_tree, task_tree_action
 from analysis_task_runtime import AnalysisTaskRuntime, ControlStream, replace_task_coverage
 from task_execution import TaskExecutionStore, LedgerError, inspect_artifact
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any, Tuple, Sequence
 import json
 import logging
 import os
@@ -166,6 +166,9 @@ from business_knowledge.context import (
 )
 from business_knowledge.interpretation import openai_interpreter
 from business_knowledge.store import KnowledgeStore
+from table_catalog import DEFAULT_TOTAL_CHARS as TABLE_CATALOG_TOTAL_CHARS
+from table_catalog import KnowledgeHint as _TableKnowledgeHint
+from table_catalog_service import IndexReaders, TableCatalogService, source_identity as _table_catalog_source_identity
 from postgres_sql_guidance import build_postgres_sql_guidance
 from maxcompute_adapter import (
     all_table_names as maxcompute_all_table_names,
@@ -1235,17 +1238,13 @@ def execute_sql_safe(
     timeout_sec: int = 120,
 ) -> str:
     """Execute a single read-only SQL statement and materialize returned rows."""
-    from sql_dataset_artifacts import materialize_sql_dataset, sql_artifact_notes
+    from sql_dataset_artifacts import materialize_sql_dataset, render_sql_preview, sql_artifact_notes
 
     if not db_source or not isinstance(db_source, dict):
         return "[SQL Error]: 当前分析未选择可执行 SQL 的数据库数据源"
 
-    def _format_sql_columns(column_names: List[str], limit: int = 160) -> str:
-        if not column_names:
-            return "(none)"
-        visible = [str(item) for item in column_names[:limit]]
-        suffix = f" ... (+{len(column_names) - limit} more)" if len(column_names) > limit else ""
-        return ", ".join(visible) + suffix
+    def _format_sql_columns(column_names: List[str]) -> str:
+        return ", ".join(str(item) for item in column_names) if column_names else "(none)"
 
     def _format_sql_result_output(
         *,
@@ -1260,18 +1259,7 @@ def execute_sql_safe(
         sql_notes: str = "none",
         statement_suffix: str = "",
     ) -> str:
-        preview_column_count = min(len(columns), 12)
-        preview_row_count = min(len(rows), 8)
-        preview_lines: List[str] = []
-        if columns:
-            preview_lines.append(" | ".join(map(str, columns[:preview_column_count])))
-            for row in rows[:preview_row_count]:
-                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:preview_column_count]))
-        preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
-        preview_note = (
-            f"下方预览只显示前 {preview_row_count} 行、前 {preview_column_count}/{len(columns)} 列；"
-            f"数据文件已包含本次物化结果的全部 {len(columns)} 个返回字段。"
-        )
+        preview_text, preview_note, _preview_stats = render_sql_preview(columns, rows)
         if truncated:
             preview_note += f" 行数达到上限，仅物化前 {len(rows)} 行；需要完整明细时请先用更窄条件、聚合或分页 SQL 继续取数。"
         return (
@@ -6489,6 +6477,8 @@ _V1_PREFIX_REWRITE = {
     "/v1/case-finding/":     "/api/case-finding/",
     "/v1/datasource-memory/": "/api/datasource-memory/",
     "/v1/integrations/haisee/handoffs/": "/api/integrations/haisee/handoffs/",
+    "/v1/table-catalog/": "/api/table-catalog/",
+    "/v1/table-descriptions/": "/api/table-descriptions/",
 }
 
 
@@ -7081,9 +7071,12 @@ def get_current_user_from_token(request: Request) -> str | None:
 
 
 _TABLE_PREVIEW_MAX_ROWS = 10
-_TABLE_PREVIEW_MAX_COLUMNS = 128
+_TABLE_PREVIEW_MAX_COLUMNS = 0  # 0 表示不限制：样例要展示全部字段，只限制行数
 _TABLE_PREVIEW_MAX_VALUE_CHARS = 1_000
-_RECONCILIATION_TABLE_LIMIT = 50
+try:
+    _RECONCILIATION_TABLE_LIMIT = max(1, int(os.getenv("DEEPANALYZE_RECONCILIATION_TABLE_LIMIT", "300") or 300))
+except ValueError:
+    _RECONCILIATION_TABLE_LIMIT = 300
 _RECONCILIATION_COLUMN_LIMIT = 256
 _RECONCILIATION_SAMPLE_ROWS = 10
 _FULL_SYNC_MAX_SAMPLE_ROWS = 10
@@ -7220,6 +7213,12 @@ def _preview_value(value: Any) -> Any:
     return text_value if len(text_value) <= _TABLE_PREVIEW_MAX_VALUE_CHARS else text_value[:_TABLE_PREVIEW_MAX_VALUE_CHARS - 1] + "…"
 
 
+def _preview_columns(columns: Sequence[str]) -> Tuple[str, ...]:
+    """样例预览列出的字段：默认全部列出，字段特别多时界面横向滚动。"""
+    values = tuple(str(column) for column in columns)
+    return values[:_TABLE_PREVIEW_MAX_COLUMNS] if _TABLE_PREVIEW_MAX_COLUMNS > 0 else values
+
+
 def preview_database_table_rows(username: str, source_id: str, table_id: str) -> Dict[str, Any]:
     db_type, config, label = _saved_database_preview_source(username, source_id)
     normalized_type = normalize_db_type(db_type)
@@ -7236,8 +7235,8 @@ def preview_database_table_rows(username: str, source_id: str, table_id: str) ->
         return {
             "source_id": source_id, "source_label": label, "table_id": table_id,
             "display_name": f"{schema_name}.{table_id}" if schema_name else table_id,
-            "columns": result.columns[:_TABLE_PREVIEW_MAX_COLUMNS],
-            "rows": tuple({column: _preview_value(row.get(column)) for column in result.columns[:_TABLE_PREVIEW_MAX_COLUMNS]} for row in result.rows),
+            "columns": _preview_columns(result.columns),
+            "rows": tuple({column: _preview_value(row.get(column)) for column in _preview_columns(result.columns)} for row in result.rows),
             "row_limit": _TABLE_PREVIEW_MAX_ROWS,
         }
     if normalized_type in _NON_SQLALCHEMY_TYPES:
@@ -7257,7 +7256,7 @@ def preview_database_table_rows(username: str, source_id: str, table_id: str) ->
         statement = select(table).limit(_TABLE_PREVIEW_MAX_ROWS)
         with engine.connect() as connection:
             result = connection.execute(statement)
-            columns = tuple(str(column) for column in result.keys())[:_TABLE_PREVIEW_MAX_COLUMNS]
+            columns = _preview_columns(tuple(str(column) for column in result.keys()))
             rows = tuple(
                 {column: _preview_value(row.get(column)) for column in columns}
                 for row in result.mappings().fetchmany(_TABLE_PREVIEW_MAX_ROWS)
@@ -9422,9 +9421,10 @@ def get_compact_system_prompt_with_fonts() -> str:
         "4) 每个分析点包含现状描述、推理推导、阶段性结论和对应图表；重要结论必须有可追溯数据证据。\n"
         "5) 即使本轮分析无法完整交付，也必须在最终 <Answer> 中明确写出失败或不可实现的理由。\n\n"
         "【数据库知识使用与数据授权】\n"
-        "1) 取数与事实的唯一依据是「当前可用数据知识」和当前会话已显式加载的数据库结构——它们代表你已获得授权、可直接查询的真实表字段。\n"
-        "对用户已选择的数据源，可以按需只读查询系统目录核实其实际表字段；这属于结构探查，不代表可以直接查询离线知识中未经核实的业务表。\n"
+        "1) 取数与事实的唯一依据是「当前可用数据知识」、当前会话已显式加载的数据库结构，以及上下文里给出的「表目录」——它们代表你已获得授权、可直接查询的真实表字段。\n"
+        "对用户已选择的数据源，可以按需只读查询系统目录核实其实际表字段；这属于结构探查，不代表可以直接查询离线知识中未经核实的业务表。上下文里已经给出该数据源的表目录时，表名与字段名就是从数据库元数据读出的，不必再查系统目录，按表目录里的找表规则用小查询核对。\n"
         "2) 其他来源（离线业务知识库、数据字典、数据库知识库等）仅作为业务语义参考，代表“数据可能存在但未必授权”，不得当作可直接取数的表，不得仅凭其中的表名/字段名生成 SQL 去查询。\n"
+        "「表业务描述」（用户资料整理出的业务说明）不在此列：它说明可查的表和字段的业务含义、粒度、口径与注意事项，是写 SQL 和解释结果的关键依据——取数前先读，按它确定筛选条件与计算方式；它不扩大可查范围，与实测不一致时以实测为准并在答复中说明，报告里注明用到的表描述。\n"
         "3) 若某项分析事务所需的数据在「当前可用数据知识」中找不到，但能在其他离线知识中找到相关表字段线索，应继续给出分析方案，并在 <Answer> 中明确报告用户：该表/字段仅存在于离线知识、当前缺少对应的数据授权，需授权后才能实际取数。\n"
         "4) 若用户要求全库视角，先给摘要，再分层展开关键表字段。\n\n"
         "【工具提示】\n"
@@ -9565,7 +9565,7 @@ def _database_discovery_context(sources, language):
         return None
     if language == "en":
         content = (
-            "For each selected source, if its physical tables or columns are missing or unverified, "
+            "For each selected source, if neither a table catalog nor loaded or verified physical tables and columns are provided in the context, "
             "include a read-only metadata discovery task first in the task plan. In interactive mode, "
             "execute it only after the user selects tasks. Use the selected source and its dialect's "
             "read-only system catalog; verify actual tables and fields before business SQL. Keep "
@@ -9575,7 +9575,7 @@ def _database_discovery_context(sources, language):
         )
     else:
         content = (
-            "对每个已选数据源，若未提供或未核实实际表和字段，任务计划先列出该源的只读元数据探查任务；"
+            "对每个已选数据源，若上下文里没有它的表目录、也没有已加载或已核实的实际表和字段，任务计划先列出该源的只读元数据探查任务；"
             "交互模式仅在用户选择后执行。通过服务端已选连接使用对应数据库的只读系统目录，"
             "核实实际表和字段后才能编写业务 SQL。不同数据源按 source_id 隔离，"
             "不得凭数据源名称臆造表名或字段。不要自动全库扫描或写入持久知识；"
@@ -10052,16 +10052,60 @@ def bot_stream(
         database_data_context = (
             f"{database_data_context}\n\n" if database_data_context else ""
         ) + loaded_session_db_context
+    table_catalog_sections: List[str] = []
+    table_catalog_helper_dir = ""
+    table_description_context = ""
     if active_sources and knowledge_username:
         # Private dictionaries require the authenticated owner and exact selected source IDs.
         selected_knowledge_source_ids = [str(item.get("id") or "") for item in active_sources if item.get("id")]
-        # 当前可用数据知识（用户主动刷新的物理表结构）优先注入，字段级事实最重要
-        current_db_knowledge_context = build_current_database_knowledge_context(
-            preferred_source_ids=selected_knowledge_source_ids,
-            username=knowledge_username,
-            user_query=latest_user_query,
-            analysis_language=analysis_language,
+        # 表目录：全部表名与字段名的本地索引，先按字段名初判候选表。只读该账户已保存的连接；
+        # 建不出来时保持原有的上下文路径。
+        current_knowledge_source_ids = list(selected_knowledge_source_ids)
+        catalog_sources = _table_catalog_sources_for_analysis(knowledge_username, active_sources)[:3]
+        for saved_source in catalog_sources:
+            catalog_started_ts = time_module.time()
+            outcome = build_table_catalog_context(
+                knowledge_username, saved_source,
+                [latest_user_query, *_earlier_user_queries(messages)],
+                analysis_language,
+                total_chars=TABLE_CATALOG_TOTAL_CHARS // len(catalog_sources),
+            )
+            history_recorder.log(
+                stage="database", event="table_catalog_prepared",
+                status="running" if outcome["status"] in ("ready", "building") else "warning",
+                message=TABLE_CATALOG_MESSAGES.get(outcome["status"], "表目录未启用，保留原分析流程"),
+                details={
+                    **{key: value for key, value in outcome["stats"].items() if key != "candidate_names"},
+                    "source_type": saved_source.get("db_type"), "status": outcome["status"],
+                    "duration_ms": int((time_module.time() - catalog_started_ts) * 1000),
+                },
+            )
+            if outcome["text"]:
+                table_catalog_sections.append(outcome["text"])
+                table_catalog_helper_dir = table_catalog_helper_dir or outcome["helper_dir"]
+                if saved_source["id"] in current_knowledge_source_ids:
+                    current_knowledge_source_ids.remove(saved_source["id"])
+        # 表业务描述：用户资料整理出的业务说明，只收对应到本次所选数据源物理表的那些。
+        table_description_context = build_table_description_context(
+            knowledge_username, active_sources,
+            [latest_user_query, *_earlier_user_queries(messages)], analysis_language,
         )
+        if table_description_context:
+            history_recorder.log(
+                stage="knowledge", event="table_descriptions_prepared", status="running",
+                message="已注入与问题相关的表业务描述；取数前先读描述",
+                details={"context_chars": len(table_description_context),
+                         "context_preview": table_description_context[:1200]},
+            )
+        # 当前可用数据知识（用户主动刷新的物理表结构）优先注入，字段级事实最重要；
+        # 已由表目录覆盖的数据源不再重复注入截断版。
+        if current_knowledge_source_ids:
+            current_db_knowledge_context = build_current_database_knowledge_context(
+                preferred_source_ids=current_knowledge_source_ids,
+                username=knowledge_username,
+                user_query=latest_user_query,
+                analysis_language=analysis_language,
+            )
         if current_db_knowledge_context:
             database_data_context = (
                 f"{database_data_context}\n\n" if database_data_context else ""
@@ -10102,6 +10146,7 @@ def bot_stream(
                 "has_knowledge_context": bool(db_kb_context),
                 "has_data_dictionary_context": bool(data_dictionary_context),
                 "has_current_database_knowledge_context": bool(current_db_knowledge_context),
+                "has_table_catalog": bool(table_catalog_sections),
                 "duration_ms": int((time_module.time() - database_context_started_ts) * 1000),
             },
         )
@@ -10337,6 +10382,16 @@ def bot_stream(
         messages = attach_knowledge_context(messages, project_knowledge_context)
         from confirmed_dictionary import attach_dictionary_context
         messages = attach_dictionary_context(messages, data_dictionary_context)
+        if table_catalog_sections:
+            # 与知识、字典并列的独立段，不占 # Data 的预算。
+            from table_catalog import attach_table_catalog_context
+
+            messages = attach_table_catalog_context(messages, "\n\n".join(table_catalog_sections))
+        if table_description_context:
+            # 紧接在表目录之后，同样是独立段，不占 # Data 的预算。
+            from table_descriptions import attach_context as attach_table_description_context
+
+            messages = attach_table_description_context(messages, table_description_context)
         if knowledge_username:
             from tactics.learning import build_tactics_context
             from tactics_runtime import attach_tactics_context
@@ -10369,6 +10424,7 @@ def bot_stream(
                 "merged_data_chars": len((messages[-1].get("content") or "")),
                 "has_uploaded_data_profile_context": bool(loaded_data_profile_context),
                 "has_database_context": bool(database_data_context),
+                "has_table_catalog": bool(table_catalog_sections),
                 "has_external_knowledge_context": bool(external_knowledge_context),
                 "external_knowledge_connectors": external_knowledge_used_connectors,
             },
@@ -11028,7 +11084,7 @@ def bot_stream(
                             and _python_code_appears_to_query_database(raw_code_str)
                         ):
                             sql_first_guard_output = _build_sql_first_guard_message(analysis_language)
-                        code_str = Chinese_matplot_str + "\n" + code_str
+                        code_str = Chinese_matplot_str + _table_catalog_python_prelude(table_catalog_helper_dir) + "\n" + code_str
                         # 自动将用户提及的原始文件名映射为 converted/ 目录下的实际文件
                         code_str = normalize_artifact_literals(
                             _rewrite_file_paths(code_str, WORKSPACE_DIR, rewrite_generated_names=False), Path(WORKSPACE_DIR)
@@ -15291,7 +15347,7 @@ def _execute_sql_maxcompute(
     timeout_sec: int = 300,
 ) -> str:
     """通过 PyODPS 在 MaxCompute 上执行只读 SQL 并落盘。"""
-    from sql_dataset_artifacts import materialize_sql_dataset, sql_artifact_notes
+    from sql_dataset_artifacts import materialize_sql_dataset, render_sql_preview, sql_artifact_notes
 
     config = db_source.get("config") if isinstance(db_source.get("config"), dict) else {}
     source_label = str(db_source.get("label") or db_source.get("id") or "maxcompute")
@@ -15318,23 +15374,10 @@ def _execute_sql_maxcompute(
         )
         output_path = Path(artifact["output_path"])
 
-        preview_column_count = min(len(columns), 12)
-        preview_row_count = min(len(rows), 8)
-        preview_lines: List[str] = []
-        if columns:
-            preview_lines.append(" | ".join(map(str, columns[:preview_column_count])))
-            for row in rows[:preview_row_count]:
-                preview_lines.append(" | ".join(_truncate_history_text(str(item), 80) for item in row[:preview_column_count]))
-        preview_text = "\n".join(preview_lines) if preview_lines else "(query returned no rows)"
-        preview_note = (
-            f"下方预览只显示前 {preview_row_count} 行、前 {preview_column_count}/{len(columns)} 列；"
-            f"数据文件已包含本次物化结果的全部 {len(columns)} 个返回字段。"
-        )
+        preview_text, preview_note, _preview_stats = render_sql_preview(columns, rows)
         if truncated:
             preview_note += f" 行数达到上限，仅物化前 {len(rows)} 行；需要完整明细时请先用更窄条件、聚合或分页 SQL 继续取数。"
-        column_text = ", ".join(map(str, columns[:160])) if columns else "(none)"
-        if len(columns) > 160:
-            column_text += f" ... (+{len(columns) - 160} more)"
+        column_text = ", ".join(map(str, columns)) if columns else "(none)"
 
         return (
             f"[SQL OK] source={source_label}, dialect=maxcompute, rows={len(rows)}, "
@@ -15348,6 +15391,656 @@ def _execute_sql_maxcompute(
         )
     except Exception as exc:
         return f"[SQL Error]: {str(exc)}"
+
+
+# ========== 表目录：全部表名与字段名的本地索引，按字段名初判候选表 ==========
+
+TABLE_CATALOG_ENABLED = str(os.getenv("DEEPANALYZE_TABLE_CATALOG", "1")).strip().lower() not in ("0", "false", "off", "no")
+# 默认只接管 MaxCompute；关系型数据库源继续走原有上下文，需要时用环境变量打开，例如 maxcompute,postgresql。
+TABLE_CATALOG_TYPES = frozenset(
+    item.strip().lower() for item in os.getenv("DEEPANALYZE_TABLE_CATALOG_TYPES", "maxcompute").split(",") if item.strip()
+)
+TABLE_CATALOG_BATCH_METADATA = str(os.getenv("DEEPANALYZE_TABLE_CATALOG_BATCH_METADATA", "1")).strip().lower() not in (
+    "0", "false", "off", "no",
+)
+try:
+    TABLE_CATALOG_BATCH_ROWS = max(1, int(os.getenv("DEEPANALYZE_TABLE_CATALOG_BATCH_ROWS", "3000000") or 0))
+except ValueError:
+    TABLE_CATALOG_BATCH_ROWS = 3_000_000
+TABLE_CATALOG_SERVICE = TableCatalogService(log=lambda message: print(f"[table-catalog] {message}"))
+TABLE_CATALOG_MESSAGES = {
+    "ready": "表目录已按字段名初判候选表",
+    "building": "表目录的字段名仍在后台补齐，本轮按已知字段初判",
+    "unavailable": "表目录正在后台建立，本轮保留原分析流程",
+    "error": "表目录装配失败，保留原分析流程",
+    "disabled": "表目录未启用，保留原分析流程",
+}
+
+
+def _maxcompute_catalog_record_value(record: Any, name: str) -> Any:
+    try:
+        return record[name]
+    except Exception:
+        try:
+            return getattr(record, name)
+        except Exception:
+            return None
+
+
+def _maxcompute_table_catalog_readers(source: Dict[str, Any]) -> IndexReaders:
+    """表目录读取 MaxCompute 元数据的方式：表名清单、单表字段、批量元数据查询。只读元数据，不取业务数据。"""
+    config = source.get("config") if isinstance(source.get("config"), dict) else {}
+    schema_name = _maxcompute_schema_name(config)
+    local = threading.local()
+
+    def client() -> Any:
+        existing = getattr(local, "client", None)
+        if existing is None:
+            existing = _build_maxcompute_client(config)
+            local.client = existing
+        return existing
+
+    def list_names() -> Tuple[str, ...]:
+        return maxcompute_all_table_names(client(), schema=schema_name)
+
+    def read_structure(name: str) -> Dict[str, Any]:
+        table = _maxcompute_table_object(client(), name, schema_name)
+        schema = _maxcompute_table_schema(table)
+        try:
+            partitions = {str(item.name).strip() for item in (getattr(schema, "partitions", ()) or ())}
+        except Exception:
+            partitions = set()
+        columns = [
+            {"name": str(column.name or ""), "type": str(column.type or ""), "comment": str(column.comment or ""),
+             "is_partition": str(column.name or "") in partitions}
+            for column in (getattr(schema, "columns", ()) or ())
+        ]
+        structure: Dict[str, Any] = {"comment": _maxcompute_comment(table), "columns": columns}
+        for attribute, key in (("size", "size"), ("last_data_modified_time", "modified")):
+            try:
+                value = getattr(table, attribute, None)
+            except Exception:
+                value = None
+            if value:
+                structure[key] = value
+        return structure
+
+    def iter_query_rows(sql: str, max_rows: int):
+        """逐条产出查询结果，不在内存里攒全部行；读取方式与 _maxcompute_read_rows 一致，失败时回退。"""
+        hints = {**build_maxcompute_sql_hints(config), "odps.namespace.schema": "true"}
+        instance = client().execute_sql(sql, hints=hints)
+        preference = _maxcompute_reader_preference(config)
+        attempts = (
+            (({"tunnel": True, "limit": True},), ({"tunnel": False},)) if preference is True else
+            (({"tunnel": False},),) if preference is False else
+            (({},), ({"tunnel": False},))
+        )
+        first_error: Optional[Exception] = None
+        for (kwargs,) in attempts:
+            try:
+                with instance.open_reader(**dict(kwargs)) as reader:
+                    for index, record in enumerate(reader):
+                        if index >= max_rows:
+                            return
+                        yield record
+                    return
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+
+    def batch_read(names: Sequence[str]) -> Dict[str, Any]:
+        """用一条元数据查询批量取全项目的字段名。
+
+        先试租户级 SYSTEM_CATALOG.INFORMATION_SCHEMA，再试项目级 Information_Schema；两者都要项目已授权，
+        是否可用以实机为准。结果由调用方与逐张直读的抽查表核对，不一致就丢弃。
+        """
+        project = str(config.get("project") or config.get("database") or "").strip()
+        if not project:
+            raise ValueError("MaxCompute 连接缺少 Project 名称")
+        quoted = project.replace("'", "''")
+        wanted = {str(name) for name in names}
+        structures: Dict[str, Dict[str, Any]] = {}
+        variants = (
+            ("tenant", "SYSTEM_CATALOG.INFORMATION_SCHEMA.columns", "SYSTEM_CATALOG.INFORMATION_SCHEMA.tables",
+             f"table_catalog = '{quoted}'"),
+            ("project", "Information_Schema.columns", "Information_Schema.tables", f"table_schema = '{quoted}'"),
+        )
+        columns_sql = (
+            "SELECT table_name, column_name, data_type, column_comment, is_partition_key, ordinal_position "
+            "FROM {view} WHERE {scope}"
+        )
+        last_error: Optional[Exception] = None
+        tables_view = ""
+        for level, view, tables_view, scope in variants:
+            try:
+                for record in iter_query_rows(columns_sql.format(view=view, scope=scope), TABLE_CATALOG_BATCH_ROWS):
+                    table_name = str(_maxcompute_catalog_record_value(record, "table_name") or "").strip()
+                    if table_name not in wanted:
+                        continue
+                    column_name = str(_maxcompute_catalog_record_value(record, "column_name") or "").strip()
+                    if not column_name:
+                        continue
+                    structure = structures.setdefault(table_name, {"comment": "", "columns": []})
+                    flag = _maxcompute_catalog_record_value(record, "is_partition_key")
+                    try:
+                        position = int(_maxcompute_catalog_record_value(record, "ordinal_position") or 0)
+                    except (TypeError, ValueError):
+                        position = 0
+                    structure["columns"].append((
+                        position, {"name": column_name, "type": str(_maxcompute_catalog_record_value(record, "data_type") or ""),
+                                   "comment": str(_maxcompute_catalog_record_value(record, "column_comment") or ""),
+                                   "is_partition": flag is True or str(flag).strip().lower() in ("true", "1")},
+                    ))
+            except Exception as exc:
+                last_error = exc
+                continue
+            if structures:
+                break
+        if not structures:
+            if last_error is not None:
+                raise last_error
+            return {}
+        for structure in structures.values():
+            structure["columns"] = [column for _position, column in sorted(structure["columns"], key=lambda item: item[0])]
+        try:  # 表注释和规模取不到不影响字段索引
+            for record in iter_query_rows(
+                f"SELECT table_name, table_comment, data_length, last_modified_time FROM {tables_view} WHERE {scope}",
+                TABLE_CATALOG_BATCH_ROWS,
+            ):
+                structure = structures.get(str(_maxcompute_catalog_record_value(record, "table_name") or "").strip())
+                if structure is None:
+                    continue
+                structure["comment"] = str(_maxcompute_catalog_record_value(record, "table_comment") or "")
+                size = _maxcompute_catalog_record_value(record, "data_length")
+                if isinstance(size, int) and not isinstance(size, bool) and size > 0:
+                    structure["size"] = size
+                if _maxcompute_catalog_record_value(record, "last_modified_time"):
+                    structure["modified"] = str(_maxcompute_catalog_record_value(record, "last_modified_time"))
+        except Exception:
+            pass
+        return structures
+
+    return IndexReaders(
+        list_names=list_names, read_structure=read_structure, batch_read=batch_read,
+        batch_enabled=TABLE_CATALOG_BATCH_METADATA,
+    )
+
+
+def _relational_table_catalog_readers(source: Dict[str, Any]) -> IndexReaders:
+    """关系型数据库源的表目录读取：表名清单与单表字段都走只读元数据接口。"""
+    db_type = normalize_db_type(source.get("db_type") or source.get("dbType"))
+    config = source.get("config") if isinstance(source.get("config"), dict) else {}
+    schema_name = str(config.get("schema") or "").strip() or None
+
+    def list_names() -> List[str]:
+        engine = build_db_engine(db_type, config)
+        try:
+            inspector = sqlalchemy_inspect(engine)
+            names = [str(name) for name in inspector.get_table_names(schema=schema_name)]
+            for view_name in inspector.get_view_names(schema=schema_name):
+                if str(view_name) not in names:
+                    names.append(str(view_name))
+            return names
+        finally:
+            engine.dispose()
+
+    def read_structure(name: str) -> Dict[str, Any]:
+        engine = build_db_engine(db_type, config)
+        try:
+            inspector = sqlalchemy_inspect(engine)
+            columns = [
+                {"name": str(column.get("name") or ""), "type": str(column.get("type") or ""),
+                 "comment": str(column.get("comment") or "")}
+                for column in inspector.get_columns(name, schema=schema_name)
+                if isinstance(column, dict) and column.get("name")
+            ]
+            comment = ""
+            try:
+                comment = str((inspector.get_table_comment(name, schema=schema_name) or {}).get("text") or "")
+            except Exception:
+                comment = ""
+            return {"comment": comment, "columns": columns}
+        finally:
+            engine.dispose()
+
+    return IndexReaders(list_names=list_names, read_structure=read_structure, batch_read=None)
+
+
+def _table_catalog_readers_factory(source: Dict[str, Any]):
+    """返回读取方式的工厂；不支持的数据源类型返回 None，调用方保持原有上下文路径。"""
+    db_type = normalize_db_type(source.get("db_type") or source.get("dbType"))
+    if not TABLE_CATALOG_ENABLED or db_type not in TABLE_CATALOG_TYPES:
+        return None
+    if db_type == "maxcompute":
+        return lambda: _maxcompute_table_catalog_readers(source)
+    if db_type in _NON_SQLALCHEMY_TYPES:
+        return None
+    return lambda: _relational_table_catalog_readers(source)
+
+
+def _table_catalog_source(username: str, source_id: str) -> Optional[Dict[str, Any]]:
+    """只用该账户已保存的数据源；请求里自带的连接配置不进入表目录。"""
+    try:
+        db_type, config, _label = _saved_database_preview_source(username, source_id)
+    except (LookupError, ValueError):
+        return None
+    return {"id": source_id, "db_type": normalize_db_type(db_type), "config": config}
+
+
+def _table_catalog_sources_for_analysis(username: str, active_sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    sources: List[Dict[str, Any]] = []
+    for item in active_sources:
+        source_id = str(item.get("id") or "")
+        if not source_id or any(existing["id"] == source_id for existing in sources):
+            continue
+        saved = _table_catalog_source(username, source_id)
+        if saved is not None and _table_catalog_readers_factory(saved) is not None:
+            sources.append(saved)
+    return sources
+
+
+def _table_catalog_field_matched_tables(username: Optional[str], config: Dict[str, Any], query: str) -> Optional[set]:
+    """关键字对上的字段名所在的表。只读该账户已保存的同一连接的表目录，不在浏览接口里连数据库建索引。"""
+    if not username or not str(query or "").strip():
+        return None
+    try:
+        identity = _table_catalog_source_identity({"db_type": "maxcompute", "config": config})
+        saved = _load_user_config(username, "database_connections.json", {"connections": []})
+        for raw in (saved.get("connections") or []) if isinstance(saved, dict) else ():
+            if not isinstance(raw, dict) or not raw.get("id"):
+                continue
+            db_type = normalize_db_type(raw.get("dbType") or raw.get("db_type") or "")
+            if db_type != "maxcompute":
+                continue
+            candidate = {"id": str(raw["id"]), "db_type": db_type, "config": raw.get("config") or {}}
+            if _table_catalog_source_identity(candidate) != identity:
+                continue
+            readers_factory = _table_catalog_readers_factory(candidate)
+            if readers_factory is None:
+                return None
+            knowledge_entries, knowledge_stamp, _search = _table_catalog_knowledge(username)
+            catalog = TABLE_CATALOG_SERVICE.catalog_for(
+                config_root=_get_user_config_dir(username), source=candidate, readers_factory=readers_factory,
+                snapshot=_table_catalog_snapshot(username, candidate["id"]),
+                knowledge_entries=knowledge_entries, knowledge_stamp=knowledge_stamp,
+            )
+            if catalog is None:
+                return None
+            from table_catalog import tables_matching_fields
+
+            return {catalog.tables[index].name for index in tables_matching_fields(catalog, query)}
+    except Exception:
+        logging.getLogger(__name__).exception("Table catalog field search unavailable")
+    return None
+
+
+def _table_catalog_snapshot(username: str, source_id: str) -> Optional[Dict[str, Any]]:
+    """该数据源已刷新的实测结构快照；只取令牌账户下、且 source_id 相符的那一份。"""
+    try:
+        from confirmed_dictionary_sources import available_snapshots
+
+        for item in available_snapshots(Path(_get_user_config_dir(username))):
+            if item.get("source_id") == source_id:
+                return dict(item)
+    except Exception:
+        logging.getLogger(__name__).exception("Table catalog snapshot unavailable")
+    return None
+
+
+# ---- 表业务描述：用户资料整理出的业务说明，分析时作为关键指导 ----
+
+TABLE_DESCRIPTION_MODEL_TIMEOUT_SECONDS = 120.0
+
+
+def _table_description_store(username: str):
+    from table_descriptions import DescriptionStore
+
+    return DescriptionStore(Path(_get_user_config_dir(username)) / "table_descriptions")
+
+
+def load_table_descriptions(username: str) -> Tuple[List[Any], Any]:
+    """令牌账户的表业务描述。关闭、设了“仅用已确认”或读取失败时返回空，分析照常进行。"""
+    import table_catalog as _tc
+
+    try:
+        store = _table_description_store(username)
+        if not store.enabled():
+            return [], ()
+        confirmed_only = store.confirmed_only()
+        items: List[Any] = []
+        for row in store.all_tables():
+            if confirmed_only and row.get("status") != "confirmed":
+                continue
+            items.append(_tc.TableDescription(
+                name=str(row.get("name") or ""), business_name=str(row.get("business_name") or ""),
+                aliases=tuple(str(alias) for alias in row.get("aliases") or ()),
+                summary=str(row.get("summary") or ""), grain=str(row.get("grain") or ""),
+                caliber=str(row.get("caliber") or ""), caveats=str(row.get("caveats") or ""),
+                fields=tuple((str(field.get("name") or ""), str(field.get("meaning") or ""), str(field.get("codes") or ""))
+                             for field in row.get("fields") or ()),
+                status="confirmed" if row.get("status") == "confirmed" else "draft",
+                bindings={str(binding.get("source_id") or ""): str(binding.get("physical") or "")
+                          for binding in row.get("bindings") or ()},
+            ))
+        return items, store.stamp()
+    except Exception:
+        logging.getLogger(__name__).exception("Table descriptions unavailable")
+        return [], []
+
+
+def _saved_catalog_sources(username: str) -> List[Dict[str, Any]]:
+    """该账户已保存的全部数据源（标识、类型、连接配置）；凭据只在这里和数据源读取处使用。"""
+    saved = _load_user_config(username, "database_connections.json", {"connections": []})
+    sources: List[Dict[str, Any]] = []
+    for raw in (saved.get("connections") or []) if isinstance(saved, dict) else ():
+        if not isinstance(raw, dict) or not raw.get("id"):
+            continue
+        sources.append({
+            "id": str(raw["id"]), "db_type": normalize_db_type(raw.get("dbType") or raw.get("db_type") or ""),
+            "config": raw.get("config") if isinstance(raw.get("config"), dict) else {},
+        })
+    return sources
+
+
+def _source_table_names(username: str, source: Dict[str, Any], knowledge_entries: List[Any], knowledge_stamp: Any) -> List[str]:
+    """这个数据源已知的物理表名：优先表目录的索引，没有目录时用已刷新的快照。不连数据库。"""
+    snapshot = _table_catalog_snapshot(username, str(source.get("id") or ""))
+    catalog = TABLE_CATALOG_SERVICE.catalog_for(
+        config_root=_get_user_config_dir(username), source=source,
+        readers_factory=_table_catalog_readers_factory(source), snapshot=snapshot,
+        knowledge_entries=knowledge_entries, knowledge_stamp=knowledge_stamp,
+    )
+    if catalog is not None:
+        return [table.name for table in catalog.tables]
+    return [str(row.get("name") or "") for row in (snapshot or {}).get("tables") or []
+            if isinstance(row, dict) and row.get("name")]
+
+
+def table_description_links(owner: str, norms: List[str]) -> Dict[str, List[Dict[str, str]]]:
+    """表描述与已保存数据源的物理表严格同名的地方（自动关联）。只读账户目录里的索引或快照。"""
+    import table_catalog as _tc
+    from table_catalog_service import source_display_label
+
+    found: Dict[str, List[Dict[str, str]]] = {}
+    wanted = [str(norm) for norm in norms if norm]
+    if not wanted:
+        return found
+    probes = [_tc.TableDescription(name=norm) for norm in dict.fromkeys(wanted)]
+    knowledge_entries, knowledge_stamp, _search = _table_catalog_knowledge(owner)
+    for source in _saved_catalog_sources(owner):
+        names = _source_table_names(owner, source, knowledge_entries, knowledge_stamp)
+        if not names:
+            continue
+        label = source_display_label(source)
+        for physical, probe in _tc.attach_descriptions(names, probes).items():
+            found.setdefault(probe.name, []).append(
+                {"source_id": str(source["id"]), "physical": physical, "label": label})
+    return found
+
+
+def validate_table_description_link(owner: str, source_id: str, physical: str) -> None:
+    """人工关联只认该账户已保存的数据源，以及这个数据源里确实已知的物理表。"""
+    import table_catalog as _tc
+
+    source = _table_catalog_source(owner, source_id)
+    if source is None:
+        raise ValueError("数据源不存在或不属于当前账户。")
+    knowledge_entries, knowledge_stamp, _search = _table_catalog_knowledge(owner)
+    names = _source_table_names(owner, source, knowledge_entries, knowledge_stamp)
+    if not names:
+        raise ValueError("这个数据源还没有表名清单（表目录尚未建立，也没有刷新过结构），暂时不能手动关联。")
+    if not _tc.attach_descriptions(names, [_tc.TableDescription(name=str(physical), physical=str(physical))]):
+        raise ValueError("这个数据源里没有这张表，请先在“数据表检索”里确认表名。")
+
+
+def table_description_source_label(owner: str, source_id: str) -> str:
+    """表描述人工关联的数据源在页面上的名称；数据源不属于该账户时只返回标识。"""
+    from table_catalog_service import source_display_label
+
+    source = _table_catalog_source(owner, str(source_id or ""))
+    return source_display_label(source) if source is not None else str(source_id)
+
+
+def build_table_description_context(
+    username: str, active_sources: List[Dict[str, Any]], queries: List[str], analysis_language: str,
+) -> str:
+    """「表业务描述」独立段：只收已经对应到本次所选数据源物理表的描述；没有相关的返回空串。"""
+    import table_catalog as _tc
+    from table_descriptions import build_context
+
+    try:
+        descriptions, _stamp = load_table_descriptions(username)
+        if not descriptions:
+            return ""
+        sources: List[Dict[str, Any]] = []
+        for item in active_sources:
+            source_id = str(item.get("id") or "")
+            if not source_id or any(existing["id"] == source_id for existing in sources):
+                continue
+            saved = _table_catalog_source(username, source_id)
+            if saved is not None:
+                sources.append(saved)
+        knowledge_entries, knowledge_stamp, _search = _table_catalog_knowledge(username)
+        entries: List[Dict[str, Any]] = []
+        seen = set()
+        for source in sources[:5]:
+            names = _source_table_names(username, source, knowledge_entries, knowledge_stamp)
+            attached = _tc.attach_descriptions(names, _tc.for_source(descriptions, source.get("id")))
+            for physical, item in attached.items():
+                key = (str(source.get("id")), physical)
+                if key not in seen:
+                    seen.add(key)
+                    entries.append({"physical": physical, "status": item.status, "content": _tc.description_content(item)})
+        if not entries:
+            return ""
+        return build_context(
+            entries, "\n".join(str(query) for query in queries if query)[:2000],
+            english=normalize_analysis_language(analysis_language) == "en",
+        )
+    except Exception:
+        logging.getLogger(__name__).exception("Table description context unavailable")
+        return ""
+
+
+def _table_description_model_name(owner: str) -> str:
+    """页面显示用的整理模型名：该账户保存的解析模型。"""
+    try:
+        config, role_key = _resolve_saved_model_provider(owner, "parsing")
+        return str(config.get("model") or "").strip() or ("默认模型" if role_key == "default" else "")
+    except Exception:
+        return ""
+
+
+def complete_table_descriptions(owner: str, system: str, prompt: str) -> str:
+    """用该账户保存的解析模型整理一段资料：一次有界调用，不重试，不保存凭据。"""
+    from table_descriptions.extract import OrganizeError
+
+    config, _role_key = _resolve_saved_model_provider(owner, "parsing")
+    client, model, _ = get_runtime_llm(config)
+    try:
+        response = client.with_options(
+            max_retries=0, timeout=TABLE_DESCRIPTION_MODEL_TIMEOUT_SECONDS,
+        ).chat.completions.create(
+            model=model,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            temperature=0,
+        )
+        choice = response.choices[0] if response.choices else None
+        if choice is None or choice.finish_reason not in ("stop", None):
+            raise OrganizeError("模型没有完整返回（输出被截断），请把资料拆小一些后重试。")
+        content = choice.message.content
+        if not isinstance(content, str) or not content.strip():
+            raise OrganizeError("模型没有返回内容，请检查解析模型的配置。")
+        return content
+    finally:
+        client.close()
+
+
+def _table_catalog_knowledge(username: str) -> Tuple[List[Any], Any, Optional[Callable[[str, int], list]]]:
+    """离线业务知识里的表、字段释义。知识库禁用或不可用时返回空，分析照常进行。"""
+    knowledge_dir = Path(_get_user_config_dir(username)) / "business_knowledge"
+    stamp = []
+    for name in ("knowledge.sqlite3", "knowledge.sqlite3-wal"):
+        try:
+            status = (knowledge_dir / name).stat()
+            stamp.append((name, status.st_mtime_ns, status.st_size))
+        except OSError:
+            stamp.append((name,))
+    entries: List[Any] = []
+    search = None  # 知识检索回调；知识库禁用或不可用时为空
+    try:
+        store = KnowledgeStore(knowledge_dir)
+        if store.is_enabled():
+            entries = [
+                _TableKnowledgeHint(str(row.get("table_name") or ""), str(row.get("field_name") or ""),
+                                    str(row.get("description") or ""), str(row.get("data_type") or ""))
+                for row in store.schema_entries(50_000, include_observed=False) if row.get("table_name")
+            ]
+            search = lambda query, limit: store.search(query, limit=min(int(limit), 50))  # noqa: E731
+    except Exception:
+        logging.getLogger(__name__).exception("Table catalog knowledge unavailable")
+    # 表业务描述是账户级的：每次装配都刷新到表目录服务里，表描述变了目录和模型侧文件也会更新。
+    descriptions, description_stamp = load_table_descriptions(username)
+    TABLE_CATALOG_SERVICE.set_descriptions(_get_user_config_dir(username), descriptions, description_stamp)
+    return entries, (tuple(stamp), description_stamp), search
+
+
+def build_table_catalog_context(
+    username: str, source: Dict[str, Any], queries: List[str], analysis_language: str, total_chars: Optional[int] = None,
+) -> Dict[str, Any]:
+    """装配一个数据源的表目录上下文。返回状态，由调用方决定是否回退；这里不抛异常。"""
+    knowledge_entries, knowledge_stamp, knowledge_search = _table_catalog_knowledge(username)
+    result = TABLE_CATALOG_SERVICE.context(
+        config_root=_get_user_config_dir(username), source=source, queries=queries,
+        english=normalize_analysis_language(analysis_language) == "en",
+        readers_factory=_table_catalog_readers_factory(source),
+        snapshot=_table_catalog_snapshot(username, str(source.get("id") or "")),
+        knowledge_entries=knowledge_entries, knowledge_stamp=knowledge_stamp, knowledge_search=knowledge_search,
+        total_chars=total_chars,
+    )
+    return {"text": result.text, "stats": result.stats, "status": result.status, "helper_dir": result.helper_dir}
+
+
+def _earlier_user_queries(messages: List[Dict[str, Any]], limit: int = 3) -> List[str]:
+    """最近几条用户原话（不含最后一条）。问题本身没有业务词时（例如“继续”），用它们找表。"""
+    queries: List[str] = []
+    for item in reversed(messages or []):
+        if not isinstance(item, dict) or str(item.get("role") or "").strip().lower() != "user":
+            continue
+        fragment = _runtime_user_message_fragment(item.get("content"))
+        if fragment and fragment not in queries:
+            queries.append(fragment[:1000])
+        if len(queries) >= limit + 1:
+            break
+    return queries[1: limit + 1]
+
+
+def _table_catalog_python_prelude(helper_dir: str) -> str:
+    """把表目录位置和查表函数预先放进模型代码的命名空间。读本地目录不算访问数据库。"""
+    if not helper_dir:
+        return ""
+    return (
+        "\n# 表目录（本地只读，不算访问数据库）：拿不准表时先查目录，结果用 print() 打印。"
+        "\nimport os as _os\n"
+        f"_os.environ['DEEPANALYZE_TABLE_CATALOG_DIR'] = {str(helper_dir)!r}\n"
+        "try:\n"
+        "    from table_catalog_helper import search_tables, describe_table, related_tables, search_knowledge\n"
+        "except Exception:\n"
+        "    pass\n"
+    )
+
+
+def _table_catalog_request_source(request: Request, body: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+    owner = _require_dictionary_owner(request)
+    source_id = str((body or {}).get("source_id") or "").strip()
+    if not source_id:
+        raise HTTPException(400, "请选择数据源。")
+    source = _table_catalog_source(owner, source_id)
+    if source is None:
+        raise HTTPException(404, "数据源不存在或不属于当前账户。")
+    return owner, source
+
+
+@app.post("/api/table-catalog/search")
+def search_table_catalog(request: Request, body: dict = Body(...)):
+    """数据表检索：模糊匹配，并且/或者组合，可限定表名、字段或释义。只读账户目录里的索引。"""
+    owner, source = _table_catalog_request_source(request, body)
+    readers_factory = _table_catalog_readers_factory(source)
+    if readers_factory is None:
+        return {"ok": False, "error": "这类数据源暂不支持表目录检索", "total": 0, "offset": 0, "limit": 50, "items": []}
+    knowledge_entries, knowledge_stamp, _search = _table_catalog_knowledge(owner)
+    limit = max(1, min(int(body.get("limit", 50) or 50), 200))
+    offset = max(0, int(body.get("offset", 0) or 0))
+    return TABLE_CATALOG_SERVICE.search(
+        config_root=_get_user_config_dir(owner), source=source, query=str(body.get("query") or "")[:2000],
+        expand=str(body.get("expand", "1")).strip().lower() not in ("0", "false", "off", "no"),
+        limit=limit, offset=offset, readers_factory=readers_factory,
+        snapshot=_table_catalog_snapshot(owner, source["id"]),
+        knowledge_entries=knowledge_entries, knowledge_stamp=knowledge_stamp,
+    )
+
+
+@app.post("/api/table-catalog/describe")
+def describe_table_catalog(request: Request, body: dict = Body(...)):
+    """一张表的全部字段（名称、类型、是否分区、注释）。"""
+    owner, source = _table_catalog_request_source(request, body)
+    knowledge_entries, knowledge_stamp, _search = _table_catalog_knowledge(owner)
+    return TABLE_CATALOG_SERVICE.describe(
+        config_root=_get_user_config_dir(owner), source=source, name=str(body.get("name") or "").strip()[:300],
+        readers_factory=_table_catalog_readers_factory(source),
+        snapshot=_table_catalog_snapshot(owner, source["id"]),
+        knowledge_entries=knowledge_entries, knowledge_stamp=knowledge_stamp,
+    )
+
+
+@app.get("/api/table-catalog/progress")
+def table_catalog_progress(request: Request, source_id: str = Query(""), start: int = Query(0)):
+    """表目录的建索引进度；start=1 时启动后台补齐。"""
+    owner = _require_dictionary_owner(request)
+    source_id = source_id.strip()
+    if not source_id:
+        raise HTTPException(400, "请选择数据源。")
+    source = _table_catalog_source(owner, source_id)
+    if source is None:
+        raise HTTPException(404, "数据源不存在或不属于当前账户。")
+    knowledge_entries, knowledge_stamp, _search = _table_catalog_knowledge(owner)
+    return TABLE_CATALOG_SERVICE.progress(
+        config_root=_get_user_config_dir(owner), source=source,
+        readers_factory=_table_catalog_readers_factory(source),
+        snapshot=_table_catalog_snapshot(owner, source_id),
+        knowledge_entries=knowledge_entries, knowledge_stamp=knowledge_stamp, start=bool(start),
+    )
+
+
+TABLE_DESCRIPTION_ORGANIZER: Any = None
+
+
+def _table_description_organizer():
+    """整理服务按需创建一次：模型调用用该账户保存的解析模型，服务端解析，浏览器不传密钥。"""
+    global TABLE_DESCRIPTION_ORGANIZER
+    if TABLE_DESCRIPTION_ORGANIZER is None:
+        from table_descriptions import OrganizeService
+
+        TABLE_DESCRIPTION_ORGANIZER = OrganizeService(
+            store_for=_table_description_store, generate=complete_table_descriptions,
+            model_name=_table_description_model_name, global_limit=2,
+        )
+    return TABLE_DESCRIPTION_ORGANIZER
+
+
+from table_descriptions import create_router as create_table_description_router  # noqa: E402
+
+app.include_router(create_table_description_router(
+    _get_user_config_dir,
+    get_current_user_from_token,
+    _table_description_organizer(),
+    lambda owner, norms: table_description_links(owner, norms),
+    validate_table_description_link,
+    _table_description_model_name,
+    table_description_source_label,
+))
 
 
 # ========== /End MaxCompute 专用连接器 ==========
@@ -17371,29 +18064,40 @@ async def list_databases(body: dict = Body(...)):
 
 
 @app.post("/api/db/list-tables")
-async def list_database_tables(body: dict = Body(...)):
-    """List physical table names with bounded pagination, including large ODPS projects."""
+async def list_database_tables(body: dict = Body(...), request: Request = None, owner: str = ""):
+    """List physical table names with bounded pagination, including large ODPS projects.
+
+    关键字同时找表名和字段名。字段名来自该账户已保存的同一连接的表目录；没有目录时只找表名。
+    """
     try:
         db_type = body.get("db_type")
         config = body.get("config", {})
         query = str(body.get("query") or "").strip()[:200]
         offset = int(body.get("offset", 0) or 0)
-        limit = int(body.get("limit", 50) or 50)
+        limit = max(1, min(int(body.get("limit", 200) or 200), 500))
         normalized_type = normalize_db_type(db_type)
         if normalized_type != "maxcompute":
             raise ValueError("当前表名分页接口仅用于 ODPS / MaxCompute 数据源。")
+        # HTTP 请求只认令牌里的账户；MCP 服务在进程内调用时由 owner 参数给出账户。
+        account = get_current_user_from_token(request) if request is not None else (owner or None)
         client = _build_maxcompute_client(config)
-        page = discover_maxcompute_tables(
-            client, query=query, offset=offset, limit=limit, schema=_maxcompute_schema_name(config),
-        )
+        names = maxcompute_all_table_names(client, schema=_maxcompute_schema_name(config))
+        folded = query.casefold()
+        matched = [name for name in names if folded in name.casefold()] if folded else list(names)
+        field_matches = _table_catalog_field_matched_tables(account, config, query) if folded else None
+        if field_matches:
+            listed = set(matched)
+            matched.extend(name for name in names if name in field_matches and name not in listed)
+        page_names = matched[offset:offset + limit]
         return {
             "success": True,
-            "tables": [{"name": name, "display_name": name} for name in page.names],
-            "total_available": page.total_available,
-            "total_matched": page.total_matched,
-            "offset": page.offset,
-            "limit": page.limit,
-            "has_more": page.offset + len(page.names) < page.total_matched,
+            "tables": [{"name": name, "display_name": name} for name in page_names],
+            "total_available": len(names),
+            "total_matched": len(matched),
+            "offset": offset,
+            "limit": limit,
+            "has_more": offset + len(page_names) < len(matched),
+            "field_search": bool(field_matches),
         }
     except Exception as e:
         print(f"DB List Tables Error: {e}")

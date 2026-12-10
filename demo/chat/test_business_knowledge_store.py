@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from business_knowledge import store as store_module  # noqa: E402
 from business_knowledge.models import KnowledgeEntry, KnowledgeImportError, ParseResult  # noqa: E402
+from business_knowledge.search import MAX_SEARCH_LIMIT  # noqa: E402
 from business_knowledge.store import KnowledgeStore  # noqa: E402
 
 
@@ -199,10 +200,16 @@ def test_fts_and_sql_syntax_is_only_literal_data(populated, query):
     assert knowledge.search("不可能匹配的业务火星语") == []
 
 
-@pytest.mark.parametrize("kwargs", [{"query": "x" * 1001}, {"query": "x", "limit": 51}, {"query": "x", "limit": 0}])
+@pytest.mark.parametrize("kwargs", [{"query": "x" * 1001}, {"query": "x", "limit": MAX_SEARCH_LIMIT + 1}, {"query": "x", "limit": 0}])
 def test_search_limits_are_validated(tmp_path, kwargs):
     with pytest.raises(ValueError):
         KnowledgeStore(tmp_path / "kb").search(**kwargs)
+
+
+def test_search_accepts_up_to_the_configured_limit(tmp_path):
+    # 单次检索条数上限已放开并可配置（默认 200）。
+    knowledge = KnowledgeStore(tmp_path / "kb")
+    assert knowledge.search("x", limit=MAX_SEARCH_LIMIT) == []
 
 
 def test_configuration_persists_and_accounts_do_not_share_knowledge(tmp_path, populated):

@@ -531,3 +531,15 @@ def pandas_date_add(series_or_timestamp, days):
     except Exception as e:
         print(f"Date math error: {e}")
         return series_or_timestamp
+
+# 表目录查询（search_tables、describe_table、related_tables、search_knowledge）按需转给 table_catalog_helper。
+# 模型的代码环境已经预先导入这几个函数；模型习惯从 agent_utils 取工具，所以这里也取得到。
+_CATALOG_HELPERS = ("search_tables", "describe_table", "related_tables", "search_knowledge")
+
+
+def __getattr__(name):
+    if name in _CATALOG_HELPERS:
+        import table_catalog_helper
+
+        return getattr(table_catalog_helper, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

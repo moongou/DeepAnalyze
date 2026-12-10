@@ -64,3 +64,10 @@ save_memory.md
 
 # Agent Resource Hub 本机接入身份（本分支不使用，不入库）
 .hub/
+
+# DeepAnalyze MCP 服务（mcp_service/）的本机环境与构建产物；安装包输出在 exports/ 下
+.venv-mcp/
+mcp_service/web/node_modules/
+
+# 智能体工具在本机留下的计划文件，不属于项目源码
+.zcode/

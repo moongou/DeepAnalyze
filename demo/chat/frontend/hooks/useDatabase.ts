@@ -1,28 +1,40 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, type SetStateAction } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { API_URLS, type ModelProviderConfig } from "@/lib/config";
 import { datasetExportOptions, type DatasetExportFormat } from "@/lib/dataset-export";
 import { useToast } from "@/hooks/use-toast";
 import { getStoredAuthToken } from "@/lib/auth";
 import { parseDockerFix, notifyDockerFix } from "@/lib/dockerFix";
+import {
+  applySavedDbConnection,
+  buildDbConnectionEntries,
+  changeDbConnectionType,
+  connectionConfigForRequest,
+  connectionFingerprint,
+  createDbConnectionEntry,
+  EMPTY_DB_CONFIG,
+  getDefaultPort,
+  isDbConnectionTested,
+  newConnectionId,
+  nextConnectionName,
+  normalizeDbType,
+  removeDbConnectionEntry,
+  resolveActiveDbConnection,
+  revertDbConnectionEntry,
+  savedDbConnectionsFromEntries,
+  updateDbConnectionEntry,
+  validateConnectionConfig,
+  type DbConfig,
+  type DbConnectionEntry,
+  type SavedDatabaseConnection,
+  MAXCOMPUTE_PAGE_SIZES,
+} from "@/lib/database-connections";
 
-interface DbConfig {
-  host: string;
-  port: string;
-  user: string;
-  password: string;
-  database: string;
-  properties?: string;
-  region?: string;
-  use_env_credentials?: boolean;
-  tunnel_endpoint?: string;
-  logview_host?: string;
-  quota_name?: string;
-  endpoint_mode?: string;
-  schema?: string;
-}
+export {
+  normalizeDbType, getDefaultPort, getProtocolDbType, isOdpsType, isDataWorksType, isEndpointStyleDbType,
+} from "@/lib/database-connections";
 
 interface UseDatabaseOptions {
   sessionId: string;
@@ -31,61 +43,28 @@ interface UseDatabaseOptions {
   onRefreshWorkspace: () => Promise<void>;
 }
 
+const MAXCOMPUTE_PAGE_SIZE_KEY = "deepanalyze.maxcompute.pageSize";
+
+function storedMaxComputePageSize(): number {
+  try {
+    const value = Number(window.localStorage.getItem(MAXCOMPUTE_PAGE_SIZE_KEY));
+    return (MAXCOMPUTE_PAGE_SIZES as readonly number[]).includes(value) ? value : 200;
+  } catch {
+    return 200;
+  }
+}
+
 export interface MaxComputeTableItem {
   name: string;
   display_name: string;
 }
 
-export const normalizeDbType = (type: string): string => {
-  const normalized = (type || "").toLowerCase();
-  const supported = new Set([
-    "mysql", "postgresql", "mssql", "oracle", "sqlite",
-    "gbase", "rds_mysql", "rds_postgresql", "polardb_mysql", "polardb_postgresql",
-    "analyticdb_mysql", "analyticdb_postgresql", "maxcompute", "dataworks", "clickhouse", "mongodb",
-  ]);
-  if (supported.has(normalized)) return normalized;
-  // Standard aliases
-  if (normalized === "postgres") return "postgresql";
-  if (normalized === "sqlserver") return "mssql";
-  if (["gbase8a", "gbase_8a", "gbase-8a"].includes(normalized)) return "gbase";
-  // MaxCompute / ODPS
-  if (["odps", "mc", "aliyun_odps"].includes(normalized)) return "maxcompute";
-  if (["data_works", "aliyun_dataworks"].includes(normalized)) return "dataworks";
-  // MongoDB
-  if (normalized === "mongo") return "mongodb";
-  // Aliyun RDS / PolarDB / ADS — keep provider identity, backend maps to protocol
-  if (["rds", "rds_mysql", "aliyun_rds_mysql"].includes(normalized)) return "rds_mysql";
-  if (["rds_postgresql", "rds_pg", "aliyun_rds_postgresql"].includes(normalized)) return "rds_postgresql";
-  if (["polardb", "polardb_mysql", "aliyun_polardb_mysql"].includes(normalized)) return "polardb_mysql";
-  if (["polardb_pg", "polardb_postgresql", "aliyun_polardb_postgresql"].includes(normalized)) return "polardb_postgresql";
-  if (["ads", "analyticdb", "analyticdb_mysql", "adb"].includes(normalized)) return "analyticdb_mysql";
-  if (["analyticdb_postgresql", "analyticdb_pg", "adb_pg"].includes(normalized)) return "analyticdb_postgresql";
-  return normalized || "mysql";
-};
-
-export const getProtocolDbType = (type: string): string => {
-  const normalized = normalizeDbType(type);
-  if (["gbase", "rds_mysql", "polardb_mysql", "analyticdb_mysql"].includes(normalized)) return "mysql";
-  if (["rds_postgresql", "polardb_postgresql", "analyticdb_postgresql"].includes(normalized)) return "postgresql";
-  return normalized;
-};
-
-export const getDefaultPort = (type: string): string => {
-  const map: Record<string, string> = {
-    mysql: "3306", gbase: "5258", rds_mysql: "3306", rds_postgresql: "5432",
-    polardb_mysql: "3306", polardb_postgresql: "5432",
-    analyticdb_mysql: "3306", analyticdb_postgresql: "5432",
-    postgresql: "5432", mssql: "1433", oracle: "1521",
-    clickhouse: "8123", mongodb: "27017",
-    // maxcompute / dataworks use endpoint or region — no port
-  };
-  return map[normalizeDbType(type)] || map[getProtocolDbType(type)] || "";
-};
-
-/** MaxCompute/ODPS 类型不使用传统 host/port，而是 endpoint URL */
-export const isOdpsType = (type: string): boolean => normalizeDbType(type) === "maxcompute";
-export const isDataWorksType = (type: string): boolean => normalizeDbType(type) === "dataworks";
-export const isEndpointStyleDbType = (type: string): boolean => isOdpsType(type) || isDataWorksType(type);
+/** 测试连接时记下测的是哪一路、哪一份参数；测试期间改了表单也不会把旧结果算到新参数上。 */
+interface DbTestContext {
+  connectionId: string;
+  dbType: string;
+  testedKey: string;
+}
 
 export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRefreshWorkspace }: UseDatabaseOptions) {
   const { toast } = useToast();
@@ -101,10 +80,25 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   }, [toast]);
 
   const [showDialog, setShowDialog] = useState(false);
-  const [dbType, setDbType] = useState("mysql");
-  const [dbConfig, setDbConfig] = useState<DbConfig>({
-    host: "localhost", port: "3306", user: "root", password: "", database: "", properties: "", region: "",
-  });
+
+  // 每一路连接各自保存类型和参数；表单（dbType / dbConfig）始终显示当前选中的这一路，
+  // 换一路连接就是换一份完整参数，不会把别的连接、别的类型的值带过来。
+  const [dbConnections, setDbConnections] = useState<DbConnectionEntry[]>([]);
+  const [activeDbConnectionId, setActiveDbConnectionId] = useState("");
+  const activeDbConnection = useMemo(
+    () => resolveActiveDbConnection(dbConnections, activeDbConnectionId),
+    [dbConnections, activeDbConnectionId],
+  );
+  const activeConnectionId = activeDbConnection?.id ?? "";
+  // 异步请求回来时，用它判断用户是否还停在这一路连接上
+  const activeConnectionIdRef = useRef(activeConnectionId);
+  useEffect(() => {
+    activeConnectionIdRef.current = activeConnectionId;
+  }, [activeConnectionId]);
+  const savedDbConnections = useMemo(() => savedDbConnectionsFromEntries(dbConnections), [dbConnections]);
+  const dbType = activeDbConnection?.dbType ?? "mysql";
+  const dbConfig = activeDbConnection?.config ?? EMPTY_DB_CONFIG;
+  const isDbTested = activeDbConnection ? isDbConnectionTested(activeDbConnection) : false;
   const [dbPrompt, setDbPrompt] = useState("");
   const [dbGeneratedSql, setDbGeneratedSql] = useState("");
   const [dbDatasetName, setDbDatasetName] = useState("query_result");
@@ -114,7 +108,6 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     if (format === "parquet") setDbExecuteMode("overwrite");
   };
   const [dbExecuteMode, setDbExecuteMode] = useState<"overwrite" | "append">("overwrite");
-  const [isDbTested, setIsDbTested] = useState(false);
   const [dbPreviewColumns, setDbPreviewColumns] = useState<string[]>([]);
   const [dbPreviewRows, setDbPreviewRows] = useState<Record<string, unknown>[]>([]);
   const [dbPreviewRowCount, setDbPreviewRowCount] = useState(0);
@@ -127,6 +120,19 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   const [maxComputeTableTotal, setMaxComputeTableTotal] = useState(0);
   const [maxComputeTableMatched, setMaxComputeTableMatched] = useState(0);
   const [maxComputeTableOffset, setMaxComputeTableOffset] = useState(0);
+  const [maxComputeTableLimit, setMaxComputeTableLimitState] = useState(storedMaxComputePageSize);
+  // 连接测试成功后会自动刷新表名，那时用到的是旧的回调，所以每页数量从 ref 读最新值。
+  const maxComputeTableLimitRef = useRef(storedMaxComputePageSize());
+  const setMaxComputeTableLimit = useCallback((limit: number) => {
+    const next = (MAXCOMPUTE_PAGE_SIZES as readonly number[]).includes(limit) ? limit : 200;
+    maxComputeTableLimitRef.current = next;
+    setMaxComputeTableLimitState(next);
+    try {
+      window.localStorage.setItem(MAXCOMPUTE_PAGE_SIZE_KEY, String(next));
+    } catch {
+      // 本机存储不可用时，下次打开仍用默认值
+    }
+  }, []);
   const [isLoadingMaxComputeTables, setIsLoadingMaxComputeTables] = useState(false);
   const [maxComputeTableError, setMaxComputeTableError] = useState("");
   const [dbContextSummary, setDbContextSummary] = useState("");
@@ -136,84 +142,107 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
 
   const workspaceFilesRef = useRef<{ name: string }[]>([]);
 
+  useEffect(() => {
+    // 切换账户时先清掉上一个账户的连接（含未保存的草稿），新账户的配置加载后再填进来
+    setDbConnections([]);
+    setActiveDbConnectionId("");
+  }, [currentUser]);
+
+  const setDbConfig = useCallback((value: SetStateAction<DbConfig>) => {
+    if (!activeConnectionId) {
+      // 还没有任何连接时直接在表单里输入：先建一路新连接来承接
+      const created = createDbConnectionEntry({ id: newConnectionId(), label: nextConnectionName([]), dbType: "mysql" });
+      const nextConfig = typeof value === "function" ? value(created.config) : value;
+      setDbConnections((prev) => [...prev, { ...created, config: nextConfig }]);
+      setActiveDbConnectionId(created.id);
+      return;
+    }
+    setDbConnections((prev) => updateDbConnectionEntry(prev, activeConnectionId, (entry) => {
+      const nextConfig = typeof value === "function" ? value(entry.config) : value;
+      return nextConfig === entry.config ? entry : { ...entry, config: nextConfig };
+    }));
+  }, [activeConnectionId]);
+
   const handleDbTypeChange = useCallback((nextType: string) => {
     const normalizedNextType = normalizeDbType(nextType);
-    const previousDefaultPort = getDefaultPort(dbType);
-    const nextDefaultPort = getDefaultPort(normalizedNextType);
+    if (!activeConnectionId) {
+      const created = createDbConnectionEntry({ id: newConnectionId(), label: nextConnectionName([]), dbType: normalizedNextType });
+      setDbConnections((prev) => [...prev, created]);
+      setActiveDbConnectionId(created.id);
+      return;
+    }
+    // 换类型只换这一路连接自己的参数：另一种数据库从它自己的默认值开始。
+    setDbConnections((prev) => updateDbConnectionEntry(prev, activeConnectionId,
+      (entry) => changeDbConnectionType(entry, normalizedNextType)));
+  }, [activeConnectionId]);
 
-    setDbType(normalizedNextType);
-    setDbConfig((prev) => {
-      const currentPort = (prev.port || "").trim();
-      const shouldUseNextDefault =
-        !currentPort || currentPort === previousDefaultPort || currentPort === "0";
-      return {
-        ...prev,
-        port: shouldUseNextDefault ? nextDefaultPort : prev.port,
-      };
+  const selectDbConnection = useCallback((connectionId: string) => {
+    setActiveDbConnectionId(connectionId);
+  }, []);
+
+  const createDbConnection = useCallback((init: { dbType?: string; label?: string; config?: Record<string, unknown> } = {}) => {
+    const entry = createDbConnectionEntry({
+      id: newConnectionId(),
+      label: init.label ?? nextConnectionName(dbConnections.map((item) => item.label)),
+      // 新连接默认沿用当前连接的类型：再配一个同类型的库时只需要填参数
+      dbType: init.dbType ?? dbType,
+      config: init.config,
     });
-  }, [dbType]);
+    setDbConnections((prev) => [...prev, entry]);
+    setActiveDbConnectionId(entry.id);
+    return entry;
+  }, [dbConnections, dbType]);
+
+  const renameDbConnection = useCallback((label: string) => {
+    if (!activeConnectionId) return;
+    setDbConnections((prev) => updateDbConnectionEntry(prev, activeConnectionId, (entry) => ({ ...entry, label })));
+  }, [activeConnectionId]);
+
+  const revertDbConnection = useCallback((connectionId: string) => {
+    setDbConnections((prev) => revertDbConnectionEntry(prev, connectionId));
+  }, []);
+
+  const removeDbConnection = useCallback((connectionId: string) => {
+    setDbConnections((prev) => removeDbConnectionEntry(prev, connectionId));
+  }, []);
+
+  /** 用账户里已保存的连接重建列表（加载配置、切换账户、载入配置快照）。 */
+  const replaceDbConnections = useCallback((
+    saved: SavedDatabaseConnection[],
+    form?: { dbType?: unknown; config?: unknown } | null,
+  ) => {
+    const next = buildDbConnectionEntries(saved, form);
+    setDbConnections(next.entries);
+    setActiveDbConnectionId(next.activeId);
+  }, []);
+
+  /** 后端保存成功后，把这一条写回列表并选中它。 */
+  const markDbConnectionSaved = useCallback((
+    saved: SavedDatabaseConnection,
+    options: { forkFromId?: string; savedFormKey?: string | null; testedKey?: string | null } = {},
+  ) => {
+    setDbConnections((prev) => applySavedDbConnection(prev, saved, options));
+    setActiveDbConnectionId(saved.id);
+  }, []);
+
+  const markDbConnectionTested = useCallback((connectionId: string, testedKey: string | null) => {
+    setDbConnections((prev) => updateDbConnectionEntry(prev, connectionId, (entry) => ({ ...entry, testedKey })));
+  }, []);
+
+  // 同一份参数这次没测通，才取消它的测试通过状态；别的参数的测试结果不受影响
+  const clearDbConnectionTested = useCallback((connectionId: string, testedKey: string) => {
+    setDbConnections((prev) => updateDbConnectionEntry(prev, connectionId,
+      (entry) => (entry.testedKey === testedKey ? { ...entry, testedKey: null } : entry)));
+  }, []);
 
   const buildPayload = useCallback(() => {
     const normalizedType = normalizeDbType(dbType);
-    const trimmedDatabase = (dbConfig.database || "").trim();
-    if (!trimmedDatabase) {
-      toast({
-        description: normalizedType === "sqlite" ? "请填写 SQLite 文件路径"
-          : normalizedType === "maxcompute" ? "请填写 ODPS / MaxCompute Project 名称"
-          : normalizedType === "dataworks" ? "请填写 DataWorks Project 名称或 ID"
-          : "请填写数据库名称",
-        variant: "destructive",
-      });
+    const validationError = validateConnectionConfig(normalizedType, dbConfig);
+    if (validationError) {
+      toast({ description: validationError, variant: "destructive" });
       return null;
     }
-    if (normalizedType === "sqlite") {
-      return { db_type: normalizedType, config: { database: trimmedDatabase } };
-    }
-    // MaxCompute：host → endpoint，database → project，user → access_id，password → access_key
-    if (normalizedType === "maxcompute") {
-      const endpoint = (dbConfig.host || "").trim();
-      if (!endpoint) {
-        toast({ description: "请填写 ODPS Endpoint 地址", variant: "destructive" });
-        return null;
-      }
-      return {
-        db_type: normalizedType,
-        config: { host: endpoint, database: trimmedDatabase,
-                  user: (dbConfig.user || "").trim(), password: dbConfig.password || "",
-                  properties: (dbConfig.properties || "").trim(),
-                  use_env_credentials: Boolean(dbConfig.use_env_credentials),
-                  tunnel_endpoint: (dbConfig.tunnel_endpoint || "").trim(),
-                  logview_host: (dbConfig.logview_host || "").trim(),
-                  quota_name: (dbConfig.quota_name || "").trim(),
-                  schema: (dbConfig.schema || "").trim(),
-                  endpoint_mode: (dbConfig.endpoint_mode || "public").trim() },
-      };
-    }
-    if (normalizedType === "dataworks") {
-      const region = (dbConfig.host || dbConfig.region || "").trim();
-      if (!region) {
-        toast({ description: "请填写 DataWorks Region ID", variant: "destructive" });
-        return null;
-      }
-      return {
-        db_type: normalizedType,
-        config: { host: region, region, database: trimmedDatabase,
-                  user: (dbConfig.user || "").trim(), password: dbConfig.password || "",
-                  properties: (dbConfig.properties || "").trim() },
-      };
-    }
-    const host = (dbConfig.host || "").trim() || "localhost";
-    const user = (dbConfig.user || "").trim();
-    const port = (dbConfig.port || "").trim() || getDefaultPort(normalizedType);
-    if (port && !/^\d+$/.test(port)) {
-      toast({ description: "端口必须为数字", variant: "destructive" });
-      return null;
-    }
-    return {
-      db_type: normalizedType,
-      config: { host, port, user, password: dbConfig.password || "", database: trimmedDatabase,
-                properties: (dbConfig.properties || "").trim() },
-    };
+    return { db_type: normalizedType, config: connectionConfigForRequest(normalizedType, dbConfig) };
   }, [dbType, dbConfig, toast]);
 
   const fetchDatabaseNames = useCallback(async (options?: { silent?: boolean }) => {
@@ -248,6 +277,8 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       return;
     }
 
+    // 这一批发出去时停在的那一路连接：结果只属于它
+    const requesterId = activeConnectionId;
     setIsLoadingDatabaseNames(true);
     setDatabaseListError("");
     try {
@@ -267,6 +298,8 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         }),
       });
       const data = await res.json();
+      // 用户已经切到别的连接：迟到的库名不放进当前这一路的表单
+      if (requesterId !== activeConnectionIdRef.current) return;
       if (!data.success) {
         throw new Error(data.message || data.detail || "无法获取数据库列表");
       }
@@ -286,11 +319,15 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
 
       const firstDatabaseName = names[0] || "";
       if (!database && firstDatabaseName) {
-        setDbConfig((prev) => ({ ...prev, database: firstDatabaseName }));
+        // 只补到发请求的那一路，而且仅当它的库名还空着
+        setDbConnections((prev) => updateDbConnectionEntry(prev, requesterId, (entry) => (
+          (entry.config.database || "").trim() ? entry : { ...entry, config: { ...entry.config, database: firstDatabaseName } }
+        )));
       }
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : "无法获取数据库列表";
       const { cleanMessage, commands } = parseDockerFix(rawMessage);
+      if (requesterId !== activeConnectionIdRef.current) return;
       setAvailableDatabaseNames([]);
       setDatabaseListError(cleanMessage);
       if (!options?.silent) {
@@ -300,9 +337,9 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         }
       }
     } finally {
-      setIsLoadingDatabaseNames(false);
+      if (requesterId === activeConnectionIdRef.current) setIsLoadingDatabaseNames(false);
     }
-  }, [dbType, dbConfig, toast]);
+  }, [activeConnectionId, dbType, dbConfig, toast]);
 
   const fetchMaxComputeTables = useCallback(async (query = "", offset = 0) => {
     const payload = buildPayload();
@@ -312,8 +349,12 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     try {
       const response = await fetch(API_URLS.DB_TABLES, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, query: query.trim(), offset, limit: 50 }),
+        headers: {
+          "Content-Type": "application/json",
+          // 按字段名找表要读该账户的表目录，服务端只认令牌里的账户。
+          ...(getStoredAuthToken() ? { Authorization: `Bearer ${getStoredAuthToken()}` } : {}),
+        },
+        body: JSON.stringify({ ...payload, query: query.trim(), offset, limit: maxComputeTableLimitRef.current }),
       });
       const data = await response.json();
       if (!data.success) throw new Error(data.message || "无法读取 MaxCompute 表名");
@@ -335,8 +376,7 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   }, [buildPayload, dbType]);
 
   const testConnectionMutation = useMutation({
-    onMutate: () => { setIsDbTested(false); },
-    mutationFn: async () => {
+    mutationFn: async (context: DbTestContext) => {
       const payload = buildPayload();
       if (!payload) throw new Error("invalid_payload");
       const res = await fetch(API_URLS.DB_TEST, {
@@ -350,8 +390,8 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
       }
       return data;
     },
-    onSuccess: (data) => {
-      const isMc = normalizeDbType(dbType) === "maxcompute";
+    onSuccess: (data, context) => {
+      const isMc = normalizeDbType(context.dbType) === "maxcompute";
       let description = "数据库连接测试成功！";
       let variant: "default" | "destructive" | undefined = undefined;
 
@@ -376,15 +416,17 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
         variant = "destructive";
       }
       toast({ description, variant });
-      setIsDbTested(data.query_ok !== false && data.metadata_readable !== false);
+      markDbConnectionTested(context.connectionId, data.query_ok !== false && data.metadata_readable !== false ? context.testedKey : null);
       void fetchDatabaseNames({ silent: true });
       if (isMc) {
         setMaxComputeTableTotal(Number(data.table_count || 0));
         void fetchMaxComputeTables("", 0);
       }
     },
-    onError: (error) => {
-      setIsDbTested(false);
+    onError: (error, context) => {
+      if (context) {
+        clearDbConnectionTested(context.connectionId, context.testedKey);
+      }
       if (error.message !== "invalid_payload") {
         reportDbError(error, "连接失败");
       }
@@ -575,7 +617,6 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   });
 
   useEffect(() => {
-    setIsDbTested(false);
     setDbSchemaGraph(null);
     setMaxComputeTables([]);
     setMaxComputeTableTotal(0);
@@ -591,7 +632,6 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     executeSqlMutation.reset();
     loadDbContextMutation.reset();
     loadSchemaGraphMutation.reset();
-    setIsDbTested(false);
     setDbPrompt("");
     setDbGeneratedSql("");
     setDbDatasetName("query_result");
@@ -605,6 +645,12 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     setDbKnowledgeUpdatedAt(null);
     setDbSchemaGraph(null);
   }, [sessionId, currentUser]);
+
+  // 换了一路连接或换了类型：先清掉上一路查到的数据库列表，不让它出现在这一路的表单里
+  useEffect(() => {
+    setAvailableDatabaseNames([]);
+    setDatabaseListError("");
+  }, [activeConnectionId, dbType]);
 
   useEffect(() => {
     const normalizedType = normalizeDbType(dbType);
@@ -636,8 +682,15 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
   }, [dbType, dbConfig.host, dbConfig.port, dbConfig.user, dbConfig.password, fetchDatabaseNames]);
 
   const testConnection = useCallback(() => {
-    if (!testConnectionMutation.isPending) testConnectionMutation.mutate();
-  }, [testConnectionMutation]);
+    if (testConnectionMutation.isPending) return;
+    const testedType = normalizeDbType(dbType);
+    const context: DbTestContext = {
+      connectionId: activeConnectionId,
+      dbType: testedType,
+      testedKey: connectionFingerprint(testedType, dbConfig),
+    };
+    testConnectionMutation.mutate(context);
+  }, [testConnectionMutation, dbType, dbConfig, activeConnectionId]);
 
   const generateSql = useCallback(() => {
     if (!generateSqlMutation.isPending && dbPrompt.trim()) generateSqlMutation.mutate();
@@ -663,6 +716,9 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     showDialog, setShowDialog,
     dbType, setDbType: handleDbTypeChange,
     dbConfig, setDbConfig,
+    dbConnections, activeDbConnectionId: activeConnectionId, activeDbConnection, savedDbConnections,
+    selectDbConnection, createDbConnection, renameDbConnection, revertDbConnection, removeDbConnection,
+    replaceDbConnections, markDbConnectionSaved,
     dbPrompt, setDbPrompt,
     dbGeneratedSql, setDbGeneratedSql,
     dbDatasetName, setDbDatasetName,
@@ -685,6 +741,8 @@ export function useDatabase({ sessionId, currentUser, modelProviderConfig, onRef
     maxComputeTableTotal,
     maxComputeTableMatched,
     maxComputeTableOffset,
+    maxComputeTableLimit,
+    setMaxComputeTableLimit,
     isLoadingMaxComputeTables,
     maxComputeTableError,
     dbContextSummary,

@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import pytest
 
+from sql_dataset_artifacts import render_sql_preview
+
 
 class SyntheticSqlError(Exception):
     def __init__(self, code, message, *, use_sqlstate=False):
@@ -63,7 +65,7 @@ def load_executor(engine, monkeypatch, *, dialect='postgresql'):
     ], type_ignores=[]))
     monkeypatch.setitem(sys.modules, 'sql_dataset_artifacts', SimpleNamespace(
         materialize_sql_dataset=lambda rows, columns, path, **kwargs: {'output_path': str(path)},
-        sql_artifact_notes=lambda artifact: ''))
+        sql_artifact_notes=lambda artifact: '', render_sql_preview=render_sql_preview))
     context = {'__name__': 'synthetic_sql_test', 'Path': Path, 're': re, 'logging': logging,
                'time_module': time, 'datetime': datetime, 'normalize_db_type': lambda value: value,
                'get_db_protocol_type': lambda value: dialect, 'build_db_engine': lambda *args: engine,

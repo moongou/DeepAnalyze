@@ -13,9 +13,49 @@ FILENAME = "database_connections.json"
 MAX_CONFIG_BYTES = 8 * 1024 * 1024
 _STORE_LOCK = RLock()
 
+# MaxCompute and DataWorks accept two spellings of the same parameters: the application writes
+# host/database/user/password, while older MCP consoles and scripts wrote endpoint/project/
+# access_id/access_key. The backend connects with either spelling, but SQL routing, default
+# labels and tool summaries only read the generic names, so reads and writes settle on those.
+ALIASED_DB_TYPES = {
+    "maxcompute": frozenset({"maxcompute", "odps", "mc", "aliyun_odps"}),
+    "dataworks": frozenset({"dataworks", "aliyun_dataworks", "data_works"}),
+}
+CONFIG_FIELD_ALIASES = {"host": "endpoint", "database": "project", "user": "access_id", "password": "access_key"}
+# The first MCP console stored its "read results" choice as prefer_tunnel (auto/true/false); the
+# application reads use_instance_tunnel, so an explicit legacy choice is carried over.
+LEGACY_READER_MODE = "prefer_tunnel"
+
 
 class DatabaseConnectionStoreError(RuntimeError):
     """An explicit settings failure that never exposes connection credentials."""
+
+
+def _aliased_family(db_type) -> str | None:
+    folded = str(db_type or "").strip().lower()
+    return next((family for family, aliases in ALIASED_DB_TYPES.items() if folded in aliases), None)
+
+
+def canonical_config(db_type, config) -> dict:
+    """Return the parameters under the field names the application itself uses.
+
+    Only the names change: values are copied untouched, other keys stay, and an explicitly named
+    endpoint/project/access_id/access_key wins over its generic twin, which is the precedence the
+    backend applies when it connects. A connection is only rewritten when it is next saved.
+    """
+    family = _aliased_family(db_type)
+    if family is None:
+        return config
+    merged = dict(config)
+    for generic, alias in CONFIG_FIELD_ALIASES.items():
+        value = merged.pop(alias, None)
+        if value not in (None, ""):
+            merged[generic] = value
+    if family == "maxcompute":
+        legacy_mode = str(merged.pop(LEGACY_READER_MODE, None) or "").strip().lower()
+        if merged.get("use_instance_tunnel") in (None, "") and legacy_mode in {"true", "false"}:
+            merged["use_instance_tunnel"] = legacy_mode == "true"
+    return merged
 
 
 def _owner(owner: str) -> str:
@@ -48,7 +88,11 @@ def _store(data) -> dict:
     ids = tuple(item["id"] for item in connections if item.get("id"))
     if len(ids) != len(set(ids)):
         raise DatabaseConnectionStoreError("数据库连接标识重复，请恢复有效备份后重试。")
-    return deepcopy({**data, "connections": connections})
+    normalized = [
+        {**item, "config": canonical_config(item.get("dbType") or item.get("db_type"), item["config"])}
+        for item in connections
+    ]
+    return deepcopy({**data, "connections": normalized})
 
 
 def _reject_constant(_value):
@@ -110,7 +154,11 @@ def _connection(connection) -> dict:
     identifier = connection.get("id")
     if identifier is not None and (not isinstance(identifier, str) or not identifier.strip()):
         raise ValueError("数据库连接标识无效。")
-    return deepcopy({**connection, "id": identifier if identifier is not None else "db_" + uuid4().hex})
+    return deepcopy({
+        **connection,
+        "id": identifier if identifier is not None else "db_" + uuid4().hex,
+        "config": canonical_config(connection.get("dbType") or connection.get("db_type"), connection["config"]),
+    })
 
 
 def update_connection(owner: str, connection, load_config, save_config) -> dict:

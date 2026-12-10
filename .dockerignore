@@ -48,12 +48,19 @@ demo/chat/yutu_backups/
 # (the root-level `node_modules/` rule does not match nested directories).
 demo/chat_v2_backup/
 
+# DeepAnalyze MCP 服务（mcp_service/、packaging/mcp/）单独打包，原应用镜像用不到。
+# 根目录规则管不到嵌套目录：`.venv-mcp/` 有 1.2 GB，`mcp_service/web/node_modules/` 同理。
+.venv-mcp/
+mcp_service/
+packaging/mcp/
+
 # Temporary validation artifacts
 .coverage*
 .pytest_cache/
 .codebuddy/
 .playwright-cli/
 .workbuddy/
+.zcode/
 save_memory.md
 demo/chat/tmp_validation_markdown2pdf/
 

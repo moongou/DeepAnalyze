@@ -76,7 +76,7 @@ export const MODEL_CONFIG_ROLE_OPTIONS: Array<{
   {
     id: "parsing",
     label: "解析模型",
-    description: "用于 PDF/OCR 等需光学识别或内容解析的场景。",
+    description: "用于知识库表格结构判定、战法草案生成和表业务描述整理；没有单独配置时，表描述整理改用分析模型。",
   },
 ];
 

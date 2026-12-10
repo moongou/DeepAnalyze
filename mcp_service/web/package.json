@@ -1,0 +1,30 @@
+{
+  "name": "deepanalyze-mcp-console",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "DeepAnalyze MCP 服务的浏览器管理页：配置、测试与使用 MCP 服务",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "lucide-react": "^0.454.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.9",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.1.9",
+    "typescript": "~5.6.2",
+    "vite": "^6.3.0"
+  }
+}

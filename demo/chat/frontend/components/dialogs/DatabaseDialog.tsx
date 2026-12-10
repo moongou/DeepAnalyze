@@ -16,15 +16,7 @@ import {
 } from "@/components/ui/resizable";
 import { Database, RefreshCw, Sparkles, Play } from "lucide-react";
 
-interface DbConfig {
-  host: string;
-  port: string;
-  user: string;
-  password: string;
-  database: string;
-  properties?: string;
-  region?: string;
-}
+import type { DbConfig } from "@/lib/database-connections";
 
 interface DatabaseDialogProps {
   open: boolean;

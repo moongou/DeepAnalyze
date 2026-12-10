@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+/* 与现有 DeepAnalyze 前端相同的黑白灰设计变量，管理页与原应用观感一致。 */
+:root {
+  --background: #ffffff;
+  --foreground: #000000;
+  --card: #f8f8f8;
+  --card-foreground: #000000;
+  --popover: #ffffff;
+  --popover-foreground: #000000;
+  --primary: #000000;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f1f1;
+  --secondary-foreground: #000000;
+  --muted: #f8f8f8;
+  --muted-foreground: #666666;
+  --accent: #000000;
+  --accent-foreground: #ffffff;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e5e5e5;
+  --input: #ffffff;
+  --ring: rgba(0, 0, 0, 0.3);
+  --radius: 0.5rem;
+}
+
+.dark {
+  --background: #000000;
+  --foreground: #ffffff;
+  --card: #1a1a1a;
+  --card-foreground: #ffffff;
+  --popover: #1a1a1a;
+  --popover-foreground: #ffffff;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #333333;
+  --secondary-foreground: #ffffff;
+  --muted: #1a1a1a;
+  --muted-foreground: #a3a3a3;
+  --accent: #ffffff;
+  --accent-foreground: #000000;
+  --destructive: #f87171;
+  --destructive-foreground: #000000;
+  --border: #333333;
+  --input: #1a1a1a;
+  --ring: rgba(255, 255, 255, 0.3);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-background text-foreground font-sans antialiased;
+}
+
+* {
+  border-color: var(--border);
+}
+
+/* 细滚动条，用于日志与代码面板。 */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--secondary-foreground) transparent;
+}
+
+.markdown-body {
+  @apply text-sm leading-7 break-words;
+}
+.markdown-body h1 {
+  @apply text-2xl font-semibold mt-6 mb-3;
+}
+.markdown-body h2 {
+  @apply text-xl font-semibold mt-6 mb-3;
+}
+.markdown-body h3 {
+  @apply text-base font-semibold mt-5 mb-2;
+}
+.markdown-body p {
+  @apply my-3;
+}
+.markdown-body ul {
+  @apply my-3 list-disc pl-6;
+}
+.markdown-body ol {
+  @apply my-3 list-decimal pl-6;
+}
+.markdown-body code {
+  @apply rounded-sm bg-card px-1 py-0.5 font-mono text-[0.9em];
+}
+.markdown-body pre {
+  @apply my-3 overflow-x-auto rounded-lg border bg-card p-3 text-xs;
+}
+.markdown-body pre code {
+  @apply bg-transparent p-0;
+}
+.markdown-body table {
+  @apply my-3 w-full border-collapse text-xs;
+}
+.markdown-body th,
+.markdown-body td {
+  @apply border px-2 py-1 text-left align-top;
+}
+.markdown-body th {
+  @apply bg-card font-semibold;
+}
+.markdown-body img {
+  @apply my-3 max-w-full rounded-lg border;
+}
+.markdown-body blockquote {
+  @apply my-3 border-l-4 pl-3 text-muted-foreground;
+}
+.markdown-body a {
+  @apply underline;
+}

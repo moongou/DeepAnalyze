@@ -22,6 +22,7 @@ from .interpretation import LLMLayoutInterpreter
 from .store import KnowledgeStore
 from .identity import valid_username as _valid_username
 from .reconciliation import build_reconciliation_report
+from .search import MAX_SEARCH_LIMIT as _MAX_SEARCH_LIMIT
 
 
 LOGGER = logging.getLogger(__name__)
@@ -348,7 +349,8 @@ class _KnowledgeAPI:
 
     async def search(
         self, request: Request, q: str = Query(..., min_length=1, max_length=1000),
-        limit: int = Query(10, ge=1, le=50), namespace: Optional[str] = Query(None, min_length=1, max_length=100),
+        limit: int = Query(20, ge=1, le=_MAX_SEARCH_LIMIT),
+        namespace: Optional[str] = Query(None, min_length=1, max_length=100),
         scope: Literal["all", "table", "field", "meaning", "definition", "rule"] = "all",
     ):
         store = await self._store(request)

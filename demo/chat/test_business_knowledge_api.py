@@ -16,6 +16,7 @@ from openpyxl import Workbook
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from business_knowledge import api, api_limits  # noqa: E402
+from business_knowledge.search import MAX_SEARCH_LIMIT  # noqa: E402
 from business_knowledge.store import KnowledgeStore  # noqa: E402
 from business_knowledge.interpretation import LLMLayoutInterpreter  # noqa: E402
 
@@ -424,12 +425,20 @@ def test_settings_requires_a_strict_boolean_schema(service, payload):
 
 
 @pytest.mark.parametrize("path", [
-    "/documents?limit=101", "/documents?offset=-1", "/documents?status=unknown", "/search?q=x&limit=51",
+    "/documents?limit=101", "/documents?offset=-1", "/documents?status=unknown",
     "/search?q=", "/search?q=" + "x" * 1001, "/documents?namespace=" + "x" * 101,
 ])
 def test_query_parameters_are_bounded(service, path):
     client, _ = service
     assert client.get(PREFIX + path, headers=AUTH).status_code == 422
+
+
+def test_search_accepts_up_to_the_configured_limit(service):
+    # 单次检索条数上限已放开并可配置（默认 200），超过上限仍然拒绝。
+    client, _ = service
+    accepted = client.get(PREFIX + f"/search?q=x&limit={MAX_SEARCH_LIMIT}", headers=AUTH)
+    assert accepted.status_code == 200
+    assert client.get(PREFIX + f"/search?q=x&limit={MAX_SEARCH_LIMIT + 1}", headers=AUTH).status_code == 422
 
 
 def test_request_file_and_file_count_limits_are_enforced(service, monkeypatch):

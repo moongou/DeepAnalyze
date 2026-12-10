@@ -461,10 +461,15 @@ class KnowledgeStore:
         with schema.connect(self.root) as connection:
             return None if connection is None else search.table_structure(connection, normalized)
 
-    def schema_entries(self, limit: int = 100_000) -> list:
-        """Read factual schema records for reconciliation without using a user query."""
+    def schema_entries(self, limit: int = 100_000, include_observed: bool = True) -> list:
+        """Read factual schema records for reconciliation without using a user query.
+
+        ``include_observed=False`` keeps only uploaded material, leaving out the physical
+        structures observed from a database, for callers that need business meanings.
+        """
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100_000:
             raise ValueError("探查比对的知识条数必须介于 1 和 100000 之间。")
+        observed_filter = "" if include_observed else "AND e.confidence<>'database_observed' AND d.source_path NOT LIKE 'database-exploration/%' "
         with schema.connect(self.root) as connection:
             if connection is None:
                 return []
@@ -472,7 +477,7 @@ class KnowledgeStore:
                 "SELECT e.kind,e.table_name,e.field_name,e.data_type,e.description "
                 "FROM entries e JOIN documents d ON d.id=e.document_id "
                 "WHERE d.status='ready' AND e.table_name<>'' AND e.kind IN ('table','field') "
-                "ORDER BY e.id DESC LIMIT ?",
+                f"{observed_filter}ORDER BY e.id DESC LIMIT ?",
                 (limit,),
             )
             return [dict(row) for row in rows]

@@ -93,7 +93,15 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { setToastPlacementScope, useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { useDatabase, normalizeDbType as normalizeDbTypeForRequest, getDefaultPort as getDefaultPortForDbType } from "@/hooks/useDatabase";
+import { useDatabase, getDefaultPort as getDefaultPortForDbType } from "@/hooks/useDatabase";
+import {
+  connectionFormKey,
+  isDbConnectionDirty,
+  isDbConnectionTested,
+  normalizeSavedDbConnections,
+  planDbConnectionSave,
+  type SavedDatabaseConnection,
+} from "@/lib/database-connections";
 import { useProjects } from "@/hooks/useProjects";
 import { useKnowledgeBase } from "@/hooks/useKnowledgeBase";
 import { useWorkspace } from "@/hooks/useWorkspace";
@@ -497,26 +505,6 @@ const DATA_SOURCE_FILE_EXTENSIONS = new Set([
   "ppt", "pptx", "odt", "ods", "odp", "eid",
 ]);
 
-interface SavedDatabaseConnection {
-  id: string;
-  dbType: string;
-  label: string;
-  config: {
-    host?: string;
-    port?: string;
-    user?: string;
-    password?: string;
-    database: string;
-    properties?: string;
-    region?: string;
-    use_env_credentials?: boolean;
-    tunnel_endpoint?: string;
-    logview_host?: string;
-    quota_name?: string;
-    endpoint_mode?: string;
-    schema?: string;
-  };
-}
 
 interface DataSourceSelectionState {
   selectedDbSourceIds: string[];
@@ -827,89 +815,6 @@ const resolveModelRoleState = (
   };
 };
 
-const sanitizeDbSourceToken = (value: unknown) =>
-  String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-
-const buildDatabaseConnectionId = (
-  dbType: string,
-  config: Record<string, unknown>
-) => {
-  const normalizedType = normalizeDbTypeForRequest(dbType);
-  const dbName = sanitizeDbSourceToken(config.database);
-  if (normalizedType === "sqlite") {
-    return `db_${normalizedType}_${dbName || "local"}`;
-  }
-  const host = sanitizeDbSourceToken(config.host);
-  const port = sanitizeDbSourceToken(config.port);
-  const user = sanitizeDbSourceToken(config.user);
-  return `db_${normalizedType}_${host || "localhost"}_${port || "default"}_${user || "user"}_${dbName || "database"}`;
-};
-
-const normalizeSavedDbConnections = (connections: unknown): SavedDatabaseConnection[] => {
-  if (!Array.isArray(connections)) {
-    return [];
-  }
-
-  const normalized: SavedDatabaseConnection[] = [];
-  const seenIds = new Set<string>();
-
-  connections.forEach((raw, index) => {
-    if (!raw || typeof raw !== "object") {
-      return;
-    }
-
-    const source = raw as Record<string, unknown>;
-    const dbType = normalizeDbTypeForRequest(String(source.dbType || source.db_type || "mysql"));
-    const sourceConfig =
-      source.config && typeof source.config === "object"
-        ? (source.config as Record<string, unknown>)
-        : {};
-
-    const normalizedConfig = {
-      host: String(sourceConfig.host || "").trim(),
-      port: String(sourceConfig.port || "").trim(),
-      user: String(sourceConfig.user || "").trim(),
-      password: String(sourceConfig.password || ""),
-      database: String(sourceConfig.database || "").trim(),
-      properties: String(sourceConfig.properties || sourceConfig.jdbc_properties || "").trim(),
-      region: String(sourceConfig.region || sourceConfig.region_id || "").trim(),
-      use_env_credentials: Boolean(sourceConfig.use_env_credentials),
-      tunnel_endpoint: String(sourceConfig.tunnel_endpoint || "").trim(),
-      logview_host: String(sourceConfig.logview_host || "").trim(),
-      quota_name: String(sourceConfig.quota_name || "").trim(),
-      endpoint_mode: String(sourceConfig.endpoint_mode || "").trim(),
-      schema: String(sourceConfig.schema || "").trim(),
-    };
-
-    if (!normalizedConfig.database) {
-      return;
-    }
-
-    const fallbackId = buildDatabaseConnectionId(dbType, normalizedConfig as Record<string, unknown>);
-    const incomingId = String(source.id || "").trim();
-    const candidateId = incomingId || fallbackId || `db_source_${index + 1}`;
-    const uniqueId = seenIds.has(candidateId) ? `${candidateId}_${index + 1}` : candidateId;
-    seenIds.add(uniqueId);
-
-    const defaultLabel =
-      dbType === "sqlite"
-        ? `${dbType}@${normalizedConfig.database}`
-        : `${dbType}@${normalizedConfig.user || "anonymous"}@${normalizedConfig.host || "localhost"}:${normalizedConfig.port || "default"}/${normalizedConfig.database}`;
-
-    normalized.push({
-      id: uniqueId,
-      dbType,
-      label: String(source.label || "").trim() || defaultLabel,
-      config: normalizedConfig,
-    });
-  });
-
-  return normalized;
-};
 
 const areSameStringArrays = (left: string[], right: string[]) => {
   if (left.length !== right.length) {
@@ -1689,6 +1594,7 @@ export function ThreePanelInterface() {
     maxComputeTableTotal,
     maxComputeTableMatched,
     maxComputeTableOffset,
+    maxComputeTableLimit, setMaxComputeTableLimit,
     isLoadingMaxComputeTables,
     maxComputeTableError,
     dbContextSummary,
@@ -1707,6 +1613,16 @@ export function ThreePanelInterface() {
     fetchMaxComputeTables: handleFetchMaxComputeTables,
     buildPayload: buildDbRequestPayload,
     workspaceFilesRef,
+    dbConnections,
+    activeDbConnection,
+    savedDbConnections,
+    selectDbConnection,
+    createDbConnection,
+    renameDbConnection,
+    revertDbConnection,
+    removeDbConnection,
+    replaceDbConnections,
+    markDbConnectionSaved,
   } = useDatabase({
     sessionId,
     currentUser,
@@ -1714,7 +1630,6 @@ export function ThreePanelInterface() {
     onRefreshWorkspace: refreshWorkspace,
   });
 
-  const [savedDbConnections, setSavedDbConnections] = useState<SavedDatabaseConnection[]>([]);
   const [selectedDbSourceIds, setSelectedDbSourceIds] = useState<string[]>([]);
   const [sourceSelectionExplicit, setSourceSelectionExplicit] = useState(false);
   const [showDataSourceDialog, setShowDataSourceDialog] = useState(false);
@@ -3094,100 +3009,70 @@ export function ThreePanelInterface() {
     });
   };
 
-  const rememberDatabaseConnection = useCallback((savedItem: SavedDatabaseConnection) => {
-    setSavedDbConnections(previous => [...previous.filter(item => item.id !== savedItem.id), savedItem]);
-    setSelectedDbSourceIds(previous => previous.includes(savedItem.id) ? previous : [...previous, savedItem.id]);
-    setDataSourceSelection(previous => previous.selectedDbSourceIds.includes(savedItem.id) ? previous : {
-      ...previous, selectedDbSourceIds: [...previous.selectedDbSourceIds, savedItem.id],
-    });
+  const selectSavedDbSource = useCallback((connectionId: string) => {
+    setSelectedDbSourceIds((previous) => (previous.includes(connectionId) ? previous : [...previous, connectionId]));
+    setDataSourceSelection((previous) => (previous.selectedDbSourceIds.includes(connectionId) ? previous : {
+      ...previous,
+      selectedDbSourceIds: [...previous.selectedDbSourceIds, connectionId],
+    }));
     setSourceSelectionExplicit(true);
   }, []);
 
+  // 保存当前这一路连接。标识在新建连接时生成，之后每次保存都只更新自己这一条。
+  // 已保存的连接如果改了目标（类型、主机、端口、账号、库名），就另存为新连接，原来那条保持不变。
   const handleSaveDatabaseConfig = useCallback(async (options?: { silent?: boolean }) => {
-    const username = (currentUser || "default").trim() || "default";
+    const entry = activeDbConnection;
+    if (!entry) return;
     const scope = analysisScopeRef.current;
-    const normalizedType = normalizeDbTypeForRequest(dbType);
-    const localConfig = { ...dbConfig,
-      host: (dbConfig.host || "").trim() || "localhost",
-      port: (dbConfig.port || "").trim() || getDefaultPortForDbType(normalizedType),
-      user: dbConfig.use_env_credentials ? "" : (dbConfig.user || "").trim(),
-      password: dbConfig.use_env_credentials ? "" : dbConfig.password || "",
-      database: (dbConfig.database || "").trim(),
-    };
+    const username = (currentUser || "default").trim() || "default";
+    const payload = buildDbRequestPayload();
+    if (!payload) return;
+    // 发出请求时的表单内容：保存成功后表单与已保存版本对齐，请求期间的新输入保留
+    const savedFormKey = connectionFormKey(entry);
+    const testedKey = isDbConnectionTested(entry) ? entry.testedKey : null;
+    const { connectionId, forkFromId, label, labelConflict } = planDbConnectionSave(dbConnections, entry);
+    if (labelConflict) {
+      toast({ description: `连接名称“${label}”已被其他连接使用，请换一个名称后再保存`, variant: "destructive" });
+      return;
+    }
+    const originLabel = forkFromId ? entry.saved?.label || "" : "";
     try {
-      const normalizedConfig = localConfig;
-      const connectionId = buildDatabaseConnectionId(normalizedType, { ...normalizedConfig });
-      const label = normalizedType === "sqlite" ? `${normalizedType}@${normalizedConfig.database}`
-        : `${normalizedType}@${localConfig.user || "anonymous"}@${localConfig.host}:${localConfig.port}/${normalizedConfig.database}`;
       const response = await fetch(API_URLS.CONFIG_DATABASES_SAVE, {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${getStoredAuthToken()}` },
-        body: JSON.stringify({ username, connection: { id: connectionId, dbType: normalizedType, config: normalizedConfig, label } }),
+        body: JSON.stringify({ username, connection: { id: connectionId, dbType: payload.db_type, config: payload.config, label } }),
       });
       const result = await response.json();
       if (scope !== analysisScopeRef.current) return;
       if (!response.ok || !result.success) throw new Error(result.message || result.detail || "数据库配置保存失败，请重试。");
-      const savedItem = normalizeSavedDbConnections([result.connection || { id: connectionId, dbType: normalizedType, config: normalizedConfig, label }])[0];
-      if (savedItem) rememberDatabaseConnection(savedItem);
-      localStorage.setItem(getUserDbSettingsStorageKey(username), JSON.stringify({ dbType: normalizedType, dbConfig: normalizedConfig }));
-      if (!options?.silent) toast({ description: "数据库连接已保存到当前账户" });
+      const savedItem = normalizeSavedDbConnections([result.connection || { id: connectionId, dbType: payload.db_type, config: payload.config, label }])[0];
+      if (!savedItem) throw new Error("数据库配置保存失败，请重试。");
+      markDbConnectionSaved(savedItem, { forkFromId, savedFormKey, testedKey });
+      selectSavedDbSource(savedItem.id);
+      localStorage.setItem(getUserDbSettingsStorageKey(username), JSON.stringify({ dbType: savedItem.dbType, dbConfig: savedItem.config }));
+      const forked = forkFromId
+        ? `目标库与“${originLabel}”不同，已另存为新连接“${savedItem.label}”；原连接保持不变`
+        : "";
+      if (forked) {
+        toast({ description: forked });
+      } else if (!options?.silent) {
+        toast({ description: `连接“${savedItem.label}”已保存到当前账户` });
+      }
     } catch (error) {
       if (scope !== analysisScopeRef.current) return;
       toast({ description: error instanceof Error ? error.message : "数据库配置保存失败", variant: "destructive" });
     }
-  }, [currentUser, dbConfig, dbType, rememberDatabaseConnection, toast]);
+  }, [activeDbConnection, buildDbRequestPayload, currentUser, dbConnections, markDbConnectionSaved, selectSavedDbSource, toast]);
 
-  const prevDbTestedRef = useRef(false);
+  // 测试通过后自动保存这一路连接：只保存还有未保存修改的，同一份参数只自动保存一次
+  const autoSavedDbKeysRef = useRef(new Set<string>());
   useEffect(() => {
-    if (isDbTested && !prevDbTestedRef.current) {
-      void handleSaveDatabaseConfig({ silent: true });
-    }
-    prevDbTestedRef.current = isDbTested;
-  }, [isDbTested, handleSaveDatabaseConfig]);
-
-  const handleApplySavedDbConnection = useCallback((connectionId: string) => {
-    const target = savedDbConnections.find((item) => item.id === connectionId);
-    if (!target) {
-      return;
-    }
-
-    handleDbTypeChange(target.dbType);
-    setDbConfig((prev) => ({
-      ...prev,
-      host: target.config.host || "localhost",
-      port: target.config.port || getDefaultPortForDbType(target.dbType),
-      user: target.config.user || "",
-      password: target.config.password || "",
-      database: target.config.database || "",
-      properties: target.config.properties || "",
-      region: target.config.region || "",
-      use_env_credentials: Boolean(target.config.use_env_credentials),
-      tunnel_endpoint: target.config.tunnel_endpoint || "",
-      logview_host: target.config.logview_host || "",
-      quota_name: target.config.quota_name || "",
-      endpoint_mode: target.config.endpoint_mode || "",
-      schema: target.config.schema || "",
-    }));
-
-    setSelectedDbSourceIds((prev) => {
-      if (prev.includes(connectionId)) {
-        return prev;
-      }
-      return [...prev, connectionId];
-    });
-
-    setDataSourceSelection((prev) => {
-      if (prev.selectedDbSourceIds.includes(connectionId)) {
-        return prev;
-      }
-      return {
-        ...prev,
-        selectedDbSourceIds: [...prev.selectedDbSourceIds, connectionId],
-      };
-    });
-
-    setSourceSelectionExplicit(true);
-    toast({ description: `已切换到连接: ${target.label}` });
-  }, [savedDbConnections, handleDbTypeChange, setDbConfig, toast]);
+    const entry = activeDbConnection;
+    if (!entry || !isDbConnectionTested(entry) || !isDbConnectionDirty(entry)) return;
+    const autoSaveKey = `${entry.id}:${entry.testedKey}`;
+    if (autoSavedDbKeysRef.current.has(autoSaveKey)) return;
+    autoSavedDbKeysRef.current.add(autoSaveKey);
+    void handleSaveDatabaseConfig({ silent: true });
+  }, [activeDbConnection, handleSaveDatabaseConfig]);
 
   const handleToggleSavedDbSourceSelection = useCallback((connectionId: string, checked: boolean) => {
     setSelectedDbSourceIds((prev) => {
@@ -3219,7 +3104,7 @@ export function ThreePanelInterface() {
   const handleDeleteSavedDbConnection = useCallback(async (connectionId: string) => {
     const scope = analysisScopeRef.current;
     const username = (currentUser || "default").trim() || "default";
-    const target = savedDbConnections.find((item) => item.id === connectionId);
+    const target = dbConnections.find((item) => item.id === connectionId);
 
     if (!target) {
       return;
@@ -3227,19 +3112,22 @@ export function ThreePanelInterface() {
 
     setDeletingDbConnectionId(connectionId);
     try {
-      const response = await fetch(API_URLS.CONFIG_DATABASES_DELETE, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${getStoredAuthToken()}` },
-        body: JSON.stringify({ username, id: connectionId }),
-      });
+      if (target.saved) {
+        const response = await fetch(API_URLS.CONFIG_DATABASES_DELETE, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${getStoredAuthToken()}` },
+          body: JSON.stringify({ username, id: connectionId }),
+        });
 
-      const payload = await response.json().catch(() => ({}));
-      if (scope !== analysisScopeRef.current) return;
-      if (!response.ok || !payload?.success) {
-        throw new Error(payload?.message || "删除连接失败");
+        const payload = await response.json().catch(() => ({}));
+        if (scope !== analysisScopeRef.current) return;
+        if (!response.ok || !payload?.success) {
+          throw new Error(payload?.message || "删除连接失败");
+        }
       }
+      if (scope !== analysisScopeRef.current) return;
 
-      setSavedDbConnections((prev) => prev.filter((item) => item.id !== connectionId));
+      removeDbConnection(connectionId);
       setSelectedDbSourceIds((prev) => prev.filter((id) => id !== connectionId));
       setDataSourceSelection((prev) => ({
         ...prev,
@@ -3254,7 +3142,7 @@ export function ThreePanelInterface() {
     } finally {
       if (scope === analysisScopeRef.current) setDeletingDbConnectionId(null);
     }
-  }, [currentUser, savedDbConnections, toast]);
+  }, [currentUser, dbConnections, removeDbConnection, toast]);
 
   const handleGenerateDataProfileReport = useCallback(async () => {
     if (isGeneratingDataProfileReport) {
@@ -4927,18 +4815,10 @@ ${analysisContent}
       });
 
       const databaseState = uiState.database && typeof uiState.database === "object" ? uiState.database : {};
-      if (typeof databaseState.db_type === "string") {
-        handleDbTypeChange(databaseState.db_type);
-      }
-      if (databaseState.db_config && typeof databaseState.db_config === "object") {
-        setDbConfig((prev) => ({
-          ...prev,
-          ...(databaseState.db_config as typeof prev),
-        }));
-      }
-      if (Array.isArray(databaseState.saved_connections)) {
-        setSavedDbConnections(databaseState.saved_connections);
-      }
+      replaceDbConnections(
+        Array.isArray(databaseState.saved_connections) ? normalizeSavedDbConnections(databaseState.saved_connections) : savedDbConnections,
+        { dbType: databaseState.db_type, config: databaseState.db_config },
+      );
       if (Array.isArray(databaseState.selected_ids)) {
         setSelectedDbSourceIds(databaseState.selected_ids);
         setDataSourceSelection((prev) => ({
@@ -4984,10 +4864,10 @@ ${analysisContent}
   }, [
     applyModelRoleStateToFrontend,
     currentUser,
-    handleDbTypeChange,
     loadConfigSnapshots,
     loadKnowledgeConfig,
-    setDbConfig,
+    replaceDbConnections,
+    savedDbConnections,
     startupMode,
     toast,
   ]);
@@ -6051,35 +5931,7 @@ ${analysisContent}
           });
         }
 
-        // 2. 加载数据库配置与数据源选择状态
-        const applyDbSettings = (typeValue: unknown, configValue: unknown) => {
-          const normalizedType = normalizeDbTypeForRequest(String(typeValue || "mysql"));
-          handleDbTypeChange(normalizedType);
-          if (configValue && typeof configValue === "object") {
-            setDbConfig((prev) => {
-              const merged = { ...prev, ...(configValue as Record<string, unknown>) };
-              const nextPort = String(merged.port || "").trim();
-              return {
-                ...merged,
-                port: nextPort || getDefaultPortForDbType(normalizedType),
-              } as typeof prev;
-            });
-          }
-        };
-
-        const resetDbSettings = () => {
-          handleDbTypeChange("mysql");
-          setDbConfig({
-            host: "localhost",
-            port: getDefaultPortForDbType("mysql"),
-            user: "root",
-            password: "",
-            database: "",
-            properties: "",
-            region: "",
-          });
-        };
-
+        // 2. 加载数据库连接与数据源选择状态
         const restoreDataSourceSelection = (connections: SavedDatabaseConnection[]) => {
           if (typeof window === "undefined") {
             setSelectedDbSourceIds([]);
@@ -6135,7 +5987,6 @@ ${analysisContent}
         };
 
         if (cancelled || configScope !== analysisScopeRef.current) return;
-        let dbLoadedFromBackend = false;
         const dbRes = await fetch(
           `${API_URLS.CONFIG_DATABASES_GET}?username=${currentUser}`,
           { headers: { Authorization: `Bearer ${getStoredAuthToken()}` } }
@@ -6144,29 +5995,24 @@ ${analysisContent}
           const dbData = await dbRes.json();
           if (cancelled || configScope !== analysisScopeRef.current) return;
           const normalizedConnections = normalizeSavedDbConnections(dbData.connections);
-          setSavedDbConnections(normalizedConnections);
+          replaceDbConnections(normalizedConnections);
           restoreDataSourceSelection(normalizedConnections);
 
           if (normalizedConnections.length > 0) {
-            const preferred = normalizedConnections[0];
-            applyDbSettings(preferred.dbType, preferred.config);
-            dbLoadedFromBackend = true;
-
             if (typeof window !== "undefined") {
               localStorage.setItem(
                 getUserDbSettingsStorageKey(currentUser),
                 JSON.stringify({
-                  dbType: preferred.dbType,
-                  dbConfig: preferred.config,
+                  dbType: normalizedConnections[0].dbType,
+                  dbConfig: normalizedConnections[0].config,
                 })
               );
             }
           } else {
             clearLocalDbSettingsCache();
           }
-        }
-
-        if (!dbLoadedFromBackend && typeof window !== "undefined") {
+        } else if (typeof window !== "undefined") {
+          // 后端暂时读不到配置时，退回本机缓存的最近一次保存
           const scopedKey = getUserDbSettingsStorageKey(currentUser);
           let savedDbSettings = localStorage.getItem(scopedKey);
 
@@ -6179,35 +6025,22 @@ ${analysisContent}
             }
           }
 
+          let fallbackConnections: SavedDatabaseConnection[] = [];
           if (savedDbSettings) {
             try {
               const parsed = JSON.parse(savedDbSettings);
-              applyDbSettings(parsed?.dbType, parsed?.dbConfig);
-
-              const fallbackType = normalizeDbTypeForRequest(String(parsed?.dbType || "mysql"));
               const fallbackConfig = parsed?.dbConfig && typeof parsed.dbConfig === "object"
                 ? (parsed.dbConfig as Record<string, unknown>)
                 : {};
-              const fallbackConnection = normalizeSavedDbConnections([
-                {
-                  id: buildDatabaseConnectionId(fallbackType, fallbackConfig),
-                  dbType: fallbackType,
-                  config: fallbackConfig,
-                },
+              fallbackConnections = normalizeSavedDbConnections([
+                { dbType: String(parsed?.dbType || "mysql"), config: fallbackConfig },
               ]);
-              setSavedDbConnections(fallbackConnection);
-              restoreDataSourceSelection(fallbackConnection);
             } catch {
               // ignore invalid per-user db settings cache
-              resetDbSettings();
-              setSavedDbConnections([]);
-              setSelectedDbSourceIds([]);
             }
-          } else {
-            resetDbSettings();
-            setSavedDbConnections([]);
-            setSelectedDbSourceIds([]);
           }
+          replaceDbConnections(fallbackConnections);
+          restoreDataSourceSelection(fallbackConnections);
         }
 
         // 3. 加载知识库配置
@@ -6232,7 +6065,7 @@ ${analysisContent}
       }
     })();
     return () => { cancelled = true; };
-  }, [isLoggedIn, currentUser, loadKnowledgeConfig, loadYutuRecords]);
+  }, [isLoggedIn, currentUser, loadKnowledgeConfig, loadYutuRecords, replaceDbConnections]);
 
   useEffect(() => {
     if (!savedDbConnections.length) {
@@ -11362,6 +11195,8 @@ ${analysisContent}
         maxComputeTableTotal={maxComputeTableTotal}
         maxComputeTableMatched={maxComputeTableMatched}
         maxComputeTableOffset={maxComputeTableOffset}
+        maxComputeTableLimit={maxComputeTableLimit}
+        setMaxComputeTableLimit={setMaxComputeTableLimit}
         isLoadingMaxComputeTables={isLoadingMaxComputeTables}
         maxComputeTableError={maxComputeTableError}
         handleFetchMaxComputeTables={handleFetchMaxComputeTables}
@@ -11399,7 +11234,12 @@ ${analysisContent}
         savedDbConnections={savedDbConnections}
         selectedDbSourceIds={selectedDbSourceIds}
         handleToggleSavedDbSourceSelection={handleToggleSavedDbSourceSelection}
-        handleApplySavedDbConnection={handleApplySavedDbConnection}
+        dbConnections={dbConnections}
+        activeDbConnectionId={activeDbConnection?.id ?? ""}
+        handleSelectDbConnection={selectDbConnection}
+        handleCreateDbConnection={() => createDbConnection()}
+        handleRenameDbConnection={renameDbConnection}
+        handleRevertDbConnection={revertDbConnection}
         handleDeleteSavedDbConnection={handleDeleteSavedDbConnection}
         deletingDbConnectionId={deletingDbConnectionId}
         analysisHistorySettings={analysisHistorySettings}

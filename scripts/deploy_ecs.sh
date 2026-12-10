@@ -137,6 +137,13 @@ RSYNC_EXCLUDES=(
     --exclude "*.safetensors"
     --exclude "*.gguf"
     --exclude "assets/fonts/*.ttf"
+    # DeepAnalyze MCP 服务与本机工具环境单独打包，不属于 ECS 上的网页版；
+    # exports/mcp/ 里还有本机联调用的配置副本（带真实密钥），不能随部署上传。
+    --exclude ".venv-mcp/"
+    --exclude "exports/mcp/"
+    --exclude "mcp_service/"
+    --exclude "packaging/"
+    --exclude ".zcode/"
 )
 
 RSYNC_ARGS=(-az --delete)

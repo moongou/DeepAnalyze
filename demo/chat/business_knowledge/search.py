@@ -1,5 +1,6 @@
 """Offline Chinese bigrams, SQL identifiers and safe FTS5 ranked retrieval."""
 
+import os
 import re
 import sqlite3
 from typing import Optional, Tuple
@@ -7,7 +8,18 @@ from typing import Optional, Tuple
 
 MAX_QUERY_CHARS = 1000
 MAX_QUERY_TERMS = 64
-MAX_SEARCH_LIMIT = 50
+def _env_int(name: str, default: int) -> int:
+    raw = str(os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return default
+
+
+# 单次检索条数上限：默认 200，可用 DEEPANALYZE_KNOWLEDGE_SEARCH_LIMIT 调整。
+MAX_SEARCH_LIMIT = _env_int("DEEPANALYZE_KNOWLEDGE_SEARCH_LIMIT", 200)
 MAX_TABLE_NAME_QUERY_CHARS = 100
 TABLE_NAME_PAGE_SIZE = 10
 SEARCH_SCOPES = frozenset(("all", "table", "field", "meaning", "definition", "rule"))

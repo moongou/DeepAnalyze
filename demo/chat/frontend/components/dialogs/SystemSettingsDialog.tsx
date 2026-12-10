@@ -25,7 +25,17 @@ import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/componen
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { API_URLS, MODEL_CONFIG_ROLE_OPTIONS, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_TYPE_OPTIONS, parseModelHeadersInput, stringifyModelHeaders, isModelProviderEnabled, getModelConnectionDot, getModelProviderFamilyLabel, cloneModelProviderConfig, type ModelConfigRole, type ModelConnectionDot, type ModelProviderConfig, type StartupMode } from "@/lib/config";
 import { isSuperUserUsername } from "@/lib/userRoles";
-import { Database, RefreshCw, Sparkles, Play, ChevronDown, ChevronRight, HelpCircle, Search, Plus, Trash2, Pencil, XCircle } from "lucide-react";
+import {
+  isDbConnectionDirty,
+  isDbConnectionTargetChanged,
+  isDbConnectionTested,
+  type DbConfig,
+  type DbConnectionEntry,
+  type SavedDatabaseConnection,
+  readModeFromProperties,
+  MAXCOMPUTE_PAGE_SIZES,
+} from "@/lib/database-connections";
+import { Database, RefreshCw, Sparkles, Play, HelpCircle, Search, Plus, Trash2, Pencil, XCircle } from "lucide-react";
 import {
   AnalysisHistorySettingsPanel,
   type AnalysisHistoryEvent,
@@ -48,48 +58,14 @@ import { ConfirmedDictionaryPanel } from "./ConfirmedDictionaryPanel";
 import { CurrentDatabaseKnowledgePanel } from "./CurrentDatabaseKnowledgePanel";
 import { DatabaseTablePreview } from "./DatabaseTablePreview";
 import { DatabaseKnowledgeReconciliation } from "./DatabaseKnowledgeReconciliation";
+import { TableSearchPanel } from "./TableSearchPanel";
+import { TableDescriptionPanel } from "./TableDescriptionPanel";
 import { TacticsPanel } from "../tactics/TacticsPanel";
 
 import { RuntimeDiagnosticsPanel } from "./RuntimeDiagnosticsPanel";
 
 export type SystemSettingsTab = "model" | "database" | "knowledge" | "history" | "dictionary" | "tactics" | "marketplace" | "loginActivity" | "runtime";
 
-interface DbConfig {
-  host: string;
-  port: string;
-  user: string;
-  password: string;
-  database: string;
-  properties?: string;
-  region?: string;
-  use_env_credentials?: boolean;
-  tunnel_endpoint?: string;
-  logview_host?: string;
-  quota_name?: string;
-  endpoint_mode?: "public" | "vpc" | "custom" | string;
-  schema?: string;
-}
-
-interface SavedDatabaseConnection {
-  id: string;
-  dbType: string;
-  label: string;
-  config: {
-    host?: string;
-    port?: string;
-    user?: string;
-    password?: string;
-    database: string;
-    properties?: string;
-    region?: string;
-    use_env_credentials?: boolean;
-    tunnel_endpoint?: string;
-    logview_host?: string;
-    quota_name?: string;
-    endpoint_mode?: string;
-    schema?: string;
-  };
-}
 
 interface CaseFindingReportOutputConfig {
   report_root_dir: string;
@@ -219,6 +195,8 @@ interface SystemSettingsDialogProps {
   maxComputeTableTotal: number;
   maxComputeTableMatched: number;
   maxComputeTableOffset: number;
+  maxComputeTableLimit: number;
+  setMaxComputeTableLimit: (limit: number) => void;
   isLoadingMaxComputeTables: boolean;
   maxComputeTableError: string;
   handleFetchMaxComputeTables: (query?: string, offset?: number) => void;
@@ -256,9 +234,15 @@ interface SystemSettingsDialogProps {
   savedDbConnections: SavedDatabaseConnection[];
   selectedDbSourceIds: string[];
   handleToggleSavedDbSourceSelection: (connectionId: string, checked: boolean) => void;
-  handleApplySavedDbConnection: (connectionId: string) => void;
   handleDeleteSavedDbConnection: (connectionId: string) => void;
   deletingDbConnectionId: string | null;
+  // 每一路连接各自保存类型和参数；表单显示当前选中的这一路
+  dbConnections: DbConnectionEntry[];
+  activeDbConnectionId: string;
+  handleSelectDbConnection: (connectionId: string) => void;
+  handleCreateDbConnection: () => void;
+  handleRenameDbConnection: (label: string) => void;
+  handleRevertDbConnection: (connectionId: string) => void;
   // Analysis history tab
   analysisHistorySettings: AnalysisHistorySettings;
   setAnalysisHistorySettings: React.Dispatch<React.SetStateAction<AnalysisHistorySettings>>;
@@ -371,6 +355,31 @@ const getDbUserLabel = (type: string) => ENDPOINT_STYLE_DB_TYPES.has(type) ? "Ac
 const getDbPasswordLabel = (type: string) => ENDPOINT_STYLE_DB_TYPES.has(type) ? "Access Key Secret" : "密码";
 const getDbNameLabel = (type: string) => type === "sqlite" ? "SQLite 文件绝对路径" : type === "maxcompute" ? "ODPS Project 名称" : type === "dataworks" ? "DataWorks Project 名称 / ID" : "数据库名称";
 
+const getConnectionSummary = (connection: DbConnectionEntry) => {
+  const { dbType, config } = connection;
+  if (dbType === "sqlite") return `文件: ${config.database || "(未填写)"}`;
+  if (ENDPOINT_STYLE_DB_TYPES.has(dbType)) return `${config.host || "(未填写)"} / ${config.database || "(未填写)"}`;
+  return `${config.host || "localhost"}:${config.port || "default"}/${config.database || "(未填写)"}`;
+};
+
+const dbConnectionStateBadges = (connection: DbConnectionEntry) => {
+  const dirty = isDbConnectionDirty(connection);
+  const tone = dirty
+    ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+    : "border-gray-200 bg-gray-50 text-gray-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300";
+  return (
+    <>
+      <span className={`rounded border px-1.5 py-0.5 ${tone}`}>
+        {!connection.saved ? "未保存" : dirty ? "已修改" : "已保存"}
+      </span>
+      {isDbConnectionTested(connection) ? (
+        <span className="rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
+          测试通过
+        </span>
+      ) : null}
+    </>
+  );
+};
 const KB_CONNECTORS_WITH_BASE_URL = new Set(["ragflow", "fastgpt", "flowise", "qdrant", "weaviate", "elasticsearch", "generic_http", "mcp", "milvus"]);
 const KB_CONNECTORS_WITH_API_KEY = new Set(["ragflow", "fastgpt", "flowise", "qdrant", "weaviate", "elasticsearch", "generic_http", "mcp", "milvus"]);
 const KB_CONNECTORS_WITH_HOST_PORT = new Set(["milvus", "pgvector"]);
@@ -516,6 +525,7 @@ export function SystemSettingsDialog({
   dbType, handleDbTypeChange, dbConfig, setDbConfig, getDefaultPort,
   availableDatabaseNames, isLoadingDatabaseNames, databaseListError,
   maxComputeTables, maxComputeTableTotal, maxComputeTableMatched, maxComputeTableOffset,
+  maxComputeTableLimit, setMaxComputeTableLimit,
   isLoadingMaxComputeTables, maxComputeTableError, handleFetchMaxComputeTables,
   dbContextSummary, dbKnowledgeSummary, dbKnowledgeUpdatedAt,
   isLoadingDbContext, handleLoadDbContext, handleFetchDatabaseNames,
@@ -528,8 +538,10 @@ export function SystemSettingsDialog({
   handleExecuteDbSql, isExecutingDbSql,
   handleSaveDatabaseConfig,
   savedDbConnections, selectedDbSourceIds,
-  handleToggleSavedDbSourceSelection, handleApplySavedDbConnection, handleDeleteSavedDbConnection,
+  handleToggleSavedDbSourceSelection, handleDeleteSavedDbConnection,
   deletingDbConnectionId,
+  dbConnections, activeDbConnectionId,
+  handleSelectDbConnection, handleCreateDbConnection, handleRenameDbConnection, handleRevertDbConnection,
   analysisHistorySettings, setAnalysisHistorySettings,
   analysisHistoryRuns, analysisHistoryStats,
   selectedAnalysisHistoryRun, analysisHistoryEvents,
@@ -558,6 +570,8 @@ export function SystemSettingsDialog({
 }: SystemSettingsDialogProps) {
   const { toast } = useToast();
   const [showOdpsHelp, setShowOdpsHelp] = useState(false);
+  // “连接属性”里写的读取方式只用来提示：下拉框选了具体方式后，以选中的为准
+  const propertyReadMode = dbType === "maxcompute" ? readModeFromProperties(dbConfig.properties) : "";
   const [maxComputeTableQuery, setMaxComputeTableQuery] = useState("");
   const isSuperUser = isSuperUserUsername(currentUser);
 
@@ -805,12 +819,7 @@ export function SystemSettingsDialog({
     return knowledgeConnectorDiscovery[connectorId]?.fields?.[fieldName];
   };
 
-  const [expandedDbGroups, setExpandedDbGroups] = useState<Record<string, boolean>>({});
-  const [pendingDeleteConnection, setPendingDeleteConnection] = useState<SavedDatabaseConnection | null>(null);
-  const dbGroupStateStorageKey = useMemo(() => {
-    const normalizedUser = String(currentUser || "default").trim() || "default";
-    return `dbGroupExpandedState:${normalizedUser}`;
-  }, [currentUser]);
+  const [pendingDeleteConnection, setPendingDeleteConnection] = useState<DbConnectionEntry | null>(null);
 
   const dbTypeMeta = useMemo(() => {
     const typeMap: Record<string, { label: string; icon: string }> = {};
@@ -820,104 +829,19 @@ export function SystemSettingsDialog({
     return typeMap;
   }, []);
 
-  const groupedSavedConnections = useMemo(() => {
-    const grouped: Record<string, SavedDatabaseConnection[]> = {};
-    savedDbConnections.forEach((connection) => {
-      const key = connection.dbType || "unknown";
-      if (!grouped[key]) {
-        grouped[key] = [];
-      }
-      grouped[key].push(connection);
-    });
-
-    const order = DB_TYPES.map((item) => item.id);
-    return Object.entries(grouped).sort((left, right) => {
-      const leftIndex = order.indexOf(left[0]);
-      const rightIndex = order.indexOf(right[0]);
-      const normalizedLeft = leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex;
-      const normalizedRight = rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex;
-      if (normalizedLeft !== normalizedRight) {
-        return normalizedLeft - normalizedRight;
-      }
-      return left[0].localeCompare(right[0]);
-    });
-  }, [savedDbConnections]);
-
   const selectedDbSourceIdSet = useMemo(() => new Set(selectedDbSourceIds), [selectedDbSourceIds]);
-  const activeSavedDbTypeSet = useMemo(() => {
+  const activeDbConnection = dbConnections.find((item) => item.id === activeDbConnectionId) ?? null;
+  const activeSavedDbTypeLabels = useMemo(() => {
     const typeSet = new Set<string>();
     savedDbConnections.forEach((connection) => {
       if (selectedDbSourceIdSet.has(connection.id)) {
         typeSet.add(connection.dbType);
       }
     });
-    return typeSet;
-  }, [savedDbConnections, selectedDbSourceIdSet]);
-  const activeSavedDbTypeLabels = useMemo(() => {
-    return Array.from(activeSavedDbTypeSet)
+    return Array.from(typeSet)
       .map((type) => dbTypeMeta[type]?.label || type)
       .sort((left, right) => left.localeCompare(right, "zh-CN"));
-  }, [activeSavedDbTypeSet, dbTypeMeta]);
-
-  const isGroupExpanded = (groupType: string) => {
-    if (expandedDbGroups[groupType] !== undefined) {
-      return expandedDbGroups[groupType];
-    }
-    return groupType === dbType;
-  };
-
-  const toggleDbGroup = (groupType: string) => {
-    setExpandedDbGroups((prev) => {
-      const nextValue = !(prev[groupType] ?? groupType === dbType);
-      return {
-        ...prev,
-        [groupType]: nextValue,
-      };
-    });
-  };
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    try {
-      const raw = localStorage.getItem(dbGroupStateStorageKey);
-      if (!raw) {
-        setExpandedDbGroups({});
-        return;
-      }
-
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        setExpandedDbGroups({});
-        return;
-      }
-
-      const normalized: Record<string, boolean> = {};
-      Object.entries(parsed as Record<string, unknown>).forEach(([key, value]) => {
-        if (typeof value === "boolean") {
-          normalized[key] = value;
-        }
-      });
-
-      setExpandedDbGroups(normalized);
-    } catch {
-      setExpandedDbGroups({});
-    }
-  }, [dbGroupStateStorageKey]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    try {
-      localStorage.setItem(dbGroupStateStorageKey, JSON.stringify(expandedDbGroups));
-    } catch {
-      // 忽略浏览器存储异常，保持界面可用
-    }
-  }, [dbGroupStateStorageKey, expandedDbGroups]);
+  }, [dbTypeMeta, savedDbConnections, selectedDbSourceIdSet]);
 
   useEffect(() => {
     if (!isSuperUser && systemSettingsTab === "loginActivity") {
@@ -1513,23 +1437,95 @@ export function SystemSettingsDialog({
             <TabsContent value="database" className="mt-4 min-h-0 flex-1 overflow-hidden">
               <div className="h-full min-h-0 overflow-hidden rounded-lg border">
                 <ResizablePanelGroup direction="horizontal" className="h-full min-h-0">
-                  <ResizablePanel defaultSize={20} minSize={15} className="min-h-0 overflow-hidden border-r bg-gray-50 dark:bg-gray-900/20">
+                  <ResizablePanel defaultSize={32} minSize={24} className="min-h-0 overflow-hidden border-r bg-gray-50 dark:bg-gray-900/20">
                     <div className="flex h-full min-h-0 flex-col">
-                      <div className="shrink-0 px-4 pb-2 pt-4">
-                        <Label className="text-sm font-semibold">选择数据库类型</Label>
+                      <div className="shrink-0 space-y-2 px-4 pb-3 pt-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label className="text-sm font-semibold">数据库连接</Label>
+                          <Button size="sm" variant="outline" onClick={handleCreateDbConnection}>
+                            <Plus className="mr-1 h-4 w-4" aria-hidden="true" />新建连接
+                          </Button>
+                        </div>
+                        <div className="text-xs text-gray-500 dark:text-gray-400">
+                          共 {dbConnections.length} 路，已保存 {savedDbConnections.length} 路，已勾选 {selectedDbSourceIds.length} 路作为分析数据源
+                        </div>
                       </div>
-                      <RadioGroup value={dbType} onValueChange={handleDbTypeChange} className="min-h-0 flex-1 space-y-2 overflow-y-scroll overscroll-contain px-4 pb-4 scrollbar-auto">
-                        {DB_TYPES.map((item) => (
-                          <div key={item.id} className="flex items-center space-x-2 p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
-                            <RadioGroupItem value={item.id} id={`system-${item.id}`} className="border-slate-500 dark:border-slate-400 data-[state=checked]:border-primary" />
-                            <Label htmlFor={`system-${item.id}`} className="flex-1 cursor-pointer flex items-center gap-2">
-                              <span className={`h-2.5 w-2.5 rounded-full ${activeSavedDbTypeSet.has(item.id) ? "bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.18)]" : "bg-transparent border border-transparent"}`} />
-                              <span>{item.icon}</span>
-                              <span>{item.label}</span>
-                            </Label>
+                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 pb-4 scrollbar-auto">
+                        {dbConnections.length === 0 ? (
+                          <div className="rounded-md border border-dashed border-gray-300 dark:border-gray-700 p-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
+                            还没有数据库连接。点击“新建连接”，再为这一路连接选择数据库类型、填写参数并测试。
                           </div>
-                        ))}
-                      </RadioGroup>
+                        ) : (
+                          dbConnections.map((connection) => {
+                            const selected = selectedDbSourceIdSet.has(connection.id);
+                            const active = connection.id === activeDbConnection?.id;
+                            const deleting = deletingDbConnectionId === connection.id;
+                            const dirty = isDbConnectionDirty(connection);
+                            const tested = isDbConnectionTested(connection);
+                            const typeInfo = dbTypeMeta[connection.dbType] || {
+                              label: connection.dbType.toUpperCase(),
+                              icon: "🗂️",
+                            };
+
+                            return (
+                              <div
+                                key={connection.id}
+                                role="button"
+                                tabIndex={0}
+                                aria-pressed={active}
+                                onClick={() => handleSelectDbConnection(connection.id)}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" || event.key === " ") {
+                                    event.preventDefault();
+                                    handleSelectDbConnection(connection.id);
+                                  }
+                                }}
+                                className={`rounded-md border p-3 transition-colors cursor-pointer ${active ? "border-primary bg-white dark:bg-gray-950" : "border-gray-200 dark:border-gray-800 hover:bg-gray-100 dark:hover:bg-gray-800/60"}`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-100">
+                                    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dirty ? "bg-amber-500" : tested ? "bg-emerald-500" : "bg-gray-300 dark:bg-gray-600"}`} />
+                                    <span className="min-w-0 break-all">{connection.label || "（未命名）"}</span>
+                                  </div>
+                                  <div className="flex shrink-0 items-start gap-1" onClick={(event) => event.stopPropagation()}>
+                                    {connection.saved ? (
+                                      <div className="flex flex-col items-center gap-1">
+                                        <Switch
+                                          aria-label={`将 ${connection.label || "未命名连接"} 用作分析数据源`}
+                                          title="用作分析数据源"
+                                          checked={selected}
+                                          onCheckedChange={(checked) =>
+                                            handleToggleSavedDbSourceSelection(connection.id, Boolean(checked))
+                                          }
+                                        />
+                                        <span className="text-[10px] leading-none text-gray-500 dark:text-gray-400">分析数据源</span>
+                                      </div>
+                                    ) : null}
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-8 w-8 p-0"
+                                      aria-label={`删除连接 ${connection.label || "未命名连接"}`}
+                                      title={deleting ? "删除中..." : "删除"}
+                                      disabled={deleting}
+                                      onClick={() => setPendingDeleteConnection(connection)}
+                                    >
+                                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                    </Button>
+                                  </div>
+                                </div>
+                                <div className="mt-1.5 break-all pl-4 text-xs text-gray-500 dark:text-gray-400">
+                                  <span aria-hidden="true">{typeInfo.icon}</span> {typeInfo.label}
+                                  <span className="mx-1">·</span>{getConnectionSummary(connection)}
+                                </div>
+                                <div className="mt-1.5 flex flex-wrap gap-1.5 pl-4 text-[11px]">
+                                  {dbConnectionStateBadges(connection)}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
                     </div>
                   </ResizablePanel>
 
@@ -1538,12 +1534,46 @@ export function SystemSettingsDialog({
                   <ResizablePanel defaultSize={80} minSize={50}>
                     <div className="h-full flex flex-col overflow-hidden">
                       <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                        <section className="space-y-3">
-                          <h3 className="text-sm font-semibold flex items-center gap-2">
-                            <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px]">1</span>
-                            配置连接信息
-                          </h3>
-                          <div className="grid grid-cols-2 gap-4">
+                        {activeDbConnection ? (
+                          <section className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="text-sm font-semibold flex items-center gap-2">
+                                <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-[10px]">1</span>
+                                配置连接信息
+                              </h3>
+                              <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                                {dbConnectionStateBadges(activeDbConnection)}
+                                {activeDbConnection.saved && isDbConnectionDirty(activeDbConnection) ? (
+                                  <Button size="sm" variant="ghost" onClick={() => handleRevertDbConnection(activeDbConnection.id)}>
+                                    撤销修改
+                                  </Button>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                              <div className="col-span-2 space-y-1.5">
+                                <Label htmlFor="system-db-label">连接名称</Label>
+                                <Input
+                                  id="system-db-label"
+                                  value={activeDbConnection.label}
+                                  placeholder="给这一路连接起个名字，例如：生产库、测试库"
+                                  onChange={(event) => handleRenameDbConnection(event.target.value)}
+                                />
+                              </div>
+                              <div className="col-span-2 space-y-1.5">
+                                <Label>数据库类型</Label>
+                                <RadioGroup value={dbType} onValueChange={handleDbTypeChange} aria-label="数据库类型" className="grid grid-cols-2 gap-2 lg:grid-cols-3">
+                                  {DB_TYPES.map((item) => (
+                                    <div key={item.id} className="flex items-center space-x-2 rounded p-2 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+                                      <RadioGroupItem value={item.id} id={`system-${item.id}`} className="border-slate-500 dark:border-slate-400 data-[state=checked]:border-primary" />
+                                      <Label htmlFor={`system-${item.id}`} className="flex-1 cursor-pointer flex items-center gap-2 text-xs font-normal">
+                                        <span aria-hidden="true">{item.icon}</span>
+                                        <span>{item.label}</span>
+                                      </Label>
+                                    </div>
+                                  ))}
+                                </RadioGroup>
+                              </div>
                             {/* MaxCompute/DataWorks 使用 Endpoint 或 Region，不使用传统端口 */}
                             {ENDPOINT_STYLE_DB_TYPES.has(dbType) ? (
                               <div className="col-span-2 space-y-1.5">
@@ -1642,6 +1672,21 @@ export function SystemSettingsDialog({
                                 </div>
                                 <div className="mt-4 grid gap-3 md:grid-cols-2">
                                   <div className="space-y-1.5">
+                                    <Label htmlFor="system-db-reader-mode">结果读取方式</Label>
+                                    <Select value={dbConfig.use_instance_tunnel || "auto"} onValueChange={(value) => setDbConfig({ ...dbConfig, use_instance_tunnel: value === "auto" ? "" : value })}>
+                                      <SelectTrigger id="system-db-reader-mode"><SelectValue placeholder="选择结果读取方式" /></SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="auto">自动（优先 Tunnel，失败回退 Result 接口）</SelectItem>
+                                        <SelectItem value="false">仅 Result 接口（私网没有 Tunnel 路由时选用）</SelectItem>
+                                        <SelectItem value="true">优先 Tunnel（失败回退 Result 接口）</SelectItem>
+                                      </SelectContent>
+                                    </Select>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">查询结果经 Instance Tunnel 还是旧 Result 接口读取。与 MCP 管理页是同一项设置。</p>
+                                    {propertyReadMode !== "" && !dbConfig.use_instance_tunnel ? (
+                                      <p className="text-xs text-amber-600">“连接属性”里写了 use_instance_tunnel={propertyReadMode}，当前按它读取；在这里选择后以这里为准。</p>
+                                    ) : null}
+                                  </div>
+                                  <div className="space-y-1.5">
                                     <Label htmlFor="system-db-endpoint-mode">Endpoint 类型</Label>
                                     <Select value={dbConfig.endpoint_mode || "public"} onValueChange={(value) => setDbConfig({ ...dbConfig, endpoint_mode: value })}>
                                       <SelectTrigger id="system-db-endpoint-mode"><SelectValue placeholder="选择 Endpoint 类型" /></SelectTrigger>
@@ -1677,9 +1722,10 @@ export function SystemSettingsDialog({
                                   <div>
                                     <h4 id="maxcompute-table-heading" className="text-sm font-semibold">已连接的实际物理表</h4>
                                     <p className="mt-1 text-xs text-muted-foreground">Project 共 {maxComputeTableTotal} 张；当前筛选命中 {maxComputeTableMatched} 张。这里显示的名称可直接用于 ODPS SQL。</p>
+                                    <p className="mt-1 text-xs text-muted-foreground">关键字同时找表名和字段名（例如输入 decl_no 能列出有这个字段的表）；按字段名找到的表只是线索，使用前请核对。</p>
                                   </div>
                                   <div className="flex min-w-[18rem] gap-2">
-                                    <Input aria-label="筛选 MaxCompute 实际物理表" value={maxComputeTableQuery} onChange={(event) => setMaxComputeTableQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") handleFetchMaxComputeTables(maxComputeTableQuery, 0); }} placeholder="输入完整或部分表名" />
+                                    <Input aria-label="筛选 MaxCompute 实际物理表" value={maxComputeTableQuery} onChange={(event) => setMaxComputeTableQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") handleFetchMaxComputeTables(maxComputeTableQuery, 0); }} placeholder="输入完整或部分表名、字段名" />
                                     <Button type="button" variant="outline" onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, 0)} disabled={isLoadingMaxComputeTables}>
                                       {isLoadingMaxComputeTables ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Search className="h-4 w-4" aria-hidden="true" />}<span className="sr-only">筛选表名</span>
                                     </Button>
@@ -1694,12 +1740,25 @@ export function SystemSettingsDialog({
                                   {!isLoadingMaxComputeTables && maxComputeTables.length === 0 ? <p className="p-3 text-xs text-muted-foreground">没有符合条件的表名。</p> : null}
                                 </div>
                                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                  <span>每页 50 张。全量同步仅在完整表名相同，或去掉句点前限定前缀后完整相同时关联离线表；长度不同不会自动关联。</span>
-                                  <div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={maxComputeTableOffset <= 0 || isLoadingMaxComputeTables} onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, Math.max(0, maxComputeTableOffset - 50))}>上一页</Button><Button type="button" size="sm" variant="outline" disabled={maxComputeTableOffset + maxComputeTables.length >= maxComputeTableMatched || isLoadingMaxComputeTables} onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, maxComputeTableOffset + 50)}>下一页</Button></div>
+                                  <span>每页 {maxComputeTableLimit} 张。全量同步仅在完整表名相同，或去掉句点前限定前缀后完整相同时关联离线表；长度不同不会自动关联。</span>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <label className="flex items-center gap-1.5">每页
+                                      <select aria-label="每页表数" className="h-8 rounded-md border border-input bg-background px-2 text-xs" value={maxComputeTableLimit} onChange={(event) => { const limit = Number(event.target.value); setMaxComputeTableLimit(limit); handleFetchMaxComputeTables(maxComputeTableQuery, 0); }}>
+                                        {MAXCOMPUTE_PAGE_SIZES.map((size) => <option key={size} value={size}>{size} 张</option>)}
+                                      </select>
+                                    </label>
+                                    <Button type="button" size="sm" variant="outline" disabled={maxComputeTableOffset <= 0 || isLoadingMaxComputeTables} onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, Math.max(0, maxComputeTableOffset - maxComputeTableLimit))}>上一页</Button>
+                                    <Button type="button" size="sm" variant="outline" disabled={maxComputeTableOffset + maxComputeTables.length >= maxComputeTableMatched || isLoadingMaxComputeTables} onClick={() => handleFetchMaxComputeTables(maxComputeTableQuery, maxComputeTableOffset + maxComputeTableLimit)}>下一页</Button>
+                                  </div>
                                 </div>
                               </section>
                             ) : null}
-                          </div>
+                            </div>
+                            {activeDbConnection.saved && isDbConnectionTargetChanged(activeDbConnection) ? (
+                              <div role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                                这一路连接的目标库与已保存的“{activeDbConnection.saved.label}”不同：测试通过或保存时会另存为一路新连接，原连接保持不变。
+                              </div>
+                            ) : null}
                           <div className="flex flex-wrap gap-2 justify-end">
                             <Button
                               variant="outline"
@@ -1714,121 +1773,31 @@ export function SystemSettingsDialog({
                               {isLoadingDatabaseNames ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                               刷新数据库列表
                             </Button>
+                            <Button onClick={() => handleSaveDatabaseConfig()}>保存连接</Button>
                             <Button variant="outline" size="sm" onClick={handleTestConnection} disabled={isTestingDb}>
                               {isTestingDb ? <RefreshCw className="mr-2 h-3 w-3 animate-spin" /> : null}
                               测试连接
                             </Button>
                           </div>
-                          <div className="rounded-lg border p-4 space-y-3 bg-white dark:bg-gray-950">
-                            <div className="flex items-center justify-between">
-                              <div>
-                                <div className="text-sm font-medium">已保存连接管理</div>
-                                <div className="text-xs text-gray-500 dark:text-gray-400">
-                                  共 {savedDbConnections.length} 条连接，已勾选 {selectedDbSourceIds.length} 条作为分析数据源
-                                </div>
+                            <div className="rounded-md border border-cyan-200 bg-cyan-50/80 px-3 py-2 text-[11px] leading-5 text-cyan-900 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-100">
+                              <div className="font-semibold">多数据库与文件协同规则</div>
+                              <div className="mt-1">
+                                当前已启用类型：{activeSavedDbTypeLabels.length > 0 ? activeSavedDbTypeLabels.join("、") : "未选择已保存数据源"}。可同时勾选多个数据库并上传数据文件；数据库取数时每段 SQL 只命中一个目标库，请在 SQL 顶部使用 `-- source:` 指定来源；上传文件将继续留在工作区，由 Python/R 与数据库结果联合分析。
                               </div>
-                              <Button size="sm" variant="outline" onClick={handleSaveDatabaseConfig}>
-                                保存当前连接
-                              </Button>
                             </div>
-
-                            {groupedSavedConnections.length === 0 ? (
-                              <div className="text-xs text-gray-500 dark:text-gray-400">
-                                当前暂无已保存连接。可先填写上方配置并点击“保存当前连接”。
-                              </div>
-                            ) : (
-                              <div className="space-y-3">
-                                {groupedSavedConnections.map(([groupType, connections]) => {
-                                  const expanded = isGroupExpanded(groupType);
-                                  const selectedCount = connections.filter((item) => selectedDbSourceIdSet.has(item.id)).length;
-                                  const typeInfo = dbTypeMeta[groupType] || {
-                                    label: groupType.toUpperCase(),
-                                    icon: "🗂️",
-                                  };
-
-                                  return (
-                                    <div key={groupType} className="rounded-md border border-gray-200 dark:border-gray-800 overflow-hidden">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleDbGroup(groupType)}
-                                        className="w-full flex items-center justify-between px-3 py-2 bg-gray-50 dark:bg-gray-900/40 hover:bg-gray-100 dark:hover:bg-gray-900/70 transition-colors"
-                                      >
-                                        <div className="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-100">
-                                          {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                                          <span className={`h-2.5 w-2.5 rounded-full ${activeSavedDbTypeSet.has(groupType) ? "bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.18)]" : "bg-transparent border border-transparent"}`} />
-                                          <span>{typeInfo.icon}</span>
-                                          <span>{typeInfo.label}</span>
-                                          <span className="text-xs text-gray-500 dark:text-gray-400">({connections.length})</span>
-                                        </div>
-                                        <span className="text-xs text-gray-500 dark:text-gray-400">已选 {selectedCount} 条</span>
-                                      </button>
-
-                                      {expanded ? (
-                                        <div className="p-3 space-y-2 border-t border-gray-200 dark:border-gray-800">
-                                          {connections.map((connection) => {
-                                            const selected = selectedDbSourceIdSet.has(connection.id);
-                                            const deleting = deletingDbConnectionId === connection.id;
-                                            const endpointText =
-                                              connection.dbType === "sqlite"
-                                                ? `文件: ${connection.config.database}`
-                                                : `用户: ${connection.config.user || "(未填写)"} | ${connection.config.host || "localhost"}:${connection.config.port || "default"}/${connection.config.database}`;
-
-                                            return (
-                                              <div
-                                                key={connection.id}
-                                                className="rounded-md border border-gray-200 dark:border-gray-800 p-3 space-y-2"
-                                              >
-                                                <div className="flex items-start justify-between gap-3">
-                                                  <div className="min-w-0">
-                                                    <div className="text-sm font-medium text-gray-800 dark:text-gray-100 break-all">
-                                                      {connection.label}
-                                                    </div>
-                                                    <div className="text-xs text-gray-500 dark:text-gray-400 mt-1 break-all">
-                                                      {endpointText}
-                                                    </div>
-                                                  </div>
-                                                  <Switch
-                                                    checked={selected}
-                                                    onCheckedChange={(checked) =>
-                                                      handleToggleSavedDbSourceSelection(connection.id, Boolean(checked))
-                                                    }
-                                                  />
-                                                </div>
-                                                <div className="flex justify-end gap-2">
-                                                  <Button
-                                                    size="sm"
-                                                    variant="outline"
-                                                    onClick={() => handleApplySavedDbConnection(connection.id)}
-                                                  >
-                                                    应用
-                                                  </Button>
-                                                  <Button
-                                                    size="sm"
-                                                    variant="destructive"
-                                                    onClick={() => setPendingDeleteConnection(connection)}
-                                                    disabled={deleting}
-                                                  >
-                                                    {deleting ? "删除中..." : "删除"}
-                                                  </Button>
-                                                </div>
-                                              </div>
-                                            );
-                                          })}
-                                        </div>
-                                      ) : null}
-
-                                      <div className="rounded-md border border-cyan-200 bg-cyan-50/80 px-3 py-2 text-[11px] leading-5 text-cyan-900 dark:border-cyan-900 dark:bg-cyan-950/30 dark:text-cyan-100">
-                                        <div className="font-semibold">多数据库与文件协同规则</div>
-                                        <div className="mt-1">
-                                          当前已启用类型：{activeSavedDbTypeLabels.length > 0 ? activeSavedDbTypeLabels.join("、") : "未选择已保存数据源"}。可同时勾选多个数据库并上传数据文件；数据库取数时每段 SQL 只命中一个目标库，请在 SQL 顶部使用 `-- source:` 指定来源；上传文件将继续留在工作区，由 Python/R 与数据库结果联合分析。
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
+                          </section>
+                        ) : (
+                          <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-gray-300 dark:border-gray-700 p-10 text-center">
+                            <Database className="h-8 w-8 text-gray-400" aria-hidden="true" />
+                            <div className="text-sm font-medium text-gray-800 dark:text-gray-100">还没有数据库连接</div>
+                            <div className="max-w-md text-xs leading-5 text-gray-500 dark:text-gray-400">
+                              每一路连接各自选择数据库类型、填写参数并测试，互不影响；可以配置多路，并给每一路起一个名字。
+                            </div>
+                            <Button onClick={handleCreateDbConnection}>
+                              <Plus className="mr-1 h-4 w-4" aria-hidden="true" />新建连接
+                            </Button>
                           </div>
+                        )}
                           <DatabaseTablePreview sources={savedDbConnections.map((connection) => ({ id: connection.id, label: connection.label }))} />
                           <DatabaseKnowledgeReconciliation sources={savedDbConnections.map((connection) => ({ id: connection.id, label: connection.label }))} />
                           {dbContextSummary ? (
@@ -1840,7 +1809,6 @@ export function SystemSettingsDialog({
                               <div className="text-xs text-gray-500 dark:text-gray-400">最近一次知识库更新时间：{formattedDbKnowledgeUpdatedAt}</div>
                             </div>
                           ) : null}
-                        </section>
 
                         <section className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
                           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2037,11 +2005,31 @@ export function SystemSettingsDialog({
 
             <TabsContent value="dictionary" className="mt-0 flex-1 min-h-0 overflow-hidden">
               <Tabs defaultValue="offline" className="h-full min-h-0">
-                <TabsList className="mt-3 grid w-full grid-cols-3">
+                <TabsList className="mt-3 grid w-full grid-cols-5">
+                  <TabsTrigger value="tableSearch">数据表检索</TabsTrigger>
+                  <TabsTrigger value="tableDescriptions">表描述</TabsTrigger>
                   <TabsTrigger value="offline">离线业务知识库</TabsTrigger>
                   <TabsTrigger value="confirmed">已确认数据字典</TabsTrigger>
                   <TabsTrigger value="current">当前可用数据知识</TabsTrigger>
                 </TabsList>
+                <TabsContent value="tableSearch" className="min-h-0 overflow-y-auto">
+                  <div className="mt-3">
+                    <TableSearchPanel
+                      key={`table-search:${currentUser || "guest"}`}
+                      currentUser={currentUser}
+                      savedDbConnections={savedDbConnections}
+                    />
+                  </div>
+                </TabsContent>
+                <TabsContent value="tableDescriptions" className="min-h-0 overflow-y-auto">
+                  <div className="mt-3">
+                    <TableDescriptionPanel
+                      key={`table-descriptions:${currentUser || "guest"}`}
+                      currentUser={currentUser}
+                      savedDbConnections={savedDbConnections}
+                    />
+                  </div>
+                </TabsContent>
                 <TabsContent value="offline" className="min-h-0 overflow-y-auto">
                   <BusinessKnowledgePanel currentUser={currentUser} modelProvider={modelRoleStates.parsing.config} />
                 </TabsContent>
@@ -2510,7 +2498,9 @@ export function SystemSettingsDialog({
             <AlertDialogHeader>
               <AlertDialogTitle>确认删除数据库连接？</AlertDialogTitle>
               <AlertDialogDescription>
-                将删除连接“{pendingDeleteConnection?.label || ""}”，此操作不可撤销。
+                {pendingDeleteConnection?.saved
+                  ? `将删除连接“${pendingDeleteConnection.label || ""}”，此操作不可撤销。`
+                  : `将移除尚未保存的连接“${pendingDeleteConnection?.label || ""}”。`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -2543,7 +2533,9 @@ export function SystemSettingsDialog({
             {systemSettingsTab === "model"
               ? "模型提供商配置编辑中"
               : systemSettingsTab === "database"
-                ? `数据库测试状态：${isDbTested ? "已通过" : "未测试"}`
+                ? activeDbConnection
+                  ? `${activeDbConnection.label || "未命名连接"}：${isDbConnectionTested(activeDbConnection) ? "测试通过" : "未测试"}${isDbConnectionDirty(activeDbConnection) ? "（有未保存的修改）" : ""}`
+                  : "尚无数据库连接"
                 : systemSettingsTab === "dictionary"
                   ? "数据字典：离线知识、已确认融合字典、当前数据库结构"
                 : systemSettingsTab === "tactics"
@@ -2565,7 +2557,7 @@ export function SystemSettingsDialog({
               </Button>
             ) : null}
             {systemSettingsTab === "database" ? (
-              <Button onClick={handleSaveDatabaseConfig}>保存数据库配置</Button>
+              <Button onClick={() => handleSaveDatabaseConfig()} disabled={!activeDbConnection}>保存数据库配置</Button>
             ) : null}
             {systemSettingsTab === "history" ? (
               <Button onClick={handleSaveAnalysisHistorySettings} disabled={isSavingAnalysisHistorySettings}>
@@ -2598,8 +2590,9 @@ export function SystemSettingsDialog({
           <div><strong>Tunnel Endpoint</strong><p className="text-muted-foreground">用于高速下载查询结果，可与服务 Endpoint 不同。留空时由 PyODPS 路由；若私网中不可达，系统会回退旧 Result 接口，预览仍可读取少量结果。需要复杂类型或大结果下载时再配置可达的私网 Tunnel。</p></div>
           <div><strong>Quota Name</strong><p className="text-muted-foreground">指定 SQL/Tunnel 使用的计算或传输配额。留空使用 Project 默认配额；只有管理员给出专用配额名称时才填写。</p></div>
           <div><strong>Logview Host</strong><p className="text-muted-foreground">生成任务诊断链接的主机地址，不负责执行 SQL。隔离网络中无法访问 Logview 不影响 SQL 本身，但链接可能打不开。</p></div>
+          <div><strong>结果读取方式</strong><p className="text-muted-foreground">查询结果经 Instance Tunnel 还是旧 Result 接口读取。“自动”由 PyODPS 决定并回退；“仅 Result 接口”适合私网没有 Tunnel 路由的情形。与 MCP 管理页“数据源配置”里的同名项是同一项设置，两边改哪边都一样。</p></div>
           <div><strong>使用服务端环境变量凭据</strong><p className="text-muted-foreground">开启后，Access Key Secret 不由浏览器填写或保存，而由后端容器读取 ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET（也兼容 ODPS_ACCESS_ID / ODPS_ACCESS_KEY）。适合离线部署和统一密钥管理；容器未注入这些变量时连接会失败。</p></div>
-          <div><strong>连接属性</strong><p className="text-muted-foreground">每行 key=value。use_instance_tunnel=true 表示优先 Tunnel，失败仍回退 Result；use_instance_tunnel=false 强制使用 Result。以 odps. 开头的项会作为 SQL hint 传给 MaxCompute，例如 odps.sql.type.system.odps2=true。</p></div>
+          <div><strong>连接属性</strong><p className="text-muted-foreground">每行 key=value。也可以在这里写 use_instance_tunnel=true / false 指定读取方式，但“结果读取方式”里选了具体方式时以选中的为准。以 odps. 开头的项会作为 SQL hint 传给 MaxCompute，例如 odps.sql.type.system.odps2=true。</p></div>
           <p className="rounded-md bg-cyan-50 p-3 text-xs text-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-100">建议私网预览先不填写 Tunnel Endpoint，也不要强制开启 InstanceTunnel；确认小结果可读后，再按内网管理员提供的 Tunnel 地址启用高速结果下载。</p>
         </div>
         <DialogFooter><Button type="button" onClick={() => setShowOdpsHelp(false)}>知道了</Button></DialogFooter>

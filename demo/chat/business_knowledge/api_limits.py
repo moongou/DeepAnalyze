@@ -24,7 +24,10 @@ IMPORT_REQUESTS_PER_MINUTE = 120
 MAX_RATE_KEYS = 2048
 RATE_WINDOW_SECONDS = 60
 BODY_TOO_LARGE = "上传请求超过大小限制，请减少本批文件数量。"
-KNOWLEDGE_PREFIXES = ("/api/business-knowledge", "/v1/business-knowledge")
+KNOWLEDGE_PREFIXES = (
+    "/api/business-knowledge", "/v1/business-knowledge",
+    "/api/table-descriptions", "/v1/table-descriptions",
+)
 
 
 class BodyTooLarge(MultiPartException):

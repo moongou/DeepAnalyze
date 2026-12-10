@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.1.0] - 2026-12-11
+
+- 新增表目录与数据表检索、表业务描述；内网 MCP 服务打包为安装包与 Docker 镜像（修订版 mcp.8）
+
+### 新增与改进
+- **表目录与数据表检索**（`demo/chat/table_catalog.py`、`table_catalog_service.py`、`table_catalog_helper.py`，说明见 `docs/TABLE_CATALOG.md`）：账户已保存数据源的全部表名与字段名建成账户级索引（`configs/<账户>/table_catalog/`，默认只对 MaxCompute 启用）。分析时先按问题里的字段名在全部表中初判候选表（名额按表名家族轮流分配），每张用一条小查询核对后再展开；上下文分“找表规则 → 概览 → 候选表 → 重点表字段 → 推断的关联键”几级，各有独立预算，不再被 5200 字符截断。模型的代码里可以直接调用 `search_tables`、`describe_table`、`related_tables`、`search_knowledge`（也挂在 `agent_utils` 下），只读索引文件、不连数据库、不取业务数据。系统设置 › 数据字典新增“数据表检索”：`并且`、`或者`、括号、`-词`、`表:`、`字段:`、`释义:` 的写法与模型找表时一致，每页 50 / 200 / 500 张。SQL 回显、MCP `query_data` 和“数据库设置”的样例一律列出全部字段，只按宽度调整行数；MCP `query_data` 默认 1000 行、上限可配置（默认 2 万），分析时注入的离线知识由 8 条 / 2400 字符提高到 20 条 / 6000 字符。
+- **表业务描述**（`demo/chat/table_descriptions/`，说明见 `docs/TABLE_DESCRIPTIONS.md`）：上传 Word、Excel、CSV、文本、Markdown、HTML、OFD 文件或粘贴文字，由账户保存的“解析模型”（没有时用分析模型）整理成每张表的业务名、粒度、口径、注意事项与字段释义，每条都带资料里的逐字引文和出处。单文件 25 MiB、12 万字符，每批 20 个，每块 6000 字符；每次调用 120 秒、不自动重试，模型首次失败即停下这一批，其余可以重试。校验由代码完成：表名、字段名须在资料原文里逐字出现，每张表至少一条逐字引文并据此定位出处，否则不入库。整理结果先是“待确认”（直接参与分析），确认后为“已确认”且不会被再次整理覆盖；与物理表只在完整名称相等、或去掉 Project/Schema 前缀后唯一相等时自动对应，其余由人手动关联。分析时只读取令牌账户、且已对应到所选数据源物理表的描述：别名与描述进入表目录的检索与排序，`describe_table` 输出完整描述，另有一段独立的「表业务描述」（默认 6 张、每张 2000 字符、合计 8000 字符，`DEEPANALYZE_TABLE_DESCRIPTION_CHARS`），并在分析历史里记录 `table_descriptions_prepared`。按约定不做 PDF 识别，也不接收旧版 `.doc`。
+- **内网 MCP 服务**（`mcp_service/`、`packaging/`，说明见 `docs/MCP_SERVICE.md` 与 `docs/MCP_切换操作手册.md`）：面向麒麟 V10 / 鲲鹏 920 / arm64 离线环境，把原应用的分析链以 MCP（Streamable HTTP）提供——整体委托的 `start_analysis`、`get_analysis_status`、`get_analysis_result`、`get_analysis_artifact`、`cancel_analysis`、`list_analyses`，以及只读的 `list_data_sources`、`list_tables`、`describe_table`、`query_data`、`search_business_knowledge`。带管理页（大模型、数据源、业务知识含表业务描述、访问令牌、MCP 测试台、运行记录、服务设置），提供原生安装包（自带解释器与依赖，可由 systemd 托管，升级后健康检查不通过自动回到上一版本）和 Docker 镜像两种形态，端口与数据目录可配置；原应用的功能不因 MCP 服务而改变。表描述的管理接口 `/admin/api/descriptions/*` 在进程内转交应用的 `/api/table-descriptions/*`，校验、限额和错误文字只在应用里有一份。ECS 部署脚本不再上传 MCP 服务的目录与本机构建产物。
+
+### 验证与限制
+- 单测：表目录 39 项、表描述 48 项，MCP 服务 48 项、管理页 21 项；应用全量回归 1343 通过（3 项失败与改动前相同：`test_assurance_store` 的快照过期用例、`test_business_knowledge_cli` 的两个 Docker 用例）。前端相关 e2e 4 个文件 31 项在隔离副本的生产构建上一次通过。真实模型对照（同一问题）：带表描述时 SQL 按口径筛选与折算，合计 8,647,745,945.12 元、前 5 名与基准逐项一致；不带表描述时没有状态条件、只合计人民币行，相差二十多倍。
+- MCP 交付物 `2.1.0+mcp.8`（安装包 714 MB、镜像包 856 MB）在构建机上的 8 组演练全部通过：原生安装含真实链路 67 项、systemd 托管 54 项、带入旧版配置 56 项与含真实链路 66 项、Docker 20.10.6 的 87 项与 88 项、Docker 24.0.9 与 27.5.1 各 87 项；最终镜像的环境自检 39 项、五个自检脚本、表描述的管理接口与工具 20 项、管理页 11 项通过。数字与用时见 `docs/MCP_SERVICE.md`。
+- **未在麒麟实机验收**：批量读取表结构是否可用、两万张表建索引与核对用小查询的耗时、`MAX_PT` 能否使用、目标机内存（索引约 171 MB，极端情况约 459 MB）、内网解析模型输出 JSON 的稳定性、LibreOffice 转换 `.et`，都要实机确认；本机验证用的是只有 9 张表的模拟 MaxCompute。
+- 没有处理的既有问题：PNG 产物通不过任务验收（图表与 PDF 任务因此受阻）、提示词里带 MaxCompute 的 AccessKey ID、表目录第二阶段界面（上下文按钮仍取字母序前 300 张表、没有索引补齐的进度）、找不到表时扫文件系统。关系型数据源默认不启用表目录。
+
+---
+
+
 ## [2.0.52] - 2026-10-21
 
 ### 新增与改进

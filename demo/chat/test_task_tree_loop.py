@@ -57,7 +57,8 @@ history_final_message = ''
         _create_llm_stream_with_progress_events=progress_runner,
         _has_user_task_selection=lambda _:selected, time_module=time, run_with_progress=progress_runner,
         normalize_analysis_language=lambda value: value,
-        _build_streaming_answer_error=lambda message: f"<Answer>{message}</Answer>")
+        _build_streaming_answer_error=lambda message: f"<Answer>{message}</Answer>",
+        table_catalog_helper_dir='', _table_catalog_python_prelude=lambda directory: '')
     env = {**env, **(overrides or {})}
     exec(compile(module, '<actual bot_stream loop>', 'exec'),env)
     output = list(env['run']())
